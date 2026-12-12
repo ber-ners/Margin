@@ -28,7 +28,7 @@ class AboutViewController: NSViewController, SettingsUI {
         self.viewModel = settingsViewModel
 
         linkView = NSTextView()
-        linkView.string = "https://github.com/pakerwreah"
+        linkView.string = "https://github.com/ber-ners/Margin"
         linkView.backgroundColor = .clear
         linkView.linkTextAttributes?[.underlineColor] = NSColor.clear
         linkView.isAutomaticLinkDetectionEnabled = true
@@ -36,7 +36,7 @@ class AboutViewController: NSViewController, SettingsUI {
         linkView.isEditable = false
         linkView.alignment = .center
         linkView.height(equalTo: 15)
-        linkView.setAccessibilityLabel(Strings.About.calendrRepository)
+        linkView.setAccessibilityLabel("Margin · GitHub")
         linkView.setAccessibilityIdentifier("about.calendrLink")
 
         licensesButton = NSButton()

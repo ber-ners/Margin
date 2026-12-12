@@ -28,7 +28,7 @@
 //"auto_update.failed.download" = "Failed to download update";
 //"auto_update.failed.install" = "Failed to install update";
 
-"attachments.open.message" = "Calendr necessita del permesso per accedere ai tuoi allegati";
+"attachments.open.message" = "Margin necessita del permesso per accedere ai tuoi allegati";
 "attachments.open.authorize" = "Autorizza l’accesso agli allegati";
 
 "settings.title" = "Preferenze";

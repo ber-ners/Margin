@@ -683,7 +683,7 @@ class MainViewController: NSViewController {
     }
 
     private func openReleasePage() {
-        workspace.open(URL(string: "https://github.com/pakerwreah/Calendr/releases/latest")!)
+        workspace.open(URL(string: "https://github.com/ber-ners/Margin/releases/latest")!)
     }
 
     private func makeCalendarListMenu() -> NSMenu {

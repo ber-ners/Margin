@@ -29,7 +29,7 @@
 //"auto_update.failed.download" = "Failed to download update";
 //"auto_update.failed.install" = "Failed to install update";
 
-"attachments.open.message" = "Calendr потребує дозволу на доступ до ваших вкладень";
+"attachments.open.message" = "Margin потребує дозволу на доступ до ваших вкладень";
 "attachments.open.authorize" = "Надати доступ до вкладень";
 
 "settings.title" = "Налаштування";

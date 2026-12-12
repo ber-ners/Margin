@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "Falha ao baixar atualização";
 "auto_update.failed.install" = "Falha ao instalar atualização";
 
-"attachments.open.message" = "Calendr precisa de permissão para accessar os seus anexos";
+"attachments.open.message" = "Margin precisa de permissão para accessar os seus anexos";
 "attachments.open.authorize" = "Autorizar accesso a anexos";
 
 "settings.title" = "Preferências";

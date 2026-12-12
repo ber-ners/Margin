@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "Güncellemeler indirilemedi";
 "auto_update.failed.install" = "Güncellemeler yüklenemedi";
 
-"attachments.open.message" = "Calendr, eklerinize erişmek için izin istiyor.";
+"attachments.open.message" = "Margin, eklerinize erişmek için izin istiyor.";
 "attachments.open.authorize" = "Eklere erişime izni ver";
 
 "settings.title" = "Tercihler";

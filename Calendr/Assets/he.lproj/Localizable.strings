@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "הורדת העדכון נכשלה";
 "auto_update.failed.install" = "התקנת העדכון נכשלה";
 
-"attachments.open.message" = "‏Calendr זקוק להרשאה כדי לגשת לקבצים המצורפים שלך";
+"attachments.open.message" = "‏Margin זקוק להרשאה כדי לגשת לקבצים המצורפים שלך";
 "attachments.open.authorize" = "הענק הרשאה לקבצים מצורפים";
 
 "settings.title" = "הגדרות";
