@@ -8,8 +8,8 @@
 
 import AppKit
 
-/// Bubble view for `.tasks` displaying today's progress, grouped reminders
-/// (Overdue, Today, Undated), completion toggles, quick reschedule, and inline quick-add.
+/// Bubble view for the unified "Tasks & Ideas" module: top quick capture, today's
+/// scheduled items, and unscheduled notes with inline editing and row intents.
 final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     var onFocusRequest: ((NSResponder) -> Void)?
@@ -19,16 +19,26 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     var onQuickCreateReminder: ((String) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
+    var onQuickCreateUnscheduledTask: ((String) -> Void)?
+    var onUpdateTaskTitle: ((EventModel, String) -> Void)?
+    var onDeleteTask: ((String) -> Void)?
+    var onUnscheduleTask: ((String) -> Void)?
 
     private var hasReminderAccess = true
     private var state: EdgeDockTasksState?
     private var referenceDate: Date = Date()
     private var calendar: Calendar = .current
     private var rowItems: [EventModel] = []
-    private var emptyLabel: NSTextField?
-    private var mutedSectionHeaders: [NSTextField] = []
-    private var rowTitleEntries: [(label: NSTextField, title: String, isCompleted: Bool)] = []
+    private var rowIsScheduled: [Bool] = []
+    private var rowTitleFields: [(field: EdgeDockBubbleTextField, isCompleted: Bool)] = []
+    private var rowTimeBadges: [NSTextField] = []
+    private var rowOverdueCheckboxes: [NSButton] = []
     private var rowActionButtons: [NSButton] = []
+    private var titleFieldIndices: [NSTextField: Int] = [:]
+    private var originalTitles: [Int: String] = [:]
+    private var endEditHandledField: NSTextField?
+    private var emptyLabels: [NSTextField] = []
+    private var sectionHeaders: [NSTextField] = []
 
     private let rootStack = NSStackView(.vertical)
     private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.title)
@@ -89,7 +99,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         referenceDate: Date = Date(),
         calendar: Calendar = .current
     ) {
-        if self.state == state && self.hasReminderAccess == hasReminderAccess && self.calendar == calendar {
+        if self.state == state, self.hasReminderAccess == hasReminderAccess, self.calendar == calendar,
+           calendar.isDate(referenceDate, inSameDayAs: self.referenceDate) {
             self.referenceDate = referenceDate
             applyAppearance()
             return
@@ -121,24 +132,85 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     // MARK: - NSTextFieldDelegate
 
     func controlTextDidBeginEditing(_ obj: Notification) {
-        onFocusRequest?(quickAddField)
+        guard let field = obj.object as? NSTextField else { return }
+        if field === quickAddField {
+            onFocusRequest?(quickAddField)
+        } else if titleFieldIndices[field] != nil {
+            endEditHandledField = nil
+            // Drop the completed strike-through while editing so typed text stays clean.
+            if let entry = rowTitleFields.first(where: { $0.field === field }), entry.isCompleted {
+                field.attributedStringValue = NSAttributedString(
+                    string: field.stringValue,
+                    attributes: [
+                        .foregroundColor: EdgeDockTheme.primaryTextColor(isDark: EdgeDockTheme.isDark(effectiveAppearance)),
+                        .font: NSFont.systemFont(ofSize: 12)
+                    ]
+                )
+            }
+            onFocusRequest?(field)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === quickAddField {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let trimmed = quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return true }
+                quickAddField.stringValue = ""
+                if let onQuickCreateUnscheduledTask {
+                    onQuickCreateUnscheduledTask(trimmed)
+                } else {
+                    onQuickCreateReminder?(trimmed)
+                }
+                return true
+            }
+
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                onEscape?()
+                return true
+            }
+            return false
+        }
+
+        guard let field = control as? NSTextField, let index = titleFieldIndices[field] else { return false }
+
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            let trimmed = quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return true }
-            quickAddField.stringValue = ""
-            onQuickCreateReminder?(trimmed)
+            commitTitle(for: field, at: index)
+            endEditHandledField = field
+            field.window?.makeFirstResponder(nil)
             return true
         }
 
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            onEscape?()
+            field.stringValue = originalTitles[index] ?? rowItems[safe: index]?.title ?? ""
+            endEditHandledField = field
+            field.window?.makeFirstResponder(nil)
             return true
         }
 
         return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let index = titleFieldIndices[field] else { return }
+        if endEditHandledField === field {
+            endEditHandledField = nil
+            applyAppearance()
+            return
+        }
+        commitTitle(for: field, at: index)
+        applyAppearance()
+    }
+
+    private func commitTitle(for field: NSTextField, at index: Int) {
+        guard let item = rowItems[safe: index] else { return }
+        let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != item.title else {
+            field.stringValue = item.title
+            return
+        }
+        originalTitles[index] = trimmed
+        onUpdateTaskTitle?(item, trimmed)
     }
 
     // MARK: - Setup
@@ -200,13 +272,14 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         sectionsStack.edges(equalTo: listDocumentView)
 
         quickAddField.delegate = self
+        quickAddField.isBezeled = false
+        quickAddField.drawsBackground = true
         quickAddField.bezelStyle = .roundedBezel
         quickAddField.font = .systemFont(ofSize: 12)
         quickAddField.focusRingType = .default
-        quickAddField.drawsBackground = true
-        quickAddField.placeholderString = Strings.EdgeDock.Tasks.addPlaceholder
-        quickAddField.setAccessibilityLabel("Add reminder for today")
-        quickAddField.setAccessibilityHelp("Type a reminder title and press Return to create")
+        quickAddField.placeholderString = Strings.EdgeDock.Tasks.capturePlaceholder
+        quickAddField.setAccessibilityLabel(Strings.EdgeDock.Tasks.capturePlaceholder)
+        quickAddField.setAccessibilityHelp("Type a task or idea and press Return to capture it")
         quickAddField.setAccessibilityIdentifier("edgeDock.tasks.quickAddField")
         quickAddField.onMouseDownFocusRequest = { [weak self] responder in
             self?.onFocusRequest?(responder)
@@ -214,18 +287,18 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
         rootStack.addArrangedSubview(headerRow)
         rootStack.addArrangedSubview(progressTrack)
+        rootStack.addArrangedSubview(quickAddField)
         rootStack.addArrangedSubview(separator)
         rootStack.addArrangedSubview(permissionCard)
         rootStack.addArrangedSubview(scrollContainer.scrollView)
-        rootStack.addArrangedSubview(quickAddField)
 
         headerRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         progressTrack.width(equalTo: rootStack.widthAnchor, constant: -32)
+        quickAddField.width(equalTo: rootStack.widthAnchor, constant: -32)
         separator.width(equalTo: rootStack.widthAnchor, constant: -32)
         permissionCard.width(equalTo: rootStack.widthAnchor, constant: -32)
         scrollContainer.scrollView.width(equalTo: rootStack.widthAnchor, constant: -32)
         listDocumentView.width(equalTo: scrollContainer.scrollView.widthAnchor)
-        quickAddField.width(equalTo: rootStack.widthAnchor, constant: -32)
     }
 
     private func updateProgressBar(_ progress: Double) {
@@ -237,69 +310,82 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         progressFill.isHidden = progress <= 0
     }
 
+    // MARK: - Sections
+
     private func rebuildSections(for state: EdgeDockTasksState) {
         sectionsStack.arrangedSubviews.forEach {
             sectionsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
         rowItems.removeAll()
-        emptyLabel = nil
-        mutedSectionHeaders.removeAll()
-        rowTitleEntries.removeAll()
+        rowIsScheduled.removeAll()
+        emptyLabels.removeAll()
+        sectionHeaders.removeAll()
+        rowTitleFields.removeAll()
+        rowTimeBadges.removeAll()
+        rowOverdueCheckboxes.removeAll()
         rowActionButtons.removeAll()
+        titleFieldIndices.removeAll()
+        originalTitles.removeAll()
+        endEditHandledField = nil
 
-        if !state.overdueReminders.isEmpty {
-            addSection(title: Strings.Reminder.Status.overdue, titleColor: .systemRed, isOverdue: true, items: state.overdueReminders)
-        }
-        if !state.todayReminders.isEmpty {
-            addSection(title: Strings.Formatter.Date.today, titleColor: .secondaryLabelColor, isOverdue: false, items: state.todayReminders)
-        }
-        if let undated = state.undatedReminders, !undated.isEmpty {
-            addSection(title: Strings.EdgeDock.Tasks.undated, titleColor: .secondaryLabelColor, isOverdue: false, items: undated)
-        }
+        var seen = Set<String>()
+        let todayItems = (state.overdueReminders + state.todayReminders).filter { seen.insert($0.id).inserted }
+        addSection(
+            title: Strings.EdgeDock.Tasks.todaySection,
+            items: todayItems,
+            isScheduled: true,
+            emptyText: Strings.EdgeDock.Tasks.emptyToday
+        )
+        addSection(
+            title: Strings.EdgeDock.Tasks.unscheduledSection,
+            items: state.undatedReminders ?? [],
+            isScheduled: false,
+            emptyText: Strings.EdgeDock.Tasks.emptyUnscheduled
+        )
 
-        if rowItems.isEmpty {
-            let emptyLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.noRemindersToday)
-            emptyLabel.font = .systemFont(ofSize: 12)
-            emptyLabel.alignment = .center
-            sectionsStack.addArrangedSubview(emptyLabel)
-            emptyLabel.width(equalTo: sectionsStack.widthAnchor)
-            self.emptyLabel = emptyLabel
-            scrollContainer.heightConstraint.constant = 32
-        } else {
-            sectionsStack.layoutSubtreeIfNeeded()
-            let contentHeight = ceil(sectionsStack.fittingSize.height)
-            scrollContainer.heightConstraint.constant = min(max(contentHeight, 28), 220)
-        }
+        sectionsStack.layoutSubtreeIfNeeded()
+        let contentHeight = ceil(sectionsStack.fittingSize.height)
+        scrollContainer.heightConstraint.constant = min(max(contentHeight, 28), 220)
     }
 
-    private func addSection(title: String, titleColor: NSColor, isOverdue: Bool, items: [EventModel]) {
+    private func addSection(title: String, items: [EventModel], isScheduled: Bool, emptyText: String) {
         let header = NSTextField(labelWithString: title.uppercased())
         header.font = .systemFont(ofSize: 10, weight: .semibold)
-        header.textColor = titleColor
-        if !isOverdue {
-            mutedSectionHeaders.append(header)
-        }
+        header.textColor = .secondaryLabelColor
+        sectionHeaders.append(header)
         sectionsStack.addArrangedSubview(header)
 
+        guard !items.isEmpty else {
+            let placeholder = NSTextField(labelWithString: emptyText)
+            placeholder.font = .systemFont(ofSize: 12)
+            placeholder.textColor = .tertiaryLabelColor
+            sectionsStack.addArrangedSubview(placeholder)
+            placeholder.width(equalTo: sectionsStack.widthAnchor)
+            emptyLabels.append(placeholder)
+            return
+        }
+
         for item in items {
-            let row = makeReminderRow(for: item)
+            let row = makeTaskRow(for: item, index: rowItems.count, isScheduled: isScheduled)
             sectionsStack.addArrangedSubview(row)
             row.width(equalTo: sectionsStack.widthAnchor)
         }
     }
 
-    private func makeReminderRow(for item: EventModel) -> NSView {
-        let index = rowItems.count
+    private func makeTaskRow(for item: EventModel, index: Int, isScheduled: Bool) -> NSView {
         rowItems.append(item)
+        rowIsScheduled.append(isScheduled)
 
         let isCompleted = item.type == .reminder(completed: true)
+        let isOverdue = isScheduled && !isCompleted && item.start < calendar.startOfDay(for: referenceDate)
+
         let checkbox = EdgeDockBubbleUI.makeSymbolButton(
             symbolName: isCompleted ? "checkmark.circle.fill" : "circle",
             accessibilityDescription: isCompleted ? "Mark Incomplete" : "Complete",
             pointSize: 13.5,
             weight: .medium,
-            tintColor: isCompleted ? item.calendar.color : .secondaryLabelColor
+            tintColor: isOverdue ? .systemRed : (isCompleted ? item.calendar.color : .secondaryLabelColor)
         )
         checkbox.tag = index
         checkbox.target = self
@@ -308,14 +394,33 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         checkbox.setAccessibilityLabel(isCompleted ? "Mark \(item.title) incomplete" : "Complete \(item.title)")
         checkbox.setAccessibilityValue(isCompleted ? "Completed" : "Incomplete")
         checkbox.setAccessibilityIdentifier("edgeDock.tasks.checkbox.\(index)")
+        if isOverdue {
+            rowOverdueCheckboxes.append(checkbox)
+        } else if !isCompleted {
+            rowActionButtons.append(checkbox)
+        }
 
-        let title = NSTextField(wrappingLabelWithString: item.title)
-        title.font = .systemFont(ofSize: 12)
-        title.textColor = isCompleted ? .tertiaryLabelColor : .labelColor
-        title.lineBreakMode = .byTruncatingTail
-        title.maximumNumberOfLines = 2
+        let titleField = EdgeDockBubbleTextField()
+        titleField.stringValue = item.title
+        titleField.isBezeled = false
+        titleField.drawsBackground = false
+        titleField.bezelStyle = .roundedBezel
+        titleField.isEditable = true
+        titleField.isSelectable = true
+        titleField.focusRingType = .none
+        titleField.font = .systemFont(ofSize: 12)
+        titleField.textColor = isCompleted ? .tertiaryLabelColor : .labelColor
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleField.delegate = self
+        titleField.setAccessibilityLabel(item.title)
+        titleField.setAccessibilityHelp("Edit task title")
+        titleField.setAccessibilityIdentifier("edgeDock.tasks.title.\(index)")
+        titleField.onMouseDownFocusRequest = { [weak self] responder in
+            self?.onFocusRequest?(responder)
+        }
         if isCompleted {
-            title.attributedStringValue = NSAttributedString(
+            titleField.attributedStringValue = NSAttributedString(
                 string: item.title,
                 attributes: [
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
@@ -324,6 +429,9 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
                 ]
             )
         }
+        titleFieldIndices[titleField] = index
+        originalTitles[index] = item.title
+        rowTitleFields.append((field: titleField, isCompleted: isCompleted))
 
         let rescheduleButton = EdgeDockBubbleUI.makeSymbolButton(
             symbolName: "calendar.badge.clock",
@@ -337,29 +445,58 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         rescheduleButton.setAccessibilityLabel("Reschedule \(item.title)")
         rescheduleButton.setAccessibilityHelp("Choose Today or Tomorrow")
         rescheduleButton.setAccessibilityIdentifier("edgeDock.tasks.reschedule.\(index)")
+        rowActionButtons.append(rescheduleButton)
 
-        let editButton = EdgeDockBubbleUI.makeSymbolButton(
-            symbolName: "pencil",
-            accessibilityDescription: "Edit",
+        let deleteButton = EdgeDockBubbleUI.makeSymbolButton(
+            symbolName: "trash",
+            accessibilityDescription: Strings.EdgeDock.Tasks.delete,
             pointSize: 11.5
         )
-        editButton.tag = index
-        editButton.target = self
-        editButton.action = #selector(handleEdit(_:))
-        editButton.setContentHuggingPriority(.required, for: .horizontal)
-        editButton.setAccessibilityLabel("Edit \(item.title)")
-        editButton.setAccessibilityIdentifier("edgeDock.tasks.edit.\(index)")
+        deleteButton.tag = index
+        deleteButton.target = self
+        deleteButton.action = #selector(handleDeleteButton(_:))
+        deleteButton.setContentHuggingPriority(.required, for: .horizontal)
+        deleteButton.setAccessibilityLabel("\(Strings.EdgeDock.Tasks.delete) \(item.title)")
+        deleteButton.setAccessibilityIdentifier("edgeDock.tasks.delete.\(index)")
+        rowActionButtons.append(deleteButton)
 
-        let row = NSStackView(views: [checkbox, title, rescheduleButton, editButton])
+        var views: [NSView] = [checkbox]
+        if let badgeText = timeBadgeText(for: item) {
+            let badge = NSTextField(labelWithString: badgeText)
+            badge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+            badge.textColor = .secondaryLabelColor
+            badge.setContentHuggingPriority(.required, for: .horizontal)
+            badge.setAccessibilityLabel(badgeText)
+            rowTimeBadges.append(badge)
+            views.append(badge)
+        }
+        views.append(contentsOf: [titleField, rescheduleButton, deleteButton])
+
+        let row = NSStackView(views: views)
             .with(alignment: .centerY)
             .with(spacing: 6)
 
-        rowTitleEntries.append((label: title, title: item.title, isCompleted: isCompleted))
-        rowActionButtons.append(contentsOf: [rescheduleButton, editButton])
-        if !isCompleted {
-            rowActionButtons.append(checkbox)
-        }
+        let contextMenu = NSMenu()
+        let deleteItem = NSMenuItem(
+            title: Strings.EdgeDock.Tasks.delete,
+            action: #selector(handleDeleteMenu(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        deleteItem.tag = index
+        contextMenu.addItem(deleteItem)
+        row.menu = contextMenu
+        titleField.menu = contextMenu
+
         return row
+    }
+
+    private func timeBadgeText(for item: EventModel) -> String? {
+        guard !item.isAllDay else { return nil }
+        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+        let start = formatter.string(from: item.start)
+        guard item.end > item.start, calendar.isDate(item.start, inSameDayAs: item.end) else { return start }
+        return "\(start)-\(formatter.string(from: item.end))"
     }
 
     private func applyAppearance() {
@@ -370,14 +507,19 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             let subtle = EdgeDockTheme.subtleTextColor(isDark: isDark)
             titleLabel.textColor = primary
             progressBadge.textColor = muted
-            emptyLabel?.textColor = muted
-            for header in mutedSectionHeaders {
+            for label in emptyLabels {
+                label.textColor = subtle
+            }
+            for header in sectionHeaders {
                 header.textColor = muted
             }
-            for entry in rowTitleEntries {
+            for badge in rowTimeBadges {
+                badge.textColor = muted
+            }
+            for entry in rowTitleFields where entry.field.window?.firstResponder !== entry.field {
                 if entry.isCompleted {
-                    entry.label.attributedStringValue = NSAttributedString(
-                        string: entry.title,
+                    entry.field.attributedStringValue = NSAttributedString(
+                        string: entry.field.stringValue,
                         attributes: [
                             .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                             .foregroundColor: subtle,
@@ -385,11 +527,14 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
                         ]
                     )
                 } else {
-                    entry.label.textColor = primary
+                    entry.field.textColor = primary
                 }
             }
             for button in rowActionButtons {
                 button.contentTintColor = muted
+            }
+            for checkbox in rowOverdueCheckboxes {
+                checkbox.contentTintColor = .systemRed
             }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             progressTrack.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
@@ -408,15 +553,9 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     @objc private func handleToggle(_ sender: NSButton) {
-        guard rowItems.indices.contains(sender.tag) else { return }
-        let item = rowItems[sender.tag]
+        guard let item = rowItems[safe: sender.tag] else { return }
         let isCompleted = item.type == .reminder(completed: true)
         onToggleReminder?(item.id, !isCompleted)
-    }
-
-    @objc private func handleEdit(_ sender: NSButton) {
-        guard rowItems.indices.contains(sender.tag) else { return }
-        onEditItem?(rowItems[sender.tag])
     }
 
     @objc private func handleRescheduleMenu(_ sender: NSButton) {
@@ -434,19 +573,42 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         tomorrowItem.tag = index
         menu.addItem(tomorrowItem)
 
+        // Unscheduled rows have no date to clear; scheduled rows (including overdue ones) do.
+        if rowIsScheduled[safe: index] == true {
+            let unscheduleItem = NSMenuItem(title: Strings.EdgeDock.Tasks.unschedule, action: #selector(handleUnschedule(_:)), keyEquivalent: "")
+            unscheduleItem.target = self
+            unscheduleItem.tag = index
+            menu.addItem(unscheduleItem)
+        }
+
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
     }
 
     @objc private func handleRescheduleToday(_ sender: NSMenuItem) {
-        guard rowItems.indices.contains(sender.tag) else { return }
+        guard let item = rowItems[safe: sender.tag] else { return }
         let target = calendar.startOfDay(for: referenceDate)
-        onRescheduleReminder?(rowItems[sender.tag].id, target, true)
+        onRescheduleReminder?(item.id, target, true)
     }
 
     @objc private func handleRescheduleTomorrow(_ sender: NSMenuItem) {
-        guard rowItems.indices.contains(sender.tag) else { return }
+        guard let item = rowItems[safe: sender.tag] else { return }
         let todayStart = calendar.startOfDay(for: referenceDate)
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
-        onRescheduleReminder?(rowItems[sender.tag].id, tomorrow, true)
+        onRescheduleReminder?(item.id, tomorrow, true)
+    }
+
+    @objc private func handleUnschedule(_ sender: NSMenuItem) {
+        guard let item = rowItems[safe: sender.tag] else { return }
+        onUnscheduleTask?(item.id)
+    }
+
+    @objc private func handleDeleteButton(_ sender: NSButton) {
+        guard let item = rowItems[safe: sender.tag] else { return }
+        onDeleteTask?(item.id)
+    }
+
+    @objc private func handleDeleteMenu(_ sender: NSMenuItem) {
+        guard let item = rowItems[safe: sender.tag] else { return }
+        onDeleteTask?(item.id)
     }
 }

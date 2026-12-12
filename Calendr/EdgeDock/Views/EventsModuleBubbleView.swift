@@ -8,7 +8,7 @@
 
 import AppKit
 
-/// Bubble view for `.events` displaying calendar permission gate, highlighted "Up Next" card,
+/// Bubble view for `.events` displaying a highlighted in-progress / "Up Next" card
 /// and a scrollable list of today's events.
 final class EventsModuleBubbleView: EdgeDockFlippedView {
 
@@ -19,7 +19,8 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private var hasCalendarAccess = true
     private var calendar: Calendar = .current
     private var lastState: EdgeDockEventsState?
-    private var nextEvent: EventModel?
+    private var highlightedEvent: EventModel?
+    private var highlightedAccent: NSColor = .systemOrange
     private var listEvents: [EventModel] = []
     private var emptyLabel: NSTextField?
     private var eventRowTimeLabels: [NSTextField] = []
@@ -47,6 +48,9 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private let upNextCountdown = NSTextField(labelWithString: "")
     private let upNextTitle = NSTextField(wrappingLabelWithString: "")
     private let upNextTime = NSTextField(labelWithString: "")
+    private let progressTrack = EdgeDockFlippedView()
+    private let progressFill = EdgeDockFlippedView()
+    private var progressFillWidthConstraint: NSLayoutConstraint?
 
     private let listDocumentView = EdgeDockFlippedView()
     private let eventsStack = NSStackView(.vertical)
@@ -87,7 +91,6 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         self.lastState = state
         self.hasCalendarAccess = hasCalendarAccess
         self.calendar = calendar
-        self.nextEvent = state.nextEvent
 
         countBadge.stringValue = state.remainingTodayCount > 0
             ? Strings.Events.remainingCount(state.remainingTodayCount)
@@ -99,26 +102,49 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         scrollContainer.scrollView.isHidden = !hasCalendarAccess
 
         if hasCalendarAccess {
-            if let next = state.nextEvent {
-                upNextCard.isHidden = false
-                upNextTitle.stringValue = next.title
-                upNextTime.stringValue = formattedTimeRange(for: next)
-                upNextCountdown.stringValue = state.nextEventCountdownText ?? ""
-                upNextCountdown.isHidden = state.nextEventCountdownText == nil
+            let displayed = state.currentEvent ?? state.nextEvent
+            highlightedEvent = displayed
+            highlightedAccent = displayed?.calendar.color ?? .systemOrange
 
-                let countdownSuffix = state.nextEventCountdownText.map { ", \($0)" } ?? ""
+            if let displayed {
+                upNextCard.isHidden = false
+                upNextBadge.stringValue = state.currentEvent != nil
+                    ? Strings.EdgeDock.Events.inProgress
+                    : Strings.Events.upNext
+                upNextTitle.stringValue = displayed.title
+                upNextTime.stringValue = formattedTimeRange(for: displayed)
+
+                let countdown = state.currentEvent != nil
+                    ? state.currentEventRemainingText
+                    : state.nextEventCountdownText
+                upNextCountdown.stringValue = countdown ?? ""
+                upNextCountdown.isHidden = countdown == nil
+
+                let isInProgress = state.currentEvent != nil
+                progressTrack.isHidden = !isInProgress
+                if isInProgress {
+                    updateProgress(state.currentEventProgress ?? 0)
+                }
+
+                let countdownSuffix = countdown.map { ", \($0)" } ?? ""
                 upNextCard.setAccessibilityElement(true)
                 upNextCard.setAccessibilityRole(.button)
-                upNextCard.setAccessibilityLabel(Strings.Events.upNextLabel(next.title))
+                if isInProgress {
+                    upNextCard.setAccessibilityLabel("\(Strings.EdgeDock.Events.inProgress), \(displayed.title)")
+                } else {
+                    upNextCard.setAccessibilityLabel(Strings.Events.upNextLabel(displayed.title))
+                }
                 upNextCard.setAccessibilityValue("\(upNextTime.stringValue)\(countdownSuffix)")
                 upNextCard.setAccessibilityHelp(Strings.Events.opensEventDetails)
                 upNextCard.setAccessibilityIdentifier("edgeDock.events.upNext")
             } else {
                 upNextCard.isHidden = true
+                progressTrack.isHidden = true
             }
             rebuildEventList(state.todayEvents)
         } else {
             upNextCard.isHidden = true
+            progressTrack.isHidden = true
         }
 
         applyAppearance()
@@ -203,7 +229,25 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         upNextTime.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         upNextTime.textColor = .secondaryLabelColor
 
-        let cardStack = NSStackView(views: [topRow, upNextTitle, upNextTime])
+        progressTrack.wantsLayer = true
+        progressTrack.layer?.cornerRadius = 1.5
+        progressTrack.translatesAutoresizingMaskIntoConstraints = false
+        progressTrack.heightAnchor.constraint(equalToConstant: 3).isActive = true
+
+        progressFill.wantsLayer = true
+        progressFill.layer?.cornerRadius = 1.5
+        progressFill.translatesAutoresizingMaskIntoConstraints = false
+        progressTrack.addSubview(progressFill)
+        let widthConstraint = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: 0.001)
+        progressFillWidthConstraint = widthConstraint
+        NSLayoutConstraint.activate([
+            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
+            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
+            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
+            widthConstraint
+        ])
+
+        let cardStack = NSStackView(views: [topRow, progressTrack, upNextTitle, upNextTime])
             .with(orientation: .vertical)
             .with(alignment: .leading)
             .with(spacing: 3)
@@ -212,12 +256,22 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         upNextCard.addSubview(cardStack)
         cardStack.edges(equalTo: upNextCard)
         topRow.width(equalTo: cardStack.widthAnchor, constant: -20)
+        progressTrack.width(equalTo: cardStack.widthAnchor, constant: -20)
 
         upNextCard.onPress = { [weak self] in
             self?.handleUpNextClick()
         }
         let click = NSClickGestureRecognizer(target: self, action: #selector(handleUpNextClick))
         upNextCard.addGestureRecognizer(click)
+    }
+
+    private func updateProgress(_ progress: Double) {
+        let clamped = max(0.001, min(1, progress))
+        progressFillWidthConstraint?.isActive = false
+        let updated = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: CGFloat(clamped))
+        updated.isActive = true
+        progressFillWidthConstraint = updated
+        progressFill.isHidden = progress <= 0
     }
 
     private func rebuildEventList(_ events: [EventModel]) {
@@ -355,8 +409,14 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
                 button.contentTintColor = muted
             }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
-            let accent = nextEvent?.calendar.color ?? .systemOrange
-            upNextCard.layer?.backgroundColor = accent.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
+            upNextBadge.textColor = highlightedAccent
+            upNextCountdown.textColor = highlightedAccent
+            upNextCard.layer?.backgroundColor = highlightedAccent.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
+            progressTrack.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+                isDark: isDark,
+                alpha: isDark ? 0.14 : 0.10
+            ).cgColor
+            progressFill.layer?.backgroundColor = highlightedAccent.cgColor
         }
     }
 
@@ -367,8 +427,8 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     }
 
     @objc private func handleUpNextClick() {
-        guard let nextEvent else { return }
-        onOpenEvent?(nextEvent)
+        guard let highlightedEvent else { return }
+        onOpenEvent?(highlightedEvent)
     }
 
     @objc private func handleOpenEvent(_ sender: NSButton) {
