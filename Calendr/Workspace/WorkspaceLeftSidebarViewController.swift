@@ -53,7 +53,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: Strings.Workspace.today)
     private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: Strings.Workspace.scheduled)
 
-    // Unscheduled Tasks List
+    // Tasks in the selected bucket
     private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
     private let sectionMenuButton = CursorButton(cursor: .pointingHand)
     private let scrollView = NSScrollView()
@@ -66,7 +66,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let listRows = NSStackView(.vertical)
 
     private var currentLists: [WorkspaceListItem] = []
+    var onRevealSession: ((WorkspaceTimeBlockItem) -> Void)?
+    private var schedules: [WorkspaceTaskSchedule] = [] {
+        didSet { currentTasks = schedules.map(\.task) }
+    }
     private var currentTasks: [WorkspaceTaskItem] = []
+    private var expandedTaskIDs = Set<UUID>()
     private var currentListFilterId: UUID?
 
     init(viewModel: WorkspaceViewModel) {
@@ -181,7 +186,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         tableView.intercellSpacing = NSSize(width: 0, height: 4)
         tableView.selectionHighlightStyle = .regular
         tableView.allowsMultipleSelection = true
-        tableView.rowHeight = 32
+        tableView.rowHeight = WorkspaceTaskRowView.headerHeight
+        tableView.target = self
+        tableView.action = #selector(toggleTaskRow)
+        tableView.doubleAction = #selector(renameTaskRow)
         tableView.style = .plain
         tableView.delegate = self
         tableView.dataSource = self
@@ -369,11 +377,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
-        viewModel.sidebarTasks
-            .bind { [weak self] tasks in
+        viewModel.sidebarSchedules
+            .bind { [weak self] rows in
                 guard let self else { return }
-                currentTasks = tasks
-                emptyHintLabel.isHidden = !tasks.isEmpty
+                schedules = rows
+                emptyHintLabel.isHidden = !rows.isEmpty
                 if tableView.editedRow == -1 {
                     tableView.reloadData()
                 }
@@ -511,6 +519,43 @@ private final class TaskSelectionRowView: NSTableRowView {
 
 extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
 
+    private func expandedSessions(at row: Int) -> [WorkspaceTimeBlockItem] {
+        guard schedules.indices.contains(row), expandedTaskIDs.contains(schedules[row].task.id) else { return [] }
+        return schedules[row].sessions
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        WorkspaceTaskRowView.headerHeight + CGFloat(expandedSessions(at: row).count) * WorkspaceTaskRowView.sessionHeight
+    }
+
+    @objc private func toggleTaskRow() {
+        let row = tableView.clickedRow >= 0 ? tableView.clickedRow : tableView.selectedRow
+        guard schedules.indices.contains(row), tableView.numberOfSelectedRows <= 1,
+              !NSEvent.modifierFlags.contains(.command), !NSEvent.modifierFlags.contains(.shift) else { return }
+        toggleSessions(for: schedules[row].task.id)
+    }
+
+    private func toggleSessions(for id: UUID) {
+        guard let row = schedules.firstIndex(where: { $0.task.id == id }), !schedules[row].sessions.isEmpty else { return }
+        if !expandedTaskIDs.insert(id).inserted { expandedTaskIDs.remove(id) }
+        let rows = IndexSet(integer: row)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            tableView.noteHeightOfRows(withIndexesChanged: rows)
+            tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        }
+        if expandedTaskIDs.contains(id) && tableView.rect(ofRow: row).height <= tableView.visibleRect.height {
+            tableView.scrollRowToVisible(row)
+        }
+    }
+
+    @objc private func renameTaskRow() {
+        let row = tableView.clickedRow
+        guard schedules.indices.contains(row),
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceTaskRowView else { return }
+        cell.beginRename()
+    }
+
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let id = NSUserInterfaceItemIdentifier("TaskSelectionRowView")
         let view = tableView.makeView(withIdentifier: id, owner: self) as? TaskSelectionRowView ?? TaskSelectionRowView()
@@ -531,6 +576,10 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         let id = NSUserInterfaceItemIdentifier("WorkspaceTaskRowView")
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? WorkspaceTaskRowView) ?? WorkspaceTaskRowView(identifier: id)
         cell.configure(task: task, accentColor: listColor, isDark: isDark)
+        cell.setSessions(expandedSessions(at: row), expandable: !schedules[row].sessions.isEmpty,
+                         calendar: viewModel.dateProvider.calendar)
+        cell.onDisclosure = { [weak self] in self?.toggleSessions(for: task.id) }
+        cell.onReveal = { [weak self] block in self?.onRevealSession?(block) }
         cell.onToggleCompleted = { [weak self] completed in
             self?.viewModel.toggleTaskCompleted(id: task.id, isCompleted: completed)
         }
@@ -914,6 +963,14 @@ private final class SidebarBucketRow: NSView {
 
 private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
+    static let headerHeight: CGFloat = 32
+    static let sessionHeight: CGFloat = 26
+    var onDisclosure: (() -> Void)?
+    var onReveal: ((WorkspaceTimeBlockItem) -> Void)?
+    private let disclosure = CursorButton(cursor: .pointingHand)
+    private var sessionButtons: [NSButton] = []
+    private var sessions: [WorkspaceTimeBlockItem] = []
+
     var onToggleCompleted: ((Bool) -> Void)?
     var onCommitRename: ((String) -> Void)?
 
@@ -958,11 +1015,22 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         listDot.layer?.cornerRadius = 3.5
         listDot.size(equalTo: 7)
 
-        let stack = NSStackView(views: [checkboxButton, titleField, durationBadge, listDot])
+        disclosure.isBordered = false
+        disclosure.target = self
+        disclosure.action = #selector(handleDisclosure)
+        disclosure.toolTip = Strings.Workspace.toggleSessions
+        disclosure.setAccessibilityLabel(Strings.Workspace.toggleSessions)
+        disclosure.size(equalTo: 14)
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let stack = NSStackView(views: [disclosure, checkboxButton, titleField, durationBadge, listDot])
             .with(spacing: 8)
             .with(alignment: .centerY)
         cardView.addSubview(stack)
-        stack.edges(equalTo: cardView, margins: .init(horizontal: 8, vertical: 4))
+        stack.leading(equalTo: cardView, constant: 8)
+        stack.trailing(equalTo: cardView, constant: -8)
+        stack.top(equalTo: cardView, constant: 4)
+        stack.height(equalTo: Self.headerHeight - 10)
     }
 
     @available(*, unavailable)
@@ -1006,6 +1074,57 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         }
 
         applyVisuals()
+    }
+
+    func setSessions(_ blocks: [WorkspaceTimeBlockItem], expandable: Bool, calendar: Calendar) {
+        sessions = blocks
+        disclosure.isHidden = !expandable
+        disclosure.image = NSImage(systemSymbolName: blocks.isEmpty ? "chevron.right" : "chevron.down",
+                                   accessibilityDescription: Strings.Workspace.toggleSessions)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        disclosure.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+        titleField.isSelectable = !expandable
+        titleField.isEditable = !expandable
+        sessionButtons.forEach { $0.removeFromSuperview() }
+        sessionButtons.removeAll()
+        guard !blocks.isEmpty else { return }
+
+        let date = DateFormatter(format: "yyyy.MM.dd", calendar: calendar)
+        let time = DateFormatter(format: "HH:mm", calendar: calendar)
+        for (index, block) in blocks.enumerated() {
+            let button = CursorButton(cursor: .pointingHand)
+            let start = date.string(from: block.startDate) + "   " + time.string(from: block.startDate)
+            let endDay = calendar.isDate(block.startDate, inSameDayAs: block.endDate) ? "" : date.string(from: block.endDate) + " "
+            button.title = start + "–" + endDay + time.string(from: block.endDate)
+            button.toolTip = button.title + "  ·  " + WorkspaceViewModel.formattedDuration(block.endDate.timeIntervalSince(block.startDate))
+            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            button.isBordered = false
+            button.alignment = .left
+            button.lineBreakMode = .byTruncatingTail
+            button.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+            button.tag = index
+            button.target = self
+            button.action = #selector(revealSession(_:))
+            button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            cardView.addSubview(button)
+            button.leading(equalTo: cardView, constant: 30)
+            button.trailing(equalTo: cardView, constant: -6)
+            button.top(equalTo: cardView, constant: Self.headerHeight - 2 + CGFloat(index) * Self.sessionHeight)
+            button.height(equalTo: Self.sessionHeight - 2)
+            sessionButtons.append(button)
+        }
+    }
+
+    @objc private func handleDisclosure() { onDisclosure?() }
+
+    @objc private func revealSession(_ sender: NSButton) {
+        guard sessions.indices.contains(sender.tag) else { return }
+        onReveal?(sessions[sender.tag])
+    }
+
+    func beginRename() {
+        titleField.isEditable = true
+        titleField.selectText(nil)
     }
 
     private func applyVisuals() {
@@ -1054,6 +1173,10 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        if !disclosure.isHidden {
+            titleField.isEditable = false
+            titleField.isSelectable = false
+        }
         guard let task else { return }
         let updated = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if updated.isEmpty {

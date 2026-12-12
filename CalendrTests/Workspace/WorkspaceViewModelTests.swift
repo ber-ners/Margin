@@ -122,60 +122,70 @@ struct WorkspaceViewModelTests {
         #expect(blocks.count == 1)
     }
 
-    @Test @MainActor func taskPanelExpandsAndNavigatesAfterRefresh() throws {
+    @Test @MainActor func scheduledRowExpandsInPlaceAndRevealsSessionsAfterRefresh() throws {
         let (_, dates, vm) = makeTestContext()
-        let task = try #require(vm.quickCaptureTask(title: "Study"))
+        let task = try #require(vm.quickCaptureTask(title: "111"))
         let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
-        let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(dates.now, 25), (nextWeek, 45)]))
-        let controller = WorkspaceCalendarViewController(viewModel: vm)
-        let root = controller.view
-        root.setFrameSize(NSSize(width: 840, height: 700))
-        controller.setTaskPanelHidden(false)
-        root.layoutSubtreeIfNeeded()
-        let children = root.subviews.flatMap(\.subviews)
-        let panel = try #require(children.compactMap { $0 as? WorkspaceTaskPanel }.first)
-        let timeline = try #require(children.compactMap { $0 as? NSScrollView }.first)
-        #expect(timeline.frame.width + panel.frame.width == root.bounds.width)
-        #expect(panel.frame.width >= 208)
-        let scroll = try #require(panel.subviews.compactMap { $0 as? NSScrollView }.first)
-        let outline = try #require(scroll.documentView as? NSOutlineView)
+        let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
+        let split = WorkspaceSplitViewController(viewModel: vm)
+        _ = split.view
+        let sidebar = split.sidebarViewController
+        let calendar = split.calendarViewController.view
+        calendar.setFrameSize(NSSize(width: 840, height: 700))
+        calendar.layoutSubtreeIfNeeded()
+        let timeline = try #require(calendar.subviews.flatMap(\.subviews).compactMap { $0 as? NSScrollView }.first)
+        #expect(timeline.frame.width == calendar.bounds.width)
+
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap { descendants($0) }
+        }
+        let table = try #require(descendants(sidebar.view).compactMap { $0 as? NSTableView }.first)
+        vm.selectedBucket.onNext(.scheduled)
         #expect(vm.scheduleTasks(plan))
-        #expect(outline.numberOfRows == 1)
-        outline.expandItem(outline.item(atRow: 0))
-        #expect(outline.numberOfRows == 3)
-        controller.setTaskPanelHidden(true)
-        root.layoutSubtreeIfNeeded()
-        #expect(timeline.frame.width == root.bounds.width)
-        controller.setTaskPanelHidden(false)
-        _ = try #require(vm.quickCaptureTask(title: "Other"))
-        #expect(outline.numberOfRows == 4)
-        let lastSession = try #require((0..<outline.numberOfRows).last { outline.level(forRow: $0) == 1 })
-        outline.selectRowIndexes(IndexSet(integer: lastSession), byExtendingSelection: false)
-        #expect(outline.sendAction(outline.action, to: outline.target))
+        #expect(table.numberOfRows == 1)
+        let collapsed = table.rect(ofRow: 0).height
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        #expect(table.sendAction(table.action, to: table.target))
+        #expect(table.rect(ofRow: 0).height > collapsed)
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let sessions = descendants(cell).compactMap { $0 as? NSButton }.filter { $0.title.contains("–") }
+        #expect(sessions.count == 2)
+        let later = try #require(sessions.first { $0.tag == 1 })
+        later.performClick(nil)
         let focus = try vm.focusDate.value()
         #expect(dates.calendar.isDate(focus, inSameDayAs: nextWeek))
-        let child = try #require(outline.item(atRow: lastSession))
-        outline.collapseItem(outline.parent(forItem: child))
-        #expect(outline.numberOfRows == 2)
+        vm.selectedBucket.onNext(.inbox)
+        #expect(table.numberOfRows == 0)
+        vm.selectedBucket.onNext(.scheduled)
+        #expect(table.rect(ofRow: 0).height > collapsed)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        #expect(table.sendAction(table.action, to: table.target))
+        #expect(table.rect(ofRow: 0).height == collapsed)
     }
 
-    @Test func taskPanelGroupsAcrossWeeksWithoutMixingIdenticalTitles() throws {
+    @Test func sidebarGroupsAcrossWeeksWithoutMixingIdenticalTitles() throws {
         let (_, dates, vm) = makeTestContext()
-        let task = try #require(vm.quickCaptureTask(title: "Study"))
-        var other = try #require(vm.quickCaptureTask(title: "Study"))
+        var task = try #require(vm.quickCaptureTask(title: "111"))
+        var other = try #require(vm.quickCaptureTask(title: "111"))
         other.listId = UUID()
         let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
         let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
-        let groups = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: nil, showCompleted: false)
+        task.scheduledBlockCount = 2
+        other.dueDate = dates.now
+        let groups = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan)
         #expect(groups.count == 2)
         let scheduled = try #require(groups.first { $0.task.id == task.id })
         #expect(scheduled.sessions.map(\.startDate) == [dates.now, nextWeek])
         #expect(groups.first { $0.task.id == other.id }?.sessions.isEmpty == true)
         other.isCompleted = true
-        let hidden = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: other.listId, showCompleted: false)
-        #expect(hidden.isEmpty)
-        let visible = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: other.listId, showCompleted: true)
-        #expect(visible.map(\.task.id) == [other.id])
+        func filtered(_ showCompleted: Bool) -> [WorkspaceTaskItem] {
+            WorkspaceViewModel.filterAndSortSidebarTasks(
+                tasks: [task, other], blocks: plan, bucket: .scheduled, listFilterId: other.listId,
+                showCompleted: showCompleted, now: dates.now, calendar: dates.calendar
+            )
+        }
+        #expect(filtered(false).isEmpty)
+        #expect(filtered(true).map(\.id) == [other.id])
     }
 
     @Test func oneTaskAcrossSeparateDaysSupportsIndependentRemovalAndUndo() throws {

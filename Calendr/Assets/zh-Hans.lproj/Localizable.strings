@@ -401,9 +401,7 @@
 "workspace.day_copy" = "按住 ⌥ 拖动，为同一待办增加时段";
 "workspace.remove_slot" = "移除此时段";
 "workspace.day_failed" = "未能保存排期，请重试。";
-"workspace.task_panel" = "待办";
-"workspace.toggle_tasks" = "显示或收起待办";
-"workspace.no_tasks" = "暂无待办";
+"workspace.toggle_sessions" = "展开或收起排期";
 "workspace.drop_mode" = "任务排期";
 "workspace.parallel" = "同时开始";
 "workspace.sequential" = "依次安排";

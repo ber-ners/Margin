@@ -30,7 +30,7 @@ final class WorkspaceViewModel {
     let lists: Observable<[WorkspaceListItem]>
     let bucketCounts: Observable<WorkspaceBucketCounts>
     let sidebarTasks: Observable<[WorkspaceTaskItem]>
-    let taskSchedules: Observable<[WorkspaceTaskSchedule]>
+    let sidebarSchedules: Observable<[WorkspaceTaskSchedule]>
     let visibleDates: Observable<[Date]>
     let calendarHeaderTitle: Observable<String>
     let calendarItems: Observable<[WorkspaceCalendarItem]>
@@ -96,18 +96,7 @@ final class WorkspaceViewModel {
         .observe(on: scheduler)
         .share(replay: 1)
 
-        // The right panel spans all dates and buckets, respecting list and completion filters.
-        taskSchedules = Observable.combineLatest(
-            dataProvider.tasks, dataProvider.timeBlocks, selectedListFilterId, showCompletedTasks
-        )
-        .map { tasks, blocks, list, completed in
-            WorkspaceTaskSchedule.group(tasks: tasks, blocks: blocks, list: list, showCompleted: completed)
-        }
-        .distinctUntilChanged()
-        .observe(on: scheduler)
-        .share(replay: 1)
-
-        sidebarTasks = Observable.combineLatest(
+        sidebarSchedules = Observable.combineLatest(
             dataProvider.tasks,
             dataProvider.timeBlocks,
             selectedBucket,
@@ -116,7 +105,7 @@ final class WorkspaceViewModel {
             calendarObs
         )
         .map { [dateProvider] tasks, blocks, bucket, listFilterId, showCompleted, cal in
-            Self.filterAndSortSidebarTasks(
+            let visible = Self.filterAndSortSidebarTasks(
                 tasks: tasks,
                 blocks: blocks,
                 bucket: bucket,
@@ -125,10 +114,13 @@ final class WorkspaceViewModel {
                 now: dateProvider.now,
                 calendar: cal
             )
+            return WorkspaceTaskSchedule.group(tasks: visible, blocks: bucket == .scheduled ? blocks : [])
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
         .share(replay: 1)
+
+        sidebarTasks = sidebarSchedules.map { $0.map(\.task) }.distinctUntilChanged()
 
         visibleDates = Observable.combineLatest(
             focusDate,

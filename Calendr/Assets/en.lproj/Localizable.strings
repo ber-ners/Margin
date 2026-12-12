@@ -404,9 +404,7 @@
 "workspace.day_copy" = "Option-drag to add another session for this task";
 "workspace.remove_slot" = "Remove this session";
 "workspace.day_failed" = "Could not save the schedule. Please try again.";
-"workspace.task_panel" = "Tasks";
-"workspace.toggle_tasks" = "Show or hide tasks";
-"workspace.no_tasks" = "No tasks to show";
+"workspace.toggle_sessions" = "Show or hide scheduled sessions";
 "workspace.drop_mode" = "Task scheduling";
 "workspace.parallel" = "Same start time";
 "workspace.sequential" = "Back to back";

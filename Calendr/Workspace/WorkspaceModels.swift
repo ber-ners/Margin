@@ -65,6 +65,23 @@ struct WorkspaceTaskItem: Equatable, Identifiable, Sendable {
     }
 }
 
+struct WorkspaceTaskSchedule: Equatable {
+    let task: WorkspaceTaskItem
+    let sessions: [WorkspaceTimeBlockItem]
+
+    // Keep the filtered sidebar order. Include sessions outside the visible calendar period.
+    static func group(tasks: [WorkspaceTaskItem], blocks: [WorkspaceTimeBlockItem]) -> [Self] {
+        let byTask = Dictionary(grouping: blocks, by: \.taskId)
+        return tasks.map { task in
+            let sessions = (byTask[task.id] ?? []).sorted {
+                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            return Self(task: task, sessions: sessions)
+        }
+    }
+}
+
 struct WorkspaceTimeBlockItem: Equatable, Identifiable, Sendable {
     let id: UUID
     let taskId: UUID

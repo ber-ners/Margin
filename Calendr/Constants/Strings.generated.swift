@@ -848,12 +848,8 @@ internal enum Strings {
     }
   }
   internal enum Workspace {
-    /// No tasks to show
-    internal static let noTasks = Strings.tr("Localizable", "workspace.no_tasks", fallback: "No tasks to show")
-    /// Tasks
-    internal static let taskPanel = Strings.tr("Localizable", "workspace.task_panel", fallback: "Tasks")
-    /// Show or hide tasks
-    internal static let toggleTasks = Strings.tr("Localizable", "workspace.toggle_tasks", fallback: "Show or hide tasks")
+    /// Show or hide scheduled sessions
+    internal static let toggleSessions = Strings.tr("Localizable", "workspace.toggle_sessions", fallback: "Show or hide scheduled sessions")
     /// Add another day
     internal static let anotherDay = Strings.tr("Localizable", "workspace.another_day", fallback: "Add another day")
     /// Option-drag to add another session for this task

@@ -11,7 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
-- Expand tasks in a collapsible panel beside the calendar and jump to any scheduled session.
+- Expand a task directly in Scheduled to see all its sessions and jump to a time on the calendar. Remove the separate task panel.
 
 - Plan one task across multiple dates with individual durations or Option-drag its calendar block to add another session.
 

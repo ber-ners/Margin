@@ -50,6 +50,10 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         calendarItem.minimumThickness = 600
         calendarItem.holdingPriority = .defaultLow
 
+        sidebarViewController.onRevealSession = { [weak self] block in
+            self?.calendarViewController.revealSession(block)
+        }
+
         addSplitViewItem(sidebarItem)
         addSplitViewItem(calendarItem)
 

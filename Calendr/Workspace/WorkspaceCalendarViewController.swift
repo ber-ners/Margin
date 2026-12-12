@@ -27,10 +27,6 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let prevButton = ToolbarCircleButton(cursor: .pointingHand)
     private let nextButton = ToolbarCircleButton(cursor: .pointingHand)
     private let todayButton = ToolbarCircleButton(cursor: .pointingHand)
-    private let taskPanel = WorkspaceTaskPanel()
-    private let taskPanelButton = ToolbarCircleButton(cursor: .pointingHand)
-    private lazy var panelOpen = taskPanel.trailingAnchor.constraint(equalTo: foregroundContainer.trailingAnchor)
-    private lazy var panelClosed = taskPanel.leadingAnchor.constraint(equalTo: foregroundContainer.trailingAnchor)
     private let schedulingButton = ToolbarCircleButton(cursor: .pointingHand)
     private let weekendToggleButton = ToolbarCircleButton(cursor: .pointingHand)
     private let modeSegmentContainer = NSView()
@@ -136,13 +132,6 @@ final class WorkspaceCalendarViewController: NSViewController {
         navigationStack.edges(equalTo: navigationContainer, margins: .init(horizontal: 4, vertical: 2))
 
         configureCircleIconButton(
-            taskPanelButton,
-            image: NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: Strings.Workspace.toggleTasks),
-            tooltip: Strings.Workspace.toggleTasks,
-            accessibilityLabel: Strings.Workspace.toggleTasks,
-            action: #selector(toggleTaskPanel)
-        )
-        configureCircleIconButton(
             schedulingButton,
             image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: Strings.Workspace.dropMode),
             tooltip: Strings.Workspace.dropMode,
@@ -213,7 +202,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         periodLabel.font = .systemFont(ofSize: 12, weight: .medium)
         let heading = NSStackView(views: [monthTitle, periodLabel])
             .with(orientation: .vertical).with(alignment: .leading).with(spacing: 2)
-        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, settingsButton, searchButton, taskPanelButton])
+        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, settingsButton, searchButton])
             .with(spacing: 8).with(alignment: .centerY)
 
         dayHeaderView.height(equalTo: 42)
@@ -230,22 +219,11 @@ final class WorkspaceCalendarViewController: NSViewController {
         timelineCanvas.calendar = viewModel.dateProvider.calendar
         timelineCanvas.nowProvider = { [weak self] in self?.viewModel.dateProvider.now ?? Date() }
 
-        viewModel.taskSchedules
-            .bind { [weak self] schedules in
-                guard let self else { return }
-                timelineCanvas.sidebarTasks = Dictionary(uniqueKeysWithValues: schedules.map { ($0.task.id, $0.task) })
-                taskPanel.update(schedules, calendar: viewModel.dateProvider.calendar)
+        viewModel.sidebarTasks
+            .bind { [weak self] tasks in
+                self?.timelineCanvas.sidebarTasks = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
             }
             .disposed(by: disposeBag)
-        taskPanel.onJump = { [weak self] block in
-            guard let self else { return }
-            viewModel.navigate(date: block.startDate, mode: currentMode == .month ? .day : nil,
-                               itemId: WorkspaceCalendarItem.timeBlock(block).id)
-            let calendar = viewModel.dateProvider.calendar
-            let start = calendar.startOfDay(for: block.startDate)
-            let hour = TimelineLayout.yOffset(for: block.startDate, dayStart: start) / TimelineLayout.defaultHourHeight
-            scrollToHour(max(0, hour - 1))
-        }
         timelineCanvas.onScheduleTasks = { [weak self] plan in
             self?.viewModel.scheduleTasks(plan) ?? false
         }
@@ -300,28 +278,19 @@ final class WorkspaceCalendarViewController: NSViewController {
         navigationContainer.center(in: heading, orientation: .vertical)
         heading.trailing(lessThanOrEqualTo: navigationContainer.leadingAnchor, constant: -8)
 
-        foregroundContainer.addSubview(taskPanel)
-        taskPanel.translatesAutoresizingMaskIntoConstraints = false
-        taskPanel.top(equalTo: heading.bottomAnchor, constant: 8)
-        taskPanel.bottom(equalTo: foregroundContainer)
-        taskPanel.width(greaterThanOrEqualTo: 208)
-        taskPanel.width(lessThanOrEqualTo: 280)
-        taskPanel.width(equalTo: foregroundContainer, multiplier: 0.29, priority: .defaultHigh)
-        setTaskPanelHidden(UserDefaults.standard.bool(forKey: "workspace.taskPanelHidden"))
-
         dayHeaderView.wantsLayer = true
         dayHeaderView.clipsToBounds = true
         dayHeaderView.top(equalTo: heading.bottomAnchor, constant: 8)
         dayHeaderView.leading(equalTo: foregroundContainer)
-        dayHeaderView.trailing(equalTo: taskPanel.leadingAnchor)
+        dayHeaderView.trailing(equalTo: foregroundContainer)
 
         dayHeaderDivider.top(equalTo: dayHeaderView.bottomAnchor)
         dayHeaderDivider.leading(equalTo: foregroundContainer)
-        dayHeaderDivider.trailing(equalTo: taskPanel.leadingAnchor)
+        dayHeaderDivider.trailing(equalTo: foregroundContainer)
 
         timelineScrollView.top(equalTo: dayHeaderDivider.bottomAnchor)
         timelineScrollView.leading(equalTo: foregroundContainer)
-        timelineScrollView.trailing(equalTo: taskPanel.leadingAnchor)
+        timelineScrollView.trailing(equalTo: foregroundContainer)
         timelineScrollView.bottom(equalTo: foregroundContainer)
 
         NSLayoutConstraint.activate([
@@ -335,7 +304,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         monthGridView.clipsToBounds = true
         monthGridView.top(equalTo: heading.bottomAnchor, constant: 8)
         monthGridView.leading(equalTo: foregroundContainer)
-        monthGridView.trailing(equalTo: taskPanel.leadingAnchor)
+        monthGridView.trailing(equalTo: foregroundContainer)
         monthGridView.bottom(equalTo: foregroundContainer)
     }
 
@@ -459,8 +428,6 @@ final class WorkspaceCalendarViewController: NSViewController {
         styleCircleIconButton(schedulingButton, isDark: isDark)
         styleCircleIconButton(settingsButton, isDark: isDark)
         styleCircleIconButton(searchButton, isDark: isDark)
-        styleCircleIconButton(taskPanelButton, isDark: isDark)
-        if !taskPanel.isHidden { taskPanelButton.contentTintColor = .controlAccentColor }
 
         modeSegmentContainer.layer?.backgroundColor = MarginTheme.segmentedBackground(isDark: isDark).cgColor
         modeSegmentContainer.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
@@ -623,16 +590,14 @@ final class WorkspaceCalendarViewController: NSViewController {
     @objc private func handlePrev() { viewModel.previousPeriod() }
     @objc private func handleNext() { viewModel.nextPeriod() }
     @objc private func handleToday() { viewModel.goToToday() }
-    func setTaskPanelHidden(_ hidden: Bool) {
-        taskPanel.isHidden = hidden
-        (hidden ? panelOpen : panelClosed).isActive = false
-        (hidden ? panelClosed : panelOpen).isActive = true
-    }
 
-    @objc private func toggleTaskPanel() {
-        setTaskPanelHidden(!taskPanel.isHidden)
-        UserDefaults.standard.set(taskPanel.isHidden, forKey: "workspace.taskPanelHidden")
-        applyTheme()
+    func revealSession(_ block: WorkspaceTimeBlockItem) {
+        viewModel.navigate(date: block.startDate, mode: currentMode == .month ? .day : nil,
+                           itemId: WorkspaceCalendarItem.timeBlock(block).id)
+        let calendar = viewModel.dateProvider.calendar
+        let start = calendar.startOfDay(for: block.startDate)
+        let hour = TimelineLayout.yOffset(for: block.startDate, dayStart: start) / TimelineLayout.defaultHourHeight
+        scrollToHour(max(0, hour - 1))
     }
 
     private func updateSchedulingTooltip() {
