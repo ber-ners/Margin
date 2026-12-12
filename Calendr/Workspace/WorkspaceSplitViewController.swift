@@ -12,14 +12,26 @@ final class WorkspaceSplitViewController: NSSplitViewController {
 
     let sidebarViewController: WorkspaceLeftSidebarViewController
     let calendarViewController: WorkspaceCalendarViewController
+    private let rightPane: WorkspaceRightPaneViewController
+    private let analyticsProvider: TimeAnalyticsProviding
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
 
-    init(viewModel: WorkspaceViewModel) {
+    init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding) {
         self.viewModel = viewModel
+        self.analyticsProvider = analyticsProvider
         self.sidebarViewController = WorkspaceLeftSidebarViewController(viewModel: viewModel)
         self.calendarViewController = WorkspaceCalendarViewController(viewModel: viewModel)
+        let analyticsViewController = AnalyticsWorkspaceViewController(
+            provider: analyticsProvider,
+            dateProvider: viewModel.dateProvider,
+            appearance: viewModel.workspaceAppearance
+        )
+        self.rightPane = WorkspaceRightPaneViewController(
+            calendarViewController: calendarViewController,
+            analyticsViewController: analyticsViewController
+        )
         super.init(nibName: nil, bundle: nil)
         preferredContentSize = NSSize(width: 1120, height: 720)
     }
@@ -46,7 +58,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         sidebarItem.canCollapse = true
         sidebarItem.holdingPriority = .defaultHigh
 
-        let calendarItem = NSSplitViewItem(viewController: calendarViewController)
+        let calendarItem = NSSplitViewItem(viewController: rightPane)
         calendarItem.minimumThickness = 600
         calendarItem.holdingPriority = .defaultLow
 
@@ -60,6 +72,11 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         splitView.setPosition(280, ofDividerAt: 0)
 
         setUpWindowBorder()
+    }
+
+    func showAnalytics(period: AnalyticsPeriod) {
+        analyticsProvider.setPeriod(period)
+        rightPane.show(.analytics)
     }
 
     private func setUpWindowBorder() {

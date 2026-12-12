@@ -66,6 +66,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let calendarService = LocalCalendarServiceProvider(store: localWorkspaceStore, dateProvider: dateProvider)
         let workspaceDataProvider = LocalWorkspaceDataAdapter(store: localWorkspaceStore)
+        let focusStore = FocusStore(store: localWorkspaceStore)
+        let timeAnalyticsService = TimeAnalyticsService(
+            focusStore: focusStore,
+            dataProvider: workspaceDataProvider,
+            dateProvider: dateProvider
+        )
+        let pomodoroTimer = PomodoroTimer(recorder: focusStore)
 
         let notificationScheduler = LocalNotificationScheduler(
             notifications: notificationProvider,
@@ -94,6 +101,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             workspace: workspace,
             calendarService: calendarService,
             workspaceDataProvider: workspaceDataProvider,
+            focusStore: focusStore,
+            timeAnalyticsService: timeAnalyticsService,
+            pomodoroTimer: pomodoroTimer,
             geocoder: GeocodeServiceProvider(),
             weatherService: WeatherServiceProvider(dateProvider: dateProvider),
             dateProvider: dateProvider,

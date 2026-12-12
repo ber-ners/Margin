@@ -19,9 +19,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var localKeyMonitor: Any?
     private weak var commandPopover: NSPopover?
 
-    init(viewModel: WorkspaceViewModel) {
+    init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding) {
         self.viewModel = viewModel
-        self.splitViewController = WorkspaceSplitViewController(viewModel: viewModel)
+        self.splitViewController = WorkspaceSplitViewController(
+            viewModel: viewModel,
+            analyticsProvider: analyticsProvider
+        )
 
         let window = WorkspaceWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
@@ -99,6 +102,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func navigate(bucket: WorkspaceBucket? = nil, date: Date? = nil, mode: WorkspaceCalendarMode? = nil, itemId: String? = nil) {
         viewModel.navigate(bucket: bucket, date: date, mode: mode, itemId: itemId)
+        showOrFocus()
+    }
+
+    func showAnalytics(period: AnalyticsPeriod) {
+        splitViewController.showAnalytics(period: period)
         showOrFocus()
     }
 

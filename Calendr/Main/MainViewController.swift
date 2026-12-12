@@ -71,13 +71,19 @@ class MainViewController: NSViewController {
     private let notificationCenter: NotificationCenter
     private var heightConstraint: NSLayoutConstraint?
     private let workspaceDataProvider: WorkspaceDataProviding
+    private let focusStore: FocusStoring
+    private let timeAnalyticsService: TimeAnalyticsProviding
+    private let pomodoroTimer: PomodoroTimer
     private let dockPolicyManager = DockPolicyManager()
     private lazy var workspaceViewModel = WorkspaceViewModel(
         dataProvider: workspaceDataProvider,
         dateProvider: dateProvider,
         workspaceAppearance: settingsViewModel.workspaceAppearance
     )
-    private lazy var workspaceWindowController = WorkspaceWindowController(viewModel: workspaceViewModel)
+    private lazy var workspaceWindowController = WorkspaceWindowController(
+        viewModel: workspaceViewModel,
+        analyticsProvider: timeAnalyticsService
+    )
 
     // MARK: - Initalization
 
@@ -89,6 +95,9 @@ class MainViewController: NSViewController {
         workspace: WorkspaceServiceProviding,
         calendarService: CalendarServiceProviding,
         workspaceDataProvider: WorkspaceDataProviding = InMemoryWorkspaceDataProvider(),
+        focusStore: FocusStoring,
+        timeAnalyticsService: TimeAnalyticsProviding,
+        pomodoroTimer: PomodoroTimer,
         geocoder: GeocodeServiceProviding,
         weatherService: WeatherServiceProviding,
         dateProvider: DateProviding,
@@ -107,6 +116,9 @@ class MainViewController: NSViewController {
         self.workspace = workspace
         self.calendarService = calendarService
         self.workspaceDataProvider = workspaceDataProvider
+        self.focusStore = focusStore
+        self.timeAnalyticsService = timeAnalyticsService
+        self.pomodoroTimer = pomodoroTimer
         self.dateProvider = dateProvider
         self.screenProvider = screenProvider
         self.localStorage = localStorage
@@ -294,6 +306,15 @@ class MainViewController: NSViewController {
         setUpAutoUpdater()
 
         calendarService.requestAccess()
+
+        // Analytics date selection drives the calendar focus so the two
+        // workspaces stay in sync without either owning the other's state.
+        timeAnalyticsService.selectedDate
+            .distinctUntilChanged()
+            .subscribe(onNext: { [weak self] date in
+                self?.workspaceViewModel.navigate(date: date)
+            })
+            .disposed(by: disposeBag)
     }
 
     required init?(coder: NSCoder) {
@@ -317,6 +338,8 @@ class MainViewController: NSViewController {
             captureStore: captureStore,
             captureConverter: captureConverter,
             workspaceDataProvider: workspaceDataProvider,
+            pomodoroTimer: pomodoroTimer,
+            focusStore: focusStore,
             alwaysIncludeUnscheduled: true
         )
         let controller = EdgeDockController(
@@ -328,6 +351,9 @@ class MainViewController: NSViewController {
         )
         controller.onOpenCalendar = { [weak self] date in
             self?.workspaceWindowController.navigate(date: date, mode: .day)
+        }
+        controller.onOpenAnalytics = { [weak self] period in
+            self?.workspaceWindowController.showAnalytics(period: period)
         }
         func workspaceItemId(for event: EventModel) -> String? {
             if event.id.hasPrefix("timeblock:") {
