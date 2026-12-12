@@ -8,7 +8,7 @@ Run once per clone to enable lightweight hooks.
 git config --local core.hooksPath .githooks
 ```
 
-Use a topic branch and a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Open a PR against master. Margin CI checks commits and release logic on Linux. The macOS job runs UnitTests in Debug and checks the Release archive and packages separately.
+Use a topic branch and a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Open a PR against master. Margin CI checks commits and release logic on Linux. The macOS job runs UnitTests in Debug. Archiving and packaging belong to Margin Release.
 
 For a credential-free local build, use the command below. Replace `build` with `-testPlan UnitTests test` when needed. Ad-hoc builds omit the WeatherKit entitlement.
 
