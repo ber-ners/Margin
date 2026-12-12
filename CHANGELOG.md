@@ -39,6 +39,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Engineering
 
+- Verify the archive build number in Margin Release and check during dry runs that public packaging rejects an ad-hoc signature.
 - `ci(release): add Margin CI lint, SemVer calculator, and release packaging` — Add `.github/workflows/margin-ci.yml`, `.github/workflows/margin-release.yml`, `utils/ci-lint.sh`, `utils/semver-next.sh`, `utils/generate-changelog.sh`, `utils/package-release.sh`, and `utils/test-release-automation.sh`.
 - `test(repo): pin Xcode Test Plan to en_US locale` — Configure deterministic `en_US` language/region in `CalendrTests/UnitTests.xctestplan`.
 - `docs(repo): define Margin engineering rules and workflow in AGENTS.md` — Establish Margin architecture constraints, AppKit/RxSwift/EventKit boundaries, phase gates, Conventional Commits, Atomic Commits, and SemVer rules.

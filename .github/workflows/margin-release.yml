@@ -165,8 +165,22 @@ jobs:
           xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Release \
             -destination generic/platform=macOS -archivePath "$archive" -onlyUsePackageVersionsFromResolvedFile \
             "${signing[@]}" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+          app="$archive/Products/Applications/Margin.app"
+          build_number=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+          if [[ "$build_number" != "$GITHUB_RUN_NUMBER" ]]; then
+            echo "Expected build number $GITHUB_RUN_NUMBER, got $build_number" >&2
+            exit 1
+          fi
+          if [[ "$MARGIN_REQUIRE_NOTARIZED" == 0 ]]; then
+            if output=$(bash utils/package-release.sh --version "$VERSION" --app "$app" \
+                --output-dir "$RUNNER_TEMP/ad-hoc-rejection" --require-notarized 2>&1) ||
+                [[ "$output" != *"ad-hoc signature is not eligible"* ]]; then
+              printf 'Expected notarized packaging to reject the ad-hoc archive.\n%s\n' "$output" >&2
+              exit 1
+            fi
+          fi
           bash utils/package-release.sh --version "$VERSION" \
-            --app "$archive/Products/Applications/Margin.app" --output-dir dist
+            --app "$app" --output-dir dist
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

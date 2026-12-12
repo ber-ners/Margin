@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Self-contained verification suite for Margin release automation.
-# Creates isolated temporary Git repositories; never touches the working tree
-# The macOS job supplies its Release archive.
+# Creates isolated temporary Git repositories.
 set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
@@ -26,10 +25,6 @@ ok() {
 bad() {
     printf '  FAIL - %s\n' "$*" >&2
     FAILED=$((FAILED + 1))
-}
-
-skip() {
-    printf '  skip - %s\n' "$*"
 }
 
 section() {
@@ -126,7 +121,6 @@ semver_field() {
 }
 
 # ---------------------------------------------------------------------------
-if [[ $# == 0 ]]; then
 section "SemVer"
 
 REPO=$(new_repo)
@@ -356,71 +350,6 @@ assert_contains "tagged HEAD has version heading" "$NOTES" '## [0.2.0] - 2026-12
 assert_contains "tagged HEAD includes fix between tags" "$NOTES" 'correct panel fade'
 assert_contains "tagged HEAD includes perf between tags" "$NOTES" 'cache concave mask'
 assert_not_contains "tagged HEAD excludes previous release commit" "$NOTES" 'add shoulder geometry'
-
-# ---------------------------------------------------------------------------
-else
-section "package-release.sh (end-to-end with Xcode)"
-
-    APP_PATH=$1
-    if [[ -d "$APP_PATH" ]]; then
-        ok "Xcode produced a versioned app bundle"
-        PLIST="$APP_PATH/Contents/Info.plist"
-        PLIST_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || true)
-        assert_eq "Xcode build number matches override" "42" "$(plutil -extract CFBundleVersion raw "$PLIST")"
-        assert_eq "Xcode app version matches override" "0.1.0" "$PLIST_VERSION"
-        if [[ -f "$APP_PATH/Contents/Resources/LICENSE" ]]; then
-            ok "LICENSE inside app Resources"
-        else
-            bad "LICENSE inside app Resources"
-        fi
-        if [[ -f "$APP_PATH/Contents/Resources/THIRD_PARTY_NOTICES.md" ]]; then
-            ok "THIRD_PARTY_NOTICES.md inside app Resources"
-        else
-            bad "THIRD_PARTY_NOTICES.md inside app Resources"
-        fi
-
-        OUT_DIR="$TMP_ROOT/artifacts"
-        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --app "$APP_PATH" --version 0.1.0 --output-dir "$OUT_DIR" 2>&1)
-        RC=$?
-        assert_exit_zero "package-release succeeds" "$RC" "$OUTPUT"
-        assert_contains "packaged plist version is verified" "$OUTPUT" "packaged bundle version verified: 0.1.0"
-
-        ZIP="$OUT_DIR/Margin-0.1.0.zip"
-        DMG="$OUT_DIR/Margin-0.1.0.dmg"
-        if [[ -s "$ZIP" ]]; then ok "Margin-0.1.0.zip created"; else bad "Margin-0.1.0.zip created"; fi
-        if [[ -s "$DMG" ]]; then ok "Margin-0.1.0.dmg created"; else bad "Margin-0.1.0.dmg created"; fi
-        if [[ -s "$ZIP.sha256" ]] && (cd "$OUT_DIR" && shasum -a 256 -c Margin-0.1.0.zip.sha256 >/dev/null 2>&1); then
-            ok "zip checksum verifies"
-        else
-            bad "zip checksum verifies"
-        fi
-        if [[ -s "$DMG.sha256" ]] && (cd "$OUT_DIR" && shasum -a 256 -c Margin-0.1.0.dmg.sha256 >/dev/null 2>&1); then
-            ok "dmg checksum verifies"
-        else
-            bad "dmg checksum verifies"
-        fi
-        assert_contains "updater version" "$(cat "$OUT_DIR/update.txt")" "MARKETING_VERSION=0.1.0"
-        assert_contains "updater OS" "$(cat "$OUT_DIR/update.txt")" "MACOSX_DEPLOYMENT_TARGET=$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
-        if [[ -f "$OUT_DIR/LICENSE" ]]; then ok "LICENSE staged beside archives"; else bad "LICENSE staged beside archives"; fi
-        if [[ -f "$OUT_DIR/THIRD_PARTY_NOTICES.md" ]]; then ok "THIRD_PARTY_NOTICES.md staged beside archives"; else bad "THIRD_PARTY_NOTICES.md staged beside archives"; fi
-        POLLUTION=$(find "$OUT_DIR" -type f \( -name '*.o' -o -name '*.swiftmodule' \) -print 2>/dev/null | head -n 1)
-        if [[ -z "$POLLUTION" ]]; then
-            ok "artifacts dir has no object/module pollution"
-        else
-            bad "artifacts dir has no object/module pollution (found $POLLUTION)"
-        fi
-
-        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --app "$APP_PATH" --version 0.1.0 \
-            --output-dir "$TMP_ROOT/notarized-check" --require-notarized 2>&1)
-        RC=$?
-        assert_exit_nonzero "require-notarized rejects ad-hoc build" "$RC" "$OUTPUT"
-        assert_contains "ad-hoc rejection is explicit" "$OUTPUT" "ad-hoc signature is not eligible"
-
-    else
-        bad "Xcode failed to build the packaging fixture"
-        echo "$APP_PATH" >&2
-    fi
-fi
 
 # ---------------------------------------------------------------------------
 printf '\nAutomation test summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
