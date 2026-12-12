@@ -46,21 +46,7 @@ fi
 # Validate Conventional Commits 1.0.0 header: type(scope)!: description
 CC_REGEX='^(feat|fix|refactor|perf|test|docs|style|build|ci|chore|revert)(\([a-z0-9][a-z0-9._-]*\))?(!)?: (.+)$'
 if ! [[ "$SUBJECT" =~ $CC_REGEX ]]; then
-    cat >&2 <<'EOF'
-error: Commit subject must follow Conventional Commits 1.0.0:
-  type(scope): description
-  type(scope)!: description  (for breaking changes)
-
-Allowed types:
-  feat, fix, refactor, perf, test, docs, style, build, ci, chore, revert
-
-Example scopes:
-  edge-dock, window, geometry, animation, interaction,
-  calendar, reminders, eventkit, inbox, settings, storage, repo, release
-
-Example:
-  feat(edge-dock): add concave shoulder CGPath geometry
-EOF
+    echo "Use Conventional Commits, e.g. fix(window): restore panel focus" >&2
     exit 1
 fi
 
