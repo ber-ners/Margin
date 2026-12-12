@@ -70,10 +70,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
     private var lastThemeKey: ThemeKey?
     private let miniCalendar = SidebarMonthView()
+    private let calendarViewport = NSView()
+    private let listsScroll = NSScrollView()
     private let bucketSelectionPill = CALayer()
     private var bucketsStack: NSStackView!
     private var listHeight: NSLayoutConstraint?
-    private var calendarWidth: NSLayoutConstraint?
+    private var calendarRestTop: NSLayoutConstraint?
     private var captureFocused = false
     private var requestedListHeight: CGFloat = 0
     private var listCounts: [UUID: Int] = [:]
@@ -282,7 +284,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         listRows.spacing = 0
         listRows.translatesAutoresizingMaskIntoConstraints = false
         listRows.alignment = .width
-        let listsScroll = NSScrollView()
         listsScroll.drawsBackground = false
         listsScroll.hasVerticalScroller = true
         listsScroll.autohidesScrollers = true
@@ -312,15 +313,33 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         footerContent.top(equalTo: listContainer.bottomAnchor, constant: 8)
         // Keep at least one task visible when the window is short and the sidebar is wide.
         listContainer.height(greaterThanOrEqualTo: 44)
-        view.addSubview(miniCalendar)
+        // Clip the translated month at the sidebar edge, keeping its day cells full size.
+        calendarViewport.clipsToBounds = true
+        view.addSubview(calendarViewport)
+        calendarViewport.leading(equalTo: footerContent)
+        calendarViewport.trailing(equalTo: footerContent)
+        calendarViewport.top(equalTo: calendarDivider.bottomAnchor)
+        calendarViewport.bottom(equalTo: view, constant: -18)
+        calendarViewport.height(greaterThanOrEqualTo: 0)
+        calendarViewport.addSubview(miniCalendar)
         footerContent.bottomAnchor.constraint(equalTo: miniCalendar.contentTopAnchor, constant: -6).isActive = true
-        miniCalendar.bottom(equalTo: view, constant: -18)
         miniCalendar.center(in: footerContent, orientation: .horizontal)
         miniCalendar.height(equalTo: miniCalendar.widthAnchor)
         miniCalendar.width(lessThanOrEqualTo: footerContent.widthAnchor)
-        // Keep seven readable columns even when a long list needs more space.
-        miniCalendar.width(greaterThanOrEqualTo: 168, priority: .init(900))
-        calendarWidth = miniCalendar.width(equalTo: footerContent.widthAnchor, priority: .init(730))
+        miniCalendar.width(equalTo: footerContent.widthAnchor, priority: .defaultHigh)
+
+        // Mirror the actual scroll viewport height from its compact baseline.
+        // Each extra point moves the month down one point, leaving the list header fixed.
+        let travel = NSLayoutGuide()
+        view.addLayoutGuide(travel)
+        calendarRestTop = travel.topAnchor.constraint(equalTo: calendarViewport.bottomAnchor)
+        calendarRestTop?.isActive = true
+        NSLayoutConstraint.activate([
+            travel.leadingAnchor.constraint(equalTo: calendarViewport.leadingAnchor),
+            travel.widthAnchor.constraint(equalToConstant: 0),
+            travel.heightAnchor.constraint(equalTo: listsScroll.heightAnchor),
+            travel.bottomAnchor.constraint(equalTo: miniCalendar.bottomAnchor)
+        ])
     }
 
     private func setUpBindings() {
@@ -558,18 +577,19 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
 
     private func updateListHeight() {
-        guard let listHeight, let calendarWidth else { return }
+        guard let listHeight, let calendarRestTop else { return }
         let compact = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
         let target = captureFocused ? CGFloat(currentLists.count) * ListRowMetrics.height : compact
-        let inset = target - compact
         guard requestedListHeight != target else { return }
         requestedListHeight = target
 
-        let startHeight = (listHeight.firstItem as? NSView)?.frame.height ?? listHeight.constant
-        let startWidth = miniCalendar.frame.width - calendarDivider.frame.width
+        let startHeight = listsScroll.frame.height
+        let visibleTarget = min(target, max(compact, startHeight + calendarViewport.frame.height))
+        let startTop = calendarRestTop.constant
         let update: (CGFloat) -> Void = { progress in
-            listHeight.constant = startHeight + (target - startHeight) * progress
-            calendarWidth.constant = startWidth + (-inset - startWidth) * progress
+            // Keep the full preferred height after motion so resizing can reveal more rows.
+            listHeight.constant = progress >= 1 ? target : startHeight + (visibleTarget - startHeight) * progress
+            calendarRestTop.constant = startTop + (-compact - startTop) * progress
         }
         if view.window?.isVisible == true {
             motionRunner.run("capture.lists", timing: MarginMotion.disclosure, update: update)
