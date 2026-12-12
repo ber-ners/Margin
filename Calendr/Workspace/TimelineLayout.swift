@@ -44,15 +44,43 @@ enum TimelineLayout {
 
     static func dayColumnWidth(canvasWidth: CGFloat, dayCount: Int) -> CGFloat {
         guard dayCount > 0 else { return 0 }
-        return max(1, (canvasWidth - rulerWidth) / CGFloat(dayCount))
+        return dayColumnFrames(canvasWidth: canvasWidth, weights: Array(repeating: 1, count: dayCount))
+            .first?.width ?? 0
+    }
+
+    /// Column frames derived from normalized weights. Used by both the sticky
+    /// header and the canvas so their geometry always matches, including while
+    /// a 7D/5D reflow is in flight.
+    static func dayColumnFrames(canvasWidth: CGFloat, weights: [CGFloat]) -> [CGRect] {
+        guard !weights.isEmpty else { return [] }
+        let total = weights.reduce(0) { $0 + max(0, $1) }
+        let normalized: [CGFloat]
+        if total > 0 {
+            normalized = weights.map { max(0, $0) / total }
+        } else {
+            normalized = Array(repeating: 1 / CGFloat(weights.count), count: weights.count)
+        }
+        let usable = max(0, canvasWidth - rulerWidth)
+        var frames: [CGRect] = []
+        var x = rulerWidth
+        for weight in normalized {
+            let width = usable * weight
+            frames.append(CGRect(x: x, y: 0, width: width, height: 0))
+            x += width
+        }
+        return frames
     }
 
     static func dayIndex(forX x: CGFloat, canvasWidth: CGFloat, dayCount: Int) -> Int? {
-        guard dayCount > 0, x >= rulerWidth else { return nil }
-        let colWidth = dayColumnWidth(canvasWidth: canvasWidth, dayCount: dayCount)
-        guard colWidth > 0 else { return nil }
-        let idx = Int(floor((x - rulerWidth) / colWidth))
-        return max(0, min(dayCount - 1, idx))
+        guard x >= rulerWidth else { return nil }
+        let frames = dayColumnFrames(canvasWidth: canvasWidth, weights: Array(repeating: 1, count: dayCount))
+        return frames.firstIndex { x >= $0.minX && x < $0.maxX }
+    }
+
+    /// Hit-testing variant that follows animated column weights.
+    static func dayIndex(forX x: CGFloat, columnFrames: [CGRect]) -> Int? {
+        guard x >= rulerWidth else { return nil }
+        return columnFrames.firstIndex { x >= $0.minX && x < $0.maxX }
     }
 
     static func snappedMinutes(forY y: CGFloat, hourHeight: CGFloat = defaultHourHeight, snap: WorkspaceSnapInterval) -> Int {
@@ -76,13 +104,19 @@ enum TimelineLayout {
         days: [Date],
         canvasWidth: CGFloat,
         hourHeight: CGFloat = defaultHourHeight,
-        calendar: Calendar
+        calendar: Calendar,
+        weights: [CGFloat]? = nil
     ) -> [TimelinePositionedItem] {
         guard !days.isEmpty else { return [] }
-        let colWidth = dayColumnWidth(canvasWidth: canvasWidth, dayCount: days.count)
+        let columnFrames = dayColumnFrames(
+            canvasWidth: canvasWidth,
+            weights: weights ?? Array(repeating: 1, count: days.count)
+        )
         var results: [TimelinePositionedItem] = []
 
         for (dayIdx, day) in days.enumerated() {
+            guard columnFrames.indices.contains(dayIdx) else { continue }
+            let columnWidth = columnFrames[dayIdx].width
             let dayStart = calendar.startOfDay(for: day)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
 
@@ -140,9 +174,9 @@ enum TimelineLayout {
                 }
 
                 let totalCols = max(1, columnEndDates.count)
-                let innerPadding = min(4, colWidth * 0.05)
-                let gap = min(3, colWidth / CGFloat(totalCols) * 0.08)
-                let usableWidth = colWidth - innerPadding * 2 - gap * CGFloat(totalCols - 1)
+                let innerPadding = min(4, columnWidth * 0.05)
+                let gap = min(3, columnWidth / CGFloat(totalCols) * 0.08)
+                let usableWidth = columnWidth - innerPadding * 2 - gap * CGFloat(totalCols - 1)
                 let itemWidth = usableWidth / CGFloat(totalCols)
 
                 for entry in assigned {
@@ -150,7 +184,7 @@ enum TimelineLayout {
                     let clippedEnd = min(entry.item.endDate, dayEnd)
                     let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight)
                     let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight))
-                    let x = rulerWidth + CGFloat(dayIdx) * colWidth + innerPadding + CGFloat(entry.col) * (itemWidth + gap)
+                    let x = columnFrames[dayIdx].minX + innerPadding + CGFloat(entry.col) * (itemWidth + gap)
                     let frame = CGRect(x: x, y: topY + 1, width: itemWidth, height: max(20, bottomY - topY - 2))
                     results.append(TimelinePositionedItem(
                         item: entry.item,

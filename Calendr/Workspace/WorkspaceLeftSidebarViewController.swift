@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import QuartzCore
 import RxSwift
 
 extension NSPasteboard.PasteboardType {
@@ -40,6 +41,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
     private var lastThemeKey: ThemeKey?
     private let miniCalendar = SidebarMonthView()
+    private let bucketSelectionPill = CALayer()
+    private var bucketsStack: NSStackView!
     private var listHeight: NSLayoutConstraint?
     private var listCounts: [UUID: Int] = [:]
 
@@ -72,6 +75,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
     private var currentTasks: [WorkspaceTaskItem] = []
     private var expandedTaskIDs = Set<UUID>()
+    private var expansionProgress: [UUID: CGFloat] = [:]
+    private let motionRunner = MotionRunner()
     private var currentListFilterId: UUID?
 
     init(viewModel: WorkspaceViewModel) {
@@ -156,10 +161,13 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         captureBox.height(equalTo: SidebarRowMetrics.rowHeight)
 
         // Buckets
-        let bucketsStack = NSStackView(views: [inboxRow, todayRow, scheduledRow])
+        bucketsStack = NSStackView(views: [inboxRow, todayRow, scheduledRow])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 2)
+        bucketsStack.wantsLayer = true
+        bucketSelectionPill.cornerRadius = SidebarRowMetrics.cornerRadius
+        bucketsStack.layer?.insertSublayer(bucketSelectionPill, at: 0)
 
         inboxRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.inbox) }
         todayRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.today) }
@@ -356,6 +364,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 case .today: sectionHeaderLabel.stringValue = Strings.Workspace.today.uppercased()
                 case .scheduled: sectionHeaderLabel.stringValue = Strings.Workspace.scheduled.uppercased()
                 }
+                updateBucketSelection(bucket)
             }
             .disposed(by: disposeBag)
 
@@ -426,6 +435,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         listsHeaderLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
         addListButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
 
+        bucketSelectionPill.backgroundColor = MarginTheme.selectedBackground(isDark: isDark).cgColor
         [inboxRow, todayRow, scheduledRow].forEach { $0.applyTheme(isDark: isDark) }
         rebuildListRows()
         if tableView.editedRow == -1 {
@@ -436,6 +446,41 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private static var cleanCapturePlaceholder: String {
         let raw = Strings.Workspace.capturePlaceholder
         return raw.hasPrefix("+ ") ? String(raw.dropFirst(2)) : raw
+    }
+
+    private func updateBucketSelection(_ bucket: WorkspaceBucket) {
+        let index: Int
+        switch bucket {
+        case .inbox: index = 0
+        case .today: index = 1
+        case .scheduled: index = 2
+        }
+        let width = bucketsStack.bounds.width > 0 ? bucketsStack.bounds.width : view.bounds.width - 40
+        let target = CGRect(
+            x: 0,
+            y: CGFloat(index) * (SidebarRowMetrics.rowHeight + 2),
+            width: width,
+            height: SidebarRowMetrics.rowHeight
+        )
+        let from = bucketSelectionPill.frame
+
+        guard !MarginMotion.reduceMotionEnabled, from.width > 0 else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            bucketSelectionPill.frame = target
+            CATransaction.commit()
+            return
+        }
+        let animation = CABasicAnimation(keyPath: "frame.origin.y")
+        animation.fromValue = from.origin.y
+        animation.toValue = target.origin.y
+        animation.duration = MarginMotion.selection.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        bucketSelectionPill.add(animation, forKey: "slide")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bucketSelectionPill.frame = target
+        CATransaction.commit()
     }
 
     private func rebuildListRows() {
@@ -496,6 +541,40 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
 extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
 
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        animateCaptureFocus(true)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        animateCaptureFocus(false)
+    }
+
+    private func animateCaptureFocus(_ focused: Bool) {
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        let background = focused
+            ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.08).cgColor
+            : MarginTheme.inputBackground(isDark: isDark).cgColor
+        let border = focused
+            ? MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
+            : MarginTheme.hairlineColor(isDark: isDark).cgColor
+
+        for (key, color) in [("backgroundColor", background), ("borderColor", border)] {
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = key == "backgroundColor"
+                ? captureBox.layer?.presentation()?.backgroundColor
+                : captureBox.layer?.presentation()?.borderColor
+            animation.toValue = color
+            animation.duration = MarginMotion.focus.duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            captureBox.layer?.add(animation, forKey: "focus.\(key)")
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        captureBox.layer?.backgroundColor = background
+        captureBox.layer?.borderColor = border
+        CATransaction.commit()
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if control === captureField && commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let text = captureField.stringValue
@@ -519,13 +598,23 @@ private final class TaskSelectionRowView: NSTableRowView {
 
 extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
 
-    private func expandedSessions(at row: Int) -> [WorkspaceTimeBlockItem] {
-        guard schedules.indices.contains(row), expandedTaskIDs.contains(schedules[row].task.id) else { return [] }
+    private func sessions(at row: Int) -> [WorkspaceTimeBlockItem] {
+        guard schedules.indices.contains(row) else { return [] }
         return schedules[row].sessions
     }
 
+    private func disclosureProgress(at row: Int) -> CGFloat {
+        guard schedules.indices.contains(row) else { return 0 }
+        let id = schedules[row].task.id
+        if motionRunner.isAnimating("disclosure.\(id.uuidString)") {
+            return expansionProgress[id] ?? 0
+        }
+        return expandedTaskIDs.contains(id) ? 1 : 0
+    }
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        WorkspaceTaskRowView.headerHeight + CGFloat(expandedSessions(at: row).count) * WorkspaceTaskRowView.sessionHeight
+        let extra = CGFloat(sessions(at: row).count) * WorkspaceTaskRowView.sessionHeight * disclosureProgress(at: row)
+        return WorkspaceTaskRowView.headerHeight + extra
     }
 
     @objc private func toggleTaskRow() {
@@ -538,15 +627,32 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
     private func toggleSessions(for id: UUID) {
         guard let row = schedules.firstIndex(where: { $0.task.id == id }), !schedules[row].sessions.isEmpty else { return }
         if !expandedTaskIDs.insert(id).inserted { expandedTaskIDs.remove(id) }
+
+        let target: CGFloat = expandedTaskIDs.contains(id) ? 1 : 0
+        let key = "disclosure.\(id.uuidString)"
+        let from = expansionProgress[id] ?? (target == 1 ? 0 : 1)
         let rows = IndexSet(integer: row)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
+
+        motionRunner.run(key, timing: MarginMotion.disclosure, update: { [weak self] progress in
+            guard let self else { return }
+            expansionProgress[id] = MarginMotion.lerp(from, target, progress)
             tableView.noteHeightOfRows(withIndexesChanged: rows)
-            tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
-        }
+            updateDisclosureCell(row: row)
+        }, completion: { [weak self] in
+            guard let self else { return }
+            expansionProgress[id] = target
+            tableView.noteHeightOfRows(withIndexesChanged: rows)
+            updateDisclosureCell(row: row)
+        })
+
         if expandedTaskIDs.contains(id) && tableView.rect(ofRow: row).height <= tableView.visibleRect.height {
             tableView.scrollRowToVisible(row)
         }
+    }
+
+    private func updateDisclosureCell(row: Int) {
+        guard let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? WorkspaceTaskRowView else { return }
+        cell.setDisclosureProgress(disclosureProgress(at: row))
     }
 
     @objc private func renameTaskRow() {
@@ -576,8 +682,10 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         let id = NSUserInterfaceItemIdentifier("WorkspaceTaskRowView")
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? WorkspaceTaskRowView) ?? WorkspaceTaskRowView(identifier: id)
         cell.configure(task: task, accentColor: listColor, isDark: isDark)
-        cell.setSessions(expandedSessions(at: row), expandable: !schedules[row].sessions.isEmpty,
+        let rowSessions = sessions(at: row)
+        cell.setSessions(rowSessions, expandable: !rowSessions.isEmpty,
                          calendar: viewModel.dateProvider.calendar)
+        cell.setDisclosureProgress(disclosureProgress(at: row))
         cell.onDisclosure = { [weak self] in self?.toggleSessions(for: task.id) }
         cell.onReveal = { [weak self] block in self?.onRevealSession?(block) }
         cell.onToggleSession = { [weak self] block in self?.viewModel.toggleSessionCompleted(block) }
@@ -946,15 +1054,15 @@ private final class SidebarBucketRow: NSView {
     }
 
     func applyTheme(isDark: Bool) {
+        // The shared pill owns the selected background so it can slide.
+        layer?.backgroundColor = !isSelected && isHovered
+            ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
+            : NSColor.clear.cgColor
         if isSelected {
-            layer?.backgroundColor = MarginTheme.selectedBackground(isDark: isDark).cgColor
             iconView.contentTintColor = MarginTheme.primaryText(isDark: isDark)
             titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
             countLabel.textColor = MarginTheme.primaryText(isDark: isDark).withAlphaComponent(0.85)
         } else {
-            layer?.backgroundColor = isHovered
-                ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
-                : NSColor.clear.cgColor
             iconView.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
             titleLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
             countLabel.textColor = MarginTheme.subtleText(isDark: isDark)
@@ -1019,6 +1127,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         listDot.size(equalTo: 7)
 
         disclosure.isBordered = false
+        disclosure.wantsLayer = true
         disclosure.target = self
         disclosure.action = #selector(handleDisclosure)
         disclosure.toolTip = Strings.Workspace.toggleSessions
@@ -1079,10 +1188,15 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         applyVisuals()
     }
 
+    func setDisclosureProgress(_ progress: CGFloat) {
+        let angle = (CGFloat.pi / 2) * min(1, max(0, progress))
+        disclosure.layer?.transform = CATransform3DRotate(CATransform3DIdentity, angle, 0, 0, 1)
+    }
+
     func setSessions(_ blocks: [WorkspaceTimeBlockItem], expandable: Bool, calendar: Calendar) {
         sessions = blocks
         disclosure.isHidden = !expandable
-        disclosure.image = NSImage(systemSymbolName: blocks.isEmpty ? "chevron.right" : "chevron.down",
+        disclosure.image = NSImage(systemSymbolName: "chevron.right",
                                    accessibilityDescription: Strings.Workspace.toggleSessions)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
         disclosure.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
@@ -1574,10 +1688,19 @@ private final class SidebarMonthView: NSView {
     private var calendar = Calendar.current
     private var focus = Date()
     private var month = Date()
+    private var gridView: NSStackView!
+    private let selectionLayer = CALayer()
+    private var lastSelectedDay: Date?
+    private var lastSelectionFrame: CGRect = .zero
+    private var hasConfigured = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.insertSublayer(selectionLayer, at: 0)
         let grid = NSStackView(.vertical).with(spacing: 0).with(distribution: .fillEqually)
+        grid.wantsLayer = true
+        gridView = grid
         addSubview(grid)
         addLayoutGuide(contentGuide)
         contentGuide.topAnchor.constraint(equalTo: grid.topAnchor).isActive = true
@@ -1664,8 +1787,53 @@ private final class SidebarMonthView: NSView {
     func configure(focus: Date, calendar: Calendar) {
         self.calendar = calendar
         self.focus = focus
-        month = calendar.dateInterval(of: .month, for: focus)?.start ?? focus
+        let nextMonth = calendar.dateInterval(of: .month, for: focus)?.start ?? focus
+        let monthChanged = hasConfigured && !calendar.isDate(nextMonth, equalTo: month, toGranularity: .month)
+        month = nextMonth
+        hasConfigured = true
         refresh()
+        if monthChanged { animateMonthSlide() }
+    }
+
+    private func animateMonthSlide() {
+        guard !MarginMotion.reduceMotionEnabled, let layer = gridView.layer else { return }
+        let animation = CABasicAnimation(keyPath: "transform.translation.x")
+        animation.fromValue = 10
+        animation.toValue = 0
+        animation.duration = MarginMotion.navigation.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(animation, forKey: "monthSlide")
+    }
+
+    private func moveSelection(to rect: CGRect, sameDay: Bool) {
+        let from = lastSelectionFrame
+        lastSelectionFrame = rect
+        guard sameDay, !MarginMotion.reduceMotionEnabled, from.width > 0 else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            selectionLayer.frame = rect
+            CATransaction.commit()
+            return
+        }
+
+        func move(_ axis: String, from: CGFloat, to: CGFloat) -> CABasicAnimation {
+            let animation = CABasicAnimation(keyPath: axis)
+            animation.fromValue = from
+            animation.toValue = to
+            return animation
+        }
+        let group = CAAnimationGroup()
+        group.animations = [
+            move("position.x", from: from.midX, to: rect.midX),
+            move("position.y", from: from.midY, to: rect.midY)
+        ]
+        group.duration = MarginMotion.selection.duration
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        selectionLayer.add(group, forKey: "move")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        selectionLayer.frame = rect
+        CATransaction.commit()
     }
 
     func refresh() {
@@ -1681,6 +1849,7 @@ private final class SidebarMonthView: NSView {
         dates = buttons.indices.compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
         let fullDate = DateFormatter(template: "yMMMMdEEEE", calendar: calendar)
         let monthEnd = calendar.dateInterval(of: .month, for: month)?.end ?? month
+        var selectedButton: NSButton?
         for (index, (button, date)) in zip(buttons, dates).enumerated() {
             // Hide a trailing week row that belongs entirely to the next month.
             let rowStart = dates[index - index % 7]
@@ -1690,13 +1859,28 @@ private final class SidebarMonthView: NSView {
             let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
             let color = selected ? MarginTheme.canvasBackground(isDark: dark)
                 : (inMonth ? primary : MarginTheme.subtleText(isDark: dark))
-            button.layer?.backgroundColor = selected ? primary.cgColor : NSColor.clear.cgColor
+            button.layer?.backgroundColor = NSColor.clear.cgColor
             button.attributedTitle = NSAttributedString(
                 string: String(calendar.component(.day, from: date)),
                 attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: color]
             )
             button.setAccessibilityLabel(fullDate.string(from: date))
+            if selected, !hideRow { selectedButton = button }
         }
+
+        layoutSubtreeIfNeeded()
+        if let selectedButton {
+            let rect = selectedButton.convert(selectedButton.bounds, to: self)
+            selectionLayer.backgroundColor = primary.cgColor
+            selectionLayer.cornerRadius = rect.height / 2
+            moveSelection(to: rect, sameDay: lastSelectedDay.map { calendar.isDate($0, inSameDayAs: focus) } ?? false)
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            selectionLayer.frame = .zero
+            CATransaction.commit()
+        }
+        lastSelectedDay = focus
         for (index, date) in dates.enumerated() where dotViews.indices.contains(index) {
             let colors = rowIsHidden(index) ? [] : (markers[calendar.startOfDay(for: date)] ?? [])
             for (slot, dot) in dotViews[index].enumerated() {

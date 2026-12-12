@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import QuartzCore
 import RxSwift
 
 final class WorkspaceCalendarViewController: NSViewController {
@@ -34,9 +35,16 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let settingsButton = ToolbarCircleButton(cursor: .pointingHand)
 
     var onSearch: (() -> Void)?
-    private let searchButton = ToolbarCircleButton(cursor: .pointingHand)
-    private let monthTitle = NSTextField(labelWithString: "")
-    private let periodLabel = NSTextField(labelWithString: "")
+    private let searchCapsule = SearchCapsuleView()
+    private let monthTitle = DigitFlipView()
+    private let periodLabel = DigitFlipView()
+
+    private let motionRunner = MotionRunner()
+    private let modeSelectionPill = CALayer()
+    private var previousVisibleDates: [Date] = []
+    private var previousMode: WorkspaceCalendarMode = .week
+    private var previousShowWeekend = true
+    private var displayDays: [Date] = []
 
     // Sticky Day Column Header
     private let dayHeaderView = WorkspaceDayHeaderView()
@@ -161,6 +169,8 @@ final class WorkspaceCalendarViewController: NSViewController {
         modeSegmentContainer.wantsLayer = true
         modeSegmentContainer.layer?.cornerRadius = 15
         modeSegmentContainer.layer?.borderWidth = 1
+        modeSelectionPill.cornerRadius = 12
+        modeSegmentContainer.layer?.insertSublayer(modeSelectionPill, at: 0)
 
         let modeTitles = [Strings.Workspace.View.day, Strings.Workspace.View.week, Strings.Workspace.View.month]
         for (idx, title) in modeTitles.enumerated() {
@@ -189,20 +199,19 @@ final class WorkspaceCalendarViewController: NSViewController {
             action: #selector(handleOpenSettings)
         )
 
-        configureCircleIconButton(
-            searchButton,
-            image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: Strings.search)?
-                .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)),
-            tooltip: Strings.search,
-            accessibilityLabel: Strings.search,
-            action: #selector(handleSearch)
-        )
+        searchCapsule.onQueryChanged = { [weak self] query in
+            self?.viewModel.searchQuery.onNext(query)
+        }
+        searchCapsule.onSubmit = { [weak self] in
+            self?.onSearch?()
+        }
 
-        monthTitle.font = .systemFont(ofSize: 30, weight: .bold)
-        periodLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        // Tabular figures keep the heading width stable while digits flip.
+        monthTitle.font = .monospacedDigitSystemFont(ofSize: 30, weight: .bold)
+        periodLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let heading = NSStackView(views: [monthTitle, periodLabel])
             .with(orientation: .vertical).with(alignment: .leading).with(spacing: 2)
-        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, settingsButton, searchButton])
+        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, settingsButton, searchCapsule])
             .with(spacing: 8).with(alignment: .centerY)
 
         dayHeaderView.height(equalTo: 42)
@@ -336,6 +345,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             .disposed(by: disposeBag)
 
         viewModel.calendarMode
+            .distinctUntilChanged()
             .bind { [weak self] mode in
                 guard let self else { return }
                 currentMode = mode
@@ -346,15 +356,17 @@ final class WorkspaceCalendarViewController: NSViewController {
                 monthGridView.isHidden = !isMonth
                 schedulingButton.isHidden = isMonth
                 weekendToggleButton.isHidden = mode != .week
-                applyTheme()
+                updateModeSelectionPill(animated: true)
+                applyTheme(moveModePill: false)
             }
             .disposed(by: disposeBag)
 
         viewModel.showWeekend
+            .distinctUntilChanged()
             .bind { [weak self] includeWeekend in
                 guard let self else { return }
                 weekendToggleButton.title = includeWeekend ? "7D" : "5D"
-                applyTheme()
+                stylePillButton(weekendToggleButton, isDark: MarginTheme.isDark(view.effectiveAppearance))
             }
             .disposed(by: disposeBag)
 
@@ -388,13 +400,15 @@ final class WorkspaceCalendarViewController: NSViewController {
             .disposed(by: disposeBag)
 
         Observable.combineLatest(viewModel.visibleDates, viewModel.calendarItems, viewModel.focusDate)
-            .bind { [weak self] dates, items, focus in
+            .bind { [weak self] (dates: [Date], items: [WorkspaceCalendarItem], focus: Date) in
                 guard let self else { return }
                 let cal = viewModel.dateProvider.calendar
                 let now = viewModel.dateProvider.now
-                dayHeaderView.configure(days: dates, today: now, calendar: cal)
+                let resolvedDays = currentMode == .month ? dates : WorkspaceCalendarViewController.weekDays(containing: focus, calendar: cal)
+                displayDays = resolvedDays
+                dayHeaderView.configure(days: resolvedDays, today: now, calendar: cal)
                 timelineCanvas.calendar = cal
-                timelineCanvas.days = dates
+                timelineCanvas.days = resolvedDays
                 timelineCanvas.items = items
                 monthGridView.configure(
                     dates: dates,
@@ -403,11 +417,32 @@ final class WorkspaceCalendarViewController: NSViewController {
                     items: items,
                     calendar: cal
                 )
+
+                let weekend = (try? viewModel.showWeekend.value()) ?? true
+                let modeChanged = currentMode != previousMode
+                let weekendChanged = weekend != previousShowWeekend
+                if (modeChanged || weekendChanged), currentMode != .month {
+                    setColumnWeights(
+                        weightsForDays: resolvedDays,
+                        focus: focus,
+                        weekend: weekend,
+                        timing: modeChanged ? MarginMotion.morph : MarginMotion.reflow
+                    )
+                } else if timelineCanvas.columnWeights.count != resolvedDays.count {
+                    setColumnWeights(
+                        weightsForDays: resolvedDays,
+                        focus: focus,
+                        weekend: weekend,
+                        timing: MarginMotion.reflow
+                    )
+                }
+                previousMode = currentMode
+                previousShowWeekend = weekend
             }
             .disposed(by: disposeBag)
     }
 
-    private func applyTheme() {
+    private func applyTheme(moveModePill: Bool = true) {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         let glass = workspaceAppearance == .glass
         backgroundView.isHidden = !glass
@@ -427,16 +462,16 @@ final class WorkspaceCalendarViewController: NSViewController {
         stylePillButton(weekendToggleButton, isDark: isDark)
         styleCircleIconButton(schedulingButton, isDark: isDark)
         styleCircleIconButton(settingsButton, isDark: isDark)
-        styleCircleIconButton(searchButton, isDark: isDark)
+        searchCapsule.applyTheme(isDark: isDark)
 
         modeSegmentContainer.layer?.backgroundColor = MarginTheme.segmentedBackground(isDark: isDark).cgColor
         modeSegmentContainer.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        modeSelectionPill.backgroundColor = MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
+        if moveModePill { updateModeSelectionPill(animated: false) }
 
         for (idx, btn) in modeButtons.enumerated() {
             let active = idx == currentMode.rawValue
-            btn.layer?.backgroundColor = active
-                ? MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
-                : NSColor.clear.cgColor
+            btn.layer?.backgroundColor = NSColor.clear.cgColor
             btn.attributedTitle = NSAttributedString(
                 string: btn.title,
                 attributes: [
@@ -452,6 +487,32 @@ final class WorkspaceCalendarViewController: NSViewController {
         dayHeaderView.needsDisplay = true
         timelineCanvas.needsDisplay = true
         monthGridView.needsDisplay = true
+    }
+
+    private func updateModeSelectionPill(animated: Bool) {
+        let index = currentMode.rawValue
+        let target = CGRect(x: 3 + CGFloat(index) * 50, y: 3, width: 48, height: 24)
+        let from = modeSelectionPill.frame
+
+        guard animated, !MarginMotion.reduceMotionEnabled, from.width > 0, from.origin.x != target.origin.x else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            modeSelectionPill.frame = target
+            CATransaction.commit()
+            return
+        }
+
+        let animation = CABasicAnimation(keyPath: "position.x")
+        animation.fromValue = from.origin.x + from.width / 2
+        animation.toValue = target.origin.x + target.width / 2
+        animation.duration = MarginMotion.selection.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        modeSelectionPill.add(animation, forKey: "slide")
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        modeSelectionPill.frame = target
+        CATransaction.commit()
     }
 
     private func stylePillButton(_ button: NSButton, isDark: Bool) {
@@ -521,6 +582,65 @@ final class WorkspaceCalendarViewController: NSViewController {
         timelineScrollView.reflectScrolledClipView(timelineScrollView.contentView)
     }
 
+    /// A stable seven-day week keeps column identity fixed while day/week and
+    /// 7D/5D transitions interpolate column weights instead of swapping data.
+    private static func weekDays(containing date: Date, calendar: Calendar) -> [Date] {
+        let start = calendar.dateInterval(of: .weekOfYear, for: date)?.start
+            ?? calendar.startOfDay(for: date)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    private func setColumnWeights(
+        weightsForDays days: [Date],
+        focus: Date,
+        weekend: Bool,
+        timing: MarginMotion.Timing
+    ) {
+        let cal = viewModel.dateProvider.calendar
+        var weights = [CGFloat](repeating: 1, count: days.count)
+        if currentMode == .day {
+            weights = [CGFloat](repeating: 0, count: days.count)
+            if let index = days.firstIndex(where: { cal.isDate($0, inSameDayAs: focus) }) {
+                weights[index] = 1
+            }
+        } else if currentMode == .week && !weekend {
+            for (index, day) in days.enumerated() where cal.isDateInWeekend(day) {
+                weights[index] = 0
+            }
+        }
+
+        let target = weights
+        let from = timelineCanvas.columnWeights
+        guard from.count == target.count else {
+            dayHeaderView.columnWeights = target
+            timelineCanvas.columnWeights = target
+            return
+        }
+        motionRunner.run("columns.weight", timing: timing, update: { [weak self] progress in
+            guard let self else { return }
+            let interpolated = MarginMotion.lerp(from, target, progress)
+            dayHeaderView.columnWeights = interpolated
+            timelineCanvas.columnWeights = interpolated
+        })
+    }
+
+    private func startNavigationSlide(direction: Int) {
+        guard !MarginMotion.reduceMotionEnabled else { return }
+        let offset = CGFloat(direction) * 40
+        dayHeaderView.contentOffsetX = offset
+        dayHeaderView.contentAlpha = 0.4
+        timelineCanvas.contentOffsetX = offset
+        timelineCanvas.contentAlpha = 0.4
+        motionRunner.run("navigation.slide", timing: MarginMotion.navigation, update: { [weak self] progress in
+            guard let self else { return }
+            let remaining = 1 - progress
+            dayHeaderView.contentOffsetX = offset * remaining
+            dayHeaderView.contentAlpha = 0.4 + 0.6 * progress
+            timelineCanvas.contentOffsetX = offset * remaining
+            timelineCanvas.contentAlpha = 0.4 + 0.6 * progress
+        })
+    }
+
     // MARK: - On-Demand Popovers (Inspector & Quick Create)
 
     private func showItemInspectorPopover(for item: WorkspaceCalendarItem, anchorRect: NSRect) {
@@ -587,9 +707,21 @@ final class WorkspaceCalendarViewController: NSViewController {
     // MARK: - Actions
 
     @objc private func handleSearch() { onSearch?() }
-    @objc private func handlePrev() { viewModel.previousPeriod() }
-    @objc private func handleNext() { viewModel.nextPeriod() }
-    @objc private func handleToday() { viewModel.goToToday() }
+
+    @objc private func handlePrev() {
+        viewModel.previousPeriod()
+        startNavigationSlide(direction: -1)
+    }
+
+    @objc private func handleNext() {
+        viewModel.nextPeriod()
+        startNavigationSlide(direction: 1)
+    }
+
+    @objc private func handleToday() {
+        viewModel.goToToday()
+        timelineCanvas.flashCurrentTime()
+    }
 
     func revealSession(_ block: WorkspaceTimeBlockItem) {
         viewModel.navigate(date: block.startDate, mode: currentMode == .month ? .day : nil,
@@ -679,6 +811,15 @@ private final class WorkspaceDayHeaderView: NSView {
     private var days: [Date] = []
     private var today: Date = Date()
     private var calendar: Calendar = .current
+    var columnWeights: [CGFloat] = [] {
+        didSet { if oldValue != columnWeights { needsDisplay = true } }
+    }
+    var contentOffsetX: CGFloat = 0 {
+        didSet { if oldValue != contentOffsetX { needsDisplay = true } }
+    }
+    var contentAlpha: CGFloat = 1 {
+        didSet { if oldValue != contentAlpha { needsDisplay = true } }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -693,13 +834,24 @@ private final class WorkspaceDayHeaderView: NSView {
         let isDark = MarginTheme.isDark(effectiveAppearance)
 
         guard !days.isEmpty else { return }
-        let colWidth = TimelineLayout.dayColumnWidth(canvasWidth: bounds.width, dayCount: days.count)
+        let columnFrames = TimelineLayout.dayColumnFrames(
+            canvasWidth: bounds.width,
+            weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+        )
+
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        context?.translateBy(x: contentOffsetX, y: 0)
+        context?.setAlpha(contentAlpha)
 
         let weekdayFmt = DateFormatter(template: "EEE", calendar: calendar)
         let dayNumFmt = DateFormatter(format: "d", calendar: calendar)
 
         for (idx, day) in days.enumerated() {
-            let x = TimelineLayout.rulerWidth + CGFloat(idx) * colWidth
+            guard columnFrames.indices.contains(idx) else { continue }
+            let column = columnFrames[idx]
+            let colWidth = column.width
+            let x = column.minX
             let isToday = calendar.isDate(day, inSameDayAs: today)
 
             if isToday {
@@ -728,6 +880,7 @@ private final class WorkspaceDayHeaderView: NSView {
             weekday.draw(in: weekdayRect, withAttributes: wAttrs)
             MarginTheme.drawGlyphCentered(dayNum, attributes: dAttrs, centerX: center.x, centerY: center.y)
         }
+        context?.restoreGState()
     }
 }
 
@@ -1035,4 +1188,25 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
 /// its constrained circular bounds in the top toolbar.
 private final class ToolbarCircleButton: CursorButton {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+    override func mouseDown(with event: NSEvent) {
+        animatePress(to: 0.9)
+        super.mouseDown(with: event)
+        animatePress(to: 1)
+    }
+
+    private func animatePress(to scale: CGFloat) {
+        guard !MarginMotion.reduceMotionEnabled else { return }
+        let target = CATransform3DScale(CATransform3DIdentity, scale, scale, 1)
+        let animation = CABasicAnimation(keyPath: "transform")
+        animation.fromValue = layer?.presentation()?.transform ?? CATransform3DIdentity
+        animation.toValue = target
+        animation.duration = MarginMotion.press.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer?.add(animation, forKey: "press")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.transform = target
+        CATransaction.commit()
+    }
 }

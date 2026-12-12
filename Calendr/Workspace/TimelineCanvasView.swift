@@ -47,6 +47,14 @@ final class TimelineCanvasView: NSView {
         }
     }
 
+    /// Per-day width weights. All 1s is an ordinary week; weekend entries go
+    /// to 0 during the 7D → 5D reflow. The header uses the same weights.
+    var columnWeights: [CGFloat] = [] {
+        didSet {
+            if columnWeights != oldValue { relayout(immediate: true) }
+        }
+    }
+
     var listColors: [UUID: NSColor] = [:] {
         didSet {
             needsDisplay = true
@@ -60,6 +68,16 @@ final class TimelineCanvasView: NSView {
     }
 
     var snapInterval: WorkspaceSnapInterval = .fifteenMinutes
+
+    /// Transient horizontal offset and alpha used by date navigation.
+    var contentOffsetX: CGFloat = 0 {
+        didSet { if oldValue != contentOffsetX { needsDisplay = true } }
+    }
+    var contentAlpha: CGFloat = 1 {
+        didSet { if oldValue != contentAlpha { needsDisplay = true } }
+    }
+    private var timeLineHighlight: CGFloat = 0
+
     var workspaceAppearance: WorkspaceAppearance = .glass {
         didSet { needsDisplay = true }
     }
@@ -71,6 +89,17 @@ final class TimelineCanvasView: NSView {
     var nowProvider: () -> Date = { Date() }
 
     private var positionedItems: [TimelinePositionedItem] = []
+
+    // Geometry actually presented on screen. Drawn frames and hit-testing both
+    // read these, so an in-flight reflow never desynchronizes them.
+    private var renderedItems: [String: WorkspaceCalendarItem] = [:]
+    private var renderOrder: [String] = []
+    private var displayedFrames: [String: CGRect] = [:]
+    private var displayedAlpha: [String: CGFloat] = [:]
+    private var displayedDayIndex: [String: Int] = [:]
+    private let motionRunner = MotionRunner()
+    private let reflowKey = "timeline.reflow"
+
     private var hoveredItemId: String?
     private var dragPreview: WorkspaceCalendarItem? {
         didSet {
@@ -165,7 +194,21 @@ final class TimelineCanvasView: NSView {
         ))
     }
 
+    /// One-shot emphasis of the current-time line after "Today".
+    func flashCurrentTime() {
+        guard !MarginMotion.reduceMotionEnabled else { return }
+        motionRunner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] progress in
+            guard let self else { return }
+            timeLineHighlight = 1 - progress
+            needsDisplay = true
+        })
+    }
+
     func relayout() {
+        relayout(immediate: false)
+    }
+
+    private func relayout(immediate: Bool) {
         var projected = items
         if let dragPreview {
             projected.removeAll { $0.id == dragPreview.id }
@@ -176,8 +219,91 @@ final class TimelineCanvasView: NSView {
             items: projected,
             days: days,
             canvasWidth: bounds.width,
-            calendar: calendar
+            calendar: calendar,
+            weights: columnWeights.isEmpty ? nil : columnWeights
         )
+
+        let targets = Dictionary(uniqueKeysWithValues: positionedItems.map { ($0.item.id, $0.frame) })
+        let currentItems = Dictionary(uniqueKeysWithValues: positionedItems.map { ($0.item.id, $0.item) })
+        let indices = Dictionary(uniqueKeysWithValues: positionedItems.map { ($0.item.id, $0.dayIndex) })
+
+        // Live dragging, column-weight interpolation and Reduce Motion must
+        // land exactly, with no second easing layer on top.
+        if immediate || dragPreview != nil || selectionPreview != nil || MarginMotion.reduceMotionEnabled {
+            applyFramesImmediately(targets, positioned: positionedItems)
+            return
+        }
+
+        // A reflow already in flight keeps running; only its destination moves.
+        if motionRunner.isAnimating(reflowKey) {
+            displayedDayIndex = indices
+            return
+        }
+
+        guard !displayedFrames.isEmpty else {
+            renderedItems = currentItems
+            renderOrder = positionedItems.map(\.item.id)
+            displayedFrames = targets
+            displayedAlpha = Dictionary(uniqueKeysWithValues: targets.keys.map { ($0, 1.0) })
+            displayedDayIndex = indices
+            needsDisplay = true
+            return
+        }
+
+        let previousFrames = displayedFrames
+        var order = positionedItems.map(\.item.id)
+        order.append(contentsOf: renderOrder.filter { !order.contains($0) })
+        renderedItems = renderedItems.merging(currentItems) { _, new in new }
+        displayedDayIndex = displayedDayIndex.merging(indices) { _, new in new }
+
+        var starts: [String: CGRect] = [:]
+        var ends: [String: CGRect] = [:]
+        var startAlphas: [String: CGFloat] = [:]
+        var endAlphas: [String: CGFloat] = [:]
+        for id in order {
+            let isTarget = targets[id] != nil
+            let target = targets[id] ?? previousFrames[id] ?? .zero
+            let start = previousFrames[id] ?? target
+            starts[id] = start
+            ends[id] = target
+            startAlphas[id] = displayedAlpha[id] ?? 1
+            endAlphas[id] = isTarget ? 1 : 0
+        }
+
+        renderOrder = order
+        motionRunner.run(reflowKey, timing: MarginMotion.reflow, update: { [weak self] progress in
+            guard let self else { return }
+            for id in order {
+                guard let from = starts[id], let to = ends[id] else { continue }
+                displayedFrames[id] = MarginMotion.lerp(from, to, progress)
+                displayedAlpha[id] = MarginMotion.lerp(
+                    startAlphas[id] ?? 1,
+                    endAlphas[id] ?? 0,
+                    progress
+                )
+            }
+            needsDisplay = true
+        }, completion: { [weak self] in
+            guard let self else { return }
+            for id in order where (displayedAlpha[id] ?? 0) <= 0.001 {
+                renderedItems[id] = nil
+                displayedFrames[id] = nil
+                displayedDayIndex[id] = nil
+            }
+            self.renderOrder = self.renderOrder.filter { self.renderedItems[$0] != nil }
+            displayedFrames = targets
+            for id in targets.keys { displayedAlpha[id] = 1 }
+            needsDisplay = true
+        })
+    }
+
+    private func applyFramesImmediately(_ frames: [String: CGRect], positioned: [TimelinePositionedItem]) {
+        displayedFrames = frames
+        displayedAlpha = Dictionary(uniqueKeysWithValues: frames.keys.map { ($0, CGFloat(1)) })
+        displayedDayIndex = Dictionary(uniqueKeysWithValues: positioned.map { ($0.item.id, $0.dayIndex) })
+        renderedItems = Dictionary(uniqueKeysWithValues: positioned.map { ($0.item.id, $0.item) })
+        renderOrder = positioned.map(\.item.id)
+        motionRunner.cancel(reflowKey)
         needsDisplay = true
     }
 
@@ -186,7 +312,6 @@ final class TimelineCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let isDark = MarginTheme.isDark(effectiveAppearance)
         let hourHeight = TimelineLayout.defaultHourHeight
-        let colWidth = TimelineLayout.dayColumnWidth(canvasWidth: bounds.width, dayCount: days.count)
 
         // In glass mode the column's NSVisualEffectView sits beneath this view
         // (scroll view draws no background), so draw no opaque fill — let the
@@ -196,25 +321,36 @@ final class TimelineCanvasView: NSView {
             dirtyRect.fill()
         }
 
+        let columnFrames = TimelineLayout.dayColumnFrames(
+            canvasWidth: bounds.width,
+            weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+        )
+
         let now = nowProvider()
         let todayIndex = days.firstIndex { calendar.isDate($0, inSameDayAs: now) }
-        if let todayIndex {
+        if let todayIndex, columnFrames.indices.contains(todayIndex) {
             MarginTheme.todayColumnBackground(isDark: isDark).setFill()
-            let x = TimelineLayout.rulerWidth + CGFloat(todayIndex) * colWidth
-            NSRect(x: x, y: 0, width: colWidth, height: bounds.height).fill()
+            let frame = columnFrames[todayIndex]
+            NSRect(x: frame.minX, y: 0, width: frame.width, height: bounds.height).fill()
         }
+
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        context?.translateBy(x: contentOffsetX, y: 0)
+        context?.setAlpha(contentAlpha)
 
         let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight)
         drawHourGrid(isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
-        drawDayDividers(isDark: isDark, colWidth: colWidth)
+        drawDayDividers(isDark: isDark, columnFrames: columnFrames)
         drawItems(isDark: isDark)
-        if let todayIndex {
-            drawCurrentTimeLine(now: now, y: nowY, index: todayIndex, colWidth: colWidth)
+        if let todayIndex, columnFrames.indices.contains(todayIndex) {
+            drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
         }
 
         if let preview = selectionPreview {
-            drawPreview(preview, isDark: isDark, hourHeight: hourHeight, colWidth: colWidth)
+            drawPreview(preview, isDark: isDark, hourHeight: hourHeight, columnFrames: columnFrames)
         }
+        context?.restoreGState()
     }
 
     private func drawHourGrid(isDark: Bool, hourHeight: CGFloat, nowY: CGFloat?) {
@@ -246,10 +382,10 @@ final class TimelineCanvasView: NSView {
         }
     }
 
-    private func drawDayDividers(isDark: Bool, colWidth: CGFloat) {
+    private func drawDayDividers(isDark: Bool, columnFrames: [CGRect]) {
         MarginTheme.gridLineColor(isDark: isDark, major: true).setStroke()
-        for idx in 0...days.count {
-            let x = TimelineLayout.rulerWidth + CGFloat(idx) * colWidth
+        let boundaries = [TimelineLayout.rulerWidth] + columnFrames.map(\.maxX)
+        for x in boundaries {
             let path = NSBezierPath()
             path.lineWidth = 1
             path.move(to: NSPoint(x: x + 0.5, y: 0))
@@ -258,10 +394,10 @@ final class TimelineCanvasView: NSView {
         }
     }
 
-    private func drawCurrentTimeLine(now: Date, y: CGFloat, index: Int, colWidth: CGFloat) {
-        let x = TimelineLayout.rulerWidth + CGFloat(index) * colWidth
+    private func drawCurrentTimeLine(now: Date, y: CGFloat, x: CGFloat, colWidth: CGFloat) {
         MarginTheme.currentTimeRed.setFill()
-        NSRect(x: x, y: y - 0.75, width: colWidth, height: 1.5).fill()
+        let lineHeight = 1.5 + 2 * timeLineHighlight
+        NSRect(x: x, y: y - lineHeight / 2, width: colWidth, height: lineHeight).fill()
         NSBezierPath(ovalIn: NSRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7)).fill()
 
         let time = DateFormatter(format: "HH:mm:ss", calendar: calendar).string(from: now)
@@ -280,10 +416,13 @@ final class TimelineCanvasView: NSView {
 
     private func drawItems(isDark: Bool) {
         let previews = Set(dropPlan.map(\.id))
-        for entry in positionedItems {
-            let item = entry.item
-            let rect = entry.frame
-            guard rect.intersects(visibleRect) else { continue }
+        for id in renderOrder {
+            guard let item = renderedItems[id], let rect = displayedFrames[id] else { continue }
+            let alpha = displayedAlpha[id] ?? 1
+            guard alpha > 0.01, rect.intersects(visibleRect) else { continue }
+            NSGraphicsContext.current?.cgContext.saveGState()
+            NSGraphicsContext.current?.cgContext.setAlpha(alpha)
+            defer { NSGraphicsContext.current?.cgContext.restoreGState() }
             let rawAccent = listColors[item.listId] ?? NSColor.systemBlue
             let accent = MarginTheme.readableAccent(rawAccent, isDark: isDark)
             let isPreview: Bool
@@ -320,7 +459,7 @@ final class TimelineCanvasView: NSView {
 
             // Optional inline completion circle for TimeBlocks
             var textLeading = rect.minX + 9
-            if showsCompletion(entry) {
+            if showsCompletion(item: item, rect: rect) {
                 let checkRect = completionHitRect(for: rect)
                 let checkPath = NSBezierPath(ovalIn: checkRect)
                 if item.isCompleted {
@@ -376,13 +515,15 @@ final class TimelineCanvasView: NSView {
         }
     }
 
-    private func drawPreview(_ preview: DragPreview, isDark: Bool, hourHeight: CGFloat, colWidth: CGFloat) {
-        guard preview.dayIndex >= 0, preview.dayIndex < days.count else { return }
+    private func drawPreview(_ preview: DragPreview, isDark: Bool, hourHeight: CGFloat, columnFrames: [CGRect]) {
+        guard preview.dayIndex >= 0, preview.dayIndex < days.count,
+              columnFrames.indices.contains(preview.dayIndex) else { return }
         let dayStart = calendar.startOfDay(for: days[preview.dayIndex])
         let topY = TimelineLayout.yOffset(for: preview.startDate, dayStart: dayStart, hourHeight: hourHeight)
         let bottomY = max(topY + 22, TimelineLayout.yOffset(for: preview.endDate, dayStart: dayStart, hourHeight: hourHeight))
-        let x = TimelineLayout.rulerWidth + CGFloat(preview.dayIndex) * colWidth + 4
-        let rect = NSRect(x: x, y: topY + 1, width: max(24, colWidth - 8), height: bottomY - topY - 2)
+        let column = columnFrames[preview.dayIndex]
+        let x = column.minX + 4
+        let rect = NSRect(x: x, y: topY + 1, width: max(24, column.width - 8), height: bottomY - topY - 2)
 
         let accent = MarginTheme.readableAccent(preview.accentColor ?? NSColor.systemBlue, isDark: isDark)
         let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
@@ -420,10 +561,23 @@ final class TimelineCanvasView: NSView {
 
     // MARK: - Hit Testing & Mouse Gestures
 
+    private func dayIndex(forX x: CGFloat) -> Int? {
+        TimelineLayout.dayIndex(
+            forX: x,
+            columnFrames: TimelineLayout.dayColumnFrames(
+                canvasWidth: bounds.width,
+                weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+            )
+        )
+    }
+
     private func showsCompletion(_ entry: TimelinePositionedItem) -> Bool {
-        let rect = entry.frame
-        return entry.item.isTimeBlock && rect.height >= 26 &&
-            (rect.width >= 74 || (rect.width >= 30 && entry.item.id == hoveredItemId))
+        showsCompletion(item: entry.item, rect: entry.frame)
+    }
+
+    private func showsCompletion(item: WorkspaceCalendarItem, rect: CGRect) -> Bool {
+        item.isTimeBlock && rect.height >= 26 &&
+            (rect.width >= 74 || (rect.width >= 30 && item.id == hoveredItemId))
     }
 
     private func completionHitRect(for cardRect: NSRect) -> NSRect {
@@ -431,7 +585,19 @@ final class TimelineCanvasView: NSView {
     }
 
     private func hitTestItem(at point: NSPoint) -> TimelinePositionedItem? {
-        positionedItems.last { $0.frame.contains(point) }
+        for id in renderOrder.reversed() {
+            guard let item = renderedItems[id],
+                  let frame = displayedFrames[id],
+                  frame.contains(point) else { continue }
+            return TimelinePositionedItem(
+                item: item,
+                dayIndex: displayedDayIndex[id] ?? 0,
+                columnIndex: 0,
+                columnCount: 1,
+                frame: frame
+            )
+        }
+        return nil
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -507,7 +673,7 @@ final class TimelineCanvasView: NSView {
         }
 
         onSelectItem?(nil)
-        if let dayIdx = TimelineLayout.dayIndex(forX: pt.x, canvasWidth: bounds.width, dayCount: days.count) {
+        if let dayIdx = dayIndex(forX: pt.x) {
             let anchorMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
             gesture = .selectRange(dayIndex: dayIdx, anchorMinutes: anchorMinutes)
         }
@@ -553,7 +719,7 @@ final class TimelineCanvasView: NSView {
                 return
             }
 
-            guard let dayIdx = TimelineLayout.dayIndex(forX: pt.x, canvasWidth: bounds.width, dayCount: days.count) else { return }
+            guard let dayIdx = dayIndex(forX: pt.x) else { return }
             let rawStart = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval) - offsetMinutes
             let snappedStart = max(0, min(24 * 60 - Int(duration / 60), WorkspaceViewModel.snapMinutes(rawStart, interval: snapInterval)))
             let startDate = TimelineLayout.date(day: days[dayIdx], minutes: snappedStart, calendar: calendar)
@@ -625,8 +791,7 @@ final class TimelineCanvasView: NSView {
                 if case .move = currentGesture, case .timeBlock(let block) = preview,
                    event.modifierFlags.contains(.option) {
                     guard block.startDate != item.startDate,
-                          TimelineLayout.dayIndex(forX: convert(event.locationInWindow, from: nil).x,
-                                                  canvasWidth: bounds.width, dayCount: days.count) != nil else { return }
+                          dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
                     if onScheduleTasks?([block]) != true { NSSound.beep() }
                 } else {
                     onMoveOrResizeItem?(item, preview.startDate, preview.endDate)
@@ -635,13 +800,19 @@ final class TimelineCanvasView: NSView {
         case .selectRange:
             if let selection {
                 let dayStart = calendar.startOfDay(for: days[selection.dayIndex])
-                let colWidth = TimelineLayout.dayColumnWidth(canvasWidth: bounds.width, dayCount: days.count)
+                let frames = TimelineLayout.dayColumnFrames(
+                    canvasWidth: bounds.width,
+                    weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+                )
+                let column = frames.indices.contains(selection.dayIndex)
+                    ? frames[selection.dayIndex]
+                    : CGRect(x: TimelineLayout.rulerWidth, y: 0, width: 80, height: 0)
                 let topY = TimelineLayout.yOffset(for: selection.startDate, dayStart: dayStart)
                 let bottomY = TimelineLayout.yOffset(for: selection.endDate, dayStart: dayStart)
                 let anchorRect = NSRect(
-                    x: TimelineLayout.rulerWidth + CGFloat(selection.dayIndex) * colWidth + 4,
+                    x: column.minX + 4,
                     y: topY,
-                    width: max(40, colWidth - 8),
+                    width: max(40, column.width - 8),
                     height: max(24, bottomY - topY)
                 )
                 onCreateRange?(selection.startDate, selection.endDate, anchorRect)
@@ -680,7 +851,7 @@ final class TimelineCanvasView: NSView {
 
     private func taskDropPlan(for info: NSDraggingInfo) -> [WorkspaceTimeBlockItem] {
         let point = convert(info.draggingLocation, from: nil)
-        guard let index = TimelineLayout.dayIndex(forX: point.x, canvasWidth: bounds.width, dayCount: days.count),
+        guard let index = dayIndex(forX: point.x),
               let raw = info.draggingPasteboard.string(forType: .marginTaskIds) else { return [] }
         let ids = raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
         let tasks = ids.compactMap { sidebarTasks[$0] }
