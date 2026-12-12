@@ -27,6 +27,24 @@ struct SettingsViewModelEdgeDockTests {
         #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "pomodoro"])
     }
 
+    @Test func moduleSelectionUsesActiveDockOrderWhenTogglingPomodoro() {
+        let harness = Harness()
+        #expect(EdgeDockModuleKind.activeDockCases == [.date, .tasks, .events, .pomodoro])
+
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(["pomodoro", "events", "tasks", "date", "other"])
+        let disabled = EdgeDockSettingsViewController.enabledModules(
+            harness.storage.edgeDockEnabledModules, updating: .pomodoro, isEnabled: false
+        )
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(disabled)
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "other"])
+
+        let enabled = EdgeDockSettingsViewController.enabledModules(
+            harness.storage.edgeDockEnabledModules, updating: .pomodoro, isEnabled: true
+        )
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(enabled)
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "pomodoro", "other"])
+    }
+
     @Test(arguments: [
         (["date", "tasks", "events", "inbox", "quickAdd"], ["date", "tasks", "events", "pomodoro"]),
         (["events", "inbox", "date", "tasks", "quickAdd"], ["events", "tasks", "date"]),
