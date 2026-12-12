@@ -261,6 +261,7 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         valueLabel.lineBreakMode = .byTruncatingTail
         valueLabel.maximumNumberOfLines = 1
         valueLabel.usesSingleLineMode = true
+        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         valueLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         contentStack.addArrangedSubview(indicatorContainer)
@@ -496,6 +497,7 @@ final class EdgeDockDateStackView: EdgeDockFlippedView {
             .with(distribution: .fill)
 
         addSubview(stackView)
+        stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
         stackView.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         stackView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 2).isActive = true
@@ -506,6 +508,7 @@ final class EdgeDockDateStackView: EdgeDockFlippedView {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.usesSingleLineMode = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentCompressionResistancePriority(.required, for: .vertical)
             label.setAccessibilityElement(false)
             stackView.addArrangedSubview(label)
@@ -816,6 +819,7 @@ final class EdgeDockStatCellView: EdgeDockFlippedView {
             .with(distribution: .fill)
 
         addSubview(stackView)
+        stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
         stackView.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         stackView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4).isActive = true
@@ -826,6 +830,7 @@ final class EdgeDockStatCellView: EdgeDockFlippedView {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.usesSingleLineMode = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentCompressionResistancePriority(.required, for: .vertical)
             label.setAccessibilityElement(false)
             stackView.addArrangedSubview(label)

@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -125,5 +126,34 @@ struct EdgeDockPhase2Tests {
         #expect(placementStore.placement(for: 12) == .init(side: .right, offset: 0.1))
         storage.edgeDockSize = "small"
         #expect(placementStore.settings.size == .small)
+    }
+
+    @Test func railPanelPreservesFullRailWidthWithDateAndStatCells() {
+        _ = NSApplication.shared
+        let panel = RailPanel(railView: RailView(modules: []))
+        let dateState = EdgeDockDateState(
+            today: .make(year: 2026, month: 12, day: 12),
+            weekdayText: "星期六",
+            monthText: "十二月",
+            shortMonthText: "DEC",
+            shortWeekdayText: "周六",
+            lunarDate: nil,
+            solarTerm: nil,
+            selectedDate: .make(year: 2026, month: 12, day: 12)
+        )
+        let snapshot = EdgeDockDashboardSnapshot(
+            date: dateState,
+            tasks: .init(todayReminders: [], overdueReminders: [], undatedReminders: []),
+            events: .init(todayEvents: [], remainingTodayCount: 0, nextEvent: nil, nextEventCountdownText: nil),
+            authorization: .init(hasCalendarAccess: true, hasReminderAccess: true)
+        )
+        panel.railView.apply(snapshot: snapshot, enabledModules: EdgeDockModuleKind.activeDockCases)
+        let target = CGRect(x: 100, y: 100, width: 64, height: 524)
+        panel.setFrame(target, display: false)
+        panel.orderFrontRegardless()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(panel.frame.width == 64)
+        #expect(panel.railView.frame.width == 64)
+        panel.orderOut(nil)
     }
 }
