@@ -20,7 +20,8 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
     private let runner = MotionRunner()
     private let expandKey = "search.capsule"
     private var widthConstraint: NSLayoutConstraint!
-    private var previousFirstResponder: NSResponder?
+    private weak var previousFirstResponder: NSResponder?
+    private var fieldWidth: NSLayoutConstraint!
     private var isExpanded = false
 
     private static let collapsedWidth: CGFloat = 32
@@ -30,6 +31,7 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = Self.collapsedWidth / 2
+        layer?.masksToBounds = true
         layer?.borderWidth = 1
 
         iconButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: Strings.search)?
@@ -44,6 +46,8 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
         addSubview(iconButton)
 
         textField.isBordered = false
+        textField.lineBreakMode = .byTruncatingTail
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField.drawsBackground = false
         textField.focusRingType = .none
         textField.font = .systemFont(ofSize: 12)
@@ -56,6 +60,7 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
 
         widthConstraint = widthAnchor.constraint(equalToConstant: Self.collapsedWidth)
         widthConstraint.isActive = true
+        fieldWidth = textField.widthAnchor.constraint(equalToConstant: 1)
         height(equalTo: Self.collapsedWidth)
 
         NSLayoutConstraint.activate([
@@ -64,7 +69,7 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
             iconButton.widthAnchor.constraint(equalToConstant: Self.collapsedWidth),
             iconButton.heightAnchor.constraint(equalToConstant: Self.collapsedWidth),
             textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 32),
-            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            fieldWidth,
             textField.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
@@ -79,7 +84,7 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: Self.collapsedWidth, height: Self.collapsedWidth)
+        NSSize(width: NSView.noIntrinsicMetric, height: Self.collapsedWidth)
     }
 
     func applyTheme(isDark: Bool) {
@@ -109,17 +114,29 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
         isExpanded = expanded
 
         if expanded {
-            previousFirstResponder = window?.firstResponder
+            // Field editors are shared by their window. Remember their owning
+            // control before requesting the same editor for the search field.
+            if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+                previousFirstResponder = editor.delegate as? NSControl
+            } else {
+                previousFirstResponder = window?.firstResponder
+            }
+            textField.stringValue = ""
             textField.isHidden = false
+            textField.isEditable = true
             window?.makeFirstResponder(textField)
         } else {
-            textField.stringValue = ""
-            onQueryChanged?("")
-            textField.isHidden = true
-            if let previousFirstResponder {
-                window?.makeFirstResponder(previousFirstResponder)
+            if textField.currentEditor() != nil {
+                if let previous = previousFirstResponder as? NSView, previous.window === window,
+                   !previous.isHiddenOrHasHiddenAncestor {
+                    window?.makeFirstResponder(previous)
+                } else {
+                    window?.makeFirstResponder(nil)
+                }
             }
-            self.previousFirstResponder = nil
+            previousFirstResponder = nil
+            textField.isEditable = false
+            onQueryChanged?("")
         }
         onExpandedChanged?(expanded)
 
@@ -132,9 +149,12 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             widthConstraint.constant = MarginMotion.lerp(fromWidth, toWidth, progress)
             textField.alphaValue = MarginMotion.lerp(startAlpha, endAlpha, progress)
-            layer?.cornerRadius = widthConstraint.constant / 2
-            invalidateIntrinsicContentSize()
-            superview?.layoutSubtreeIfNeeded()
+            fieldWidth.constant = max(1, widthConstraint.constant - Self.collapsedWidth - 10)
+            superview?.superview?.layoutSubtreeIfNeeded()
+        }, completion: { [weak self] in
+            guard let self, !isExpanded else { return }
+            textField.isHidden = true
+            textField.stringValue = ""
         })
     }
 

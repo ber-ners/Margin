@@ -30,7 +30,7 @@ final class DigitFlipView: NSView {
     override var isFlipped: Bool { true }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: cellWidths.reduce(0, +), height: ceil(font.ascender - font.descender))
+        NSSize(width: cellWidths.reduce(0, +), height: ceil(font.ascender + font.descender + 4))
     }
 
     override func layout() {

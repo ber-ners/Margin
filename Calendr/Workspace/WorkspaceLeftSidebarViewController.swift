@@ -58,14 +58,14 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
     // Tasks in the selected bucket
     private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
-    private let sectionMenuButton = CursorButton(cursor: .pointingHand)
+    private let sectionMenuButton = SidebarMenuButton(cursor: .pointingHand)
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
     private let emptyHintLabel = NSTextField(labelWithString: Strings.Workspace.emptyHint)
 
     // Lists Footer
     private let listsHeaderLabel = NSTextField(labelWithString: Strings.Workspace.lists.uppercased())
-    private let addListButton = CursorButton(cursor: .pointingHand)
+    private let addListButton = SidebarMenuButton(cursor: .pointingHand)
     private let listRows = NSStackView(.vertical)
 
     private var filterRows: [UUID: ListFilterRow] = [:]
@@ -1017,6 +1017,24 @@ private final class DropAcceptingSidebarView: NSView {
         }
         onUnscheduleTimeBlock?(blockId)
         return true
+    }
+}
+
+private final class SidebarMenuButton: CursorButton {
+    override func mouseDown(with event: NSEvent) {
+        guard !MarginMotion.reduceMotionEnabled else {
+            super.mouseDown(with: event)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MarginMotion.press.duration
+            animator().alphaValue = 0.62
+        }
+        super.mouseDown(with: event)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MarginMotion.hover.duration
+            animator().alphaValue = 1
+        }
     }
 }
 

@@ -284,7 +284,12 @@ final class WorkspaceCalendarViewController: NSViewController {
             foregroundContainer.addSubview(child)
         }
         modeSegmentContainer.top(equalTo: foregroundContainer, constant: 11)
-        modeSegmentContainer.center(in: foregroundContainer, orientation: .horizontal)
+        // Stay centered until the trailing tools need the space, then yield
+        // just enough to preserve the gap at the minimum window width.
+        let centered = modeSegmentContainer.centerXAnchor.constraint(equalTo: foregroundContainer.centerXAnchor)
+        centered.priority = .defaultHigh
+        centered.isActive = true
+        modeSegmentContainer.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -12).isActive = true
         tools.trailing(equalTo: foregroundContainer, constant: -18)
         tools.center(in: modeSegmentContainer, orientation: .vertical)
         heading.leading(equalTo: foregroundContainer, constant: 18)
@@ -456,6 +461,12 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         for (idx, btn) in modeButtons.enumerated() {
             let active = idx == currentMode.rawValue
+            if !moveModePill, !MarginMotion.reduceMotionEnabled {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = MarginMotion.selection.duration
+                btn.layer?.add(fade, forKey: "mode.title")
+            }
             btn.layer?.backgroundColor = NSColor.clear.cgColor
             btn.attributedTitle = NSAttributedString(
                 string: btn.title,
@@ -1252,14 +1263,17 @@ private final class ToolbarCircleButton: CursorButton {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override func mouseDown(with event: NSEvent) {
-        animatePress(to: 0.9)
+        animatePress(to: 0.95)
         super.mouseDown(with: event)
         animatePress(to: 1)
     }
 
     private func animatePress(to scale: CGFloat) {
         guard !MarginMotion.reduceMotionEnabled else { return }
-        let target = CATransform3DScale(CATransform3DIdentity, scale, scale, 1)
+        guard let backing = layer else { return }
+        let x = bounds.width * (0.5 - backing.anchorPoint.x) * (1 - scale)
+        let y = bounds.height * (0.5 - backing.anchorPoint.y) * (1 - scale)
+        let target = CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1)
         let animation = CABasicAnimation(keyPath: "transform")
         animation.fromValue = layer?.presentation()?.transform ?? CATransform3DIdentity
         animation.toValue = target
