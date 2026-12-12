@@ -8,7 +8,7 @@
 import Cocoa
 import RxSwift
 
-enum SettingsTab: Int {
+enum SettingsTab: Int, CaseIterable {
     case general
     case appearance
     case calendars
@@ -17,203 +17,268 @@ enum SettingsTab: Int {
     case about
 }
 
-class SettingsViewController: NSTabViewController, NSWindowDelegate {
+private final class SettingsDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
 
+private final class SidebarTabButton: CursorButton {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private var isActive = false
+    private var isHovered = false
+
+    init(tab: SettingsTab, target: AnyObject?, action: Selector?) {
+        super.init(cursor: .pointingHand)
+        self.tag = tab.rawValue
+        self.target = target
+        self.action = action
+        isBordered = false
+        title = ""
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        setAccessibilityLabel(tab.label)
+
+        iconView.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
+        iconView.imageScaling = .scaleNone
+        iconView.size(equalTo: 18)
+
+        titleLabel.stringValue = tab.label
+        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        let content = NSStackView(views: [iconView, titleLabel, .spacer])
+            .with(spacing: 8)
+            .with(alignment: .centerY)
+        addSubview(content)
+        content.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 0))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview else { return super.hitTest(point) }
+        return bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovered = true
+        refreshAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovered = false
+        refreshAppearance()
+    }
+
+    func apply(isDark: Bool, active: Bool) {
+        isActive = active
+        let color = active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark)
+        iconView.contentTintColor = color
+        titleLabel.textColor = color
+        titleLabel.font = .systemFont(ofSize: 13, weight: active ? .semibold : .medium)
+        layer?.backgroundColor = if active {
+            MarginTheme.selectedBackground(isDark: isDark).cgColor
+        } else if isHovered {
+            MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
+        } else {
+            NSColor.clear.cgColor
+        }
+        setAccessibilitySelected(active)
+    }
+
+    private func refreshAppearance() {
+        apply(isDark: MarginTheme.isDark(effectiveAppearance), active: isActive)
+    }
+}
+
+final class SettingsViewController: NSViewController {
     private let settingsViewModel: SettingsViewModel
     private let notificationCenter: NotificationCenter
-    private let disposeBag = DisposeBag()
     private let keyboard = Keyboard()
+    private let sidebar = NSStackView(.vertical)
+    private let heading = NSTextField(labelWithString: "")
+    private let scrollView = NSScrollView()
+    private let document = SettingsDocumentView()
+    private let pages: [SettingsTab: NSViewController]
+    private var buttons: [SettingsTab: SidebarTabButton] = [:]
+    private var selection: SettingsTab = .general
+    private var displayed: NSViewController?
 
     init(
         settingsViewModel: SettingsViewModel,
         calendarsViewModel: CalendarListViewModel,
         notificationCenter: NotificationCenter,
-        autoUpdater: AutoUpdating,
-        launchServices: LaunchServiceProviding
+        autoUpdater: AutoUpdating
     ) {
-        self.settingsViewModel = settingsViewModel
         self.notificationCenter = notificationCenter
-
+        self.settingsViewModel = settingsViewModel
+        pages = [
+            .general: GeneralSettingsViewController(viewModel: settingsViewModel),
+            .appearance: AppearanceViewController(viewModel: settingsViewModel),
+            .calendars: CalendarListViewController(viewModel: calendarsViewModel, source: .settings),
+            .keyboard: KeyboardViewController(),
+            .edgeDock: EdgeDockSettingsViewController(viewModel: settingsViewModel),
+            .about: AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
+        ]
         super.init(nibName: nil, bundle: nil)
-
-        title = ""
-
-        tabStyle = .toolbar
-
-        let general = NSTabViewItem(viewController: GeneralSettingsViewController(viewModel: settingsViewModel))
-        let appearance = NSTabViewItem(viewController: AppearanceViewController(viewModel: settingsViewModel))
-        let calendars = NSTabViewItem(
-            viewController: CalendarListViewController(viewModel: calendarsViewModel, source: .settings)
-        )
-        let keyboard = NSTabViewItem(viewController: KeyboardViewController())
-        let edgeDock = NSTabViewItem(viewController: EdgeDockSettingsViewController(viewModel: settingsViewModel))
-        let about = NSTabViewItem(
-            viewController: AboutViewController(
-                autoUpdater: autoUpdater,
-                launchServices: launchServices,
-                settingsViewModel: settingsViewModel
-            )
-        )
-
-        general.label = Strings.Settings.Tab.general
-        general.image = Icons.Settings.general
-
-        appearance.label = Strings.Settings.Tab.appearance
-        appearance.image = Icons.Settings.appearance
-
-        calendars.label = Strings.Settings.Tab.calendars
-        calendars.image = Icons.Settings.calendars
-
-        keyboard.label = Strings.Settings.Tab.keyboard
-        keyboard.image = Icons.Settings.keyboard
-
-        edgeDock.label = Strings.Settings.Tab.edgeDock
-        edgeDock.image = NSImage(systemSymbolName: "dock.rectangle", accessibilityDescription: nil)
-
-        about.label = Strings.Settings.Tab.about
-        about.image = Icons.Settings.about
-
-        tabViewItems = [general, appearance, calendars, keyboard, edgeDock, about]
-
-        setUpBindings()
-
-        setUpKeyboard()
+        title = Strings.Settings.title
+        preferredContentSize = NSSize(width: 780, height: 560)
     }
 
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     override func loadView() {
+        let root = AppearanceObservingView(frame: NSRect(origin: .zero, size: preferredContentSize))
+        root.wantsLayer = true
+        root.onAppearanceChanged = { [weak self] in self?.updateColors() }
+        view = root
+    }
 
-        super.loadView()
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        sidebar.wantsLayer = true
+        sidebar.layer?.cornerRadius = 14
+        sidebar.layer?.borderWidth = 1
+        sidebar.edgeInsets = .init(10)
+        sidebar.spacing = 4
+        sidebar.alignment = .leading
+        view.addSubview(sidebar)
+        sidebar.leading(equalTo: view, constant: 12)
+        sidebar.top(equalTo: view, constant: 12)
+        sidebar.bottom(equalTo: view, constant: -12)
+        sidebar.width(greaterThanOrEqualTo: 166)
+        sidebar.width(equalTo: 166, priority: .defaultLow)
 
-        let contentView = view
+        for tab in SettingsTab.allCases {
+            if tab == .about {
+                let spacer = NSView.spacer
+                sidebar.addArrangedSubview(spacer)
+                spacer.width(equalTo: 1)
+            }
+            let button = SidebarTabButton(tab: tab, target: self, action: #selector(choose(_:)))
+            button.height(equalTo: 36)
+            sidebar.addArrangedSubview(button)
+            button.width(equalTo: sidebar, constant: -20)
+            buttons[tab] = button
+        }
 
-        view.removeFromSuperview()
+        heading.font = .systemFont(ofSize: 23, weight: .bold)
+        view.addSubview(heading)
+        heading.top(equalTo: view, constant: 22)
+        heading.leading(equalTo: sidebar.trailingAnchor, constant: 24)
+        heading.trailing(lessThanOrEqualTo: view, constant: -24)
 
-        view = NSView().forAutoLayout()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.scrollerStyle = .overlay
+        scrollView.autohidesScrollers = true
+        view.addSubview(scrollView)
+        scrollView.leading(equalTo: heading.leadingAnchor)
+        scrollView.top(equalTo: heading.bottomAnchor, constant: 16)
+        scrollView.trailing(equalTo: view, constant: -12)
+        scrollView.bottom(equalTo: view, constant: -12)
+        scrollView.documentView = document.forAutoLayout()
+        let clip = scrollView.contentView
+        document.top(equalTo: clip)
+        document.leading(equalTo: clip)
+        document.width(greaterThanOrEqualTo: clip.widthAnchor)
+        document.width(equalTo: clip.widthAnchor, priority: .defaultLow)
 
-        view.addSubview(contentView)
+        keyboard.listen(in: self) { [weak self] event, key in
+            guard case .escape = key else { return event }
+            self?.view.window?.performClose(nil)
+            return nil
+        }
+        select(selection)
+    }
 
-        contentView.edges(equalTo: view, margins: Constants.padding)
+    @objc private func choose(_ sender: NSButton) {
+        if let tab = SettingsTab(rawValue: sender.tag) { select(tab) }
+    }
+
+    func select(_ tab: SettingsTab) {
+        selection = tab
+        guard isViewLoaded, let page = pages[tab], displayed !== page else { return }
+        view.window?.makeFirstResponder(nil)
+        displayed?.view.removeFromSuperview()
+        displayed?.removeFromParent()
+        displayed = page
+        addChild(page)
+        heading.stringValue = tab.label
+        document.addSubview(page.view)
+        page.view.edges(equalTo: document, margins: .init(bottom: 16, right: 12))
+        updateColors()
+        view.layoutSubtreeIfNeeded()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func updateColors() {
+        let dark = MarginTheme.isDark(view.effectiveAppearance)
+        view.layer?.backgroundColor = MarginTheme.canvasBackground(isDark: dark).cgColor
+        sidebar.layer?.backgroundColor = MarginTheme.sidebarBackground(isDark: dark).cgColor
+        sidebar.layer?.borderColor = MarginTheme.hairlineColor(isDark: dark).cgColor
+        heading.textColor = MarginTheme.primaryText(isDark: dark)
+        for (tab, button) in buttons {
+            button.apply(isDark: dark, active: tab == selection)
+        }
     }
 
     override func viewWillAppear() {
-
         super.viewWillAppear()
-
         settingsViewModel.toggleIsPresented.onNext(true)
-    }
-
-    override func viewDidAppear() {
-
-        super.viewDidAppear()
-
-        guard let window = view.window else { return }
-
-        window.styleMask.remove(.resizable)
-
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    override func viewDidDisappear() {
-
-        super.viewDidDisappear()
-
-        settingsViewModel.toggleIsPresented.onNext(false)
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) {
-
         settingsViewModel.windowDidBecomeKey()
     }
 
-    override func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
-
-        super.tabView(tabView, willSelect: tabViewItem)
-
-        view.window?.makeFirstResponder(nil)
-    }
-
-    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-
-        super.tabView(tabView, didSelect: tabViewItem)
-
-        guard
-            let tabViewItem,
-            let itemViewController = tabViewItem.viewController,
-            let itemView = tabViewItem.view,
-            let window = view.window
-        else { return }
-
-        itemView.isHidden = true
-
-        DispatchQueue.main.async {
-
-            let contentSize = sizeWithPadding(
-                itemViewController.view.fittingSize,
-                minWidth: Constants.minWidth
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if let window = view.window {
+            window.contentMinSize = NSSize(width: 660, height: 410)
+            window.styleMask.insert(.resizable)
+            notificationCenter.addObserver(
+                self, selector: #selector(becameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window
             )
-
-            self.preferredContentSize = contentSize
-
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.1
-                context.allowsImplicitAnimation = true
-                window.layoutIfNeeded()
-            }) {
-                itemView.animator().isHidden = false
-            }
         }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func setUpBindings() {
-
-        for (i, vc) in tabViewItems.compactMap(\.viewController).enumerated() {
-
-            Observable.merge(
-                vc.rx.viewDidLayout,
-                Scaling.observable.void()
-            )
-            .withLatestFrom(rx.observe(\.selectedTabViewItemIndex))
-            .matching(i)
-            .void()
-            .map { vc.view.fittingSize }
-            .distinctUntilChanged()
-            .skip(i > 0 ? 1 : 0)
-            .map { sizeWithPadding($0, minWidth: Constants.minWidth) }
-            .bind(to: rx.preferredContentSize)
-            .disposed(by: disposeBag)
-        }
+    @objc private func becameKey(_ notification: Notification) {
+        settingsViewModel.windowDidBecomeKey()
     }
 
-    private func setUpKeyboard() {
-
-        keyboard.listen(in: self) { [weak self] event, key -> NSEvent? in
-            guard let self else { return event }
-
-            switch key {
-            case .escape:
-                view.window?.performClose(nil)
-            default:
-                return event
-            }
-
-            return .none
-        }
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        notificationCenter.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        settingsViewModel.toggleIsPresented.onNext(false)
     }
 }
 
-private func sizeWithPadding(_ size: NSSize, minWidth: CGFloat) -> NSSize {
-    NSSize(
-        width: max(size.width, minWidth) + Constants.padding.horizontal,
-        height: size.height + Constants.padding.vertical
-    )
-}
+private extension SettingsTab {
+    var label: String {
+        switch self {
+        case .general: Strings.Settings.Tab.general
+        case .appearance: Strings.Settings.Tab.appearance
+        case .calendars: Strings.Settings.Tab.calendars
+        case .keyboard: Strings.Settings.Tab.keyboard
+        case .edgeDock: Strings.Settings.Tab.edgeDock
+        case .about: Strings.Settings.Tab.about
+        }
+    }
 
-private enum Constants {
-
-    static let padding: NSEdgeInsets = .init(top: 16, left: 24, bottom: 24, right: 24)
-    static let minWidth: CGFloat = 500
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .appearance: "circle.lefthalf.filled"
+        case .calendars: "calendar"
+        case .keyboard: "keyboard"
+        case .edgeDock: "rectangle.rightthird.inset.filled"
+        case .about: "info.circle"
+        }
+    }
 }

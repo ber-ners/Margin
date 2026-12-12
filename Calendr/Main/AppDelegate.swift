@@ -125,6 +125,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         print(Bundle.main.bundlePath)
+        if ProcessInfo.processInfo.environment["MARGIN_DEBUG_SHOW_WORKSPACE"] == "1" {
+            viewController?.openWorkspaceWindow()
+        }
         #endif
     }
 

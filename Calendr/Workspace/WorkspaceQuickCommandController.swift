@@ -19,18 +19,18 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
             switch self {
             case .task(let task): return task.title
             case .calendarItem(let item): return item.title
-            case .list(let list): return "清单: \(list.title)"
+            case .list(let list): return Strings.Workspace.commandList(list.title)
             }
         }
 
         var subtitle: String {
             switch self {
             case .task(let task):
-                return task.isUnscheduled ? "未安排任务" : "已安排 \(WorkspaceViewModel.formattedDuration(task.scheduledDuration))"
+                return task.isUnscheduled ? Strings.Workspace.commandTaskUnscheduled : Strings.Workspace.commandTaskScheduled(WorkspaceViewModel.formattedDuration(task.scheduledDuration))
             case .calendarItem(let item):
-                return item.isTimeBlock ? "时间块" : "日程"
+                return item.isTimeBlock ? Strings.Workspace.commandTimeBlock : Strings.Workspace.commandEvent
             case .list:
-                return "筛选清单"
+                return Strings.Workspace.commandFilterList
             }
         }
     }

@@ -35,15 +35,21 @@ class CalendarSettingsViewController: NSViewController, SettingsUI {
             showNextEventTitleCheckbox
         ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 10)
 
         let browserContent = NSStackView(views: [
             preferredBrowserLabel,
+            .spacer,
             BrowserPicker(viewModel: viewModel.browserPickerViewModel)
         ])
+        .with(alignment: .centerY)
 
-        let content = NSStackView(views: [holidayCalendarCheckbox, nextEventContent, browserContent])
-            .with(orientation: .vertical)
-            .with(spacing: Constants.sectionSpacing)
+        let content = makeFullWidthStack([
+            makeCard(holidayCalendarCheckbox),
+            makeCard(nextEventContent),
+            makeCard(browserContent)
+        ], spacing: 10)
 
         view.addSubview(content)
 
@@ -57,8 +63,8 @@ class CalendarSettingsViewController: NSViewController, SettingsUI {
         closeButton.top(equalTo: view, constant: 16)
         closeButton.trailing(equalTo: view, constant: -16)
 
-        let titleLabel = Label(text: viewModel.title)
-        titleLabel.textColor = .secondaryLabelColor
+        let titleLabel = Label(text: viewModel.title, font: .systemFont(ofSize: 15, weight: .semibold))
+        titleLabel.textColor = .labelColor
         titleLabel.alignment = .center
 
         view.addSubview(titleLabel)
@@ -67,7 +73,7 @@ class CalendarSettingsViewController: NSViewController, SettingsUI {
         titleLabel.leading(equalTo: view, constant: 50)
         titleLabel.trailing(equalTo: view, constant: -50)
 
-        view.width(greaterThanOrEqualTo: 300)
+        view.width(greaterThanOrEqualTo: 380)
 
         setUpBindings()
     }
@@ -104,6 +110,10 @@ class CalendarSettingsViewController: NSViewController, SettingsUI {
             observer: viewModel.showNextEventObserver
         )
         .disposed(by: disposeBag)
+
+        viewModel.showNextEvent
+            .bind(to: showNextEventTitleCheckbox.rx.isEnabled)
+            .disposed(by: disposeBag)
 
         bind(
             control: showNextEventTitleCheckbox,

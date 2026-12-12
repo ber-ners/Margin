@@ -25,20 +25,19 @@ class GlobalShortcutsViewController: NSViewController, SettingsUI {
         setUpContent()
     }
 
-    private lazy var contentView = NSStackView(
-        views: [
-            makeShortcut(text: GlobalShortcuts.openCalendar, for: .showMainPopover),
-            makeShortcut(text: GlobalShortcuts.newEvent, for: .newEvent),
-            makeShortcut(text: GlobalShortcuts.newReminder, for: .newReminder),
-            makeShortcut(text: GlobalShortcuts.openNextEvent, for: .showNextEventPopover),
-            makeShortcut(text: GlobalShortcuts.openNextEventOptions, for: .showNextEventOptions),
-            makeShortcut(text: GlobalShortcuts.joinNextEvent, for: .joinNextEvent),
-            makeShortcut(text: GlobalShortcuts.openNextReminder, for: .showNextReminderPopover),
-            makeShortcut(text: GlobalShortcuts.openNextReminderOptions, for: .showNextReminderOptions),
-        ])
-        .with(orientation: .vertical)
-        .with(alignment: .width)
-        .with(insets: .init(top: Constants.contentSpacing))
+    private lazy var contentView = makeFullWidthStack([
+        makeShortcut(text: Strings.Inbox.quickCapture, for: .quickCapture),
+        makeShortcut(text: Strings.Settings.EdgeDock.toggleShortcut, for: .toggleEdgeDock),
+        makeShortcut(text: Strings.Settings.EdgeDock.quickAddShortcut, for: .edgeDockQuickAdd),
+        makeShortcut(text: GlobalShortcuts.openCalendar, for: .showMainPopover),
+        makeShortcut(text: GlobalShortcuts.newEvent, for: .newEvent),
+        makeShortcut(text: GlobalShortcuts.newReminder, for: .newReminder),
+        makeShortcut(text: GlobalShortcuts.openNextEvent, for: .showNextEventPopover),
+        makeShortcut(text: GlobalShortcuts.openNextEventOptions, for: .showNextEventOptions),
+        makeShortcut(text: GlobalShortcuts.joinNextEvent, for: .joinNextEvent),
+        makeShortcut(text: GlobalShortcuts.openNextReminder, for: .showNextReminderPopover),
+        makeShortcut(text: GlobalShortcuts.openNextReminderOptions, for: .showNextReminderOptions),
+    ], spacing: 10)
 
     private func setUpContent() {
 
@@ -58,7 +57,14 @@ class GlobalShortcutsViewController: NSViewController, SettingsUI {
         recorder.font = .systemFont(ofSize: 12)
         recorder.setContentHuggingPriority(.required, for: .horizontal)
 
-        return NSStackView(views: [label, recorder])
+        recorder.setAccessibilityLabel(text)
+        switch name {
+        case .toggleEdgeDock: recorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.toggle")
+        case .edgeDockQuickAdd: recorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.quickAdd")
+        case .quickCapture: recorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.quickCapture")
+        default: break
+        }
+        return NSStackView(views: [label, .spacer, recorder]).with(alignment: .centerY)
     }
 }
 

@@ -277,7 +277,6 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         quickAddField.bezelStyle = .roundedBezel
         quickAddField.font = .systemFont(ofSize: 12)
         quickAddField.focusRingType = .default
-        quickAddField.placeholderString = Strings.EdgeDock.Tasks.capturePlaceholder
         quickAddField.setAccessibilityLabel(Strings.EdgeDock.Tasks.capturePlaceholder)
         quickAddField.setAccessibilityHelp("Type a task or idea and press Return to capture it")
         quickAddField.setAccessibilityIdentifier("edgeDock.tasks.quickAddField")
@@ -385,7 +384,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             accessibilityDescription: isCompleted ? "Mark Incomplete" : "Complete",
             pointSize: 13.5,
             weight: .medium,
-            tintColor: isOverdue ? .systemRed : (isCompleted ? item.calendar.color : .secondaryLabelColor)
+            tintColor: isOverdue ? MarginTheme.currentTimeRed : (isCompleted ? item.calendar.color : .secondaryLabelColor)
         )
         checkbox.tag = index
         checkbox.target = self
@@ -534,7 +533,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
                 button.contentTintColor = muted
             }
             for checkbox in rowOverdueCheckboxes {
-                checkbox.contentTintColor = .systemRed
+                checkbox.contentTintColor = MarginTheme.currentTimeRed
             }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             progressTrack.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(

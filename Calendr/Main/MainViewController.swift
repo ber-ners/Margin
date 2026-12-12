@@ -17,8 +17,7 @@ class MainViewController: NSViewController {
         settingsViewModel: settingsViewModel,
         calendarsViewModel: calendarListViewModel,
         notificationCenter: notificationCenter,
-        autoUpdater: autoUpdater,
-        launchServices: launchServices
+        autoUpdater: autoUpdater
     )
 
     // Views
@@ -75,7 +74,8 @@ class MainViewController: NSViewController {
     private let dockPolicyManager = DockPolicyManager()
     private lazy var workspaceViewModel = WorkspaceViewModel(
         dataProvider: workspaceDataProvider,
-        dateProvider: dateProvider
+        dateProvider: dateProvider,
+        workspaceAppearance: settingsViewModel.workspaceAppearance
     )
     private lazy var workspaceWindowController = WorkspaceWindowController(viewModel: workspaceViewModel)
 
@@ -475,6 +475,10 @@ class MainViewController: NSViewController {
             self?.dockPolicyManager.setMainWindowVisible(isVisible)
         }
 
+        workspaceWindowController.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+
         settingsViewModel.dockVisibilityMode
             .bind { [weak self] mode in
                 self?.dockPolicyManager.setMode(mode)
@@ -656,7 +660,7 @@ class MainViewController: NSViewController {
             alert.messageText = error.title
             alert.informativeText = error.message
 
-            if let window = settingsViewController.tabViewItems[SettingsTab.about.rawValue].view?.window {
+            if settingsViewController.isViewLoaded, let window = settingsViewController.view.window {
                 alert.beginSheetModal(for: window)
             } else {
                 alert.runModal()
@@ -727,10 +731,10 @@ class MainViewController: NSViewController {
             .bind { [weak self] tab, shouldPresent in
                 guard let self else { return }
 
+                settingsViewController.select(tab)
                 if shouldPresent {
                     presentAsModalWindow(settingsViewController)
                 }
-                settingsViewController.selectedTabViewItemIndex = tab.rawValue
             }
             .disposed(by: disposeBag)
     }

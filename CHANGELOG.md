@@ -11,6 +11,12 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Expand tasks in a collapsible panel beside the calendar and jump to any scheduled session.
+
+- Plan one task across multiple dates with individual durations or Option-drag its calendar block to add another session.
+
+- Schedule multiple tasks together or back to back, customize their duration, preview overlaps and undo a drop in one step.
+
 - Ship Margin.app with its own sandbox, launcher, version and GitHub update channel.
 - Check incoming signatures and versions in a staging directory before installation.
 - Remove Docker development sandboxes and duplicate build and release tooling.
@@ -28,6 +34,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Make the Workspace window translucent: both columns now use a frosted `NSVisualEffectView` with a thin color cast so the desktop wallpaper shows through, in light and dark appearances. Add a Window Background setting (Translucent / Solid) to switch back to the previous opaque colors.
 - Gate disabled Edge Dock queries, coalesce EventKit change bursts (`150ms`), eliminate idle/hidden timers, cache shape masks, and check authorization before querying.
 
 ### Engineering

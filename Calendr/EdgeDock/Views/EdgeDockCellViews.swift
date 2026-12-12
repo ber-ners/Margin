@@ -909,7 +909,7 @@ extension EdgeDockMockModule {
                 badgeText: "\(day)",
                 subtitle: weekdayDisplay,
                 progress: nil,
-                accentColor: .systemRed,
+                accentColor: MarginTheme.currentTimeRed,
                 sampleItems: [snapshot.date.shortMonthText],
                 supportsInput: false
             )

@@ -29,7 +29,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         accessibilityDescription: Strings.EdgeDock.Date.openCalendar,
         pointSize: 13,
         weight: .medium,
-        tintColor: .systemRed
+        tintColor: MarginTheme.currentTimeRed
     )
     private let lunarContainer = EdgeDockFlippedView()
     private let lunarLabel = NSTextField(labelWithString: "")
@@ -131,7 +131,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
 
         // Header
         dayNumberLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .bold)
-        dayNumberLabel.textColor = .systemRed
+        dayNumberLabel.textColor = MarginTheme.currentTimeRed
         dayNumberLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         weekdayLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -291,7 +291,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.setAccessibilityIdentifier("edgeDock.date.day.\(dayNumber)")
 
                 if isSelected {
-                    button.layer?.backgroundColor = NSColor.systemRed.cgColor
+                    button.layer?.backgroundColor = MarginTheme.currentTimeRed.cgColor
                     button.contentTintColor = .white
                     button.attributedTitle = NSAttributedString(
                         string: "\(dayNumber)",
@@ -301,11 +301,11 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                         ]
                     )
                 } else if isToday {
-                    button.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.18).cgColor
+                    button.layer?.backgroundColor = MarginTheme.currentTimeRed.withAlphaComponent(0.18).cgColor
                     button.attributedTitle = NSAttributedString(
                         string: "\(dayNumber)",
                         attributes: [
-                            .foregroundColor: NSColor.systemRed,
+                            .foregroundColor: MarginTheme.currentTimeRed,
                             .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
                         ]
                     )

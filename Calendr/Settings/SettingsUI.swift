@@ -9,43 +9,63 @@ import Cocoa
 import RxSwift
 
 protocol SettingsUI: NSViewController {
-    typealias Constants = SettingsUIConstants
     typealias Slider = SettingsUISlider
-    typealias Sections = CompositeDisposableWrapper
 }
 
 extension SettingsUI {
 
-    func makeDivider() -> DisposableWrapper<NSView> {
-
-        let divider: NSView = .spacer(height: 1)
-        divider.wantsLayer = true
-
-        let disposable = divider.rx.updateLayer
-            .map { NSColor.tertiaryLabelColor.effectiveCGColor }
-            .bind(to: divider.layer!.rx.backgroundColor)
-
-        return .init(value: divider, disposable: disposable)
+    func makeSection(title: String, content: NSView) -> NSView {
+        let label = Label(text: title, font: .systemFont(ofSize: 13, weight: .semibold))
+        let group = makeFullWidthStack([label, content], spacing: 12)
+        return makeCard(group)
     }
 
-    func makeSection(title: String, content: NSView) -> DisposableWrapper<NSView> {
+    func makeCard(_ content: NSView) -> NSView {
+        let card = AppearanceObservingView()
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.layer?.borderWidth = 1
+        card.onAppearanceChanged = { [weak card] in
+            guard let card else { return }
+            let dark = MarginTheme.isDark(card.effectiveAppearance)
+            card.layer?.backgroundColor = MarginTheme.sidebarBackground(isDark: dark).cgColor
+            card.layer?.borderColor = MarginTheme.hairlineColor(isDark: dark).cgColor
+        }
+        card.onAppearanceChanged?()
+        card.addSubview(content)
+        content.edges(equalTo: card, margins: .init(horizontal: 16, vertical: 14))
+        return card
+    }
 
-        let label = Label(text: title, font: .systemFont(ofSize: 14, weight: .semibold))
+    func installSections(_ sections: [NSView]) {
+        let stack = makeFullWidthStack(sections, spacing: 12)
+        view.addSubview(stack)
+        stack.edges(equalTo: view)
+    }
 
-        let (divider, disposable) = makeDivider().unwrap()
+    func makeFullWidthStack(_ views: [NSView], spacing: CGFloat = 12) -> NSStackView {
+        let stack = NSStackView(views: views)
+            .with(orientation: .vertical)
+            .with(alignment: .leading)
+            .with(spacing: spacing)
+        stretchArrangedSubviews(in: stack)
+        return stack
+    }
 
-        let stackView = NSStackView(views: [
-            label,
-            divider,
-            content
-        ])
-        .with(orientation: .vertical)
-        .with(spacing: 6)
-        .with(spacing: 12, after: divider)
+    func stretchArrangedSubviews(in stack: NSStackView, matching views: [NSView]? = nil) {
+        let horizontalInset = stack.edgeInsets.left + stack.edgeInsets.right
+        for item in views ?? stack.arrangedSubviews {
+            item.width(equalTo: stack, constant: -horizontalInset)
+        }
+    }
 
-        stackView.setHuggingPriority(.defaultHigh, for: .horizontal)
-
-        return .init(value: stackView, disposable: disposable)
+    func makeSettingRow(_ views: [NSView], spacing: CGFloat = 8) -> NSStackView {
+        if let first = views.first as? Checkbox {
+            first.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        }
+        return NSStackView(views: views)
+            .with(alignment: .centerY)
+            .with(spacing: spacing)
     }
 
     func makeToolTip(_ text: String) -> DisposableWrapper<NSView> {
@@ -132,11 +152,4 @@ enum SettingsUISlider {
         slider.refusesFirstResponder = true
         return slider
     }
-}
-
-enum SettingsUIConstants {
-
-    static let sectionSpacing: CGFloat = 24
-    static let contentSpacing: CGFloat = 12
-    static let scrollbarWidth: CGFloat = 16
 }

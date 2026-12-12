@@ -122,6 +122,152 @@ struct WorkspaceViewModelTests {
         #expect(blocks.count == 1)
     }
 
+    @Test @MainActor func taskPanelExpandsAndNavigatesAfterRefresh() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Study"))
+        let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
+        let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(dates.now, 25), (nextWeek, 45)]))
+        let controller = WorkspaceCalendarViewController(viewModel: vm)
+        let root = controller.view
+        root.setFrameSize(NSSize(width: 840, height: 700))
+        controller.setTaskPanelHidden(false)
+        root.layoutSubtreeIfNeeded()
+        let children = root.subviews.flatMap(\.subviews)
+        let panel = try #require(children.compactMap { $0 as? WorkspaceTaskPanel }.first)
+        let timeline = try #require(children.compactMap { $0 as? NSScrollView }.first)
+        #expect(timeline.frame.width + panel.frame.width == root.bounds.width)
+        #expect(panel.frame.width >= 208)
+        let scroll = try #require(panel.subviews.compactMap { $0 as? NSScrollView }.first)
+        let outline = try #require(scroll.documentView as? NSOutlineView)
+        #expect(vm.scheduleTasks(plan))
+        #expect(outline.numberOfRows == 1)
+        outline.expandItem(outline.item(atRow: 0))
+        #expect(outline.numberOfRows == 3)
+        controller.setTaskPanelHidden(true)
+        root.layoutSubtreeIfNeeded()
+        #expect(timeline.frame.width == root.bounds.width)
+        controller.setTaskPanelHidden(false)
+        _ = try #require(vm.quickCaptureTask(title: "Other"))
+        #expect(outline.numberOfRows == 4)
+        let lastSession = try #require((0..<outline.numberOfRows).last { outline.level(forRow: $0) == 1 })
+        outline.selectRowIndexes(IndexSet(integer: lastSession), byExtendingSelection: false)
+        #expect(outline.sendAction(outline.action, to: outline.target))
+        let focus = try vm.focusDate.value()
+        #expect(dates.calendar.isDate(focus, inSameDayAs: nextWeek))
+        let child = try #require(outline.item(atRow: lastSession))
+        outline.collapseItem(outline.parent(forItem: child))
+        #expect(outline.numberOfRows == 2)
+    }
+
+    @Test func taskPanelGroupsAcrossWeeksWithoutMixingIdenticalTitles() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Study"))
+        var other = try #require(vm.quickCaptureTask(title: "Study"))
+        other.listId = UUID()
+        let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
+        let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
+        let groups = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: nil, showCompleted: false)
+        #expect(groups.count == 2)
+        let scheduled = try #require(groups.first { $0.task.id == task.id })
+        #expect(scheduled.sessions.map(\.startDate) == [dates.now, nextWeek])
+        #expect(groups.first { $0.task.id == other.id }?.sessions.isEmpty == true)
+        other.isCompleted = true
+        let hidden = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: other.listId, showCompleted: false)
+        #expect(hidden.isEmpty)
+        let visible = WorkspaceTaskSchedule.group(tasks: [task, other], blocks: plan, list: other.listId, showCompleted: true)
+        #expect(visible.map(\.task.id) == [other.id])
+    }
+
+    @Test func oneTaskAcrossSeparateDaysSupportsIndependentRemovalAndUndo() throws {
+        let (provider, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let first = dates.now
+        let later = try #require(dates.calendar.date(byAdding: .day, value: 3, to: first))
+        let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(first, 25), (later, 90)]))
+        #expect(vm.scheduleTasks(plan))
+        let tasks = try #require(provider.tasks.take(1).lastValue())
+        #expect(tasks.map(\.id) == [task.id])
+        #expect(tasks.first?.scheduledBlockCount == 2)
+        #expect(tasks.first?.scheduledDuration == 6900)
+        let blocks = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(blocks.map(\.startDate) == [first, later])
+        #expect(blocks.allSatisfy { $0.taskId == task.id })
+        let early = try #require(blocks.first)
+        vm.unscheduleTimeBlock(blockId: early.id)
+        let remaining = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(remaining.map(\.startDate) == [later])
+        vm.undoManager.undo()
+        let restored = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(restored.count == 2)
+        vm.undoManager.undo()
+        let cleared = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(cleared.isEmpty)
+        let inbox = try #require(provider.tasks.take(1).lastValue())
+        #expect(inbox.first?.isUnscheduled == true)
+    }
+
+    @Test func sessionPlanRejectsDuplicateAndInvalidRows() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let start = dates.now
+        #expect(WorkspaceViewModel.sessionPlan(task: task, sessions: []) == nil)
+        #expect(WorkspaceViewModel.sessionPlan(task: task, sessions: [(start, 25), (start, 25)]) == nil)
+        #expect(WorkspaceViewModel.sessionPlan(task: task, sessions: [(start, 0)]) == nil)
+        #expect(WorkspaceViewModel.sessionPlan(task: task, sessions: [(start, 1441)]) == nil)
+    }
+
+    @Test func simultaneousDropKeepsExistingBlocksAndUndoesTogether() throws {
+        let (provider, dates, vm) = makeTestContext()
+        let a = try #require(vm.quickCaptureTask(title: "A"))
+        let b = try #require(vm.quickCaptureTask(title: "B"))
+        let existing = try #require(vm.scheduleTask(taskId: a.id, startDate: dates.now))
+        let plan = TaskDropOptions().plan(tasks: [a, b, a], start: dates.now, optionPressed: false)
+        #expect(plan.map(\.taskId) == [a.id, b.id])
+        #expect(plan.allSatisfy { $0.startDate == dates.now && $0.endDate.timeIntervalSince($0.startDate) == 3600 })
+        #expect(vm.scheduleTasks(plan))
+        let blocks = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(blocks.count == 3)
+        vm.undoManager.undo()
+        let remaining = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(remaining.map(\.id) == [existing.id])
+        vm.undoManager.redo()
+        let restored = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(Set(restored.map(\.id)) == Set(blocks.map(\.id)))
+    }
+
+    @Test func failedDropRollsBackOnlyNewBlocks() throws {
+        let (provider, dates, vm) = makeTestContext()
+        let a = try #require(vm.quickCaptureTask(title: "A"))
+        let b = try #require(vm.quickCaptureTask(title: "B"))
+        let existing = try #require(vm.scheduleTask(taskId: a.id, startDate: dates.now))
+        let plan = TaskDropOptions().plan(tasks: [a, b], start: dates.now, optionPressed: false)
+        provider.deleteTask(id: b.id)
+        #expect(!vm.scheduleTasks(plan))
+        let blocks = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(blocks.map(\.id) == [existing.id])
+        vm.undoManager.undo()
+        let remaining = try #require(provider.timeBlocks.take(1).lastValue())
+        #expect(remaining.isEmpty)
+    }
+
+    @Test func optionReversesEitherModeAndShortCardsStaySelectable() throws {
+        let (_, dates, vm) = makeTestContext()
+        let tasks = try ["A", "B", "C"].map { title in try #require(vm.quickCaptureTask(title: title)) }
+        let start = dates.calendar.startOfDay(for: dates.now)
+        let options = TaskDropOptions(sequential: true, minutes: 5)
+        let series = options.plan(tasks: tasks, start: start, optionPressed: false)
+        #expect(series.map { $0.startDate.timeIntervalSince(start) } == [0, 300, 600])
+        #expect(options.plan(tasks: tasks, start: start, optionPressed: true).allSatisfy { $0.startDate == start })
+        #expect(TaskDropOptions(minutes: 5).plan(tasks: tasks, start: start, optionPressed: true) == series)
+        let cards = TimelineLayout.layout(items: series.map(WorkspaceCalendarItem.timeBlock),
+                                          days: [start], canvasWidth: 170, calendar: dates.calendar)
+        #expect(cards.count == 3)
+        for card in cards {
+            #expect(card.frame.maxX <= 170)
+            #expect(!cards.contains { $0.item.id != card.item.id && $0.frame.intersects(card.frame) })
+        }
+    }
+
     @Test func reorderTasksPersistsOrder() throws {
         let (provider, _, vm) = makeTestContext()
         let t1 = try #require(vm.quickCaptureTask(title: "A"))

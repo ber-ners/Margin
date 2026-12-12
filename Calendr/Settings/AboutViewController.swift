@@ -10,71 +10,45 @@ import RxSwift
 
 class AboutViewController: NSViewController, SettingsUI {
 
-    private let quitButton: NSButton
     private let licensesButton: NSButton
-    private let linkView: NSTextView
     private let newVersionButton: NSButton
     private let autoCheckForUpdatesCheckbox: Checkbox
-    private let launchServices: LaunchServiceProviding
     private let autoUpdater: AutoUpdating
     private let viewModel: SettingsViewModel
 
     private let disposeBag = DisposeBag()
 
-    init(autoUpdater: AutoUpdating, launchServices: LaunchServiceProviding, settingsViewModel: SettingsViewModel) {
+    init(autoUpdater: AutoUpdating, settingsViewModel: SettingsViewModel) {
 
         self.autoUpdater = autoUpdater
-        self.launchServices = launchServices
         self.viewModel = settingsViewModel
-
-        linkView = NSTextView()
-        linkView.string = "https://github.com/ber-ners/Margin"
-        linkView.backgroundColor = .clear
-        linkView.linkTextAttributes?[.underlineColor] = NSColor.clear
-        linkView.isAutomaticLinkDetectionEnabled = true
-        linkView.checkTextInDocument(nil)
-        linkView.isEditable = false
-        linkView.alignment = .center
-        linkView.height(equalTo: 15)
-        linkView.setAccessibilityLabel("Margin · GitHub")
-        linkView.setAccessibilityIdentifier("about.calendrLink")
 
         licensesButton = NSButton()
         licensesButton.title = Strings.About.licensesButton
         licensesButton.bezelStyle = .accessoryBarAction
+        licensesButton.setContentHuggingPriority(.required, for: .horizontal)
         licensesButton.setAccessibilityLabel(Strings.About.licensesLabel)
         licensesButton.setAccessibilityHelp(Strings.About.licensesHelp)
         licensesButton.setAccessibilityIdentifier("about.licensesButton")
 
         newVersionButton = NSButton()
+        newVersionButton.setContentHuggingPriority(.required, for: .horizontal)
         newVersionButton.setAccessibilityIdentifier("about.checkForUpdatesButton")
 
         autoCheckForUpdatesCheckbox = Checkbox(title: Strings.AutoUpdate.checkAutomatically)
         autoCheckForUpdatesCheckbox.setContentHuggingPriority(.required, for: .horizontal)
         autoCheckForUpdatesCheckbox.setAccessibilityIdentifier("about.autoUpdateCheckbox")
 
-        quitButton = NSButton()
-        quitButton.setAccessibilityIdentifier("about.quitButton")
-
         super.init(nibName: nil, bundle: nil)
 
         licensesButton.target = self
         licensesButton.action = #selector(showLicenses)
 
-        quitButton.title = Strings.quit
-        quitButton.target = self
-        quitButton.action = #selector(terminate)
-        quitButton.refusesFirstResponder = true
-
         newVersionButton.target = self
         newVersionButton.refusesFirstResponder = true
-        newVersionButton.bezelStyle = .accessoryBarAction
+        newVersionButton.bezelStyle = .rounded
 
         setUpBindings()
-    }
-
-    @objc func terminate() {
-        launchServices.terminate()
     }
 
     override func viewDidLoad() {
@@ -87,59 +61,25 @@ class AboutViewController: NSViewController, SettingsUI {
             appVersion.append(" (\(BuildConfig.buildNumber))")
         }
 
-        let titleLabel = Label(text: "Margin", font: .systemFont(ofSize: 18, weight: .bold), align: .center)
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.size(equalTo: 72)
+        let titleLabel = Label(text: "Margin", font: .systemFont(ofSize: 24, weight: .bold))
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         titleLabel.setAccessibilityIdentifier("about.appTitle")
+        let version = Label(text: appVersion, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor)
+        version.setContentHuggingPriority(.required, for: .horizontal)
+        let name = NSStackView(views: [titleLabel, version, .spacer]).with(alignment: .firstBaseline).with(spacing: 8)
+        let subtitle = Label(text: Strings.About.subtitle, font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+        subtitle.lineBreakMode = .byWordWrapping
+        subtitle.maximumNumberOfLines = 0
+        subtitle.setAccessibilityIdentifier("about.appSubtitle")
+        let identity = makeFullWidthStack([name, subtitle], spacing: 4)
+        let product = NSStackView(views: [icon, identity]).with(alignment: .centerY).with(spacing: 16)
 
-        let subtitleLabel = Label(
-            text: Strings.About.subtitle,
-            font: .systemFont(ofSize: 12),
-            color: .secondaryLabelColor,
-            align: .center
-        )
-        subtitleLabel.setAccessibilityIdentifier("about.appSubtitle")
-
-        let calendrCreditLabel = Label(
-            text: Strings.About.calendrCredit(String(BuildConfig.date.suffix(4))),
-            font: .systemFont(ofSize: 11.5),
-            color: .secondaryLabelColor,
-            align: .center
-        )
-        calendrCreditLabel.setAccessibilityIdentifier("about.calendrCredit")
-
-        let tokenMonitorCreditLabel = Label(
-            text: Strings.About.tokenMonitorCredit,
-            font: .systemFont(ofSize: 11.5),
-            color: .secondaryLabelColor,
-            align: .center
-        )
-        tokenMonitorCreditLabel.setAccessibilityIdentifier("about.tokenMonitorCredit")
-
-        let stackView = NSStackView(views: [
-            titleLabel,
-            subtitleLabel,
-            .spacer(height: 2),
-            Label(text: appVersion, font: .systemFont(ofSize: 13), align: .center),
-            Label(text: "\(BuildConfig.date) - \(BuildConfig.time)", color: .secondaryLabelColor, align: .center),
-            .spacer(height: 6),
-            calendrCreditLabel,
-            linkView,
-            tokenMonitorCreditLabel,
-            .spacer(height: 4),
-            licensesButton,
-            .spacer(height: Constants.sectionSpacing),
-            newVersionButton,
-            .spacer(height: 0),
-            autoCheckForUpdatesCheckbox,
-            .spacer(height: Constants.sectionSpacing),
-            quitButton
-        ])
-        .with(insets: .init(vertical: Constants.sectionSpacing))
-        .with(orientation: .vertical)
-        .with(alignment: .centerX)
-
-        view.addSubview(stackView)
-
-        stackView.edges(equalTo: view)
+        let updates = NSStackView(views: [autoCheckForUpdatesCheckbox, .spacer, newVersionButton])
+            .with(alignment: .centerY)
+        let credits = NSStackView(views: [licensesButton, .spacer]).with(alignment: .centerY)
+        installSections([makeCard(product), makeCard(updates), credits])
     }
 
     private func setUpBindings() {
@@ -187,7 +127,11 @@ class AboutViewController: NSViewController, SettingsUI {
     @objc private func showLicenses() {
         let alert = NSAlert()
         alert.messageText = Strings.About.licensesAlertTitle
-        alert.informativeText = Strings.About.licensesAlertMessage
+        alert.informativeText = [
+            Strings.About.licensesAlertMessage,
+            Strings.About.calendrCredit(String(BuildConfig.date.suffix(4))),
+            Strings.About.tokenMonitorCredit
+        ].joined(separator: "\n")
         alert.alertStyle = .informational
         alert.addButton(withTitle: Strings.About.close)
 

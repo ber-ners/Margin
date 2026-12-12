@@ -85,6 +85,7 @@ enum Prefs {
 
     // Appearance
     static let appearanceMode = "appearance_mode"
+    static let workspaceAppearance = "workspace_appearance"
     static let transparencyLevel = "transparency_level"
     static let textScaling = "text_scaling"
 
@@ -190,6 +191,7 @@ func registerDefaultPrefs(
 
         // Appearance
         Prefs.appearanceMode: 0,
+        Prefs.workspaceAppearance: WorkspaceAppearance.glass.rawValue,
         Prefs.transparencyLevel: 2,
         Prefs.textScaling: 1,
 
@@ -562,6 +564,11 @@ extension LocalStorageProvider {
     @objc dynamic var appearanceMode: Int {
         get { integer(forKey: Prefs.appearanceMode) }
         set { set(newValue, forKey: Prefs.appearanceMode) }
+    }
+
+    @objc dynamic var workspaceAppearance: Int {
+        get { integer(forKey: Prefs.workspaceAppearance) }
+        set { set(newValue, forKey: Prefs.workspaceAppearance) }
     }
 
     @objc dynamic var transparencyLevel: Int {

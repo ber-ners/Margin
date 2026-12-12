@@ -7,7 +7,6 @@
 //
 
 import Cocoa
-import KeyboardShortcuts
 import RxSwift
 
 final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
@@ -26,18 +25,12 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
     // Content
     private let showLunarCheckbox = Checkbox(title: Strings.Settings.Calendar.showLunarCalendar)
-    private let showUndatedRemindersCheckbox = Checkbox(title: Strings.Settings.EdgeDock.showUndatedReminders)
 
     // Modules
     private let dateModuleCheckbox = Checkbox(title: Strings.EdgeDock.Date.title)
     private let tasksModuleCheckbox = Checkbox(title: Strings.EdgeDock.Tasks.title)
     private let eventsModuleCheckbox = Checkbox(title: Strings.Settings.events)
     private let pomodoroModuleCheckbox = Checkbox(title: Strings.EdgeDock.Pomodoro.title)
-
-    // Shortcuts
-    private let toggleDockRecorder = KeyboardShortcuts.RecorderCocoa(for: .toggleEdgeDock)
-    private let quickAddRecorder = KeyboardShortcuts.RecorderCocoa(for: .edgeDockQuickAdd)
-    private let quickCaptureRecorder = KeyboardShortcuts.RecorderCocoa(for: .quickCapture)
 
     init(viewModel: SettingsViewModel) {
         self.viewModel = viewModel
@@ -54,69 +47,45 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        let stackView = NSStackView(
-            views: Sections.create([
-                makeSection(title: Strings.Settings.Tab.edgeDock, content: generalContent),
-                makeSection(title: Strings.Settings.EdgeDock.modules, content: modulesContent),
-                makeSection(title: Strings.Settings.Keyboard.GlobalShortcuts.title, content: shortcutsContent),
-            ])
-            .disposed(by: disposeBag)
-        )
-        .with(spacing: Constants.sectionSpacing)
-        .with(orientation: .vertical)
-
-        stackView.setHuggingPriority(.defaultHigh, for: .horizontal)
-        stackView.setHuggingPriority(.required, for: .vertical)
-
-        view.addSubview(stackView)
-        stackView.edges(equalTo: view)
+        installSections([
+            makeCard(generalContent),
+            makeSection(title: Strings.Settings.EdgeDock.modules, content: modulesContent)
+        ])
         configureAccessibility()
     }
 
     private func configureAccessibility() {
         enabledCheckbox.setAccessibilityIdentifier("settings.edgeDock.enabled")
-        enabledCheckbox.setAccessibilityHelp("Enable or disable the screen-edge dock")
+        enabledCheckbox.setAccessibilityHelp(Strings.Settings.EdgeDock.enable)
 
-        modeDropdown.setAccessibilityLabel("Edge Dock Behavior")
+        modeDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.behavior)
         modeDropdown.setAccessibilityIdentifier("settings.edgeDock.mode")
 
-        sideDropdown.setAccessibilityLabel("Screen Edge")
+        sideDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.screenEdge)
         sideDropdown.setAccessibilityIdentifier("settings.edgeDock.side")
 
-        sizeDropdown.setAccessibilityLabel("Dock Size")
+        sizeDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.dockSize)
         sizeDropdown.setAccessibilityIdentifier("settings.edgeDock.size")
 
         showLunarCheckbox.setAccessibilityIdentifier("settings.edgeDock.showLunar")
-        showUndatedRemindersCheckbox.setAccessibilityIdentifier("settings.edgeDock.showUndatedReminders")
 
-        dateModuleCheckbox.setAccessibilityLabel("Date module")
+        dateModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Date.title)
         dateModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.date")
-        tasksModuleCheckbox.setAccessibilityLabel("Tasks module")
+        tasksModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Tasks.title)
         tasksModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.tasks")
-        eventsModuleCheckbox.setAccessibilityLabel("Events module")
+        eventsModuleCheckbox.setAccessibilityLabel(Strings.Settings.events)
         eventsModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.events")
         pomodoroModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Pomodoro.title)
         pomodoroModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.pomodoro")
-
-        toggleDockRecorder.setAccessibilityLabel("Toggle Edge Dock shortcut")
-        toggleDockRecorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.toggle")
-        quickAddRecorder.setAccessibilityLabel("Edge Dock Quick Add shortcut")
-        quickAddRecorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.quickAdd")
-        quickCaptureRecorder.setAccessibilityLabel("Quick Capture shortcut")
-        quickCaptureRecorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.quickCapture")
 
         enabledCheckbox.nextKeyView = modeDropdown
         modeDropdown.nextKeyView = sideDropdown
         sideDropdown.nextKeyView = sizeDropdown
         sizeDropdown.nextKeyView = showLunarCheckbox
-        showLunarCheckbox.nextKeyView = showUndatedRemindersCheckbox
-        showUndatedRemindersCheckbox.nextKeyView = dateModuleCheckbox
+        showLunarCheckbox.nextKeyView = dateModuleCheckbox
         dateModuleCheckbox.nextKeyView = tasksModuleCheckbox
         tasksModuleCheckbox.nextKeyView = eventsModuleCheckbox
         eventsModuleCheckbox.nextKeyView = pomodoroModuleCheckbox
-        pomodoroModuleCheckbox.nextKeyView = toggleDockRecorder
-        toggleDockRecorder.nextKeyView = quickAddRecorder
-        quickAddRecorder.nextKeyView = quickCaptureRecorder
     }
 
     private lazy var generalContent: NSView = {
@@ -129,15 +98,23 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         sizeDropdown.isBordered = false
         sizeDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
-        return NSStackView(views: [
+        let modeRow = makeSettingRow([modeLabel, .spacer, modeDropdown])
+        let sideRow = makeSettingRow([sideLabel, .spacer, sideDropdown])
+        let sizeRow = makeSettingRow([sizeLabel, .spacer, sizeDropdown])
+
+        let stack = NSStackView(views: [
             enabledCheckbox,
-            NSStackView(views: [modeLabel, .spacer, modeDropdown]),
-            NSStackView(views: [sideLabel, .spacer, sideDropdown]),
-            NSStackView(views: [sizeLabel, .spacer, sizeDropdown]),
+            modeRow,
+            sideRow,
+            sizeRow,
             showLunarCheckbox,
-            showUndatedRemindersCheckbox,
         ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 12)
+
+        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow])
+        return stack
     }()
 
     private lazy var modulesContent: NSView = {
@@ -148,25 +125,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             pomodoroModuleCheckbox,
         ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 12)
     }()
-
-    private lazy var shortcutsContent: NSView = {
-        NSStackView(views: [
-            makeShortcutRow(title: Strings.Settings.EdgeDock.toggleShortcut, recorder: toggleDockRecorder),
-            makeShortcutRow(title: Strings.Settings.EdgeDock.quickAddShortcut, recorder: quickAddRecorder),
-            makeShortcutRow(title: Strings.Inbox.quickCapture, recorder: quickCaptureRecorder),
-        ])
-        .with(orientation: .vertical)
-        .with(alignment: .width)
-    }()
-
-    private func makeShortcutRow(title: String, recorder: KeyboardShortcuts.RecorderCocoa) -> NSView {
-        let label = Label(text: title, font: .systemFont(ofSize: 13))
-        recorder.controlSize = .small
-        recorder.font = .systemFont(ofSize: 12)
-        recorder.setContentHuggingPriority(.required, for: .horizontal)
-        return NSStackView(views: [label, .spacer, recorder])
-    }
 
     private func setUpBindings() {
         bind(
@@ -183,19 +144,12 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         )
         .disposed(by: disposeBag)
 
-        bind(
-            control: showUndatedRemindersCheckbox,
-            observable: viewModel.edgeDockShowUndatedReminders,
-            observer: viewModel.toggleEdgeDockShowUndatedReminders
-        )
-        .disposed(by: disposeBag)
-
         setUpDropdown(
             modeDropdown,
             options: [
-                (EdgeDockMode.autoHide.rawValue, "Auto-Hide"),
-                (EdgeDockMode.always.rawValue, "Always Visible"),
-                (EdgeDockMode.alwaysExceptFullScreen.rawValue, "Hide in Full Screen"),
+                (EdgeDockMode.autoHide.rawValue, Strings.Settings.EdgeDock.autoHide),
+                (EdgeDockMode.always.rawValue, Strings.Settings.EdgeDock.alwaysVisible),
+                (EdgeDockMode.alwaysExceptFullScreen.rawValue, Strings.Settings.EdgeDock.hideFullScreen),
             ],
             observable: viewModel.edgeDockMode,
             observer: viewModel.edgeDockModeObserver
@@ -204,8 +158,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         setUpDropdown(
             sideDropdown,
             options: [
-                (EdgeDockSide.right.rawValue, "Right"),
-                (EdgeDockSide.left.rawValue, "Left"),
+                (EdgeDockSide.right.rawValue, Strings.Settings.EdgeDock.right),
+                (EdgeDockSide.left.rawValue, Strings.Settings.EdgeDock.left),
             ],
             observable: viewModel.edgeDockSide,
             observer: viewModel.edgeDockSideObserver
@@ -214,10 +168,10 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         setUpDropdown(
             sizeDropdown,
             options: [
-                (EdgeDockSize.small.rawValue, "Small"),
-                (EdgeDockSize.medium.rawValue, "Medium"),
-                (EdgeDockSize.large.rawValue, "Large"),
-                (EdgeDockSize.custom.rawValue, "Custom"),
+                (EdgeDockSize.small.rawValue, Strings.Settings.EdgeDock.small),
+                (EdgeDockSize.medium.rawValue, Strings.Settings.EdgeDock.medium),
+                (EdgeDockSize.large.rawValue, Strings.Settings.EdgeDock.large),
+                (EdgeDockSize.custom.rawValue, Strings.Settings.EdgeDock.custom),
             ],
             observable: viewModel.edgeDockSize,
             observer: viewModel.edgeDockSizeObserver
@@ -230,7 +184,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             sideDropdown,
             sizeDropdown,
             showLunarCheckbox,
-            showUndatedRemindersCheckbox,
             dateModuleCheckbox,
             tasksModuleCheckbox,
             eventsModuleCheckbox,

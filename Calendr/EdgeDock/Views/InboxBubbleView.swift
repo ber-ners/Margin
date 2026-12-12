@@ -501,7 +501,7 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
             symbolName: "trash",
             accessibilityDescription: Strings.Inbox.delete,
             pointSize: 10.5,
-            tintColor: .systemRed.withAlphaComponent(0.85)
+            tintColor: MarginTheme.currentTimeRed.withAlphaComponent(0.85)
         )
         deleteButton.tag = index
         deleteButton.target = self

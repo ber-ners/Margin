@@ -15,20 +15,33 @@ extension NSPasteboard.PasteboardType {
     static let marginTimeBlockId = NSPasteboard.PasteboardType("com.margin.workspace.timeblock-id")
 }
 
-final class WorkspaceLeftSidebarViewController: NSViewController {
+private enum SidebarRowMetrics {
+    static let rowHeight: CGFloat = 30
+    static let cornerRadius: CGFloat = 8
+    static let horizontalInset: CGFloat = 10
+    static let iconPointSize: CGFloat = 12.5
+    static let iconWidth: CGFloat = 18
+    static let itemSpacing: CGFloat = 10
+}
 
-    var onOpenQuickCommand: (() -> Void)?
+final class WorkspaceLeftSidebarViewController: NSViewController {
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
+    private var snapPopover: NSPopover?
 
     private let backgroundView = NSVisualEffectView()
     private let tintOverlay = NSView()
-    private let rightDivider = NSView()
-
-    // Header
-    private let titleLabel = NSTextField(labelWithString: "Margin")
-    private let commandButton = CursorButton(cursor: .pointingHand)
+    private let calendarDivider = NSView()
+    private var workspaceAppearance: WorkspaceAppearance = .glass
+    private struct ThemeKey: Equatable {
+        let isDark: Bool
+        let appearance: WorkspaceAppearance
+    }
+    private var lastThemeKey: ThemeKey?
+    private let miniCalendar = SidebarMonthView()
+    private var listHeight: NSLayoutConstraint?
+    private var listCounts: [UUID: Int] = [:]
 
     // Quick Capture
     private let captureBox = NSView()
@@ -36,26 +49,25 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let captureField = NSTextField()
 
     // Buckets
-    private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.EdgeDock.Tasks.unscheduledSection)
+    private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.Workspace.unscheduled)
     private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: Strings.Workspace.today)
     private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: Strings.Workspace.scheduled)
 
     // Unscheduled Tasks List
-    private let sectionHeaderLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.unscheduledSection.uppercased())
+    private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
     private let sectionMenuButton = CursorButton(cursor: .pointingHand)
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
-    private let emptyHintLabel = NSTextField(labelWithString: "输入想法或待办，回车保存后可直接拖入右侧日历")
+    private let emptyHintLabel = NSTextField(labelWithString: Strings.Workspace.emptyHint)
 
     // Lists Footer
     private let listsHeaderLabel = NSTextField(labelWithString: Strings.Workspace.lists.uppercased())
     private let addListButton = CursorButton(cursor: .pointingHand)
-    private let listsFlowStack = NSStackView(.vertical)
+    private let listRows = NSStackView(.vertical)
 
     private var currentLists: [WorkspaceListItem] = []
     private var currentTasks: [WorkspaceTaskItem] = []
     private var currentListFilterId: UUID?
-    private var currentBucket: WorkspaceBucket = .inbox
 
     init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -97,7 +109,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     // MARK: - Setup
 
     private func setUpViews() {
-        backgroundView.material = .hudWindow
         backgroundView.blendingMode = .behindWindow
         backgroundView.state = .active
         view.addSubview(backgroundView)
@@ -105,56 +116,39 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
         tintOverlay.wantsLayer = true
         view.addSubview(tintOverlay)
-        tintOverlay.edges(equalTo: view)
-
-        rightDivider.wantsLayer = true
-        view.addSubview(rightDivider)
-        rightDivider.trailing(equalTo: view)
-        rightDivider.top(equalTo: view)
-        rightDivider.bottom(equalTo: view)
-        rightDivider.width(equalTo: 1)
-
-        // Header row (leaves space for macOS traffic lights on the left)
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.alignment = .center
-
-        commandButton.title = "⌘ K"
-        commandButton.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        commandButton.isBordered = false
-        commandButton.wantsLayer = true
-        commandButton.layer?.cornerRadius = 6
-        commandButton.layer?.borderWidth = 1
-        commandButton.target = self
-        commandButton.action = #selector(handleQuickCommand)
-        commandButton.size(equalTo: CGSize(width: 44, height: 24))
-
-        let headerBar = NSView()
-        headerBar.addSubview(titleLabel)
-        headerBar.addSubview(commandButton)
-        titleLabel.center(in: headerBar)
-        commandButton.center(in: headerBar, orientation: .vertical)
-        commandButton.trailing(equalTo: headerBar, constant: -14)
-        headerBar.height(equalTo: 40)
+        tintOverlay.edges(equalTo: view, margin: 8)
+        tintOverlay.layer?.cornerRadius = 18
+        tintOverlay.layer?.borderWidth = 1
 
         // Quick Capture box
         captureBox.wantsLayer = true
-        captureBox.layer?.cornerRadius = 8
+        captureBox.layer?.cornerRadius = SidebarRowMetrics.cornerRadius
         captureBox.layer?.borderWidth = 1
 
         captureIcon.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add")?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: SidebarRowMetrics.iconPointSize, weight: .medium))
+        captureIcon.imageScaling = .scaleNone
+        captureIcon.imageAlignment = .alignCenter
+        captureIcon.width(equalTo: SidebarRowMetrics.iconWidth)
+        captureIcon.setContentHuggingPriority(.required, for: .horizontal)
 
         captureField.isBordered = false
         captureField.drawsBackground = false
         captureField.focusRingType = .none
         captureField.font = .systemFont(ofSize: 13)
+        captureField.usesSingleLineMode = true
+        captureField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         captureField.placeholderString = Self.cleanCapturePlaceholder
         captureField.delegate = self
 
-        let captureStack = NSStackView(views: [captureIcon, captureField]).with(spacing: 8).with(alignment: .centerY)
+        let captureStack = NSStackView(views: [captureIcon, captureField])
+            .with(spacing: SidebarRowMetrics.itemSpacing)
+            .with(alignment: .centerY)
         captureBox.addSubview(captureStack)
-        captureStack.edges(equalTo: captureBox, margins: .init(horizontal: 10, vertical: 8))
-        captureBox.height(equalTo: 36)
+        captureStack.center(in: captureBox, orientation: .vertical)
+        captureStack.leading(equalTo: captureBox, constant: SidebarRowMetrics.horizontalInset)
+        captureStack.trailing(equalTo: captureBox, constant: -SidebarRowMetrics.horizontalInset)
+        captureBox.height(equalTo: SidebarRowMetrics.rowHeight)
 
         // Buckets
         let bucketsStack = NSStackView(views: [inboxRow, todayRow, scheduledRow])
@@ -185,9 +179,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.intercellSpacing = NSSize(width: 0, height: 4)
-        tableView.selectionHighlightStyle = .none
+        tableView.selectionHighlightStyle = .regular
         tableView.allowsMultipleSelection = true
-        tableView.rowHeight = 38
+        tableView.rowHeight = 32
+        tableView.style = .plain
         tableView.delegate = self
         tableView.dataSource = self
         tableView.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
@@ -226,46 +221,114 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         addListButton.size(equalTo: 22)
 
         let listsHeader = NSStackView(views: [listsHeaderLabel, .spacer, addListButton]).with(alignment: .centerY)
-        listsFlowStack.spacing = 6
-        listsFlowStack.alignment = .leading
+        listRows.spacing = 0
+        listRows.translatesAutoresizingMaskIntoConstraints = false
+        listRows.alignment = .width
+        let listsScroll = NSScrollView()
+        listsScroll.drawsBackground = false
+        listsScroll.hasVerticalScroller = true
+        listsScroll.autohidesScrollers = true
+        listsScroll.scrollerStyle = .overlay
+        listsScroll.documentView = listRows
+        listRows.top(equalTo: listsScroll.contentView)
+        listRows.leading(equalTo: listsScroll.contentView)
+        listRows.width(equalTo: listsScroll.contentView)
+        listHeight = listsScroll.height(equalTo: 0)
 
-        let topContent = NSStackView(views: [
-            headerBar,
-            captureBox,
-            bucketsStack,
-            sectionHeader
-        ])
-        .with(orientation: .vertical)
-        .with(alignment: .width)
-        .with(spacing: 12)
+        let topContent = NSStackView(views: [captureBox, bucketsStack, sectionHeader])
+            .with(orientation: .vertical).with(alignment: .width).with(spacing: 10)
+        calendarDivider.wantsLayer = true
+        calendarDivider.height(equalTo: 1)
+        let footerContent = NSStackView(views: [listsHeader, listsScroll, calendarDivider])
+            .with(orientation: .vertical).with(alignment: .width).with(spacing: 6)
+        miniCalendar.onSelect = { [weak self] date in self?.viewModel.navigate(date: date) }
 
-        topContent.setCustomSpacing(8, after: headerBar)
-        topContent.setCustomSpacing(16, after: bucketsStack)
-
-        let footerContent = NSStackView(views: [listsHeader, listsFlowStack])
-            .with(orientation: .vertical)
-            .with(alignment: .width)
-            .with(spacing: 8)
-
-        view.addSubview(topContent)
-        view.addSubview(listContainer)
-        view.addSubview(footerContent)
-
-        topContent.top(equalTo: view, constant: 6)
-        topContent.leading(equalTo: view, constant: 14)
-        topContent.trailing(equalTo: view, constant: -14)
-
-        listContainer.top(equalTo: topContent.bottomAnchor, constant: 8)
-        listContainer.leading(equalTo: view, constant: 10)
-        listContainer.trailing(equalTo: view, constant: -10)
-
-        footerContent.top(equalTo: listContainer.bottomAnchor, constant: 10)
-        footerContent.leading(equalTo: view, constant: 14)
-        footerContent.trailing(equalTo: view, constant: -14)
-        footerContent.bottom(equalTo: view, constant: -14)
+        for child in [topContent, listContainer, footerContent] {
+            view.addSubview(child)
+            child.leading(equalTo: view, constant: 20)
+            child.trailing(equalTo: view, constant: -20)
+        }
+        topContent.top(equalTo: view, constant: 44)
+        listContainer.top(equalTo: topContent.bottomAnchor, constant: 2)
+        footerContent.top(equalTo: listContainer.bottomAnchor, constant: 8)
+        // Keep at least one task visible when the window is short and the sidebar is wide.
+        listContainer.height(greaterThanOrEqualTo: 44)
+        view.addSubview(miniCalendar)
+        miniCalendar.top(equalTo: footerContent.bottomAnchor, constant: 6)
+        miniCalendar.bottom(equalTo: view, constant: -18)
+        miniCalendar.center(in: footerContent, orientation: .horizontal)
+        miniCalendar.height(equalTo: miniCalendar.widthAnchor)
+        miniCalendar.width(lessThanOrEqualTo: footerContent.widthAnchor)
+        miniCalendar.width(equalTo: footerContent.widthAnchor, priority: .defaultHigh)
     }
 
     private func setUpBindings() {
+        viewModel.workspaceAppearance
+            .distinctUntilChanged()
+            .bind { [weak self] in
+                MarginTheme.workspaceAppearance = $0
+                self?.workspaceAppearance = $0
+                self?.applyTheme()
+            }
+            .disposed(by: disposeBag)
+
+        Observable.combineLatest(
+            viewModel.focusDate,
+            viewModel.dateProvider.calendarUpdated.startWith(viewModel.dateProvider.calendar)
+        )
+        .observe(on: MainScheduler.instance)
+        .bind { [weak self] focus, calendar in
+            self?.miniCalendar.configure(focus: focus, calendar: calendar)
+        }
+        .disposed(by: disposeBag)
+
+        Observable.combineLatest(
+            viewModel.dataProvider.timeBlocks,
+            viewModel.dataProvider.events,
+            viewModel.lists,
+            viewModel.dateProvider.calendarUpdated.startWith(viewModel.dateProvider.calendar)
+        )
+        .map { blocks, events, lists, cal -> [Date: [NSColor]] in
+            let order = Dictionary(uniqueKeysWithValues: lists.enumerated().map { ($1.id, $0) })
+            let colors = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.color) })
+            var perDay: [Date: Set<UUID>] = [:]
+            func add(listId: UUID, start: Date, end: Date) {
+                var day = cal.startOfDay(for: start)
+                var guardCount = 0
+                while day < end, guardCount < 62 {
+                    perDay[day, default: []].insert(listId)
+                    guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+                    day = next
+                    guardCount += 1
+                }
+            }
+            blocks.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
+            events.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
+            return perDay.mapValues { ids in
+                ids.filter { colors[$0] != nil }
+                    .sorted { (order[$0] ?? .max) < (order[$1] ?? .max) }
+                    .prefix(3)
+                    .compactMap { colors[$0] }
+            }
+        }
+        .observe(on: MainScheduler.instance)
+        .bind { [weak self] markers in self?.miniCalendar.setMarkers(markers) }
+        .disposed(by: disposeBag)
+
+        viewModel.dataProvider.tasks
+            .map { tasks in
+                tasks.reduce(into: [UUID: Int]()) { counts, task in
+                    if !task.isCompleted { counts[task.listId, default: 0] += 1 }
+                }
+            }
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] counts in
+                self?.listCounts = counts
+                self?.rebuildListRows()
+            }
+            .disposed(by: disposeBag)
+
         viewModel.bucketCounts
             .bind { [weak self] counts in
                 self?.inboxRow.setCount(counts.inbox)
@@ -277,12 +340,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         viewModel.selectedBucket
             .bind { [weak self] bucket in
                 guard let self else { return }
-                currentBucket = bucket
                 inboxRow.isSelected = bucket == .inbox
                 todayRow.isSelected = bucket == .today
                 scheduledRow.isSelected = bucket == .scheduled
                 switch bucket {
-                case .inbox: sectionHeaderLabel.stringValue = Strings.EdgeDock.Tasks.unscheduledSection.uppercased()
+                case .inbox: sectionHeaderLabel.stringValue = Strings.Workspace.unscheduled.uppercased()
                 case .today: sectionHeaderLabel.stringValue = Strings.Workspace.today.uppercased()
                 case .scheduled: sectionHeaderLabel.stringValue = Strings.Workspace.scheduled.uppercased()
                 }
@@ -293,7 +355,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             .bind { [weak self] lists in
                 guard let self else { return }
                 currentLists = lists
-                rebuildListPills()
+                rebuildListRows()
                 if tableView.editedRow == -1 {
                     tableView.reloadData()
                 }
@@ -303,7 +365,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         viewModel.selectedListFilterId
             .bind { [weak self] filterId in
                 self?.currentListFilterId = filterId
-                self?.rebuildListPills()
+                self?.rebuildListRows()
             }
             .disposed(by: disposeBag)
 
@@ -321,23 +383,24 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
     private func applyTheme() {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        backgroundView.material = isDark ? .hudWindow : .sidebar
-        tintOverlay.layer?.backgroundColor = MarginTheme.sidebarBackground(isDark: isDark).cgColor
-        rightDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        // Skip the expensive list/table rebuild when neither input changed.
+        let themeKey = ThemeKey(isDark: isDark, appearance: workspaceAppearance)
+        guard themeKey != lastThemeKey else { return }
+        lastThemeKey = themeKey
+        view.wantsLayer = true
+        let glass = workspaceAppearance == .glass
+        view.layer?.backgroundColor = (glass ? NSColor.clear : MarginTheme.canvasBackground(isDark: isDark)).cgColor
+        backgroundView.isHidden = !glass
+        backgroundView.material = isDark ? .hudWindow : .contentBackground
+        let tint = glass
+            ? MarginTheme.sidebarGlassTint(isDark: isDark)
+            : MarginTheme.sidebarBackground(isDark: isDark)
+        tintOverlay.layer?.backgroundColor = tint.cgColor
+        tintOverlay.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        calendarDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        miniCalendar.refresh()
 
-        titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
-        commandButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
-        commandButton.attributedTitle = NSAttributedString(
-            string: "⌘ K",
-            attributes: [
-                .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
-                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
-            ]
-        )
-        commandButton.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06).cgColor
-        commandButton.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
-
-        captureBox.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
+        captureBox.layer?.backgroundColor = MarginTheme.inputBackground(isDark: isDark).cgColor
         captureBox.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         captureIcon.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
         captureField.textColor = MarginTheme.primaryText(isDark: isDark)
@@ -356,7 +419,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         addListButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
 
         [inboxRow, todayRow, scheduledRow].forEach { $0.applyTheme(isDark: isDark) }
-        rebuildListPills()
+        rebuildListRows()
         if tableView.editedRow == -1 {
             tableView.reloadData()
         }
@@ -367,95 +430,46 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         return raw.hasPrefix("+ ") ? String(raw.dropFirst(2)) : raw
     }
 
-    private func rebuildListPills() {
-        listsFlowStack.arrangedSubviews.forEach {
-            listsFlowStack.removeArrangedSubview($0)
+    private func rebuildListRows() {
+        listRows.arrangedSubviews.forEach {
+            listRows.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
 
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        var rowStack = NSStackView(.horizontal).with(spacing: 8).with(alignment: .centerY)
-        var currentRowWidth: CGFloat = 0
-        let maxRowWidth: CGFloat = 248
-
+        listHeight?.constant = CGFloat(min(4, currentLists.count)) * 26
         for list in currentLists {
-            let pill = ListFilterPillButton(
+            let row = ListFilterRow(
+                count: listCounts[list.id, default: 0],
                 list: list,
                 isSelected: currentListFilterId == list.id,
                 isDark: isDark
             )
-            pill.onTap = { [weak self] in
+            row.onTap = { [weak self] in
                 self?.viewModel.toggleListFilter(list.id)
             }
-            pill.onRename = { [weak self] newTitle in
+            row.onRename = { [weak self] newTitle in
                 self?.viewModel.updateList(id: list.id, title: newTitle, colorHex: nil)
             }
-            pill.onChangeColor = { [weak self] hex in
+            row.onChangeColor = { [weak self] hex in
                 self?.viewModel.updateList(id: list.id, title: nil, colorHex: hex)
             }
-            pill.onDelete = { [weak self] in
+            row.onDelete = { [weak self] in
                 self?.viewModel.deleteList(id: list.id)
             }
-            let width = pill.fittingSize.width
-            if currentRowWidth > 0 && currentRowWidth + width + 8 > maxRowWidth {
-                listsFlowStack.addArrangedSubview(rowStack)
-                rowStack = NSStackView(.horizontal).with(spacing: 8).with(alignment: .centerY)
-                currentRowWidth = 0
-            }
-            rowStack.addArrangedSubview(pill)
-            currentRowWidth += width + 8
-        }
-
-        if !rowStack.arrangedSubviews.isEmpty {
-            listsFlowStack.addArrangedSubview(rowStack)
+            listRows.addArrangedSubview(row)
         }
     }
 
     // MARK: - Actions
 
-    @objc private func handleQuickCommand() {
-        onOpenQuickCommand?()
-    }
-
     @objc private func handleSectionMenu(_ sender: NSButton) {
-        let menu = NSMenu()
-
-        let showCompleted = (try? viewModel.showCompletedTasks.value()) ?? false
-        let toggleDone = NSMenuItem(
-            title: showCompleted ? "隐藏已完成" : "显示已完成",
-            action: #selector(toggleShowCompleted),
-            keyEquivalent: ""
-        )
-        toggleDone.target = self
-        menu.addItem(toggleDone)
-
-        menu.addItem(.separator())
-
-        let currentSnap = (try? viewModel.snapInterval.value()) ?? .fifteenMinutes
-        for interval in WorkspaceSnapInterval.allCases {
-            let item = NSMenuItem(
-                title: "吸附刻度：\(interval.rawValue) 分钟",
-                action: #selector(selectSnapInterval(_:)),
-                keyEquivalent: ""
-            )
-            item.tag = interval.rawValue
-            item.state = interval == currentSnap ? .on : .off
-            item.target = self
-            menu.addItem(item)
-        }
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
-    }
-
-    @objc private func toggleShowCompleted() {
-        let current = (try? viewModel.showCompletedTasks.value()) ?? false
-        viewModel.showCompletedTasks.onNext(!current)
-    }
-
-    @objc private func selectSnapInterval(_ sender: NSMenuItem) {
-        if let interval = WorkspaceSnapInterval(rawValue: sender.tag) {
-            viewModel.setSnapInterval(interval)
-        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let vc = WorkspaceSnapSliderViewController(viewModel: viewModel)
+        popover.contentViewController = vc
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        snapPopover = popover
     }
 
     @objc private func handleAddList(_ sender: NSButton) {
@@ -488,7 +502,21 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
 
 // MARK: - NSTableViewDataSource & Delegate (Inline Edit, Reorder & Drag-to-Schedule)
 
+private final class TaskSelectionRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        NSColor.controlAccentColor.withAlphaComponent(0.20).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0), xRadius: 7, yRadius: 7).fill()
+    }
+}
+
 extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let id = NSUserInterfaceItemIdentifier("TaskSelectionRowView")
+        let view = tableView.makeView(withIdentifier: id, owner: self) as? TaskSelectionRowView ?? TaskSelectionRowView()
+        view.identifier = id
+        return view
+    }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
         currentTasks.count
@@ -585,13 +613,18 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
         let task = currentTasks[row]
 
         let toggleItem = NSMenuItem(
-            title: task.isCompleted ? "标为未完成" : "标为已完成",
+            title: task.isCompleted ? Strings.Workspace.markIncomplete : Strings.Workspace.markComplete,
             action: #selector(contextToggleTask(_:)),
             keyEquivalent: ""
         )
         toggleItem.representedObject = task
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        let schedule = NSMenuItem(title: Strings.Workspace.multipleDays, action: #selector(scheduleAcrossDays(_:)), keyEquivalent: "")
+        schedule.target = self
+        schedule.representedObject = task
+        menu.addItem(schedule)
 
         let listMenu = NSMenu()
         for list in currentLists {
@@ -601,16 +634,47 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
             item.target = self
             listMenu.addItem(item)
         }
-        let assignItem = NSMenuItem(title: "移动到清单", action: nil, keyEquivalent: "")
+        let assignItem = NSMenuItem(title: Strings.Workspace.moveToList, action: nil, keyEquivalent: "")
         assignItem.submenu = listMenu
         menu.addItem(assignItem)
 
         menu.addItem(.separator())
 
-        let deleteItem = NSMenuItem(title: "删除任务", action: #selector(contextDeleteTask(_:)), keyEquivalent: "")
+        let deleteItem = NSMenuItem(title: Strings.Workspace.deleteTask, action: #selector(contextDeleteTask(_:)), keyEquivalent: "")
         deleteItem.representedObject = task.id
         deleteItem.target = self
         menu.addItem(deleteItem)
+    }
+
+    @objc private func scheduleAcrossDays(_ sender: NSMenuItem) {
+        guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
+        let calendar = viewModel.dateProvider.calendar
+        let date = (try? viewModel.focusDate.value()) ?? viewModel.dateProvider.now
+        let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: date) ?? date
+        let minutes = UserDefaults.standard.integer(forKey: "workspace.dropMinutes")
+        let editor = TaskSessionEditor(calendar: calendar, start: start, minutes: (5...1440).contains(minutes) ? minutes : 60)
+        let alert = NSAlert()
+        alert.messageText = task.title
+        alert.informativeText = Strings.Workspace.dayHint
+        alert.accessoryView = editor
+        alert.addButton(withTitle: Strings.Workspace.save)
+        alert.addButton(withTitle: Strings.Workspace.cancel)
+        while alert.runModal() == .alertFirstButtonReturn {
+            guard let plan = WorkspaceViewModel.sessionPlan(task: task, sessions: editor.sessions),
+                  let first = plan.first else {
+                alert.informativeText = Strings.Workspace.dayError
+                continue
+            }
+            guard viewModel.scheduleTasks(plan) else {
+                alert.informativeText = Strings.Workspace.dayFailed
+                continue
+            }
+            viewModel.navigate(bucket: .scheduled, date: first.startDate)
+            if plan.contains(where: { calendar.isDateInWeekend($0.startDate) }) {
+                viewModel.showWeekend.onNext(true)
+            }
+            return
+        }
     }
 
     @objc private func contextToggleTask(_ sender: NSMenuItem) {
@@ -626,6 +690,86 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
     @objc private func contextDeleteTask(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
         viewModel.dataProvider.deleteTask(id: id)
+    }
+}
+
+private final class TaskSessionEditor: NSView {
+    private final class Rows: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private let calendar: Calendar
+    private let rows = Rows()
+    private var controls: [(date: NSDatePicker, minutes: NSTextField, remove: NSButton)] = []
+
+    var sessions: [(start: Date, minutes: Int)] {
+        controls.map {
+            let start = calendar.dateInterval(of: .minute, for: $0.date.dateValue)?.start ?? $0.date.dateValue
+            return (start, Int($0.minutes.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0)
+        }
+    }
+
+    init(calendar: Calendar, start: Date, minutes: Int) {
+        self.calendar = calendar
+        super.init(frame: NSRect(x: 0, y: 0, width: 370, height: 180))
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 36, width: 370, height: 144))
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.documentView = rows
+        addSubview(scroll)
+        let add = NSButton(title: Strings.Workspace.anotherDay, target: self, action: #selector(addDay))
+        add.sizeToFit()
+        addSubview(add)
+        append(start: start, minutes: minutes)
+        addDay()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func addDay() {
+        guard let last = sessions.last, let next = calendar.date(byAdding: .day, value: 1, to: last.start) else { return }
+        append(start: next, minutes: last.minutes)
+    }
+
+    private func append(start: Date, minutes: Int) {
+        let date = NSDatePicker()
+        date.datePickerStyle = .textFieldAndStepper
+        date.datePickerElements = [.yearMonthDay, .hourMinute]
+        date.calendar = calendar
+        date.timeZone = calendar.timeZone
+        date.dateValue = start
+        let field = NSTextField(string: String(minutes))
+        field.setAccessibilityLabel(Strings.Workspace.dropDuration)
+        let remove = NSButton(title: "−", target: self, action: #selector(removeDay(_:)))
+        remove.toolTip = Strings.Workspace.removeSlot
+        remove.setAccessibilityLabel(Strings.Workspace.removeSlot)
+        controls.append((date, field, remove))
+        rows.addSubview(date)
+        rows.addSubview(field)
+        rows.addSubview(remove)
+        arrange()
+        rows.scrollToVisible(date.frame)
+    }
+
+    @objc private func removeDay(_ sender: NSButton) {
+        guard controls.count > 1, let index = controls.firstIndex(where: { $0.remove === sender }) else { return }
+        let row = controls.remove(at: index)
+        row.date.removeFromSuperview()
+        row.minutes.removeFromSuperview()
+        row.remove.removeFromSuperview()
+        arrange()
+    }
+
+    private func arrange() {
+        rows.frame.size = NSSize(width: 350, height: max(144, CGFloat(controls.count) * 36))
+        for (index, row) in controls.enumerated() {
+            let y = CGFloat(index) * 36 + 4
+            row.date.frame = NSRect(x: 0, y: y, width: 242, height: 26)
+            row.minutes.frame = NSRect(x: 248, y: y, width: 58, height: 24)
+            row.remove.frame = NSRect(x: 310, y: y, width: 38, height: 26)
+            row.remove.isEnabled = controls.count > 1
+        }
     }
 }
 
@@ -690,10 +834,14 @@ private final class SidebarBucketRow: NSView {
     init(iconName: String, title: String) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = SidebarRowMetrics.cornerRadius
 
         iconView.image = NSImage(systemSymbolName: iconName, accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: SidebarRowMetrics.iconPointSize, weight: .medium))
+        iconView.imageScaling = .scaleNone
+        iconView.imageAlignment = .alignCenter
+        iconView.width(equalTo: SidebarRowMetrics.iconWidth)
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
 
         titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
@@ -702,11 +850,13 @@ private final class SidebarBucketRow: NSView {
         countLabel.alignment = .right
 
         let stack = NSStackView(views: [iconView, titleLabel, .spacer, countLabel])
-            .with(spacing: 10)
+            .with(spacing: SidebarRowMetrics.itemSpacing)
             .with(alignment: .centerY)
         addSubview(stack)
-        stack.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 7))
-        height(equalTo: 32)
+        stack.center(in: self, orientation: .vertical)
+        stack.leading(equalTo: self, constant: SidebarRowMetrics.horizontalInset)
+        stack.trailing(equalTo: self, constant: -SidebarRowMetrics.horizontalInset)
+        height(equalTo: SidebarRowMetrics.rowHeight)
     }
 
     @available(*, unavailable)
@@ -747,7 +897,7 @@ private final class SidebarBucketRow: NSView {
 
     func applyTheme(isDark: Bool) {
         if isSelected {
-            layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.09).cgColor
+            layer?.backgroundColor = MarginTheme.selectedBackground(isDark: isDark).cgColor
             iconView.contentTintColor = MarginTheme.primaryText(isDark: isDark)
             titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
             countLabel.textColor = MarginTheme.primaryText(isDark: isDark).withAlphaComponent(0.85)
@@ -812,7 +962,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             .with(spacing: 8)
             .with(alignment: .centerY)
         cardView.addSubview(stack)
-        stack.edges(equalTo: cardView, margins: .init(horizontal: 8, vertical: 6))
+        stack.edges(equalTo: cardView, margins: .init(horizontal: 8, vertical: 4))
     }
 
     @available(*, unavailable)
@@ -848,7 +998,8 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         titleField.stringValue = task.title
         if task.scheduledBlockCount > 0 {
             durationBadge.isHidden = false
-            durationBadge.stringValue = WorkspaceViewModel.formattedDuration(task.scheduledDuration)
+            let duration = WorkspaceViewModel.formattedDuration(task.scheduledDuration)
+            durationBadge.stringValue = task.scheduledBlockCount > 1 ? "\(task.scheduledBlockCount) · \(duration)" : duration
         } else {
             durationBadge.isHidden = true
             durationBadge.stringValue = ""
@@ -913,7 +1064,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     }
 }
 
-private final class ListFilterPillButton: NSView {
+private final class ListFilterRow: NSView {
 
     var onTap: (() -> Void)?
     var onRename: ((String) -> Void)?
@@ -924,12 +1075,12 @@ private final class ListFilterPillButton: NSView {
     private let dot = NSView()
     private let label = NSTextField(labelWithString: "")
 
-    init(list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {
+    init(count: Int, list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {
         self.list = list
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
-        layer?.borderWidth = 1
+        height(equalTo: 26)
 
         let accent = MarginTheme.readableAccent(list.color, isDark: isDark)
         dot.wantsLayer = true
@@ -938,22 +1089,23 @@ private final class ListFilterPillButton: NSView {
         dot.size(equalTo: 7)
 
         label.stringValue = list.title
-        label.font = .systemFont(ofSize: 11.5, weight: isSelected ? .semibold : .medium)
-        label.textColor = isSelected ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark)
-
+        label.font = .systemFont(ofSize: 12.5, weight: isSelected ? .semibold : .medium)
+        label.textColor = MarginTheme.primaryText(isDark: isDark)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let countLabel = NSTextField(labelWithString: String(count))
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        countLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         layer?.backgroundColor = isSelected
             ? MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: true).cgColor
-            : MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.04).cgColor
-        layer?.borderColor = isSelected
-            ? MarginTheme.blockBorder(accent: accent, isDark: isDark, isSelected: true).cgColor
-            : MarginTheme.hairlineColor(isDark: isDark).cgColor
-
-        let stack = NSStackView(views: [dot, label]).with(spacing: 6).with(alignment: .centerY)
+            : NSColor.clear.cgColor
+        let stack = NSStackView(views: [dot, label, .spacer, countLabel]).with(spacing: 10).with(alignment: .centerY)
         addSubview(stack)
-        stack.edges(equalTo: self, margins: .init(horizontal: 8, vertical: 4))
+        stack.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 4))
 
         let menu = NSMenu()
-        let renameItem = NSMenuItem(title: "重命名清单", action: #selector(handleRename), keyEquivalent: "")
+        let renameItem = NSMenuItem(title: Strings.Workspace.renameList, action: #selector(handleRename), keyEquivalent: "")
         renameItem.target = self
         menu.addItem(renameItem)
 
@@ -964,12 +1116,12 @@ private final class ListFilterPillButton: NSView {
             item.target = self
             colorMenu.addItem(item)
         }
-        let colorParent = NSMenuItem(title: "更改颜色", action: nil, keyEquivalent: "")
+        let colorParent = NSMenuItem(title: Strings.Workspace.changeColor, action: nil, keyEquivalent: "")
         colorParent.submenu = colorMenu
         menu.addItem(colorParent)
 
         menu.addItem(.separator())
-        let delItem = NSMenuItem(title: "删除清单", action: #selector(handleDelete), keyEquivalent: "")
+        let delItem = NSMenuItem(title: Strings.Workspace.deleteList, action: #selector(handleDelete), keyEquivalent: "")
         delItem.target = self
         menu.addItem(delItem)
         self.menu = menu
@@ -989,12 +1141,12 @@ private final class ListFilterPillButton: NSView {
 
     @objc private func handleRename() {
         let alert = NSAlert()
-        alert.messageText = "重命名清单"
+        alert.messageText = Strings.Workspace.renameList
         let field = NSTextField(string: list.title)
         field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: Strings.Workspace.save)
+        alert.addButton(withTitle: Strings.Workspace.cancel)
         if alert.runModal() == .alertFirstButtonReturn {
             let updated = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !updated.isEmpty { onRename?(updated) }
@@ -1012,10 +1164,12 @@ private final class ListFilterPillButton: NSView {
     }
 }
 
-private final class NewListPopoverViewController: NSViewController {
+private final class NewListPopoverViewController: NSViewController, NSTextFieldDelegate {
 
     private let onCreate: (String, String) -> Void
+    private let nameBox = NSView()
     private let nameField = NSTextField()
+    private let createButton = PopoverCircleIconButton(cursor: .pointingHand)
     private var selectedHex = MarginTheme.presetPaletteHexes[0].hex
     private var swatchButtons: [(button: NSButton, hex: String)] = []
 
@@ -1030,8 +1184,26 @@ private final class NewListPopoverViewController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 112))
-        nameField.placeholderString = "清单名称（如：科研）"
+        let root = AppearanceObservingView(frame: NSRect(x: 0, y: 0, width: 236, height: 96))
+        root.onAppearanceChanged = { [weak self] in
+            self?.applyTheme()
+        }
+        view = root
+
+        nameBox.wantsLayer = true
+        nameBox.layer?.cornerRadius = 8
+        nameBox.layer?.borderWidth = 1
+        nameBox.height(equalTo: 34)
+
+        nameField.isBordered = false
+        nameField.drawsBackground = false
+        nameField.focusRingType = .none
+        nameField.font = .systemFont(ofSize: 13)
+        nameField.placeholderString = Strings.Workspace.listNamePlaceholder
+        nameField.delegate = self
+
+        nameBox.addSubview(nameField)
+        nameField.edges(equalTo: nameBox, margins: .init(horizontal: 10, vertical: 7))
 
         let swatchStack = NSStackView(.horizontal).with(spacing: 8)
         for preset in MarginTheme.presetPaletteHexes {
@@ -1050,16 +1222,61 @@ private final class NewListPopoverViewController: NSViewController {
             swatchStack.addArrangedSubview(btn)
         }
 
-        let createButton = NSButton(title: "创建清单", target: self, action: #selector(handleCreate))
-        createButton.bezelStyle = .rounded
+        createButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: Strings.Workspace.createList)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        createButton.imagePosition = .imageOnly
+        createButton.imageScaling = .scaleProportionallyDown
+        createButton.isBordered = false
+        createButton.wantsLayer = true
+        createButton.layer?.cornerRadius = 14
+        createButton.layer?.borderWidth = 1
+        createButton.toolTip = Strings.Workspace.createList
+        createButton.setAccessibilityLabel(Strings.Workspace.createList)
         createButton.keyEquivalent = "\r"
+        createButton.target = self
+        createButton.action = #selector(handleCreate)
+        createButton.size(equalTo: 28)
 
-        let stack = NSStackView(views: [nameField, swatchStack, createButton])
+        let bottomRow = NSStackView(views: [swatchStack, .spacer, createButton])
+            .with(alignment: .centerY)
+
+        let stack = NSStackView(views: [nameBox, bottomRow])
             .with(orientation: .vertical)
             .with(alignment: .width)
-            .with(spacing: 10)
+            .with(spacing: 12)
         view.addSubview(stack)
         stack.edges(equalTo: view, margins: .init(horizontal: 14, vertical: 14))
+        applyTheme()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(nameField)
+    }
+
+    private func applyTheme() {
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        nameBox.layer?.backgroundColor = MarginTheme.inputBackground(isDark: isDark).cgColor
+        nameBox.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        nameField.textColor = MarginTheme.primaryText(isDark: isDark)
+        nameField.placeholderAttributedString = NSAttributedString(
+            string: Strings.Workspace.listNamePlaceholder,
+            attributes: [
+                .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
+                .font: NSFont.systemFont(ofSize: 13)
+            ]
+        )
+        createButton.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.08).cgColor
+        createButton.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        createButton.contentTintColor = MarginTheme.primaryText(isDark: isDark)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            handleCreate()
+            return true
+        }
+        return false
     }
 
     @objc private func selectSwatch(_ sender: NSButton) {
@@ -1077,5 +1294,287 @@ private final class NewListPopoverViewController: NSViewController {
         let trimmed = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         onCreate(trimmed, selectedHex)
+    }
+}
+
+private final class PopoverCircleIconButton: CursorButton {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+}
+
+private final class WorkspaceSnapSliderViewController: NSViewController {
+
+    private let viewModel: WorkspaceViewModel
+    private let slider = NSSlider(value: 15, minValue: 0, maxValue: 60, target: nil, action: nil)
+    private let valueLabel = NSTextField(labelWithString: "")
+    private let toggleButton = NSButton(title: "", target: nil, action: nil)
+    private let disposeBag = DisposeBag()
+
+    init(viewModel: WorkspaceViewModel) {
+        self.viewModel = viewModel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 132))
+        root.wantsLayer = true
+        view = root
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        view.layer?.backgroundColor = MarginTheme.popoverBackground(isDark: isDark).cgColor
+
+        let titleLabel = NSTextField(labelWithString: Strings.Workspace.snapTitle)
+        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
+
+        valueLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        valueLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+        valueLabel.alignment = .right
+
+        slider.allowsTickMarkValuesOnly = true
+        slider.numberOfTickMarks = 13 // 0, 5, 10 ... 60 minutes
+        slider.controlSize = .small
+        slider.refusesFirstResponder = true
+        slider.target = self
+        slider.action = #selector(sliderChanged)
+
+        let lowLabel = NSTextField(labelWithString: "0h")
+        let highLabel = NSTextField(labelWithString: "1h")
+        for label in [lowLabel, highLabel] {
+            label.font = .systemFont(ofSize: 10)
+            label.textColor = MarginTheme.secondaryText(isDark: isDark)
+        }
+
+        let separator = NSView()
+        separator.wantsLayer = true
+        separator.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        separator.height(equalTo: 1)
+
+        toggleButton.isBordered = false
+        toggleButton.font = .systemFont(ofSize: 12)
+        toggleButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+        toggleButton.target = self
+        toggleButton.action = #selector(toggleCompleted)
+
+        let header = NSStackView(views: [titleLabel, .spacer, valueLabel])
+        let ticks = NSStackView(views: [lowLabel, .spacer, highLabel])
+        let stack = NSStackView(views: [header, slider, ticks, separator, toggleButton])
+            .with(orientation: .vertical)
+            .with(alignment: .width)
+            .with(spacing: 8)
+        view.addSubview(stack)
+        stack.edges(equalTo: view, margins: NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16))
+
+        viewModel.snapInterval
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] interval in
+                guard let self else { return }
+                slider.integerValue = interval.minutes
+                valueLabel.stringValue = Self.snapText(interval.minutes)
+            }
+            .disposed(by: disposeBag)
+
+        viewModel.showCompletedTasks
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] show in
+                self?.toggleButton.title = show ? Strings.Workspace.hideCompleted : Strings.Workspace.showCompleted
+            }
+            .disposed(by: disposeBag)
+    }
+
+    private static func snapText(_ minutes: Int) -> String {
+        minutes == 0 ? Strings.Workspace.snapOff : Strings.Workspace.snapMinutes(minutes)
+    }
+
+    @objc private func sliderChanged() {
+        viewModel.setSnapInterval(WorkspaceSnapInterval(minutes: slider.integerValue))
+    }
+
+    @objc private func toggleCompleted() {
+        let current = (try? viewModel.showCompletedTasks.value()) ?? false
+        viewModel.showCompletedTasks.onNext(!current)
+    }
+}
+
+private final class SidebarMonthView: NSView {
+    var onSelect: ((Date) -> Void)?
+
+    private let title = NSTextField(labelWithString: "")
+    private var weekdays: [NSTextField] = []
+    private var buttons: [NSButton] = []
+    private var dotViews: [[NSView]] = []
+    private var markers: [Date: [NSColor]] = [:]
+    private static let maxDots = 3
+    private static let dotSize: CGFloat = 4
+    private var dates: [Date] = []
+    private var calendar = Calendar.current
+    private var focus = Date()
+    private var month = Date()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let header = NSStackView(views: [title, .spacer]).with(spacing: 2).with(alignment: .centerY)
+        for step in [-1, 1] {
+            let button = CursorButton(cursor: .pointingHand)
+            let name = step < 0 ? Strings.Tooltips.Navigation.prevMonth : Strings.Tooltips.Navigation.nextMonth
+            button.image = NSImage(systemSymbolName: step < 0 ? "chevron.left" : "chevron.right", accessibilityDescription: name)?
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+            button.tag = step
+            button.isBordered = false
+            button.target = self
+            button.action = #selector(changeMonth(_:))
+            button.size(equalTo: 22)
+            header.addArrangedSubview(button)
+        }
+
+        addSubview(header)
+        header.top(equalTo: self)
+        header.leading(equalTo: self)
+        header.trailing(equalTo: self)
+        header.height(equalTo: 24)
+
+        let grid = NSStackView(.vertical).with(spacing: 0).with(distribution: .fillEqually)
+        addSubview(grid)
+        grid.top(equalTo: header.bottomAnchor)
+        grid.leading(equalTo: self)
+        grid.trailing(equalTo: self)
+        grid.bottom(equalTo: self)
+        for r in 0...6 {
+            let row = NSStackView(.horizontal).with(spacing: 0).with(distribution: .fillEqually)
+            row.alignment = .centerY
+            grid.addArrangedSubview(row)
+            row.width(equalTo: grid.widthAnchor)
+            for _ in 0..<7 {
+                if r == 0 {
+                    let label = NSTextField(labelWithString: "")
+                    label.alignment = .center
+                    label.font = .systemFont(ofSize: 11, weight: .medium)
+                    weekdays.append(label)
+                    row.addArrangedSubview(label)
+                } else {
+                    let cell = NSView()
+                    row.addArrangedSubview(cell)
+                    cell.height(equalTo: row.heightAnchor)
+                    let button = CursorButton(cursor: .pointingHand)
+                    button.tag = buttons.count
+                    button.target = self
+                    button.action = #selector(selectDay(_:))
+                    button.isBordered = false
+                    button.wantsLayer = true
+                    cell.addSubview(button)
+                    // Circle is shrunk so up to 3 list-color dots fit right below it.
+                    button.height(equalTo: cell.heightAnchor, constant: -7)
+                    button.width(equalTo: button.heightAnchor)
+                    button.topAnchor.constraint(equalTo: cell.topAnchor, constant: 0.5).isActive = true
+                    button.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
+                    buttons.append(button)
+
+                    var dots: [NSView] = []
+                    for _ in 0..<Self.maxDots {
+                        let dot = NSView()
+                        dot.wantsLayer = true
+                        dot.layer?.cornerRadius = Self.dotSize / 2
+                        dot.size(equalTo: Self.dotSize)
+                        dot.isHidden = true
+                        dots.append(dot)
+                    }
+                    let dotStack = NSStackView(views: dots).with(spacing: 2).with(alignment: .centerY)
+                    dotStack.translatesAutoresizingMaskIntoConstraints = false
+                    cell.addSubview(dotStack)
+                    dotStack.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 1).isActive = true
+                    dotStack.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
+                    dotViews.append(dots)
+                }
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        for button in buttons {
+            button.layer?.cornerRadius = button.bounds.height / 2
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Per-day (start of day) list colors, already de-duplicated and ordered.
+    func setMarkers(_ markers: [Date: [NSColor]]) {
+        self.markers = markers
+        refresh()
+    }
+
+    func configure(focus: Date, calendar: Calendar) {
+        self.calendar = calendar
+        self.focus = focus
+        month = calendar.dateInterval(of: .month, for: focus)?.start ?? focus
+        refresh()
+    }
+
+    func refresh() {
+        let dark = MarginTheme.isDark(effectiveAppearance)
+        let primary = MarginTheme.primaryText(isDark: dark)
+        title.stringValue = DateFormatter(template: "yMMMM", calendar: calendar).string(from: month)
+        title.textColor = primary
+        for (i, label) in weekdays.enumerated() {
+            label.stringValue = calendar.veryShortWeekdaySymbols[(calendar.firstWeekday - 1 + i) % 7]
+            label.textColor = MarginTheme.secondaryText(isDark: dark)
+        }
+        guard let start = calendar.dateInterval(of: .weekOfYear, for: month)?.start else { return }
+        dates = buttons.indices.compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let fullDate = DateFormatter(template: "yMMMMdEEEE", calendar: calendar)
+        let monthEnd = calendar.dateInterval(of: .month, for: month)?.end ?? month
+        for (index, (button, date)) in zip(buttons, dates).enumerated() {
+            // Hide a trailing week row that belongs entirely to the next month.
+            let rowStart = dates[index - index % 7]
+            let hideRow = rowStart >= monthEnd
+            button.isHidden = hideRow
+            let selected = calendar.isDate(date, inSameDayAs: focus)
+            let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
+            let color = selected ? MarginTheme.canvasBackground(isDark: dark)
+                : (inMonth ? primary : MarginTheme.subtleText(isDark: dark))
+            button.layer?.backgroundColor = selected ? primary.cgColor : NSColor.clear.cgColor
+            button.attributedTitle = NSAttributedString(
+                string: String(calendar.component(.day, from: date)),
+                attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: color]
+            )
+            button.setAccessibilityLabel(fullDate.string(from: date))
+        }
+        for (index, date) in dates.enumerated() where dotViews.indices.contains(index) {
+            let colors = rowIsHidden(index) ? [] : (markers[calendar.startOfDay(for: date)] ?? [])
+            for (slot, dot) in dotViews[index].enumerated() {
+                if slot < colors.count {
+                    dot.isHidden = false
+                    dot.layer?.backgroundColor = MarginTheme.readableAccent(colors[slot], isDark: dark).cgColor
+                } else {
+                    dot.isHidden = true
+                }
+            }
+        }
+    }
+
+    private func rowIsHidden(_ index: Int) -> Bool {
+        guard buttons.indices.contains(index) else { return false }
+        return buttons[index].isHidden
+    }
+
+    @objc private func changeMonth(_ sender: NSButton) {
+        guard let next = calendar.date(byAdding: .month, value: sender.tag, to: month) else { return }
+        month = next
+        refresh()
+    }
+
+    @objc private func selectDay(_ sender: NSButton) {
+        guard dates.indices.contains(sender.tag) else { return }
+        onSelect?(dates[sender.tag])
     }
 }

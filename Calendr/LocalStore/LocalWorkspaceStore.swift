@@ -55,7 +55,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         try database.inTransaction { _ in
             guard try all(LocalCollection.self).isEmpty else { return }
             let date = now()
-            for (i, title) in ["学习", "个人", "软件开发", "日历"].enumerated() {
+            for (i, title) in [Strings.Workspace.defaultListStudy, Strings.Workspace.defaultListPersonal, Strings.Workspace.defaultListDev, Strings.Workspace.defaultListCalendar].enumerated() {
                 try insert(LocalCollection(kind: i == 3 ? .calendar : .taskList, title: title,
                                            colorHex: ["#4285F4", "#49A3B0", "#9B7EDE", "#4285F4"][i],
                                            sortOrder: i, isDefault: i == 0 || i == 3, createdAt: date, updatedAt: date))

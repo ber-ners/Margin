@@ -15,16 +15,36 @@ struct TimelinePositionedItem: Equatable {
     let frame: CGRect
 }
 
+struct TaskDropOptions {
+    var sequential = false
+    var minutes = 60
+
+    func plan(tasks: [WorkspaceTaskItem], start: Date, optionPressed: Bool) -> [WorkspaceTimeBlockItem] {
+        let stagger = sequential != optionPressed
+        let duration = TimeInterval(minutes * 60)
+        var seen = Set<UUID>()
+        return tasks.filter { seen.insert($0.id).inserted }.enumerated().map { index, task in
+            let date = stagger ? start.addingTimeInterval(Double(index) * duration) : start
+            // Stable temporary identity while dragging. Storage generates a fresh block ID on drop.
+            return WorkspaceTimeBlockItem(
+                id: task.id, taskId: task.id, listId: task.listId, title: task.title,
+                startDate: date, endDate: date.addingTimeInterval(duration),
+                isCompleted: task.isCompleted, notes: task.notes
+            )
+        }
+    }
+}
+
 enum TimelineLayout {
 
-    static let rulerWidth: CGFloat = 56
+    static let rulerWidth: CGFloat = 64
     static let defaultHourHeight: CGFloat = 60
     static let totalHours: Int = 24
     static let totalHeight: CGFloat = CGFloat(totalHours) * defaultHourHeight
 
     static func dayColumnWidth(canvasWidth: CGFloat, dayCount: Int) -> CGFloat {
         guard dayCount > 0 else { return 0 }
-        return max(80, (canvasWidth - rulerWidth) / CGFloat(dayCount))
+        return max(1, (canvasWidth - rulerWidth) / CGFloat(dayCount))
     }
 
     static func dayIndex(forX x: CGFloat, canvasWidth: CGFloat, dayCount: Int) -> Int? {
@@ -66,10 +86,20 @@ enum TimelineLayout {
             let dayStart = calendar.startOfDay(for: day)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
 
+            // Use the same minimum height for painting, clustering and column reuse.
+            func visualEnd(_ item: WorkspaceCalendarItem) -> Date {
+                let start = max(item.startDate, dayStart)
+                return max(start.addingTimeInterval(22 * 3600 / hourHeight), min(item.endDate, dayEnd))
+            }
+
             let dayItems = items.filter { !$0.isAllDay && $0.endDate > dayStart && $0.startDate < dayEnd }
                 .sorted {
                     if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
-                    return $0.endDate < $1.endDate
+                    if $0.endDate != $1.endDate { return $0.endDate > $1.endDate }
+                    if case .timeBlock(let a) = $0, case .timeBlock(let b) = $1, a.taskId != b.taskId {
+                        return a.taskId.uuidString < b.taskId.uuidString
+                    }
+                    return $0.id < $1.id
                 }
 
             // Sweep-line cluster assignment so concurrent items share column width cleanly.
@@ -79,7 +109,7 @@ enum TimelineLayout {
 
             for item in dayItems {
                 let clippedStart = max(item.startDate, dayStart)
-                let clippedEnd = min(item.endDate, dayEnd)
+                let clippedEnd = visualEnd(item)
                 if currentCluster.isEmpty || clippedStart < clusterMaxEnd {
                     currentCluster.append(item)
                     if clippedEnd > clusterMaxEnd { clusterMaxEnd = clippedEnd }
@@ -99,7 +129,7 @@ enum TimelineLayout {
 
                 for item in cluster {
                     let clippedStart = max(item.startDate, dayStart)
-                    let clippedEnd = max(clippedStart.addingTimeInterval(900), min(item.endDate, dayEnd))
+                    let clippedEnd = visualEnd(item)
                     if let freeCol = columnEndDates.firstIndex(where: { $0 <= clippedStart }) {
                         columnEndDates[freeCol] = clippedEnd
                         assigned.append((item, freeCol))
@@ -110,9 +140,9 @@ enum TimelineLayout {
                 }
 
                 let totalCols = max(1, columnEndDates.count)
-                let innerPadding: CGFloat = 4
-                let gap: CGFloat = 3
-                let usableWidth = max(24, colWidth - innerPadding * 2 - gap * CGFloat(totalCols - 1))
+                let innerPadding = min(4, colWidth * 0.05)
+                let gap = min(3, colWidth / CGFloat(totalCols) * 0.08)
+                let usableWidth = colWidth - innerPadding * 2 - gap * CGFloat(totalCols - 1)
                 let itemWidth = usableWidth / CGFloat(totalCols)
 
                 for entry in assigned {

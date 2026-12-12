@@ -48,38 +48,30 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
         super.viewDidLoad()
 
-        let stackView = NSStackView(
-            views: Sections.create([
-                makeSection(title: Strings.Settings.Appearance.transparency, content: transparencyContent),
-                makeSection(title: Strings.Settings.Appearance.accessibility, content: accessibilityContent),
-                makeSection(title: Strings.Settings.Appearance.menuBar, content: menuBarContent),
-                makeSection(title: Strings.Settings.Appearance.calendar, content: calendarContent),
-                makeSection(title: Strings.Settings.Appearance.nextEvent, content: nextEventContent),
-                makeThemeSection(),
-            ])
-            .disposed(by: disposeBag)
-        )
-        .with(spacing: Constants.sectionSpacing)
-        .with(orientation: .vertical)
-
-        stackView.setHuggingPriority(.defaultHigh, for: .horizontal)
-        stackView.setHuggingPriority(.required, for: .vertical)
-
-        view.addSubview(stackView)
-
-        stackView.edges(equalTo: view)
+        installSections([
+            makeCard(themeButtons()),
+            makeSection(title: Strings.Settings.Appearance.windowBackground, content: workspaceAppearanceButtons()),
+            makeSection(title: Strings.Settings.Appearance.accessibility, content: accessibilityContent),
+            makeSection(title: Strings.Settings.Appearance.transparency, content: transparencyContent),
+            makeSection(title: Strings.Settings.Appearance.menuBar, content: menuBarContent),
+            makeSection(title: Strings.Settings.Appearance.calendar, content: calendarContent),
+            makeSection(title: Strings.Settings.Appearance.nextEvent, content: nextEventContent)
+        ])
     }
 
-    private func makeThemeSection() -> DisposableWrapper<NSView> {
-
+    private func themeButtons() -> NSView {
         let btnStack = NSStackView(.horizontal)
-        btnStack.addArrangedSubview(.spacer)
-
+            .with(distribution: .fillEqually)
+            .with(spacing: 8)
         for mode in AppearanceMode.allCases {
             let button = CursorButton(cursor: .pointingHand)
             button.image = mode.icon
             button.refusesFirstResponder = true
-            button.bezelStyle = .circular
+            button.title = mode.displayName
+            button.imagePosition = .imageLeading
+            button.bezelStyle = .rounded
+            button.height(greaterThanOrEqualTo: 28)
+            button.setAccessibilityLabel(mode.displayName)
             button.setButtonType(.pushOnPushOff)
             btnStack.addArrangedSubview(button)
 
@@ -93,13 +85,33 @@ class AppearanceViewController: NSViewController, SettingsUI {
                 .disposed(by: disposeBag)
         }
 
-        let (divider, disposable) = makeDivider().unwrap()
+        return btnStack
+    }
 
-        let container = NSStackView(views: [divider, btnStack])
-            .with(orientation: .vertical)
-            .with(spacing: Constants.contentSpacing)
+    private func workspaceAppearanceButtons() -> NSView {
+        let btnStack = NSStackView(.horizontal)
+            .with(distribution: .fillEqually)
+            .with(spacing: 8)
+        for mode in WorkspaceAppearance.allCases {
+            let button = CursorButton(cursor: .pointingHand)
+            button.refusesFirstResponder = true
+            button.title = mode.displayName
+            button.bezelStyle = .rounded
+            button.height(greaterThanOrEqualTo: 28)
+            button.setAccessibilityLabel(mode.displayName)
+            button.setButtonType(.pushOnPushOff)
+            btnStack.addArrangedSubview(button)
 
-        return .init(value: container, disposable: disposable)
+            button.rx.tap.map(mode)
+                .bind(to: viewModel.workspaceAppearanceObserver)
+                .disposed(by: disposeBag)
+
+            viewModel.workspaceAppearance
+                .map { $0 == mode ? .on : .off }
+                .bind(to: button.rx.state)
+                .disposed(by: disposeBag)
+        }
+        return btnStack
     }
 
     private lazy var transparencyContent: NSView = {
@@ -109,6 +121,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
             transparencySlider,
             makeIcon(Icons.Settings.transparencyHigh)
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
     }()
 
     private lazy var accessibilityContent: NSView = {
@@ -118,6 +132,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
             textScalingSlider,
             makeIcon(Icons.Settings.textLarge, .large)
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
     }()
 
     private lazy var menuBarContent: NSView = {
@@ -127,23 +143,29 @@ class AppearanceViewController: NSViewController, SettingsUI {
             menuBarTextScalingSlider,
             makeIcon(Icons.Settings.textLarge, .large)
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
     }()
 
     private lazy var calendarContent: NSView = {
 
-        NSStackView(views: [
-            NSStackView(views: [
-                makeIcon(Icons.Settings.zoomOut),
-                calendarScalingSlider,
-                makeIcon(Icons.Settings.zoomIn)
-            ]),
-            NSStackView(views: [
-                makeIcon(Icons.Settings.textSmall, .large),
-                calendarTextScalingSlider,
-                makeIcon(Icons.Settings.textLarge, .large)
-            ])
+        let zoomRow = NSStackView(views: [
+            makeIcon(Icons.Settings.zoomOut),
+            calendarScalingSlider,
+            makeIcon(Icons.Settings.zoomIn)
         ])
-        .with(orientation: .vertical)
+        .with(alignment: .centerY)
+        .with(spacing: 10)
+
+        let textRow = NSStackView(views: [
+            makeIcon(Icons.Settings.textSmall, .large),
+            calendarTextScalingSlider,
+            makeIcon(Icons.Settings.textLarge, .large)
+        ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
+
+        return makeFullWidthStack([zoomRow, textRow], spacing: 10)
     }()
 
     private lazy var nextEventContent: NSView = {
@@ -155,6 +177,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
             nextEventLengthSlider,
             makeIcon(Icons.Settings.length_big, .large),
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
 
         nextEventDetectNotchCheckbox.font = .systemFont(ofSize: 11, weight: .light)
 
@@ -165,6 +189,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
             nextEventTextScalingSlider,
             makeIcon(Icons.Settings.textLarge, .large)
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
 
         // Next event notch length
 
@@ -173,16 +199,23 @@ class AppearanceViewController: NSViewController, SettingsUI {
             nextEventNotchLengthSlider,
             makeIcon(Icons.Settings.length_big, .large),
         ])
+        .with(alignment: .centerY)
+        .with(spacing: 10)
 
         // Next event stack view
 
-        return NSStackView(views: [
+        let stack = NSStackView(views: [
             textScalingView,
             nextEventLengthView,
             nextEventDetectNotchCheckbox,
             nextEventNotchLengthView,
         ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 10)
+
+        stretchArrangedSubviews(in: stack, matching: [textScalingView, nextEventLengthView, nextEventNotchLengthView])
+        return stack
     }()
 
     private func setUpBindings() {
@@ -271,7 +304,25 @@ private extension Strings.Settings.Appearance {
     static let nextEvent = Strings.Settings.nextEvent
 }
 
+private extension WorkspaceAppearance {
+
+    var displayName: String {
+        switch self {
+        case .glass: Strings.Settings.Appearance.windowGlass
+        case .opaque: Strings.Settings.Appearance.windowOpaque
+        }
+    }
+}
+
 private extension AppearanceMode {
+
+    var displayName: String {
+        switch self {
+        case .automatic: Strings.Settings.Appearance.systemMode
+        case .light: Strings.Settings.Appearance.lightMode
+        case .dark: Strings.Settings.Appearance.darkMode
+        }
+    }
 
     var icon: NSImage {
         switch self {

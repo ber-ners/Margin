@@ -397,6 +397,6 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         if let firstCal = collections.first(where: { $0.kind == .calendar }) {
             return firstCal.id
         }
-        return (try? store.createCollection(kind: .calendar, title: "日历", colorHex: "#4285F4").id) ?? UUID()
+        return (try? store.createCollection(kind: .calendar, title: Strings.Workspace.defaultListCalendar, colorHex: "#4285F4").id) ?? UUID()
     }
 }

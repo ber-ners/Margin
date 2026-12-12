@@ -6,13 +6,18 @@
 //
 
 import AppKit
+import RxSwift
 
 final class WorkspaceSplitViewController: NSSplitViewController {
 
     let sidebarViewController: WorkspaceLeftSidebarViewController
     let calendarViewController: WorkspaceCalendarViewController
 
+    private let viewModel: WorkspaceViewModel
+    private let disposeBag = DisposeBag()
+
     init(viewModel: WorkspaceViewModel) {
+        self.viewModel = viewModel
         self.sidebarViewController = WorkspaceLeftSidebarViewController(viewModel: viewModel)
         self.calendarViewController = WorkspaceCalendarViewController(viewModel: viewModel)
         super.init(nibName: nil, bundle: nil)
@@ -24,11 +29,16 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func loadView() {
+        let split = BorderlessSplitView(frame: NSRect(origin: .zero, size: preferredContentSize))
+        split.dividerStyle = .thin
+        split.isVertical = true
+        splitView = split
+        view = split
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-
-        splitView.dividerStyle = .thin
-        splitView.isVertical = true
 
         let sidebarItem = NSSplitViewItem(viewController: sidebarViewController)
         sidebarItem.minimumThickness = 250
@@ -44,5 +54,53 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         addSplitViewItem(calendarItem)
 
         splitView.setPosition(280, ofDividerAt: 0)
+
+        setUpWindowBorder()
+    }
+
+    private func setUpWindowBorder() {
+        guard let split = splitView as? BorderlessSplitView else { return }
+        split.wantsLayer = true
+        split.layer?.cornerRadius = 12
+
+        split.onAppearanceChanged = { [weak self, weak split] in
+            self?.applyWindowBorder(to: split)
+        }
+        viewModel.workspaceAppearance
+            .distinctUntilChanged()
+            .subscribe(onNext: { [weak self, weak split] mode in
+                MarginTheme.workspaceAppearance = mode
+                self?.applyWindowBorder(to: split)
+            })
+            .disposed(by: disposeBag)
+        applyWindowBorder(to: split)
+    }
+
+    private func applyWindowBorder(to split: BorderlessSplitView?) {
+        guard let split, let layer = split.layer else { return }
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        let solid = MarginTheme.workspaceAppearance == .opaque
+        layer.borderWidth = solid ? 1 : 0
+        layer.borderColor = MarginTheme.windowBorder(isDark: isDark).cgColor
+    }
+}
+
+/// Removes AppKit's default 1pt divider line so the sidebar's floating glass
+/// card and the calendar's frosted surface meet without a dark vertical seam.
+private final class BorderlessSplitView: NSSplitView {
+    var onAppearanceChanged: (() -> Void)?
+
+    override var dividerThickness: CGFloat { 0 }
+    override var dividerColor: NSColor { .clear }
+    override func drawDivider(in rect: NSRect) {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAppearanceChanged?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
     }
 }

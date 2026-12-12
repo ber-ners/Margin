@@ -81,7 +81,7 @@ struct EdgeDockMockModule: Identifiable, Equatable {
             badgeText: "12",
             subtitle: "Sat · Dec",
             progress: nil,
-            accentColor: .systemRed,
+            accentColor: MarginTheme.currentTimeRed,
             sampleItems: [
                 "All-day · Design Review",
                 "Lunar · Nov 3",

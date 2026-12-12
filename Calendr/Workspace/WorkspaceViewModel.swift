@@ -23,12 +23,14 @@ final class WorkspaceViewModel {
     let snapInterval = BehaviorSubject<WorkspaceSnapInterval>(value: .fifteenMinutes)
     let selectedCalendarItemId = BehaviorSubject<String?>(value: nil)
     let searchQuery = BehaviorSubject<String>(value: "")
+    let workspaceAppearance: Observable<WorkspaceAppearance>
 
     // MARK: - Derived Streams
 
     let lists: Observable<[WorkspaceListItem]>
     let bucketCounts: Observable<WorkspaceBucketCounts>
     let sidebarTasks: Observable<[WorkspaceTaskItem]>
+    let taskSchedules: Observable<[WorkspaceTaskSchedule]>
     let visibleDates: Observable<[Date]>
     let calendarHeaderTitle: Observable<String>
     let calendarItems: Observable<[WorkspaceCalendarItem]>
@@ -43,11 +45,13 @@ final class WorkspaceViewModel {
         dataProvider: WorkspaceDataProviding,
         dateProvider: DateProviding,
         undoManager: UndoManager = UndoManager(),
-        scheduler: SchedulerType = MainScheduler.instance
+        scheduler: SchedulerType = MainScheduler.instance,
+        workspaceAppearance: Observable<WorkspaceAppearance> = .just(.glass)
     ) {
         self.dataProvider = dataProvider
         self.dateProvider = dateProvider
         self.undoManager = undoManager
+        self.workspaceAppearance = workspaceAppearance.share(replay: 1)
         self.undoManager.groupsByEvent = false
         self.focusDate = BehaviorSubject(value: dateProvider.calendar.startOfDay(for: dateProvider.now))
         self.showWeekend = BehaviorSubject(value: dateProvider.calendar.isDateInWeekend(dateProvider.now))
@@ -87,6 +91,17 @@ final class WorkspaceViewModel {
                 task.dueDate != nil || scheduledTaskIds.contains(task.id)
             }
             return WorkspaceBucketCounts(inbox: inboxCount, today: todayCount, scheduled: scheduledCount)
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+
+        // The right panel spans all dates and buckets, respecting list and completion filters.
+        taskSchedules = Observable.combineLatest(
+            dataProvider.tasks, dataProvider.timeBlocks, selectedListFilterId, showCompletedTasks
+        )
+        .map { tasks, blocks, list, completed in
+            WorkspaceTaskSchedule.group(tasks: tasks, blocks: blocks, list: list, showCompleted: completed)
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
@@ -355,6 +370,43 @@ final class WorkspaceViewModel {
 
     // MARK: - Time Blocking & Undoable Calendar Actions
 
+    static func sessionPlan(
+        task: WorkspaceTaskItem, sessions: [(start: Date, minutes: Int)]
+    ) -> [WorkspaceTimeBlockItem]? {
+        guard !sessions.isEmpty else { return nil }
+        var seen = Set<DateInterval>()
+        var plan: [WorkspaceTimeBlockItem] = []
+        for (start, minutes) in sessions {
+            guard (5...1440).contains(minutes) else { return nil }
+            let interval = DateInterval(start: start, duration: TimeInterval(minutes * 60))
+            guard seen.insert(interval).inserted else { return nil }
+            plan.append(WorkspaceTimeBlockItem(
+                id: UUID(), taskId: task.id, listId: task.listId, title: task.title,
+                startDate: start, endDate: interval.end, isCompleted: task.isCompleted, notes: task.notes
+            ))
+        }
+        return plan
+    }
+
+    func scheduleTasks(_ plan: [WorkspaceTimeBlockItem]) -> Bool {
+        guard !plan.isEmpty else { return false }
+        var created: [WorkspaceTimeBlockItem] = []
+        for slot in plan {
+            guard let block = dataProvider.createTimeBlock(
+                taskId: slot.taskId, startDate: slot.startDate, endDate: slot.endDate, alertOffset: slot.alertOffset
+            ) else {
+                for previous in created { dataProvider.deleteTimeBlock(id: previous.id) }
+                return false
+            }
+            created.append(block)
+        }
+        withUndoStep(named: Strings.Workspace.dropMode) {
+            for block in created { registerUndoSchedule(block) }
+        }
+        if let last = created.last { selectedCalendarItemId.onNext("tb:\(last.id.uuidString)") }
+        return true
+    }
+
     @discardableResult
     func scheduleTask(taskId: UUID, startDate: Date, duration: TimeInterval = 3600, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
         let endDate = startDate.addingTimeInterval(max(300, duration))
@@ -578,7 +630,8 @@ final class WorkspaceViewModel {
     }
 
     static func snapMinutes(_ minutes: Int, interval: WorkspaceSnapInterval) -> Int {
-        let step = interval.rawValue
+        let step = interval.minutes
+        guard step > 0 else { return max(0, min(24 * 60, minutes)) }
         let snapped = Int((Double(minutes) / Double(step)).rounded()) * step
         return max(0, min(24 * 60 - step, snapped))
     }

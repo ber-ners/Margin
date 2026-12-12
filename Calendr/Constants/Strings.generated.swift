@@ -38,8 +38,8 @@ internal enum Strings {
     internal static let licensesLabel = Strings.tr("Localizable", "about.licenses_label", fallback: "Licenses and Acknowledgments")
     /// Open source license texts
     internal static let licensesTextLabel = Strings.tr("Localizable", "about.licenses_text_label", fallback: "Open source license texts")
-    /// Edge Dock Calendar, Reminders & Quick Capture
-    internal static let subtitle = Strings.tr("Localizable", "about.subtitle", fallback: "Edge Dock Calendar, Reminders & Quick Capture")
+    /// Calendar, Tasks & Quick Capture
+    internal static let subtitle = Strings.tr("Localizable", "about.subtitle", fallback: "Calendar, Tasks & Quick Capture")
     /// Edge Dock inspired by Token Monitor — © 2026 Javis (MIT License)
     internal static let tokenMonitorCredit = Strings.tr("Localizable", "about.token_monitor_credit", fallback: "Edge Dock inspired by Token Monitor — © 2026 Javis (MIT License)")
   }
@@ -585,8 +585,20 @@ internal enum Strings {
     internal enum Appearance {
       /// Accessibility
       internal static let accessibility = Strings.tr("Localizable", "settings.appearance.accessibility", fallback: "Accessibility")
+      /// Follow System
+      internal static let systemMode = Strings.tr("Localizable", "settings.appearance.system_mode", fallback: "Follow System")
+      /// Light
+      internal static let lightMode = Strings.tr("Localizable", "settings.appearance.light_mode", fallback: "Light")
+      /// Dark
+      internal static let darkMode = Strings.tr("Localizable", "settings.appearance.dark_mode", fallback: "Dark")
       /// Transparency
       internal static let transparency = Strings.tr("Localizable", "settings.appearance.transparency", fallback: "Transparency")
+      /// Window Background
+      internal static let windowBackground = Strings.tr("Localizable", "settings.appearance.window_background", fallback: "Window Background")
+      /// Translucent
+      internal static let windowGlass = Strings.tr("Localizable", "settings.appearance.window_glass", fallback: "Translucent")
+      /// Solid
+      internal static let windowOpaque = Strings.tr("Localizable", "settings.appearance.window_opaque", fallback: "Solid")
     }
     internal enum Calendar {
       /// Calendar app view
@@ -641,6 +653,24 @@ internal enum Strings {
     internal enum EdgeDock {
       /// No calendar or reminder list is available for writing.
       internal static let noWritableCalendar = Strings.tr("Localizable", "settings.edge_dock.no_writable_calendar", fallback: "No calendar or reminder list is available for writing.")
+      /// Auto-Hide
+      internal static let autoHide = Strings.tr("Localizable", "settings.edge_dock.auto_hide", fallback: "Auto-Hide")
+      /// Always Visible
+      internal static let alwaysVisible = Strings.tr("Localizable", "settings.edge_dock.always_visible", fallback: "Always Visible")
+      /// Hide in Full Screen
+      internal static let hideFullScreen = Strings.tr("Localizable", "settings.edge_dock.hide_full_screen", fallback: "Hide in Full Screen")
+      /// Left
+      internal static let left = Strings.tr("Localizable", "settings.edge_dock.left", fallback: "Left")
+      /// Right
+      internal static let right = Strings.tr("Localizable", "settings.edge_dock.right", fallback: "Right")
+      /// Small
+      internal static let small = Strings.tr("Localizable", "settings.edge_dock.small", fallback: "Small")
+      /// Medium
+      internal static let medium = Strings.tr("Localizable", "settings.edge_dock.medium", fallback: "Medium")
+      /// Large
+      internal static let large = Strings.tr("Localizable", "settings.edge_dock.large", fallback: "Large")
+      /// Custom
+      internal static let custom = Strings.tr("Localizable", "settings.edge_dock.custom", fallback: "Custom")
       /// Enable Edge Dock
       internal static let enable = Strings.tr("Localizable", "settings.edge_dock.enable", fallback: "Enable Edge Dock")
       /// Behavior
@@ -818,6 +848,38 @@ internal enum Strings {
     }
   }
   internal enum Workspace {
+    /// No tasks to show
+    internal static let noTasks = Strings.tr("Localizable", "workspace.no_tasks", fallback: "No tasks to show")
+    /// Tasks
+    internal static let taskPanel = Strings.tr("Localizable", "workspace.task_panel", fallback: "Tasks")
+    /// Show or hide tasks
+    internal static let toggleTasks = Strings.tr("Localizable", "workspace.toggle_tasks", fallback: "Show or hide tasks")
+    /// Add another day
+    internal static let anotherDay = Strings.tr("Localizable", "workspace.another_day", fallback: "Add another day")
+    /// Option-drag to add another session for this task
+    internal static let dayCopy = Strings.tr("Localizable", "workspace.day_copy", fallback: "Option-drag to add another session for this task")
+    /// Use 5–1440 minutes per session and remove duplicate entries.
+    internal static let dayError = Strings.tr("Localizable", "workspace.day_error", fallback: "Use 5–1440 minutes per session and remove duplicate entries.")
+    /// Could not save the schedule. Please try again.
+    internal static let dayFailed = Strings.tr("Localizable", "workspace.day_failed", fallback: "Could not save the schedule. Please try again.")
+    /// Choose a start date, time and duration in minutes for each session. Completing the task applies to all sessions.
+    internal static let dayHint = Strings.tr("Localizable", "workspace.day_hint", fallback: "Choose a start date, time and duration in minutes for each session. Completing the task applies to all sessions.")
+    /// Schedule across days…
+    internal static let multipleDays = Strings.tr("Localizable", "workspace.multiple_days", fallback: "Schedule across days…")
+    /// Remove this session
+    internal static let removeSlot = Strings.tr("Localizable", "workspace.remove_slot", fallback: "Remove this session")
+    /// Custom duration (5–1440 min)…
+    internal static let customDuration = Strings.tr("Localizable", "workspace.custom_duration", fallback: "Custom duration (5–1440 min)…")
+    /// Duration per task
+    internal static let dropDuration = Strings.tr("Localizable", "workspace.drop_duration", fallback: "Duration per task")
+    /// Task scheduling
+    internal static let dropMode = Strings.tr("Localizable", "workspace.drop_mode", fallback: "Task scheduling")
+    /// Hold ⌥ while dragging to switch modes
+    internal static let optionHint = Strings.tr("Localizable", "workspace.option_hint", fallback: "Hold ⌥ while dragging to switch modes")
+    /// Same start time
+    internal static let parallel = Strings.tr("Localizable", "workspace.parallel", fallback: "Same start time")
+    /// Back to back
+    internal static let sequential = Strings.tr("Localizable", "workspace.sequential", fallback: "Back to back")
     /// + Capture thought or task...
     internal static let capturePlaceholder = Strings.tr("Localizable", "workspace.capture_placeholder", fallback: "+ Capture thought or task...")
     /// Inbox
@@ -834,6 +896,96 @@ internal enum Strings {
     internal static let newList = Strings.tr("Localizable", "workspace.new_list", fallback: "New List")
     /// Scheduled hours
     internal static let scheduledHours = Strings.tr("Localizable", "workspace.scheduled_hours", fallback: "Scheduled hours")
+    /// No reminder
+    internal static let alertNone = Strings.tr("Localizable", "workspace.alert_none", fallback: "No reminder")
+    /// At start
+    internal static let alertAtStart = Strings.tr("Localizable", "workspace.alert_at_start", fallback: "At start")
+    /// %d minutes before
+    internal static func alertMinutesBefore(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "workspace.alert_minutes_before", p1, fallback: "%d minutes before")
+    }
+    /// 1 hour before
+    internal static let alertHourBefore = Strings.tr("Localizable", "workspace.alert_hour_before", fallback: "1 hour before")
+    /// Time block (linked task)
+    internal static let kindTimeBlock = Strings.tr("Localizable", "workspace.kind_time_block", fallback: "Time block (linked task)")
+    /// Standalone event
+    internal static let kindEvent = Strings.tr("Localizable", "workspace.kind_event", fallback: "Standalone event")
+    /// Notes...
+    internal static let notesPlaceholder = Strings.tr("Localizable", "workspace.notes_placeholder", fallback: "Notes...")
+    /// Unschedule
+    internal static let unschedule = Strings.tr("Localizable", "workspace.unschedule", fallback: "Unschedule")
+    /// Delete event
+    internal static let deleteEvent = Strings.tr("Localizable", "workspace.delete_event", fallback: "Delete event")
+    /// Save
+    internal static let save = Strings.tr("Localizable", "workspace.save", fallback: "Save")
+    /// Cancel
+    internal static let cancel = Strings.tr("Localizable", "workspace.cancel", fallback: "Cancel")
+    /// Create
+    internal static let create = Strings.tr("Localizable", "workspace.create", fallback: "Create")
+    /// Event or task title...
+    internal static let eventTitlePlaceholder = Strings.tr("Localizable", "workspace.event_title_placeholder", fallback: "Event or task title...")
+    /// Also save as task (time block)
+    internal static let saveAsTask = Strings.tr("Localizable", "workspace.save_as_task", fallback: "Also save as task (time block)")
+    /// Switch between 5-day and 7-day week view
+    internal static let weekendToggleTooltip = Strings.tr("Localizable", "workspace.weekend_toggle_tooltip", fallback: "Switch between 5-day and 7-day week view")
+    /// New event
+    internal static let newEvent = Strings.tr("Localizable", "workspace.new_event", fallback: "New event")
+    /// Type a thought or task, press Return to save, then drag it onto the calendar
+    internal static let emptyHint = Strings.tr("Localizable", "workspace.empty_hint", fallback: "Type a thought or task, press Return to save, then drag it onto the calendar")
+    /// Mark as incomplete
+    internal static let markIncomplete = Strings.tr("Localizable", "workspace.mark_incomplete", fallback: "Mark as incomplete")
+    /// Mark as complete
+    internal static let markComplete = Strings.tr("Localizable", "workspace.mark_complete", fallback: "Mark as complete")
+    /// Move to list
+    internal static let moveToList = Strings.tr("Localizable", "workspace.move_to_list", fallback: "Move to list")
+    /// Delete task
+    internal static let deleteTask = Strings.tr("Localizable", "workspace.delete_task", fallback: "Delete task")
+    /// Rename list
+    internal static let renameList = Strings.tr("Localizable", "workspace.rename_list", fallback: "Rename list")
+    /// Change color
+    internal static let changeColor = Strings.tr("Localizable", "workspace.change_color", fallback: "Change color")
+    /// Delete list
+    internal static let deleteList = Strings.tr("Localizable", "workspace.delete_list", fallback: "Delete list")
+    /// List name (e.g. Research)
+    internal static let listNamePlaceholder = Strings.tr("Localizable", "workspace.list_name_placeholder", fallback: "List name (e.g. Research)")
+    /// Create list
+    internal static let createList = Strings.tr("Localizable", "workspace.create_list", fallback: "Create list")
+    /// Snap interval
+    internal static let snapTitle = Strings.tr("Localizable", "workspace.snap_title", fallback: "Snap interval")
+    /// No snapping
+    internal static let snapOff = Strings.tr("Localizable", "workspace.snap_off", fallback: "No snapping")
+    /// %d minutes
+    internal static func snapMinutes(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "workspace.snap_minutes", p1, fallback: "%d minutes")
+    }
+    /// Hide completed
+    internal static let hideCompleted = Strings.tr("Localizable", "workspace.hide_completed", fallback: "Hide completed")
+    /// Show completed
+    internal static let showCompleted = Strings.tr("Localizable", "workspace.show_completed", fallback: "Show completed")
+    /// List: %@
+    internal static func commandList(_ p1: String) -> String {
+      return Strings.tr("Localizable", "workspace.command_list", p1, fallback: "List: %@")
+    }
+    /// Unscheduled task
+    internal static let commandTaskUnscheduled = Strings.tr("Localizable", "workspace.command_task_unscheduled", fallback: "Unscheduled task")
+    /// Scheduled %@
+    internal static func commandTaskScheduled(_ p1: String) -> String {
+      return Strings.tr("Localizable", "workspace.command_task_scheduled", p1, fallback: "Scheduled %@")
+    }
+    /// Time block
+    internal static let commandTimeBlock = Strings.tr("Localizable", "workspace.command_time_block", fallback: "Time block")
+    /// Event
+    internal static let commandEvent = Strings.tr("Localizable", "workspace.command_event", fallback: "Event")
+    /// Filter by list
+    internal static let commandFilterList = Strings.tr("Localizable", "workspace.command_filter_list", fallback: "Filter by list")
+    /// Study
+    internal static let defaultListStudy = Strings.tr("Localizable", "workspace.default_list_study", fallback: "Study")
+    /// Personal
+    internal static let defaultListPersonal = Strings.tr("Localizable", "workspace.default_list_personal", fallback: "Personal")
+    /// Software
+    internal static let defaultListDev = Strings.tr("Localizable", "workspace.default_list_dev", fallback: "Software")
+    /// Calendar
+    internal static let defaultListCalendar = Strings.tr("Localizable", "workspace.default_list_calendar", fallback: "Calendar")
     internal enum View {
       /// Day
       internal static let day = Strings.tr("Localizable", "workspace.view.day", fallback: "Day")

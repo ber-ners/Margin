@@ -29,27 +29,22 @@ class LocalShortcutsViewController: NSViewController, SettingsUI {
         setUpBindings()
     }
 
-    private lazy var contentView = NSStackView(
-        views: [
-            makeShortcut(text: LocalShortcuts.prevDate, keys: "←"),
-            makeShortcut(text: LocalShortcuts.nextDate, keys: "→"),
-            makeShortcut(text: LocalShortcuts.prevWeek, keys: "↑"),
-            makeShortcut(text: LocalShortcuts.nextWeek, keys: "↓"),
-            makeShortcut(text: LocalShortcuts.prevMonth, keys: "⌘ ←", "⌘ ↑"),
-            makeShortcut(text: LocalShortcuts.nextMonth, keys: "⌘ →", "⌘ ↓"),
-            makeShortcut(text: LocalShortcuts.prevYear, keys: "⌘ ⇧ ←", "⌘ ⇧ ↑"),
-            makeShortcut(text: LocalShortcuts.nextYear, keys: "⌘ ⇧ →", "⌘ ⇧ ↓"),
-            makeShortcut(text: LocalShortcuts.currDate, keys: "⌫"),
-            makeShortcut(text: LocalShortcuts.openDate, keys: "↵"),
-            makeShortcut(text: LocalShortcuts.showWeekNumbers, keys: "⌥ W"),
-            makeShortcut(text: LocalShortcuts.showDeclinedEvents, keys: "⌥ D"),
-            makeShortcut(text: LocalShortcuts.pinCalendar, keys: "⌘ P"),
-            makeShortcut(text: LocalShortcuts.settings, keys: "⌘ ,"),
-            makeShortcut(text: LocalShortcuts.quit, keys: "⌘ Q"),
-        ])
-        .with(orientation: .vertical)
-        .with(alignment: .width)
-        .with(insets: .init(top: Constants.contentSpacing))
+    private lazy var contentView = makeFullWidthStack([
+        makeShortcut(text: LocalShortcuts.prevDate, keys: "←"),
+        makeShortcut(text: LocalShortcuts.nextDate, keys: "→"),
+        makeShortcut(text: LocalShortcuts.prevWeek, keys: "↑"),
+        makeShortcut(text: LocalShortcuts.nextWeek, keys: "↓"),
+        makeShortcut(text: LocalShortcuts.prevMonth, keys: "⌘ ←", "⌘ ↑"),
+        makeShortcut(text: LocalShortcuts.nextMonth, keys: "⌘ →", "⌘ ↓"),
+        makeShortcut(text: LocalShortcuts.prevYear, keys: "⌘ ⇧ ←", "⌘ ⇧ ↑"),
+        makeShortcut(text: LocalShortcuts.nextYear, keys: "⌘ ⇧ →", "⌘ ⇧ ↓"),
+        makeShortcut(text: LocalShortcuts.currDate, keys: "⌫"),
+        makeShortcut(text: LocalShortcuts.openDate, keys: "↵"),
+        makeShortcut(text: LocalShortcuts.showWeekNumbers, keys: "⌥ W"),
+        makeShortcut(text: LocalShortcuts.pinCalendar, keys: "⌘ P"),
+        makeShortcut(text: LocalShortcuts.settings, keys: "⌘ ,"),
+        makeShortcut(text: LocalShortcuts.quit, keys: "⌘ Q"),
+    ], spacing: 10)
 
     private func setUpContent() {
 
@@ -78,7 +73,7 @@ class LocalShortcutsViewController: NSViewController, SettingsUI {
 
         keysView.setContentHuggingPriority(.required, for: .horizontal)
 
-        return NSStackView(views: [label, keysView])
+        return NSStackView(views: [label, .spacer, keysView]).with(alignment: .centerY)
     }
 
     private func makeCommand(text: String) -> NSView {
@@ -94,13 +89,16 @@ class LocalShortcutsViewController: NSViewController, SettingsUI {
             }
         }
 
-        return NSStackView(views: charViews).with(spacing: 0)
+        let key = NSStackView(views: charViews).with(spacing: 0).with(insets: .init(horizontal: 5, vertical: 3))
+        key.wantsLayer = true
+        key.layer?.cornerRadius = 5
+        key.layer?.backgroundColor = NSColor.systemGray.withAlphaComponent(0.14).cgColor
+        return key
     }
 }
 
 private extension LocalShortcuts {
     static let showWeekNumbers = Strings.Settings.Calendar.showWeekNumbers
-    static let showDeclinedEvents = Strings.Settings.Calendar.showDeclinedEvents
     static let settings = Strings.Settings.title
     static let quit = Strings.quit
 }

@@ -69,6 +69,7 @@ class SettingsViewModelTests {
     var localStorageNaturalLanguageEventInputLanguage: String? { localStorage.object(forKey: Prefs.naturalLanguageEventInputEnabled) as? String }
     var localStorageTransparency: NSNumber? { localStorage.object(forKey: Prefs.transparencyLevel) as? NSNumber }
     var localStorageAppearanceMode: NSNumber? { localStorage.object(forKey: Prefs.appearanceMode) as? NSNumber }
+    var localStorageWorkspaceAppearance: NSNumber? { localStorage.object(forKey: Prefs.workspaceAppearance) as? NSNumber }
     var localStorageEventDotsStyle: String? { localStorage.object(forKey: Prefs.eventDotsStyle) as? String }
     var localStorageFutureEventsDays: NSNumber? { localStorage.object(forKey: Prefs.futureEventsDays) as? NSNumber }
     var localStorageShowMonthOutline: Bool? { localStorage.object(forKey: Prefs.showMonthOutline) as? Bool }
@@ -166,6 +167,7 @@ class SettingsViewModelTests {
         #expect(viewModel.popoverTransparency.lastValue() == 2)
         #expect(viewModel.popoverMaterial.lastValue() == .headerView)
         #expect(viewModel.appearanceMode.lastValue() == .automatic)
+        #expect(viewModel.workspaceAppearance.lastValue() == .glass)
         #expect(viewModel.eventDotsStyle.lastValue() == .multiple)
         #expect(viewModel.futureEventsDays.lastValue() == 0)
         #expect(viewModel.showMonthOutline.lastValue() == true)
@@ -206,6 +208,7 @@ class SettingsViewModelTests {
         #expect(localStorageTransparency == 2)
         #expect(localStorageFullScreenEventTransparencyLevel == 2)
         #expect(localStorageAppearanceMode == 0)
+        #expect(localStorageWorkspaceAppearance?.intValue == WorkspaceAppearance.glass.rawValue)
         #expect(localStorageEventDotsStyle == EventDotsStyle.multiple.rawValue)
         #expect(localStorageFutureEventsDays == 0)
         #expect(localStorageShowMonthOutline == true)
@@ -1348,6 +1351,16 @@ class SettingsViewModelTests {
 
             #expect(viewModel.appearanceMode.lastValue() == mode)
             #expect(localStorageAppearanceMode?.intValue == mode.rawValue)
+        }
+    }
+
+    @Test func testChangeWorkspaceAppearance() {
+
+        for mode in WorkspaceAppearance.allCases {
+            viewModel.workspaceAppearanceObserver.onNext(mode)
+
+            #expect(viewModel.workspaceAppearance.lastValue() == mode)
+            #expect(localStorageWorkspaceAppearance?.intValue == mode.rawValue)
         }
     }
 

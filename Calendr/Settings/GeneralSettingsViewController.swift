@@ -28,11 +28,12 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private let iconStyleDropdown = Dropdown()
     private let dateFormatDropdown = Dropdown()
     private let dateFormatTextField = NSTextField()
+    private lazy var dateFormatInputRow = NSStackView(views: [.spacer(width: 20), dateFormatTextField])
+        .with(alignment: .centerY)
 
     // Next Event
     private let showNextEventCheckbox = Checkbox(title: Strings.Settings.NextEvent.showNextEvent)
     private let showNextEventTitleCheckbox = Checkbox(title: Strings.Settings.NextEvent.showNextEventTitle)
-    private let nextEventIgnoreMaybeCheckbox = Checkbox(title: Strings.Settings.NextEvent.ignoreMaybe)
     private let nextEventRangeStepperLabel = Label()
     private let nextEventRangeStepper = NSStepper()
     private let nextEventGrabAttentionLabel = Label(text: Strings.Settings.NextEvent.grabAttention)
@@ -62,11 +63,9 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private let showMapCheckbox = Checkbox(title: Strings.Settings.Events.showMap)
     private let mapBlacklistButton = ImageButton(image: Icons.Settings.blacklist)
     private let showFinishedEventsCheckbox = Checkbox(title: Strings.Settings.Events.showFinishedEvents)
-    private let showDeclinedEventsCheckbox = Checkbox(title: Strings.Settings.Calendar.showDeclinedEvents)
     private let showOverdueCheckbox = Checkbox(title: Strings.Settings.Events.showOverdueReminders)
     private let showAllDayEventsCheckbox = Checkbox(title: Strings.Settings.Events.showAllDayEvents)
     private let showAllDayDetailsCheckbox = Checkbox(title: Strings.Settings.Events.showAllDayDetails)
-    private let showRecurrenceCheckbox = Checkbox(title: Strings.Settings.Events.showRecurrenceIndicator)
     private let forceLocalTimeZoneCheckbox = Checkbox(title: Strings.Settings.Events.forceLocalTimeZone)
     private let showEventListSummaryCheckbox = Checkbox(title: Strings.Settings.Events.showEventListSummary)
     private let naturalLanguageEventInputCheckbox = Checkbox(title: Strings.Settings.Events.naturalLanguageInput)
@@ -88,28 +87,12 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
 
         super.viewDidLoad()
 
-        let sections = [
-            [
-                makeSection(title: Strings.Settings.menuBar, content: menuBarContent),
-                makeSection(title: Strings.Settings.nextEvent, content: nextEventContent),
-            ],
-            [
-                makeSection(title: Strings.Settings.events, content: eventsContent),
-                makeSection(title: Strings.Settings.calendar, content: calendarContent),
-            ]
-        ].map { $0.map { $0.disposed(by: disposeBag) }}
-
-        let gridView = NSGridView(views: sections)
-        gridView.rowSpacing = Constants.sectionSpacing
-        gridView.columnSpacing = Constants.sectionSpacing
-        gridView.xPlacement = .fill
-        gridView.yPlacement = .top
-
-        view.addSubview(gridView)
-
-        gridView.edges(equalTo: view)
-
-        sections[0][0].width(equalTo: sections[0][1])
+        installSections([
+            makeSection(title: Strings.Settings.menuBar, content: menuBarContent),
+            makeSection(title: Strings.Settings.calendar, content: calendarContent),
+            makeSection(title: Strings.Settings.nextEvent, content: nextEventContent),
+            makeSection(title: Strings.Settings.events, content: eventsContent)
+        ])
 
         iconStyleDropdown.height(equalTo: showMenuBarIconCheckbox)
     }
@@ -117,9 +100,10 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private lazy var menuBarContent: NSView = {
 
         dateFormatDropdown.isBordered = false
-        dateFormatDropdown.alignment = .center
+        dateFormatDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
         dateFormatTextField.placeholderString = viewModel.dateFormatPlaceholder
+        dateFormatTextField.bezelStyle = .roundedBezel
         dateFormatTextField.refusesFirstResponder = true
         dateFormatTextField.focusRingType = .none
         dateFormatTextField.cell?.isScrollable = true
@@ -137,18 +121,33 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             Strings.Settings.MenuBar.launchAgentTooltip
         ).disposed(by: disposeBag)
 
-        return NSStackView(views: [
+        let launchAgentRow = NSStackView(views: [launchAgentCheckbox, launchAgentTooltip])
+            .with(alignment: .centerY)
+            .with(spacing: 6)
+        let iconRow = makeSettingRow([showMenuBarIconCheckbox, .spacer, iconStyleDropdown])
+        let dateRow = makeSettingRow([showMenuBarDateCheckbox, .spacer, dateFormatDropdown])
+        let lunarDateRow = NSStackView(views: [.spacer(width: 20), showMenuBarLunarDateCheckbox])
+            .with(alignment: .centerY)
+        let backgroundRow = makeSettingRow([statusItemBackgroundLabel, .spacer, statusItemBackgroundDropdown])
+        let dockRow = makeSettingRow([dockVisibilityLabel, .spacer, dockVisibilityDropdown])
+
+        let stack = NSStackView(views: [
             autoLaunchCheckbox,
-            NSStackView(views: [launchAgentCheckbox, launchAgentTooltip]),
+            launchAgentRow,
             openOnHoverCheckbox,
-            NSStackView(views: [showMenuBarIconCheckbox, iconStyleDropdown]),
-            showMenuBarDateCheckbox,
-            showMenuBarLunarDateCheckbox,
-            NSStackView(views: [dateFormatDropdown, dateFormatTextField]),
-            NSStackView(views: [statusItemBackgroundLabel, statusItemBackgroundDropdown]),
-            NSStackView(views: [dockVisibilityLabel, dockVisibilityDropdown]),
+            iconRow,
+            dateRow,
+            dateFormatInputRow,
+            lunarDateRow,
+            backgroundRow,
+            dockRow,
         ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 10)
+
+        stretchArrangedSubviews(in: stack, matching: [iconRow, dateRow, dateFormatInputRow, backgroundRow, dockRow])
+        return stack
     }()
 
     private lazy var nextEventContent: NSView = {
@@ -173,33 +172,39 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
 
         nextEventFullScreenAlertRangeStepperLabel.font = .systemFont(ofSize: 13)
 
-        let showNextEventStack = NSStackView(views: [showNextEventCheckbox, .spacer, nextEventRangeStepperLabel, nextEventRangeStepper])
+        let showNextEventStack = makeSettingRow([showNextEventCheckbox, .spacer, nextEventRangeStepperLabel, nextEventRangeStepper])
 
-        let nextEventFullScreenStack = NSStackView(
-            views: [nextEventFullScreenCheckbox, .spacer, nextEventFullScreenAlertRangeStepperLabel, nextEventFullScreenAlertRangeStepper]
+        let nextEventFullScreenStack = makeSettingRow(
+            [nextEventFullScreenCheckbox, .spacer, nextEventFullScreenAlertRangeStepperLabel, nextEventFullScreenAlertRangeStepper]
         )
 
         let grabAttentionStack = NSStackView(views: [nextEventFlashingCheckbox, nextEventSoundCheckbox, nextEventAttentionStartAt5minCheckbox])
-            .with(distribution: .fillProportionally)
-            .with(insets: .init(left: 8))
+            .with(alignment: .centerY)
+            .with(spacing: 16)
+            .with(insets: .init(left: 20))
 
-        return NSStackView(views: [
+        let stack = NSStackView(views: [
             showNextEventStack,
             showNextEventTitleCheckbox,
             nextEventFullScreenStack,
-            nextEventIgnoreMaybeCheckbox,
-            .spacer(height: 0),
             nextEventGrabAttentionLabel,
             grabAttentionStack
         ])
         .with(orientation: .vertical)
-        .with(spacing: 4, after: showNextEventStack)
+        .with(alignment: .leading)
+        .with(spacing: 10)
+
+        stretchArrangedSubviews(in: stack, matching: [showNextEventStack, nextEventFullScreenStack])
+        return stack
     }()
 
     private lazy var calendarContent: NSView = {
 
-        firstWeekdayPrev.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
-        firstWeekdayNext.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
+        firstWeekdayPrev.setContentHuggingPriority(.required, for: .horizontal)
+        firstWeekdayNext.setContentHuggingPriority(.required, for: .horizontal)
+
+        highlightedWeekdaysButtons.distribution = .fillEqually
+        highlightedWeekdaysButtons.spacing = 6
 
         eventDotsDropdown.isBordered = false
         eventDotsDropdown.setContentHuggingPriority(.required, for: .horizontal)
@@ -210,29 +215,30 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         weekCountStepper.refusesFirstResponder = true
         weekCountStepper.focusRingType = .none
 
-        let is26 = if #available(macOS 26.0, *) { true } else { false }
+        let weekdayRow = NSStackView(views: [firstWeekdayPrev, highlightedWeekdaysButtons, firstWeekdayNext])
+            .with(alignment: .centerY)
+            .with(spacing: 8)
+        let weekCountRow = makeSettingRow([weekCountLabel, .spacer, weekCountStepperLabel, weekCountStepper])
+        let eventDotsRow = makeSettingRow([eventDotsLabel, .spacer, eventDotsDropdown])
 
-        return NSStackView(views: [
-            NSStackView(views: [firstWeekdayPrev, highlightedWeekdaysButtons, firstWeekdayNext])
-                .with(distribution: .fillProportionally),
-            .dummy,
+        let stack = NSStackView(views: [
+            weekdayRow,
             showMonthOutlineCheckbox,
             showWeekNumbersCheckbox,
             showLunarCalendarCheckbox,
             preserveSelectedDateCheckbox,
             dateHoverOptionCheckbox,
-            is26 ? nil : .dummy,
-            NSStackView(
-                views: [
-                    NSStackView(views: [weekCountLabel, .spacer, weekCountStepperLabel, weekCountStepper]),
-                    NSStackView(views: [eventDotsLabel, eventDotsDropdown])
-                ].compact()
-            )
-            .with(spacing: is26 ? 0 : 4)
-            .with(orientation: .vertical)
-            .with(distribution: .fillEqually)
-        ].compact())
+            weekCountRow,
+            eventDotsRow
+        ])
         .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 10)
+        .with(spacing: 16, after: weekdayRow)
+        .with(spacing: 16, after: dateHoverOptionCheckbox)
+
+        stretchArrangedSubviews(in: stack, matching: [weekdayRow, weekCountRow, eventDotsRow])
+        return stack
     }()
 
     private lazy var eventsContent: NSView = {
@@ -250,28 +256,29 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
 
         futureEventsStepperLabel.font = .systemFont(ofSize: 13)
 
-        // Future events stack view
-        let futureEventsStack = NSStackView(views: [futureEventsLabel, .spacer, futureEventsStepperLabel, futureEventsStepper])
+        let naturalLanguageRow = makeSettingRow([naturalLanguageEventInputCheckbox, .spacer, naturalLanguageEventInputDropdown])
+        let showMapRow = NSStackView(views: [showMapCheckbox, mapBlacklistButton])
+            .with(alignment: .centerY)
+            .with(spacing: 6)
+        let futureEventsStack = makeSettingRow([futureEventsLabel, .spacer, futureEventsStepperLabel, futureEventsStepper])
 
-        let showDeclinedEventsTooltip = makeToolTip(
-            Strings.Settings.Calendar.showDeclinedEventsTooltip
-        ).disposed(by: disposeBag)
-
-        return NSStackView(views: [
-            NSStackView(views: [naturalLanguageEventInputCheckbox, naturalLanguageEventInputDropdown]),
-            NSStackView(views: [showMapCheckbox, mapBlacklistButton]),
+        let stack = NSStackView(views: [
+            naturalLanguageRow,
+            showMapRow,
             showFinishedEventsCheckbox,
-            NSStackView(views: [showDeclinedEventsCheckbox, showDeclinedEventsTooltip]),
             showOverdueCheckbox,
             showAllDayEventsCheckbox,
             showAllDayDetailsCheckbox,
-            showRecurrenceCheckbox,
             forceLocalTimeZoneCheckbox,
             showEventListSummaryCheckbox,
             futureEventsStack
         ])
         .with(orientation: .vertical)
-        .with(insets: .init(bottom: 4))
+        .with(alignment: .leading)
+        .with(spacing: 10)
+
+        stretchArrangedSubviews(in: stack, matching: [naturalLanguageRow, futureEventsStack])
+        return stack
     }()
 
     private func setUpBindings() {
@@ -350,13 +357,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             control: showNextEventTitleCheckbox,
             observable: viewModel.showEventStatusItemTitle,
             observer: viewModel.toggleEventStatusItemTitle
-        )
-        .disposed(by: disposeBag)
-
-        bind(
-            control: nextEventIgnoreMaybeCheckbox,
-            observable: viewModel.eventStatusItemIgnoreMaybe,
-            observer: viewModel.toggleEventStatusItemIgnoreMaybe
         )
         .disposed(by: disposeBag)
 
@@ -495,7 +495,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private func setUpDockVisibility() {
 
         let options = DockVisibilityMode.allCases
-        dockVisibilityDropdown.addItems(withTitles: options.map(\.title))
+        dockVisibilityDropdown.addItems(withTitles: options.map { "\($0.title) " })
 
         let dockVisibilityControl = dockVisibilityDropdown.rx.controlProperty(
             getter: \.indexOfSelectedItem,
@@ -533,7 +533,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         )
         .bind { [dropdown = dateFormatDropdown] options, dateStyle in
             dropdown.removeAllItems()
-            dropdown.addItems(withTitles: options.map(\.title))
+            dropdown.addItems(withTitles: options.map { "\($0.title) " })
             dropdown.selectItem(at: dateStyle.isCustom ? dropdown.numberOfItems - 1: options.firstIndex(where: { $0.style == dateStyle }) ?? 0)
         }
         .disposed(by: disposeBag)
@@ -548,7 +548,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
 
         viewModel.isDateFormatInputVisible
             .map(!)
-            .bind(to: dateFormatTextField.rx.isHidden)
+            .bind(to: dateFormatInputRow.rx.isHidden)
             .disposed(by: disposeBag)
 
         viewModel.isDateFormatInputVisible
@@ -736,13 +736,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         bind(
-            control: showDeclinedEventsCheckbox,
-            observable: viewModel.showDeclinedEvents,
-            observer: viewModel.toggleDeclinedEvents
-        )
-        .disposed(by: disposeBag)
-
-        bind(
             control: showOverdueCheckbox,
             observable: viewModel.showOverdueReminders,
             observer: viewModel.toggleOverdueReminders
@@ -764,13 +757,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             control: showAllDayDetailsCheckbox,
             observable: viewModel.showAllDayDetails,
             observer: viewModel.toggleAllDayDetails
-        )
-        .disposed(by: disposeBag)
-
-        bind(
-            control: showRecurrenceCheckbox,
-            observable: viewModel.showRecurrenceIndicator,
-            observer: viewModel.toggleRecurrenceIndicator
         )
         .disposed(by: disposeBag)
 

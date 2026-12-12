@@ -14,7 +14,7 @@
 "access_required.cancel" = "取消";
 
 "auto_update.check_for_updates" = "检查更新";
-//"auto_update.check_automatically" = "Automatically check for updates";
+"auto_update.check_automatically" = "自动检查更新";
 "auto_update.fetching_releases" = "获取更新中";
 "auto_update.new_version" = "有新版本可用：%@";
 "auto_update.updated_to" = "升级版本到 %@";
@@ -23,8 +23,8 @@
 "auto_update.replace.message" = "请确认应用程序的位置，以便获得权限来替换。";
 "auto_update.replace.error" = "请勿更改安装目录。";
 
-//"auto_update.failed.latest" = "You have the latest version";
-//"auto_update.failed.incompatible" = "The latest version is incompatible with your macOS";
+"auto_update.failed.latest" = "已是最新版本";
+"auto_update.failed.incompatible" = "最新版本不支持当前 macOS";
 "auto_update.failed.check" = "检查更新失败";
 "auto_update.failed.download" = "下载更新失败";
 "auto_update.failed.install" = "安装更新失败";
@@ -36,10 +36,19 @@
 "settings.tab.general" = "通用";
 "settings.tab.appearance" = "外观";
 "settings.tab.calendars" = "日历";
-"settings.tab.keyboard" = "快捷方式";
+"settings.tab.keyboard" = "快捷键";
 "settings.tab.edge_dock" = "边缘停靠栏";
 "settings.tab.about" = "关于";
 "settings.edge_dock.no_writable_calendar" = "没有可写入的日历或提醒事项列表。";
+"settings.edge_dock.auto_hide" = "自动隐藏";
+"settings.edge_dock.always_visible" = "始终显示";
+"settings.edge_dock.hide_full_screen" = "全屏时隐藏";
+"settings.edge_dock.left" = "左侧";
+"settings.edge_dock.right" = "右侧";
+"settings.edge_dock.small" = "小";
+"settings.edge_dock.medium" = "中";
+"settings.edge_dock.large" = "大";
+"settings.edge_dock.custom" = "自定义";
 "settings.edge_dock.enable" = "启用边缘停靠栏";
 "settings.edge_dock.behavior" = "显示行为";
 "settings.edge_dock.screen_edge" = "停靠边缘";
@@ -134,7 +143,7 @@
 "inbox.delete_capture" = "删除记录";
 "inbox.open_link" = "打开链接 %@";
 
-"events.up_next" = "接下来";
+"events.up_next" = "UP NEXT";
 "events.remaining_count" = "剩余 %ld 项";
 "events.free" = "空闲";
 "events.remaining_events" = "剩余日程";
@@ -145,7 +154,7 @@
 "events.edit" = "编辑";
 "events.edit_item" = "编辑 %@";
 
-"about.subtitle" = "屏幕边缘日历、提醒与快速记录";
+"about.subtitle" = "日历、任务与快速记录";
 "about.calendr_credit" = "基于 Calendr — © 2021 - %@ Carlos César Neves Enumo (MIT 许可证)";
 "about.token_monitor_credit" = "Edge Dock 灵感来自 Token Monitor — © 2026 Javis (MIT 许可证)";
 "about.calendr_repository" = "Calendr GitHub 仓库";
@@ -163,8 +172,8 @@
 
 "settings.menu_bar" = "菜单栏";
 "settings.menu_bar.auto_launch" = "登录时打开";
-//"settings.menu_bar.launch_agent" = "Relaunch automatically";
-//"settings.menu_bar.launch_agent_tooltip" = "Relaunch the app in case macOS decides to kill it due to low memory or disk space.";
+"settings.menu_bar.launch_agent" = "异常退出后自动重启";
+"settings.menu_bar.launch_agent_tooltip" = "如果 macOS 因内存或磁盘空间不足而关闭应用，系统会重新启动它。";
 
 "settings.menu_bar.open_on_hover" = "当鼠标悬停时打开";
 
@@ -173,20 +182,20 @@
 "settings.menu_bar.show_lunar_date" = "显示农历日期";
 "settings.menu_bar.date_format_custom" = "自定义";
 
-//"settings.menu_bar.background" = "Background";
-//"settings.menu_bar.background.transparent" = "transparent";
-//"settings.menu_bar.background.opaque" = "opaque";
-//"settings.menu_bar.background.outline" = "outline";
+"settings.menu_bar.background" = "背景";
+"settings.menu_bar.background.transparent" = "透明";
+"settings.menu_bar.background.opaque" = "不透明";
+"settings.menu_bar.background.outline" = "描边";
 
 "settings.next_event" = "下一个日程";
 "settings.next_event.show_next_event" = "显示下一个日程";
-//"settings.next_event.show_next_event_title" = "Show next event title";
+"settings.next_event.show_next_event_title" = "显示下一项日程标题";
 //"settings.next_event.ignore_maybe" = "Ignore \"maybe\" status";
 "settings.next_event.grab_attention" = "在日程临近时吸引注意";
 "settings.next_event.grab_attention.flashing" = "闪烁";
 "settings.next_event.grab_attention.sound" = "播放声音";
-//"settings.next_event.grab_attention.start_at_5min" = "Start at 5 min";
-//"settings.next_event.show_full_screen_alert" = "Show full screen alert";
+"settings.next_event.grab_attention.start_at_5min" = "提前 5 分钟";
+"settings.next_event.show_full_screen_alert" = "显示全屏提醒";
 "settings.next_event.detect_notch" = "为屏幕“刘海”缩短长度";
 
 "settings.calendar" = "日历";
@@ -200,8 +209,8 @@
 "settings.calendar.week_count" = "可见周数";
 "settings.calendar.calendar_app_view_mode" = "日历应用展示模式";
 "settings.calendar.default_calendar_app" = "默认日历应用";
-//"settings.calendar.preferred_browser" = "Preferred browser";
-//"settings.calendar.holiday_calendar" = "Holiday calendar";
+"settings.calendar.preferred_browser" = "首选浏览器";
+"settings.calendar.holiday_calendar" = "节假日日历";
 
 "settings.calendar.event_dots" = "日程标记";
 "settings.calendar.event_dots.none" = "不显示";
@@ -212,16 +221,19 @@
 "settings.events" = "日程";
 "settings.events.show_map" = "展示地图和天气";
 "settings.events.show_overdue_reminders" = "展示逾期日程";
-//"settings.events.show_all_day_events" = "Show all-day events";
+"settings.events.show_all_day_events" = "显示全天日程";
 "settings.events.show_all_day_details" = "展示全天日程的详细信息";
 "settings.events.show_finished_events" = "展示已完成日程";
 "settings.events.show_recurrence_indicator" = "展示日程重复标识";
 "settings.events.force_local_time_zone" = "以本地时区显示所有事件";
-//"settings.events.show_event_list_summary" = "Show event list summary";
+"settings.events.show_event_list_summary" = "显示日程摘要";
 "settings.events.show_future_events" = "展示未来事件";
-//"settings.events.natural_language_input" = "Natural-language input";
-//"settings.events.natural_language_input.universal" = "Universal";
+"settings.events.natural_language_input" = "自然语言输入";
+"settings.events.natural_language_input.universal" = "通用";
 
+"settings.appearance.system_mode" = "跟随系统";
+"settings.appearance.light_mode" = "浅色";
+"settings.appearance.dark_mode" = "深色";
 "settings.appearance.transparency" = "透明度";
 "settings.appearance.accessibility" = "无障碍";
 
@@ -232,8 +244,8 @@
 "settings.keyboard.local_shortcuts.next_week" = "后一周";
 "settings.keyboard.local_shortcuts.prev_month" = "前一个月";
 "settings.keyboard.local_shortcuts.next_month" = "后一个月";
-//"settings.keyboard.local_shortcuts.prev_year" = "Previous year";
-//"settings.keyboard.local_shortcuts.next_year" = "Next year";
+"settings.keyboard.local_shortcuts.prev_year" = "上一年";
+"settings.keyboard.local_shortcuts.next_year" = "下一年";
 "settings.keyboard.local_shortcuts.curr_date" = "当前日期";
 "settings.keyboard.local_shortcuts.open_date" = "打开选定日期";
 "settings.keyboard.local_shortcuts.pin_calendar" = "固定日历";
@@ -344,14 +356,71 @@
 "workspace.capture_placeholder" = "+ 记录想法或待办...";
 "workspace.inbox" = "收件箱";
 "workspace.today" = "今天";
-"workspace.scheduled" = "已排期";
-"workspace.unscheduled" = "未安排";
+"workspace.scheduled" = "已安排";
+"workspace.unscheduled" = "待安排";
 "workspace.lists" = "列表";
 "workspace.new_list" = "新建列表";
 "workspace.view.day" = "日";
 "workspace.view.week" = "周";
 "workspace.view.month" = "月";
 "workspace.scheduled_hours" = "计划时长";
+"workspace.default_list_study" = "学习";
+"workspace.default_list_personal" = "个人";
+"workspace.default_list_dev" = "软件开发";
+"workspace.default_list_calendar" = "日历";
+"workspace.alert_none" = "无提醒";
+"workspace.alert_at_start" = "开始时";
+"workspace.alert_minutes_before" = "提前 %d 分钟";
+"workspace.alert_hour_before" = "提前 1 小时";
+"workspace.kind_time_block" = "时间块 (关联任务)";
+"workspace.kind_event" = "独立日程";
+"workspace.notes_placeholder" = "备注...";
+"workspace.unschedule" = "取消排期";
+"workspace.delete_event" = "删除日程";
+"workspace.save" = "保存";
+"workspace.cancel" = "取消";
+"workspace.create" = "创建";
+"workspace.event_title_placeholder" = "输入日程或任务标题...";
+"workspace.save_as_task" = "同时保存为任务（时间块）";
+"workspace.weekend_toggle_tooltip" = "切换 5 天 / 7 天周视图";
+"workspace.new_event" = "新建日程";
+"workspace.empty_hint" = "输入想法或待办，回车保存后可直接拖入右侧日历";
+"workspace.mark_incomplete" = "标为未完成";
+"workspace.mark_complete" = "标为已完成";
+"workspace.move_to_list" = "移动到列表";
+"workspace.delete_task" = "删除任务";
+"workspace.rename_list" = "重命名列表";
+"workspace.change_color" = "更改颜色";
+"workspace.delete_list" = "删除列表";
+"workspace.list_name_placeholder" = "列表名称（如：科研）";
+"workspace.create_list" = "创建列表";
+"workspace.multiple_days" = "分配到多天…";
+"workspace.another_day" = "再加一天";
+"workspace.day_hint" = "每行设置开始日期、时间和时长（分钟）。勾选完成会同时完成所有时段。";
+"workspace.day_error" = "每段时长需为 5–1440 分钟，请移除重复时段。";
+"workspace.day_copy" = "按住 ⌥ 拖动，为同一待办增加时段";
+"workspace.remove_slot" = "移除此时段";
+"workspace.day_failed" = "未能保存排期，请重试。";
+"workspace.task_panel" = "待办";
+"workspace.toggle_tasks" = "显示或收起待办";
+"workspace.no_tasks" = "暂无待办";
+"workspace.drop_mode" = "任务排期";
+"workspace.parallel" = "同时开始";
+"workspace.sequential" = "依次安排";
+"workspace.option_hint" = "拖动时按住 ⌥ 临时切换模式";
+"workspace.drop_duration" = "单个任务时长";
+"workspace.custom_duration" = "自定义时长（5–1440 分钟）…";
+"workspace.snap_title" = "吸附刻度";
+"workspace.snap_off" = "不吸附";
+"workspace.snap_minutes" = "%d 分钟";
+"workspace.hide_completed" = "隐藏已完成";
+"workspace.show_completed" = "显示已完成";
+"workspace.command_list" = "列表: %@";
+"workspace.command_task_unscheduled" = "未安排任务";
+"workspace.command_task_scheduled" = "已安排 %@";
+"workspace.command_time_block" = "时间块";
+"workspace.command_event" = "日程";
+"workspace.command_filter_list" = "筛选列表";
 
 // MARK: - Edge Dock local-mode access notices
 "edge_dock.events.access_message" = "本地日历已就绪。授予日历权限以包含系统日程。";

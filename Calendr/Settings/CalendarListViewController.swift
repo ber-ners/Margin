@@ -38,11 +38,19 @@ class CalendarListViewController: NSViewController, SettingsUI {
 
         super.viewDidLoad()
 
+        if source == .settings {
+            contentStackView.spacing = 12
+            contentStackView.alignment = .leading
+            view.addSubview(contentStackView)
+            contentStackView.edges(equalTo: view)
+            return
+        }
+
         let scrollView = NSScrollView()
 
         view.addSubview(scrollView)
 
-        scrollView.edges(equalTo: view, margins: .init(right: source == .menu ? 4 : -Constants.scrollbarWidth))
+        scrollView.edges(equalTo: view, margins: .init(right: 4))
 
         scrollView.scrollerStyle = .overlay
         scrollView.drawsBackground = false
@@ -56,17 +64,8 @@ class CalendarListViewController: NSViewController, SettingsUI {
         scrollView.contentView.height(equalTo: contentStackView, priority: .dragThatCanResizeWindow)
         scrollView.contentView.height(lessThanOrEqualTo: 500)
 
-        switch source {
-
-            case .settings:
-                contentStackView.alignment = .width
-                contentStackView.edgeInsets = .init(right: Constants.scrollbarWidth)
-
-            case .menu:
-                view.width(equalTo: 250)
-                contentStackView.edgeInsets = .init(16)
-        }
-
+        view.width(equalTo: 250)
+        contentStackView.edgeInsets = .init(16)
         contentStackView.spacing = 16
     }
 
@@ -74,14 +73,14 @@ class CalendarListViewController: NSViewController, SettingsUI {
 
         super.viewWillAppear()
 
-        contentStackView.scrollTop()
+        if source == .menu { contentStackView.scrollTop() }
     }
 
     override func viewDidAppear() {
 
         super.viewDidAppear()
 
-        contentStackView.showVerticalScroller()
+        if source == .menu { contentStackView.showVerticalScroller() }
     }
 
     private func setUpBindings() {
@@ -106,7 +105,14 @@ class CalendarListViewController: NSViewController, SettingsUI {
                         )
                     }
             }
-            .bind(to: contentStackView.rx.arrangedSubviews)
+            .bind { [weak self] sections in
+                guard let self else { return }
+                contentStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                sections.forEach(contentStackView.addArrangedSubview)
+                if source == .settings {
+                    stretchArrangedSubviews(in: contentStackView)
+                }
+            }
             .disposed(by: pickerDisposeBag)
     }
 
@@ -126,7 +132,7 @@ class CalendarListViewController: NSViewController, SettingsUI {
                             calendarItem,
                             $0.isSubscribed ? makeCalendarItemSubscribedIcon() : nil,
                             .spacer,
-                            showNextEvent ? makeCalendarItemNextEvent($0) : nil,
+                            source == .menu && showNextEvent ? makeCalendarItemNextEvent($0) : nil,
                             makeCalendarItemSettingsButton($0)
                         ]
                         .compact()
@@ -137,6 +143,14 @@ class CalendarListViewController: NSViewController, SettingsUI {
             ].flatten()
         ).with(orientation: .vertical)
 
+        if source == .settings {
+            stackView.alignment = .leading
+            stackView.spacing = 10
+            label.font = .systemFont(ofSize: 13, weight: .semibold)
+            label.textColor = .labelColor
+            stretchArrangedSubviews(in: stackView)
+            return makeCard(stackView)
+        }
         return stackView
     }
 
@@ -218,7 +232,9 @@ class CalendarListViewController: NSViewController, SettingsUI {
         guard source == .settings else { return nil }
 
         let button = ImageButton(image: Icons.CalendarList.settings.with(pointSize: 12))
-        button.contentTintColor = .textColor
+        button.contentTintColor = .secondaryLabelColor
+        button.setAccessibilityLabel(calendar.title + " · " + Strings.Settings.title)
+        button.toolTip = Strings.Settings.title
 
         button.rx.tap
             .bind { [weak self] in

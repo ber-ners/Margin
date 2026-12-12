@@ -26,7 +26,7 @@ class AppearanceObservingView: NSView {
 }
 
 /// Shared Token Monitor-aligned 4-layer color system:
-/// 1. Cool slate gray base (`#303438`) with high-opacity backing + subtle cold-white hairline borders.
+/// 1. Charcoal canvas (`#242628`) with high-opacity backing + subtle cold-white hairline borders.
 /// 2. Soft cold-white primary text (`#eef5fb`), cool gray-blue secondary text (`#a3adbb`),
 ///    and alpha-layered nested surfaces (`rgba(255, 255, 255, 0.05)`).
 /// 3. Accent colors with same-hue translucent fills (`16%` / `20%`) and contrast validation.
@@ -37,18 +37,47 @@ enum MarginTheme {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
+    /// Mirrors the Workspace window appearance preference so the color helpers
+    /// below can resolve the exact Solid palette. Kept in sync by the workspace
+    /// views whenever the preference changes.
+    static var workspaceAppearance: WorkspaceAppearance = .glass
+
+    private static func isSolidDark(_ isDark: Bool) -> Bool {
+        isDark && workspaceAppearance == .opaque
+    }
+
     // MARK: - Layer 1: Base Surfaces & Hairlines
 
     static func sidebarBackground(isDark: Bool) -> NSColor {
-        isDark
-            ? NSColor(srgbRed: 43 / 255, green: 47 / 255, blue: 51 / 255, alpha: 0.94)
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 55 / 255, alpha: 1) // #303437
+        }
+        return isDark
+            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 55 / 255, alpha: 1)
             : NSColor(srgbRed: 244 / 255, green: 246 / 255, blue: 248 / 255, alpha: 0.94)
     }
 
     static func canvasBackground(isDark: Bool) -> NSColor {
-        isDark
-            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 56 / 255, alpha: 0.92)
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 37 / 255, green: 39 / 255, blue: 41 / 255, alpha: 1) // #252729
+        }
+        return isDark
+            ? NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 40 / 255, alpha: 1)
             : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: 0.96)
+    }
+
+    /// Thin color cast laid over the window's frosted glass so the wallpaper
+    /// remains visible while the slate/white branding and text stay legible.
+    static func sidebarGlassTint(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 55 / 255, alpha: 0.14)
+            : NSColor(srgbRed: 244 / 255, green: 246 / 255, blue: 248 / 255, alpha: 0.16)
+    }
+
+    static func canvasGlassTint(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 40 / 255, alpha: 0.12)
+            : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: 0.14)
     }
 
     static func popoverBackground(isDark: Bool) -> NSColor {
@@ -59,17 +88,17 @@ enum MarginTheme {
 
     static func hairlineColor(isDark: Bool, elevated: Bool = false) -> NSColor {
         if isDark {
-            return NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: elevated ? 0.16 : 0.10)
+            return NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: elevated ? 0.20 : 0.14)
         } else {
-            return NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: elevated ? 0.15 : 0.09)
+            return NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: elevated ? 0.18 : 0.12)
         }
     }
 
     static func gridLineColor(isDark: Bool, major: Bool) -> NSColor {
         if isDark {
-            return NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: major ? 0.09 : 0.04)
+            return NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: major ? 0.12 : 0.05)
         } else {
-            return NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: major ? 0.08 : 0.04)
+            return NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: major ? 0.11 : 0.05)
         }
     }
 
@@ -95,6 +124,56 @@ enum MarginTheme {
         isDark
             ? NSColor.white.withAlphaComponent(alpha)
             : NSColor(srgbRed: 15 / 255, green: 18 / 255, blue: 24 / 255, alpha: alpha)
+    }
+
+    // MARK: - Solid palette (dark appearance)
+
+    /// Current-day column background — solid #2A2C2E, glass keeps its faint overlay.
+    static func todayColumnBackground(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 42 / 255, green: 44 / 255, blue: 46 / 255, alpha: 1) // #2A2C2E
+        }
+        return nestedOverlay(isDark: isDark, alpha: 0.028)
+    }
+
+    /// Quick-capture input box — solid #383C3F, glass keeps its faint overlay.
+    static func inputBackground(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 56 / 255, green: 60 / 255, blue: 63 / 255, alpha: 1) // #383C3F
+        }
+        return nestedOverlay(isDark: isDark, alpha: 0.05)
+    }
+
+    /// Selected navigation row / active list — solid #444649, glass keeps its overlay.
+    static func selectedBackground(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 68 / 255, green: 70 / 255, blue: 73 / 255, alpha: 1) // #444649
+        }
+        return nestedOverlay(isDark: isDark, alpha: 0.09)
+    }
+
+    /// Segmented control / pill container — solid #2F3133, glass keeps its overlay.
+    static func segmentedBackground(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 47 / 255, green: 49 / 255, blue: 51 / 255, alpha: 1) // #2F3133
+        }
+        return nestedOverlay(isDark: isDark, alpha: 0.05)
+    }
+
+    /// Active segment / today button — solid #484A4B, glass keeps its overlay.
+    static func activeSegmentBackground(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 72 / 255, green: 74 / 255, blue: 75 / 255, alpha: 1) // #484A4B
+        }
+        return nestedOverlay(isDark: isDark, alpha: 0.12)
+    }
+
+    /// Outer window outline — solid #555B5F, glass uses the hairline.
+    static func windowBorder(isDark: Bool) -> NSColor {
+        if isSolidDark(isDark) {
+            return NSColor(srgbRed: 85 / 255, green: 91 / 255, blue: 95 / 255, alpha: 1) // #555B5F
+        }
+        return hairlineColor(isDark: isDark)
     }
 
     // MARK: - Layer 3: Accents & Same-Hue Translucent Fills
@@ -186,5 +265,42 @@ enum MarginTheme {
         let g = linearize(srgb.greenComponent)
         let b = linearize(srgb.blueComponent)
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Draws a single-line string in a flipped `NSView` with its visual glyph ink bounds
+    /// (`CTLineGetImageBounds`) centered vertically at `centerY` and either centered
+    /// horizontally at `centerX` or right-aligned (by typographic advance) to `rightX`.
+    static func drawGlyphCentered(
+        _ string: String,
+        attributes: [NSAttributedString.Key: Any],
+        centerX: CGFloat? = nil,
+        rightX: CGFloat? = nil,
+        centerY: CGFloat,
+        in cgContext: CGContext? = NSGraphicsContext.current?.cgContext
+    ) {
+        let attrStr = NSAttributedString(string: string, attributes: attributes)
+        let line = CTLineCreateWithAttributedString(attrStr)
+        let imgBounds = CTLineGetImageBounds(line, nil)
+        guard let cgContext, !imgBounds.isEmpty else {
+            let nsStr = string as NSString
+            let size = nsStr.size(withAttributes: attributes)
+            let x = centerX.map { $0 - size.width / 2 } ?? rightX.map { $0 - size.width } ?? 0
+            nsStr.draw(at: NSPoint(x: x, y: centerY - size.height / 2), withAttributes: attributes)
+            return
+        }
+        let drawX: CGFloat
+        if let centerX {
+            drawX = centerX - imgBounds.midX
+        } else if let rightX {
+            let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+            drawX = rightX - CGFloat(advance)
+        } else {
+            drawX = 0
+        }
+        cgContext.saveGState()
+        cgContext.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        cgContext.textPosition = CGPoint(x: drawX, y: centerY + imgBounds.midY)
+        CTLineDraw(line, cgContext)
+        cgContext.restoreGState()
     }
 }

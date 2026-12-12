@@ -22,12 +22,18 @@ enum WorkspaceCalendarMode: Int, CaseIterable, Equatable, Sendable {
     case month = 2
 }
 
-enum WorkspaceSnapInterval: Int, CaseIterable, Equatable, Sendable {
-    case fiveMinutes = 5
-    case fifteenMinutes = 15
-    case thirtyMinutes = 30
+struct WorkspaceSnapInterval: Equatable, Sendable {
+    /// Snap step in minutes. 0 means free placement (no snapping), max is 60 (1 hour).
+    let minutes: Int
 
-    var timeInterval: TimeInterval { TimeInterval(rawValue * 60) }
+    init(minutes: Int) {
+        self.minutes = max(0, min(60, minutes))
+    }
+
+    var timeInterval: TimeInterval { TimeInterval(minutes * 60) }
+
+    static let zero = WorkspaceSnapInterval(minutes: 0)
+    static let fifteenMinutes = WorkspaceSnapInterval(minutes: 15)
 }
 
 struct WorkspaceListItem: Equatable, Identifiable, Sendable {
@@ -240,9 +246,9 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
 
     static func defaultLists() -> [WorkspaceListItem] {
         [
-            WorkspaceListItem(id: UUID(), title: "学习", colorHex: "#4285f4", sortOrder: 0, isDefault: true),
-            WorkspaceListItem(id: UUID(), title: "个人", colorHex: "#49a3b0", sortOrder: 1, isDefault: false),
-            WorkspaceListItem(id: UUID(), title: "软件开发", colorHex: "#9b7ede", sortOrder: 2, isDefault: false)
+            WorkspaceListItem(id: UUID(), title: Strings.Workspace.defaultListStudy, colorHex: "#4285f4", sortOrder: 0, isDefault: true),
+            WorkspaceListItem(id: UUID(), title: Strings.Workspace.defaultListPersonal, colorHex: "#49a3b0", sortOrder: 1, isDefault: false),
+            WorkspaceListItem(id: UUID(), title: Strings.Workspace.defaultListDev, colorHex: "#9b7ede", sortOrder: 2, isDefault: false)
         ]
     }
 

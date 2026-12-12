@@ -7,27 +7,16 @@
 
 import AppKit
 
-class KeyboardViewController: NSTabViewController, SettingsUI {
-
+final class KeyboardViewController: NSViewController, SettingsUI {
     override func viewDidLoad() {
-
         super.viewDidLoad()
-
-        let localShortcuts = NSTabViewItem(viewController: LocalShortcutsViewController())
-        let globalShortcuts = NSTabViewItem(viewController: GlobalShortcutsViewController())
-
-        tabViewItems = [localShortcuts, globalShortcuts]
-
-        for item in tabViewItems {
-            item.label = item.viewController?.title ?? ""
-        }
-    }
-
-    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-
-        super.tabView(tabView, didSelect: tabViewItem)
-
-        view.needsLayout = true
-        view.layoutSubtreeIfNeeded()
+        let global = GlobalShortcutsViewController()
+        let local = LocalShortcutsViewController()
+        addChild(global)
+        addChild(local)
+        installSections([
+            makeSection(title: Strings.Settings.Keyboard.GlobalShortcuts.title, content: global.view),
+            makeSection(title: Strings.Settings.Keyboard.LocalShortcuts.title, content: local.view)
+        ])
     }
 }

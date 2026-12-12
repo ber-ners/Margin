@@ -80,7 +80,7 @@ class CalendarView: NSView {
     private func setUpGridLayout(_ weekCount: Int) {
 
         gridView?.removeFromSuperview()
-        gridView = NSGridView(numberOfColumns: 8, rows: weekCount + 1)
+        gridView = NSGridView(numberOfColumns: 8, rows: weekCount)
 
         guard let gridView else { return }
 
@@ -157,14 +157,6 @@ class CalendarView: NSView {
         }
         .disposed(by: gridDisposeBag)
 
-        for i in 0..<7 {
-            let cellView = WeekDayCellView(
-                weekDay: viewModel.weekDays.map(\.[i].title),
-                scaling: viewModel.textScaling
-            )
-            gridView.cell(atColumnIndex: 1 + i, rowIndex: 0).contentView = cellView
-        }
-
         for i in 0..<weekCount {
             let weekNumber = viewModel
                 .weekNumbers
@@ -175,7 +167,7 @@ class CalendarView: NSView {
                 weekNumber: weekNumber,
                 scaling: viewModel.textScaling
             )
-            gridView.cell(atColumnIndex: 0, rowIndex: 1 + i).contentView = cellView
+            gridView.cell(atColumnIndex: 0, rowIndex: i).contentView = cellView
         }
 
         var dateViews: [NSView] = []
@@ -199,7 +191,7 @@ class CalendarView: NSView {
 
             dateViews.append(cellView)
 
-            gridView.cell(atColumnIndex: 1 + day % 7, rowIndex: 1 + day / 7).contentView = cellView
+            gridView.cell(atColumnIndex: 1 + day % 7, rowIndex: day / 7).contentView = cellView
         }
 
         let resizeObservable = rx.observe(\.frame)
@@ -245,12 +237,11 @@ class CalendarView: NSView {
         guard let gridView else { return }
 
         let offsetX = gridView.column(at: 0).width
-        let offsetY = gridView.row(at: 0).height
 
         let rect = CGRect(
             x: offsetX, y: 0,
             width: gridView.bounds.width - offsetX,
-            height: gridView.bounds.height - offsetY
+            height: gridView.bounds.height
         )
 
         if let trackingArea = gridView.trackingAreas.first {

@@ -54,6 +54,7 @@ protocol CalendarSettings {
 
 protocol AppearanceSettings {
     var appearanceMode: Observable<AppearanceMode> { get }
+    var workspaceAppearance: Observable<WorkspaceAppearance> { get }
     var popoverMaterial: Observable<PopoverMaterial> { get }
     var textScaling: Observable<Double> { get }
 }
@@ -179,6 +180,7 @@ class SettingsViewModel:
     let calendarTextScalingObserver: AnyObserver<Double>
     let eventDotsStyleObserver: AnyObserver<EventDotsStyle>
     let appearanceModeObserver: AnyObserver<AppearanceMode>
+    let workspaceAppearanceObserver: AnyObserver<WorkspaceAppearance>
     let toggleAutoCheckForUpdates: AnyObserver<Bool>
     let toggleIsPresented: AnyObserver<Bool>
     let toggleEdgeDockEnabled: AnyObserver<Bool>
@@ -259,6 +261,7 @@ class SettingsViewModel:
     let calendarTextScaling: Observable<Double>
     let eventDotsStyle: Observable<EventDotsStyle>
     let appearanceMode: Observable<AppearanceMode>
+    let workspaceAppearance: Observable<WorkspaceAppearance>
     let autoCheckForUpdates: Observable<Bool>
     let isPresented: Observable<Bool>
 
@@ -342,6 +345,7 @@ class SettingsViewModel:
         calendarTextScalingObserver = localStorage.rx.observer(for: \.calendarTextScaling)
         eventDotsStyleObserver = localStorage.rx.observer(for: \.eventDotsStyle).mapObserver(\.rawValue)
         appearanceModeObserver = localStorage.rx.observer(for: \.appearanceMode).mapObserver(\.rawValue)
+        workspaceAppearanceObserver = localStorage.rx.observer(for: \.workspaceAppearance).mapObserver(\.rawValue)
         toggleAutoCheckForUpdates = localStorage.rx.observer(for: \.autoCheckForUpdates)
         toggleEdgeDockEnabled = localStorage.rx.observer(for: \.edgeDockEnabled)
         dockVisibilityModeObserver = localStorage.rx.observer(for: \.dockVisibilityMode).mapObserver(\.rawValue)
@@ -414,6 +418,7 @@ class SettingsViewModel:
         calendarTextScaling = localStorage.rx.observe(\.calendarTextScaling)
         eventDotsStyle = localStorage.rx.observe(\.eventDotsStyle).map { .init(rawValue: $0) ?? .none }
         appearanceMode = localStorage.rx.observe(\.appearanceMode).map { .init(rawValue: $0) ?? .automatic }
+        workspaceAppearance = localStorage.rx.observe(\.workspaceAppearance).map { .init(rawValue: $0) ?? .glass }
         autoCheckForUpdates = localStorage.rx.observe(\.autoCheckForUpdates)
 
         let localeChangeObservable = notificationCenter.rx

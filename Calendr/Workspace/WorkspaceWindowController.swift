@@ -12,6 +12,7 @@ import RxSwift
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     var onVisibilityChanged: ((Bool) -> Void)?
+    var onOpenSettings: (() -> Void)?
 
     let viewModel: WorkspaceViewModel
     private let splitViewController: WorkspaceSplitViewController
@@ -32,6 +33,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
+        let toolbar = NSToolbar(identifier: "WorkspaceToolbar")
+        toolbar.allowsUserCustomization = false
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
@@ -48,7 +54,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
 
-        splitViewController.sidebarViewController.onOpenQuickCommand = { [weak self] in
+        splitViewController.calendarViewController.onOpenSettings = { [weak self] in
+            self?.onOpenSettings?()
+        }
+        splitViewController.calendarViewController.onSearch = { [weak self] in
             self?.presentQuickCommand()
         }
         installKeyMonitor()
@@ -128,6 +137,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
             if flags == .command, chars == "w" {
                 window.performClose(nil)
+                return nil
+            }
+            if flags == .command, chars == "," {
+                onOpenSettings?()
                 return nil
             }
             if flags == .command, chars == "k" {
