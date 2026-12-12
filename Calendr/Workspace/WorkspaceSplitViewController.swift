@@ -63,7 +63,9 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         calendarItem.holdingPriority = .defaultLow
 
         sidebarViewController.onRevealSession = { [weak self] block in
-            self?.calendarViewController.revealSession(block)
+            guard let self else { return }
+            self.showCalendar()
+            self.calendarViewController.revealSession(block)
         }
 
         addSplitViewItem(sidebarItem)
