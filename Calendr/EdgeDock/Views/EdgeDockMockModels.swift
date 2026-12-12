@@ -8,13 +8,57 @@
 
 import AppKit
 
-/// Phase 1 module kinds displayed in the Edge Dock Rail.
+/// Module kinds displayed in the Edge Dock Rail.
 enum EdgeDockModuleKind: String, CaseIterable, Equatable, Sendable {
     case date
     case tasks
     case events
+    case pomodoro
     case inbox
     case quickAdd
+
+    static let activeDockCases: [Self] = [.date, .tasks, .events, .pomodoro]
+}
+
+enum EdgeDockStatKind: String, CaseIterable, Equatable, Sendable {
+    case todayFocus
+    case weekFocus
+    case monthFocus
+}
+
+struct EdgeDockStatItem: Identifiable, Equatable {
+    let id: String
+    let kind: EdgeDockStatKind
+    let label: String
+    let valueText: String
+}
+
+struct EdgeDockPomodoroState: Equatable {
+    let isRunning: Bool
+    let remainingSeconds: Int
+    let totalSeconds: Int
+    let remainingText: String
+    let progress: Double
+    let phaseTitle: String
+    let statusText: String
+
+    static let mockPreview = Self(
+        isRunning: true,
+        remainingSeconds: 18 * 60 + 42,
+        totalSeconds: 25 * 60,
+        remainingText: "18:42",
+        progress: 0.75,
+        phaseTitle: "25 分钟专注周期",
+        statusText: "专注中"
+    )
+}
+
+struct EdgeDockFocusStatsState: Equatable {
+    let todayText: String
+    let weekText: String
+    let monthText: String
+
+    static let mockPreview = Self(todayText: "2h 35m", weekText: "18h 20m", monthText: "76h 15m")
 }
 
 /// Mock module model used in Phase 1 before Phase 3 EventKit / RxSwift integration.
