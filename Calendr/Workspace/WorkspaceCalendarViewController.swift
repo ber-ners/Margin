@@ -403,7 +403,17 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         viewModel.selectedCalendarItemId
             .bind { [weak self] itemId in
-                self?.timelineCanvas.selectedItemId = itemId
+                guard let self else { return }
+                timelineCanvas.selectedItemId = itemId
+                guard let itemId,
+                      let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
+                if let frame = timelineCanvas.frame(forItemId: itemId),
+                   frame.intersects(timelineScrollView.contentView.visibleRect) { return }
+                let y = TimelineLayout.yOffset(
+                    for: item.startDate,
+                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)
+                )
+                scrollSmoothly(to: y - 40, highlight: false)
             }
             .disposed(by: disposeBag)
 

@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import QuartzCore
 
 /// Bubble view for `.date` displaying today's date, optional Chinese lunar/solar term info,
 /// quick day navigation (`-1d`, `Today`, `+1d`), and an interactive 7-column month grid.
@@ -19,6 +20,9 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     private var calendar: Calendar = .current
     private var dayCells: [(button: NSButton, date: Date, dayNumber: Int, isCurrentMonth: Bool, isToday: Bool, isSelected: Bool)] = []
     private var weekdayHeaderLabels: [NSTextField] = []
+    private let selectionLayer = CALayer()
+    private var selectedMonth = Date()
+    private var hasConfiguredDate = false
 
     private let rootStack = NSStackView(.vertical)
     private let dayNumberLabel = NSTextField(labelWithString: "")
@@ -78,8 +82,13 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             applyAppearance()
             return
         }
+        let nextMonth = calendar.dateInterval(of: .month, for: state.selectedDate)?.start ?? state.selectedDate
+        let monthChanged = hasConfiguredDate && !calendar.isDate(nextMonth, equalTo: selectedMonth, toGranularity: .month)
+        let direction: CGFloat = nextMonth > selectedMonth ? 1 : -1
+        let moveSelection = hasConfiguredDate && !monthChanged
         self.state = state
         self.calendar = calendar
+        selectedMonth = nextMonth
 
         let dayNumber = calendar.component(.day, from: state.today)
         dayNumberLabel.stringValue = "\(dayNumber)"
@@ -98,7 +107,9 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         let monthYearFormatter = DateFormatter(template: "MMMMy", calendar: calendar)
         navMonthLabel.stringValue = monthYearFormatter.string(from: state.selectedDate)
 
-        rebuildMonthGrid(for: state)
+        rebuildMonthGrid(for: state, moveSelection: moveSelection)
+        if monthChanged { animateMonthSlide(direction) }
+        hasConfiguredDate = true
         applyAppearance()
         invalidateIntrinsicContentSize()
     }
@@ -198,6 +209,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             .with(alignment: .leading)
             .with(distribution: .fill)
             .with(spacing: 2)
+        gridContainer.wantsLayer = true
+        gridContainer.layer?.insertSublayer(selectionLayer, at: 0)
 
         rootStack.addArrangedSubview(headerRow)
         rootStack.addArrangedSubview(lunarContainer)
@@ -212,7 +225,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         gridContainer.width(equalTo: rootStack.widthAnchor, constant: -32)
     }
 
-    private func rebuildMonthGrid(for state: EdgeDockDateState) {
+    private func rebuildMonthGrid(for state: EdgeDockDateState, moveSelection: Bool) {
         gridContainer.arrangedSubviews.forEach {
             gridContainer.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -228,7 +241,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         for offset in 0..<7 {
             let index = (calendar.firstWeekday - 1 + offset) % 7
             let label = NSTextField(labelWithString: symbols[index])
-            label.font = .systemFont(ofSize: 9.5, weight: .medium)
+            label.font = .systemFont(ofSize: 11, weight: .medium)
             label.alignment = .center
             weekdayHeaderLabels.append(label)
             headerRow.addArrangedSubview(label)
@@ -271,8 +284,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.refusesFirstResponder = false
                 button.focusRingType = .default
                 button.wantsLayer = true
-                button.layer?.cornerRadius = 6
-                button.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: isToday || isSelected ? .bold : .regular)
+                button.layer?.cornerRadius = 11
+                button.layer?.backgroundColor = NSColor.clear.cgColor
                 button.tag = dayCells.count
                 button.target = self
                 button.action = #selector(handleDayCellTap(_:))
@@ -289,36 +302,6 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.setAccessibilityLabel(accessibilityParts.joined(separator: ", "))
                 button.setAccessibilitySelected(isSelected)
                 button.setAccessibilityIdentifier("edgeDock.date.day.\(dayNumber)")
-
-                if isSelected {
-                    button.layer?.backgroundColor = MarginTheme.currentTimeRed.cgColor
-                    button.contentTintColor = .white
-                    button.attributedTitle = NSAttributedString(
-                        string: "\(dayNumber)",
-                        attributes: [
-                            .foregroundColor: NSColor.white,
-                            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
-                        ]
-                    )
-                } else if isToday {
-                    button.layer?.backgroundColor = MarginTheme.currentTimeRed.withAlphaComponent(0.18).cgColor
-                    button.attributedTitle = NSAttributedString(
-                        string: "\(dayNumber)",
-                        attributes: [
-                            .foregroundColor: MarginTheme.currentTimeRed,
-                            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
-                        ]
-                    )
-                } else {
-                    let textColor: NSColor = isCurrentMonth ? .labelColor : .quaternaryLabelColor
-                    button.attributedTitle = NSAttributedString(
-                        string: "\(dayNumber)",
-                        attributes: [
-                            .foregroundColor: textColor,
-                            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-                        ]
-                    )
-                }
 
                 dayCells.append((
                     button: button,
@@ -344,6 +327,61 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         } else {
             nextDayButton.nextKeyView = openCalendarButton
         }
+        layoutSubtreeIfNeeded()
+        moveSelectionToSelectedDay(animated: moveSelection)
+    }
+
+    /// Mirrors the Workspace sidebar mini calendar: one sliding circular selection
+    /// layer instead of rebuilding a filled button for the selected day.
+    private func moveSelectionToSelectedDay(animated: Bool) {
+        guard let selected = dayCells.first(where: \.isSelected)?.button else {
+            MarginMotion.move(selectionLayer, to: .zero, animated: false)
+            return
+        }
+        let rect = selected.convert(selected.bounds, to: gridContainer)
+        selectionLayer.cornerRadius = rect.height / 2
+        MarginMotion.move(selectionLayer, to: rect, animated: animated)
+    }
+
+    private func animateMonthSlide(_ direction: CGFloat) {
+        guard !MarginMotion.reduceMotionEnabled, let layer = gridContainer.layer else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = (layer.presentation()?.transform.m41 ?? 0) + 32 * direction
+        slide.toValue = 0
+        slide.duration = MarginMotion.disclosure.duration
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(slide, forKey: "monthSlide")
+    }
+
+    private func applyDayCellStyles(isDark: Bool) {
+        let primary = MarginTheme.primaryText(isDark: isDark)
+        let secondary = MarginTheme.secondaryText(isDark: isDark)
+        let subtle = MarginTheme.subtleText(isDark: isDark)
+        let selectedText = MarginTheme.canvasBackground(isDark: isDark)
+        let regular = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        let emphasized = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        for cell in dayCells {
+            let color: NSColor
+            let font: NSFont
+            if cell.isSelected {
+                color = selectedText
+                font = emphasized
+            } else if cell.isToday {
+                color = MarginTheme.currentTimeRed
+                font = emphasized
+            } else {
+                color = cell.isCurrentMonth ? primary : subtle
+                font = regular
+            }
+            cell.button.attributedTitle = NSAttributedString(
+                string: "\(cell.dayNumber)",
+                attributes: [.foregroundColor: color, .font: font]
+            )
+            cell.button.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+        MarginMotion.fill(selectionLayer, with: primary, timing: MarginMotion.hover)
+        for label in weekdayHeaderLabels { label.textColor = secondary }
+        navMonthLabel.textColor = primary
     }
 
     private func applyAppearance() {
@@ -351,25 +389,12 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             let isDark = EdgeDockTheme.isDark(effectiveAppearance)
             let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
             let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
-            let subtle = EdgeDockTheme.subtleTextColor(isDark: isDark)
             weekdayLabel.textColor = primary
             monthLabel.textColor = muted
             lunarLabel.textColor = muted
-            navMonthLabel.textColor = primary
             prevDayButton.contentTintColor = muted
             nextDayButton.contentTintColor = muted
-            for label in weekdayHeaderLabels {
-                label.textColor = muted
-            }
-            for cell in dayCells where !cell.isSelected && !cell.isToday {
-                cell.button.attributedTitle = NSAttributedString(
-                    string: "\(cell.dayNumber)",
-                    attributes: [
-                        .foregroundColor: cell.isCurrentMonth ? primary : subtle,
-                        .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-                    ]
-                )
-            }
+            applyDayCellStyles(isDark: MarginTheme.isDark(effectiveAppearance))
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             lunarContainer.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
                 isDark: isDark,

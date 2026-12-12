@@ -13,6 +13,7 @@ import AppKit
 final class EventsModuleBubbleView: EdgeDockFlippedView {
 
     var onOpenEvent: ((EventModel) -> Void)?
+    var onRevealEvent: ((EventModel) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
 
@@ -25,7 +26,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private var emptyLabel: NSTextField?
     private var eventRowTimeLabels: [NSTextField] = []
     private var eventRowTitleButtons: [(button: NSButton, title: String)] = []
-    private var eventRowEditButtons: [NSButton] = []
+    private var eventRowRevealButtons: [(button: NSButton, color: NSColor)] = []
 
     private let rootStack = NSStackView(.vertical)
     private let titleLabel = NSTextField(labelWithString: Strings.Settings.events)
@@ -283,7 +284,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         emptyLabel = nil
         eventRowTimeLabels.removeAll()
         eventRowTitleButtons.removeAll()
-        eventRowEditButtons.removeAll()
+        eventRowRevealButtons.removeAll()
 
         if events.isEmpty {
             let emptyLabel = NSTextField(labelWithString: Strings.Events.noEventsRemainingToday)
@@ -343,25 +344,32 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         titleButton.setAccessibilityHelp(Strings.Events.opensEventDetails)
         titleButton.setAccessibilityIdentifier("edgeDock.events.item.\(index)")
 
-        let editButton = EdgeDockBubbleUI.makeSymbolButton(
-            symbolName: "pencil",
-            accessibilityDescription: Strings.Events.edit,
-            pointSize: 11.5
+        let accent = event.calendar.color
+        let revealButton = EdgeDockBubbleUI.makeSymbolButton(
+            symbolName: "arrow.up.right",
+            accessibilityDescription: "Show in Workspace",
+            pointSize: 11.5,
+            tintColor: accent
         )
-        editButton.tag = index
-        editButton.target = self
-        editButton.action = #selector(handleEditEvent(_:))
-        editButton.setContentHuggingPriority(.required, for: .horizontal)
-        editButton.setAccessibilityLabel(Strings.Events.editItem(event.title))
-        editButton.setAccessibilityIdentifier("edgeDock.events.edit.\(index)")
+        revealButton.tag = index
+        revealButton.target = self
+        revealButton.action = #selector(handleRevealEvent(_:))
+        revealButton.setContentHuggingPriority(.required, for: .horizontal)
+        revealButton.size(equalTo: 22)
+        revealButton.wantsLayer = true
+        revealButton.layer?.cornerRadius = 7
+        revealButton.layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
+        revealButton.setAccessibilityLabel("Show \(event.title) in Workspace")
+        revealButton.setAccessibilityHelp("Opens the main window and highlights this card")
+        revealButton.setAccessibilityIdentifier("edgeDock.events.reveal.\(index)")
 
-        let row = NSStackView(views: [dot, timeLabel, titleButton, NSView(), editButton])
+        let row = NSStackView(views: [dot, timeLabel, titleButton, NSView(), revealButton])
             .with(alignment: .centerY)
             .with(spacing: 6)
         eventRowTimeLabels.append(timeLabel)
         eventRowTitleButtons.append((button: titleButton, title: event.title))
-        eventRowEditButtons.append(editButton)
-        return (row, [titleButton, editButton])
+        eventRowRevealButtons.append((button: revealButton, color: accent))
+        return (row, [titleButton, revealButton])
     }
 
     private func formattedStartLabel(for event: EventModel) -> String {
@@ -405,8 +413,9 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
                     ]
                 )
             }
-            for button in eventRowEditButtons {
-                button.contentTintColor = muted
+            for entry in eventRowRevealButtons {
+                entry.button.contentTintColor = MarginTheme.readableAccent(entry.color, isDark: isDark)
+                entry.button.layer?.backgroundColor = entry.color.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
             }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             upNextBadge.textColor = highlightedAccent
@@ -436,9 +445,9 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         onOpenEvent?(listEvents[sender.tag])
     }
 
-    @objc private func handleEditEvent(_ sender: NSButton) {
+    @objc private func handleRevealEvent(_ sender: NSButton) {
         guard listEvents.indices.contains(sender.tag) else { return }
-        onEditItem?(listEvents[sender.tag])
+        onRevealEvent?(listEvents[sender.tag])
     }
 }
 

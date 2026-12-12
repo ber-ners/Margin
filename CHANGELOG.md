@@ -37,6 +37,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Reveal Edge Dock events in Workspace with a highlighted timeline card and smooth scroll, and refresh the date bubble's sliding calendar selection.
 - Remove the Edge Dock task row's reschedule and delete icons and retire the Workspace toolbar's scheduling menu; the toolbar now shows a chart icon and uses a calendar icon in place of the 7D/5D label.
 - Show three lists in the Workspace sidebar by default; additional lists scroll vertically with the shared reveal timing.
 - Make the Workspace window translucent: both columns now use a frosted `NSVisualEffectView` with a thin color cast so the desktop wallpaper shows through, in light and dark appearances. Add a Window Background setting (Translucent / Solid) to switch back to the previous opaque colors.

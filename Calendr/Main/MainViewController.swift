@@ -329,6 +329,17 @@ class MainViewController: NSViewController {
         controller.onOpenCalendar = { [weak self] date in
             self?.workspaceWindowController.navigate(date: date, mode: .day)
         }
+        func workspaceItemId(for event: EventModel) -> String? {
+            if event.id.hasPrefix("timeblock:") {
+                return "tb:" + String(event.id.dropFirst("timeblock:".count))
+            }
+            if event.id.hasPrefix("tb:") || event.id.hasPrefix("ev:") { return event.id }
+            return UUID(uuidString: event.id) == nil ? nil : "ev:" + event.id
+        }
+        controller.onRevealEvent = { [weak self] event in
+            guard let self else { return }
+            self.workspaceWindowController.navigate(date: event.start, mode: .day, itemId: workspaceItemId(for: event))
+        }
         controller.onEditItem = { [weak self] item in
             guard let self else { return }
             if item.type.isReminder {

@@ -83,6 +83,8 @@ final class TimelineCanvasView: NSView {
         }.min { abs($0.midY - center) < abs($1.midY - center) }
     }
 
+    func frame(forItemId id: String) -> CGRect? { displayedFrames[id] }
+
     var linkedTaskID: UUID? {
         didSet {
             guard oldValue != linkedTaskID else { return }
@@ -537,6 +539,20 @@ final class TimelineCanvasView: NSView {
                 cardPath.fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
+            // Sidebar-style highlight: a soft accent halo that fades with the selection animator.
+            if selected > 0 {
+                NSGraphicsContext.saveGraphicsState()
+                let glow = NSShadow()
+                glow.shadowColor = accent.withAlphaComponent(0.85 * selected)
+                glow.shadowBlurRadius = 7
+                glow.shadowOffset = .zero
+                glow.set()
+                accent.withAlphaComponent(selected).setStroke()
+                cardPath.lineWidth = 3
+                cardPath.stroke()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
             cardPath.addClip()
             MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: isHovered).setFill()
             cardPath.fill()
