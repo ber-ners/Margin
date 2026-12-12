@@ -89,31 +89,39 @@ final class DistributionView: NSView {
             options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
     }
 
-    private func barRects() -> [CGRect] {
-        let width = bounds.width - barInset * 2
-        var rects: [CGRect] = []
-        var x = barInset
-        for (i, ratio) in displayedRatios.enumerated() where ratio > 0 {
-            let w = width * ratio
-            rects.append(CGRect(x: x, y: 8, width: w, height: barHeight))
-            x += w
-        }
-        return rects
+    private struct BarSegment {
+        let id: UUID
+        let rect: CGRect
     }
 
-    private func category(at point: NSPoint) -> AnalyticsCategoryTotal? {
-        for (i, rect) in barRects().enumerated()
-            where rect.contains(point) && categories.indices.contains(i) {
-            return categories[i]
+    /// Zero-ratio bars are skipped, so the drawn segment array is not in
+    /// one-to-one correspondence with `categories`. Carry the category id on
+    /// every segment instead of relying on the array index.
+    private func barSegments() -> [BarSegment] {
+        let width = bounds.width - barInset * 2
+        var segments: [BarSegment] = []
+        var x = barInset
+        for (i, cat) in categories.enumerated() {
+            guard i < displayedRatios.count, displayedRatios[i] > 0 else { continue }
+            let w = width * displayedRatios[i]
+            segments.append(BarSegment(id: cat.id, rect: CGRect(x: x, y: 8, width: w, height: barHeight)))
+            x += w
         }
+        return segments
+    }
+
+    /// Stable id lookup for both the bar and the list rows. Rows are drawn
+    /// directly from `categories` in order, so their position is stable too.
+    private func categoryId(at point: NSPoint) -> UUID? {
+        for segment in barSegments() where segment.rect.contains(point) { return segment.id }
         guard point.y > 8 + barHeight + 6 else { return nil }
         let row = Int((point.y - (8 + barHeight + 12)) / rowHeight)
         guard categories.indices.contains(row) else { return nil }
-        return categories[row]
+        return categories[row].id
     }
 
     override func mouseMoved(with event: NSEvent) {
-        let id = category(at: convert(event.locationInWindow, from: nil))?.id
+        let id = categoryId(at: convert(event.locationInWindow, from: nil))
         guard id != hoveredId else { return }
         hoveredId = id
         needsDisplay = true
@@ -125,8 +133,8 @@ final class DistributionView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let cat = category(at: convert(event.locationInWindow, from: nil)) else { return }
-        onSelectCategory?(filterCategoryId == cat.id ? nil : cat.id)
+        guard let id = categoryId(at: convert(event.locationInWindow, from: nil)) else { return }
+        onSelectCategory?(filterCategoryId == id ? nil : id)
     }
 
     // MARK: - Drawing
@@ -143,8 +151,9 @@ final class DistributionView: NSView {
         palette.nestedOverlay.setFill()
         NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2).fill()
 
-        for (i, rect) in barRects().enumerated() where categories.indices.contains(i) {
-            let cat = categories[i]
+        for segment in barSegments() {
+            guard let cat = categories.first(where: { $0.id == segment.id }) else { continue }
+            let rect = segment.rect
             let selected = filterCategoryId == cat.id
             let dim: CGFloat = (filterCategoryId == nil || selected || hoveredId == nil || hoveredId == cat.id) ? 1 : 0.4
             let color = palette.categoryColor(cat.colorHex).withAlphaComponent(selected ? 1 : 0.85 * dim)

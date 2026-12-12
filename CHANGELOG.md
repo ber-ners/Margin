@@ -58,6 +58,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.
 - Count Calendar Occupied Time as the union of overlapping scheduled blocks, so overlapping time blocks are no longer double counted in planned totals or trend buckets.
 - Clip Time Analytics period totals and distribution to the selected range, so the headline number equals the sum of trend buckets even when a focus segment crosses a period boundary.
 - Fix Time Analytics heatmap hit testing and scope its 7-day cells to the selected week window, so focus records outside the trend period still render.
