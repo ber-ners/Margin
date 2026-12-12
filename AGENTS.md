@@ -10,7 +10,7 @@ This repo splits agent guidance by concern:
 ## Product positioning & repository boundaries
 
 - **Margin** is a native macOS screen-edge calendar, reminders, and quick-capture workbench (Edge Dock with `Peek`, `Rail`, and `Bubble` panels).
-- **Base project**: [`Calendr`](.) is the primary Margin codebase. Preserve upstream Calendr licensing, copyright notices, and existing menu bar workflows.
+- **Base project**: [`Calendr`](Calendr) is the primary Margin codebase. Preserve upstream Calendr licensing, copyright notices, and existing menu bar workflows.
 - **Read-only reference**: `references/token-monitor` is a **strictly read-only** UI and interaction reference. **Never modify** any file inside `references/token-monitor`.
 - **Planning & audit docs**: See `docs/feasibility-report.md`, `docs/implementation-phases.md`, and `docs/private-api-audit.md`.
 
