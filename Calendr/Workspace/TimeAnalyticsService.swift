@@ -136,7 +136,15 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         let effective = relevant.reduce(0) {
             $0 + overlap($1.startDate, $1.endDate, range.start, range.end)
         }
-        let planned = plannedBlocks.reduce(0) { $0 + max(0, $1.endDate.timeIntervalSince($1.startDate)) }
+        // Calendar occupied time is the union of scheduled intervals: overlapping
+        // blocks are merged first so they are never counted twice. Both the
+        // headline and each trend bucket read from this same merged set.
+        let plannedIntervals = Self.mergedIntervals(
+            plannedBlocks.map { (start: $0.startDate, end: $0.endDate) }
+        )
+        let planned = plannedIntervals.reduce(0) {
+            $0 + overlap($1.start, $1.end, range.start, range.end)
+        }
         let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
         let average = effective / Double(dayCount)
 
@@ -158,7 +166,6 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
 
         let trend = buckets(for: period, range: range, calendar: calendar).map { bucket in
             let segments = relevant.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
-            let bucketBlocks = plannedBlocks.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
             var perCategory: [UUID: TimeInterval] = [:]
             for session in segments {
                 perCategory[category(of: session).id, default: 0] += overlap(
@@ -169,8 +176,8 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 id: bucket.id,
                 label: bucket.label,
                 date: bucket.date,
-                plannedSeconds: bucketBlocks.reduce(0) {
-                    $0 + max(0, $1.endDate.timeIntervalSince($1.startDate))
+                plannedSeconds: plannedIntervals.reduce(0) {
+                    $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
                 },
                 effectiveByCategory: categories.compactMap { category in
                     guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
@@ -265,6 +272,27 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         _ startA: Date, _ endA: Date, _ startB: Date, _ endB: Date
     ) -> TimeInterval {
         max(0, min(endA, endB).timeIntervalSince(max(startA, startB)))
+    }
+
+    /// Non-overlapping union of scheduled intervals, sorted by start. Touching
+    /// intervals are merged too, so adjacent blocks are not double counted.
+    private static func mergedIntervals(
+        _ intervals: [(start: Date, end: Date)]
+    ) -> [(start: Date, end: Date)] {
+        let sorted = intervals.sorted {
+            $0.start != $1.start ? $0.start < $1.start : $0.end < $1.end
+        }
+        var result: [(start: Date, end: Date)] = []
+        for interval in sorted {
+            guard let last = result.last, interval.start <= last.end else {
+                result.append(interval)
+                continue
+            }
+            if interval.end > last.end {
+                result[result.count - 1] = (start: last.start, end: interval.end)
+            }
+        }
+        return result
     }
 
     private static func categories(from lists: [WorkspaceListItem]) -> [AnalyticsCategory] {
