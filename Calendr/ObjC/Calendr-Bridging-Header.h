@@ -6,4 +6,3 @@
 //
 
 #import "BuildConfig.h"
-#import "ExceptionCatcher.h"
