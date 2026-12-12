@@ -1,0 +1,206 @@
+import Foundation
+import RxSwift
+import Testing
+import UserNotifications
+@testable import Calendr
+
+@MainActor
+struct LocalWorkspaceStoreTests {
+    let date = Date(timeIntervalSinceReferenceDate: 123456)
+
+    func store() throws -> LocalWorkspaceStore {
+        try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { self.date })
+    }
+
+    @Test func schemaSeedsAndOrderingPersistAcrossConnections() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("margin.sqlite")
+        let db = try LocalDatabase(url: url)
+        let store = try LocalWorkspaceStore(database: db)
+        #expect(try db.rows("PRAGMA journal_mode") == ["wal"])
+        #expect(try db.rows("PRAGMA foreign_keys") == ["1"])
+        #expect(try db.rows("PRAGMA user_version") == ["1"])
+        let initial = try store.collectionSnapshot()
+        #expect(initial.count == 4)
+        var first = try store.createTask(title: "One")
+        let second = try store.createTask(title: "Two")
+        first.title = "Edited"
+        try store.updateTask(first)
+        try store.setTaskCompleted(id: first.id, completed: true, at: date)
+        #expect(try store.record(LocalTask.self, first.id).completedAt == date)
+        try store.setTaskCompleted(id: first.id, completed: false, at: date)
+        try store.reorderTasks(orderedIds: [second.id, first.id], inCollection: first.collectionId)
+        let reopened = try LocalWorkspaceStore(database: LocalDatabase(url: url))
+        #expect(try reopened.collectionSnapshot() == initial)
+        let tasks = try reopened.taskSnapshot()
+        #expect(tasks.map(\.title) == ["Two", "Edited"])
+        #expect(tasks.allSatisfy { !$0.isCompleted && $0.completedAt == nil && $0.dueDate == nil })
+    }
+
+    @Test func blocksHaveIndependentIntervalsAndUndo() throws {
+        let store = try store()
+        let task = try store.createTask(title: "Read", dueDate: date)
+        let a = try store.createTimeBlock(taskId: task.id, startDate: date, endDate: date + 90)
+        let b = try store.createTimeBlock(taskId: task.id, startDate: date + 250, endDate: date + 500)
+        let old = try store.moveOrResizeTimeBlock(id: b.id, startDate: date + 300, endDate: date + 500)
+        #expect(old == b)
+        #expect(store.taskScheduleSummaries.lastValue()?[task.id] == TaskScheduleSummary(taskId: task.id, blockCount: 2, totalDuration: 290))
+        #expect(store.timeBlocks(from: date + 90, to: date + 301).lastValue()?.map(\.id) == [b.id])
+        try store.deleteTimeBlock(id: a.id)
+        #expect(try store.record(LocalTask.self, task.id) == task)
+        try store.restoreTimeBlock(a)
+        #expect(try store.record(LocalTimeBlock.self, a.id) == a)
+        try store.deleteTask(id: task.id)
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
+    @Test func reassignAndRollback() throws {
+        let store = try store()
+        let task = try store.createTask(title: "Keep")
+        let list = try store.createCollection(kind: .taskList, title: "Other", colorHex: "#FFFFFF")
+        let cal = try #require(store.collectionSnapshot().first { $0.kind == .calendar })
+        #expect(throws: LocalStoreError.invalidCollection) { try store.deleteCollection(id: task.collectionId, reassignTo: cal.id) }
+        #expect(try store.record(LocalTask.self, task.id) == task)
+        try store.deleteCollection(id: task.collectionId, reassignTo: list.id)
+        #expect(try store.record(LocalTask.self, task.id).collectionId == list.id)
+        #expect(try store.record(LocalCollection.self, list.id).isDefault)
+        #expect(throws: LocalStoreError.invalidOrder) {
+            try store.database.inTransaction { db in
+                try db.execute("DELETE FROM tasks")
+                throw LocalStoreError.invalidOrder
+            }
+        }
+        #expect(try store.taskSnapshot().count == 1)
+    }
+
+    @Test func migrationPreservesBackupAndDeletedImports() throws {
+        let store = try store()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("inbox.json")
+        let item = CaptureItem(text: "Pending", createdAt: date)
+        let data = try JSONEncoder().encode([item, CaptureItem(text: "Archived", status: .archived, createdAt: date)])
+        try data.write(to: url)
+        try store.migrateCaptureInboxIfNeeded(from: url)
+        try store.migrateCaptureInboxIfNeeded(from: url)
+        let tasks = try store.taskSnapshot()
+        #expect(tasks.map(\.sourceCaptureId) == [item.id])
+        #expect(try Data(contentsOf: url) == data)
+        #expect(try Data(contentsOf: url.appendingPathExtension("bak")) == data)
+        try store.deleteTask(id: tasks[0].id)
+        try store.migrateCaptureInboxIfNeeded(from: url)
+        #expect(try store.taskSnapshot().isEmpty)
+    }
+
+    @Test func providerProjectsAndEditsStoredItems() async throws {
+        let store = try store()
+        let provider = LocalCalendarServiceProvider(store: store, dateProvider: MockDateProvider(now: date))
+        let lists = try await provider.calendars().value
+        let ids = lists.map(\.id)
+        let cal = try #require(provider.defaultCalendar(forNew: .event))
+        let list = try #require(provider.defaultCalendar(forNew: .reminder))
+        let change = expectation(description: "Committed write on main thread")
+        let observer = provider.changeObservable.take(1).subscribe(onNext: {
+            #expect(Thread.isMainThread)
+            change.fulfill()
+        })
+        defer { observer.dispose() }
+        let undated = try store.createTask(title: "Unscheduled")
+        let block = try store.createTimeBlock(taskId: undated.id, startDate: date, endDate: date + 60)
+        try await provider.createReminder(title: "Due", calendar: list.id, date: date, isAllDay: false, notes: nil).value
+        try await provider.createEvent(title: "All day", calendar: cal.id, start: date, end: date, isAllDay: true,
+                                       location: nil, url: nil, notes: nil, alertOffset: nil, timeZone: .gmt).value
+        await fulfillment(of: [change])
+        let models = try await provider.events(from: date, to: date + 60, calendars: ids).value
+        #expect(Set(models.map(\.title)) == ["Unscheduled", "Due", "All day"])
+        let scheduled = try await provider.calendarEvents(from: date, to: date + 60, calendars: ids).value
+        #expect(scheduled.count == 2)
+        let projected = try #require(scheduled.first { $0.id == "timeblock:\(block.id.uuidString)" })
+        #expect(projected.externalId == undated.id.uuidString)
+        #expect(projected.calendar.id == list.id)
+        let dues = try await provider.dueAndOverdueReminders(on: date, calendars: ids).value
+        #expect(dues.map(\.title) == ["Due"])
+        let inbox = try await provider.undatedIncompleteReminders(calendars: ids).value
+        #expect(inbox.map(\.isUndated) == [true])
+        try await provider.deleteEvent(id: projected.id, date: date, scope: .thisEvent).value
+        #expect(try store.record(LocalTask.self, undated.id) == undated)
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
+    @Test func providerPartialEditsPreserveOtherFieldsAndRespectCompletion() async throws {
+        let store = try store()
+        let provider = LocalCalendarServiceProvider(store: store, dateProvider: MockDateProvider(now: date))
+        let calendar = try #require(provider.defaultCalendar(forNew: .event))
+        let list = try #require(provider.defaultCalendar(forNew: .reminder))
+        try await provider.createEvent(title: "Before", calendar: calendar.id, start: date, end: date + 120,
+                                       isAllDay: false, location: "Office", url: nil, notes: nil, alertOffset: -30,
+                                       timeZone: .gmt).value
+        let event = try #require(store.all(LocalEvent.self).first)
+        try await provider.updateEvent(id: event.id.uuidString, eventIdentifier: nil, occurrenceDate: date,
+                                       originalStart: date, title: "After", calendar: "", start: date + 200,
+                                       end: date + 200, isAllDay: true, location: nil, url: nil, notes: nil,
+                                       alertOffset: nil, timeZone: nil, fields: [.title]).value
+        let edited = try store.record(LocalEvent.self, event.id)
+        #expect(edited.title == "After")
+        #expect(edited.location == "Office")
+        #expect(edited.startDate == date)
+        #expect(edited.alertOffset == -30)
+
+        let task = try store.createTask(title: "Before", dueDate: date)
+        let id = task.id.uuidString
+        try await provider.updateReminder(id: id, title: "After", calendar: list.id, date: nil,
+                                          isAllDay: true, notes: "Keep due", updateDueDate: false).value
+        #expect(try store.record(LocalTask.self, task.id).dueDate == date)
+        try await provider.completeReminder(id: id, complete: true).value
+        try await provider.rescheduleReminder(id: id, to: date + 3600, isAllDay: false,
+                                              preserveCompletion: true, preserveAlarms: true).value
+        let completed = try store.record(LocalTask.self, task.id)
+        #expect(completed.isCompleted)
+        #expect(completed.completedAt == date)
+        #expect(completed.dueDate == date + 3600)
+        try await provider.rescheduleReminder(id: id, to: date, isAllDay: false).value
+        #expect(try store.record(LocalTask.self, task.id).completedAt == nil)
+        try await provider.deleteEvent(id: event.id.uuidString, date: date, scope: .thisEvent).value
+        #expect(try store.all(LocalEvent.self).isEmpty)
+    }
+
+    @Test func schedulerFiltersByFireDateAndReconcilesOwnedRequests() async throws {
+        let store = try store()
+        let task = try store.createTask(title: "Segment")
+        let horizon = date + 48 * 3600
+        let included = try store.createTimeBlock(taskId: task.id, startDate: horizon + 60, endDate: horizon + 80, alertOffset: -60)
+        for instant in [date, horizon + 1] {
+            try store.createTimeBlock(taskId: task.id, startDate: instant, endDate: instant + 60, alertOffset: 0)
+        }
+        let center = TestNotificationCenter()
+        let scheduler = LocalNotificationScheduler(notifications: MockLocalNotificationProvider(), store: store,
+                                                   dateProvider: MockDateProvider(now: date), center: center)
+        try await center.add(.init(identifier: "another-feature", content: UNMutableNotificationContent(), trigger: nil))
+        await scheduler.refresh()
+        let expected = LocalWorkspaceAlert.prefix + "block." + included.id.uuidString
+        #expect(Set(center.requests.keys) == ["another-feature", expected])
+        #expect(center.requests[expected]?.content.title == "Segment")
+        #expect(center.requests[expected]?.trigger is UNCalendarNotificationTrigger)
+        try store.deleteTimeBlock(id: included.id)
+        let calendar = try #require(store.collectionSnapshot().first { $0.kind == .calendar })
+        for i in 1...51 {
+            try store.createEvent(.init(collectionId: calendar.id, title: String(i), startDate: date + Double(i),
+                                        endDate: date + 100, alertOffset: 0))
+        }
+        await scheduler.refresh()
+        #expect(center.requests.count == 51)
+        #expect(center.requests[expected] == nil)
+        #expect(!center.requests.values.contains { $0.content.title == "51" })
+    }
+}
+
+private final class TestNotificationCenter: PendingLocalNotificationScheduling {
+    var requests: [String: UNNotificationRequest] = [:]
+    func pendingNotificationRequests() async -> [UNNotificationRequest] { Array(requests.values) }
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
+        for id in identifiers { requests.removeValue(forKey: id) }
+    }
+    func add(_ request: UNNotificationRequest) async throws { requests[request.identifier] = request }
+}

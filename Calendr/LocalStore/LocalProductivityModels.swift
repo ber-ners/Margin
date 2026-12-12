@@ -1,0 +1,72 @@
+import Foundation
+
+enum LocalCollectionKind: String, Codable, Identifiable, Sendable {
+    case taskList, calendar
+    var id: Self { self }
+}
+
+struct LocalCollection: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var kind: LocalCollectionKind
+    var title: String
+    var colorHex: String
+    var sortOrder = 0
+    var isDefault = false
+    var isHoliday = false
+    var isVisible = true
+    var createdAt = Date()
+    var updatedAt = Date()
+}
+
+struct LocalTask: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var collectionId: UUID
+    var title: String
+    var notes: String?
+    var isCompleted = false
+    var completedAt: Date?
+    var dueDate: Date?
+    var isAllDayDue = false
+    var sortOrder = 0
+    var sourceCaptureId: UUID?
+    var createdAt = Date()
+    var updatedAt = Date()
+}
+
+struct LocalTimeBlock: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var taskId: UUID
+    var startDate: Date
+    var endDate: Date
+    var alertOffset: TimeInterval?
+    var createdAt = Date()
+    var updatedAt = Date()
+}
+
+struct LocalEvent: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var collectionId: UUID
+    var title: String
+    var startDate: Date
+    var endDate: Date
+    var isAllDay = false
+    var location: String?
+    var url: URL?
+    var notes: String?
+    var alertOffset: TimeInterval?
+    var timeZoneIdentifier: String?
+    var createdAt = Date()
+    var updatedAt = Date()
+}
+
+enum WorkspaceSidebarBucket: String, Codable, Identifiable, Sendable {
+    case inbox, today, scheduled
+    var id: Self { self }
+}
+
+struct TaskScheduleSummary: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID { taskId }
+    let taskId: UUID
+    var blockCount: Int
+    var totalDuration: TimeInterval
+}
