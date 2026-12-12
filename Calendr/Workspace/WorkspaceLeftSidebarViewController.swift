@@ -692,8 +692,8 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
             NSAnimationContext.runAnimationGroup { context in
                 // The motion runner already interpolates height. Avoid nested AppKit easing.
                 context.duration = 0
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
-                updateDisclosureCell(row: index)
+                self.tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+                self.updateDisclosureCell(row: index)
             }
         }, completion: { [weak self] in
             guard let self else { return }
