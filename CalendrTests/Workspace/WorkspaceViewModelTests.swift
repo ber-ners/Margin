@@ -210,22 +210,76 @@ struct WorkspaceViewModelTests {
 
         let task = try #require(vm.quickCaptureTask(title: "开发 Margin"))
         let blockStart = now.addingTimeInterval(3600)
-        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: blockStart, duration: 5400))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: blockStart, duration: 5400, alertOffset: -900))
+        #expect(adapter.timeBlock(id: block.id)?.alertOffset == -900)
+        #expect(adapter.calendarItem(id: "tb:\(block.id.uuidString)")?.alertOffset == -900)
+
+        let alertsBeforeUpdate = try store.upcomingAlerts(after: now, through: now.addingTimeInterval(7200))
+        #expect(alertsBeforeUpdate.contains { $0.title == "开发 Margin" && $0.date == blockStart.addingTimeInterval(-900) })
+
+        vm.updateCalendarItemDetails(
+            .timeBlock(block),
+            title: "开发 Margin v2",
+            listId: block.listId,
+            startDate: blockStart,
+            endDate: blockStart.addingTimeInterval(5400),
+            notes: "Updated notes",
+            alertOffset: -300
+        )
+        #expect(adapter.timeBlock(id: block.id)?.alertOffset == -300)
+
+        let alertsAfterUpdate = try store.upcomingAlerts(after: now, through: now.addingTimeInterval(7200))
+        #expect(alertsAfterUpdate.contains { $0.title == "开发 Margin v2" && $0.date == blockStart.addingTimeInterval(-300) })
 
         let allCalendarIds = try await singleValue(calendarService.calendars()).map(\.id)
         let dayInterval = calendar.dateInterval(of: .day, for: now)!
         let projectedEvents = try await singleValue(
             calendarService.calendarEvents(from: dayInterval.start, to: dayInterval.end, calendars: allCalendarIds)
         )
-        #expect(projectedEvents.contains { $0.id == "timeblock:\(block.id.uuidString)" && $0.title == "开发 Margin" })
+        #expect(projectedEvents.contains { $0.id == "timeblock:\(block.id.uuidString)" && $0.title == "开发 Margin v2" })
 
-        // Unschedule removes the TimeBlock from calendarService projection while preserving the Task in store
+        // Unschedule synchronously reads LocalWorkspaceDataAdapter and removes the TimeBlock while preserving the Task
         vm.unscheduleTimeBlock(blockId: block.id)
+        #expect(adapter.timeBlock(id: block.id) == nil)
         let remainingEvents = try await singleValue(
             calendarService.calendarEvents(from: dayInterval.start, to: dayInterval.end, calendars: allCalendarIds)
         )
         #expect(!remainingEvents.contains { $0.id == "timeblock:\(block.id.uuidString)" })
         #expect(try store.taskSnapshot().contains { $0.id == task.id })
+
+        // Undo unschedule restores TimeBlock and alertOffset
+        vm.undoManager.undo()
+        #expect(adapter.timeBlock(id: block.id)?.alertOffset == -300)
+    }
+
+    @Test func weekendTodayAutoEnablesSevenDayWeek() throws {
+        var comps = DateComponents(year: 2026, month: 12, day: 12, hour: 11, minute: 0) // Saturday
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2 // Monday
+        let saturday = calendar.date(from: comps)!
+
+        let weekendDateProvider = MockDateProvider(calendar: calendar, now: saturday)
+        let weekendVM = WorkspaceViewModel(
+            dataProvider: InMemoryWorkspaceDataProvider(),
+            dateProvider: weekendDateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+        #expect(weekendVM.showWeekend.take(1).lastValue() == true)
+
+        // Starting on Tuesday defaults to 5D week, navigating to Saturday auto-enables 7D week
+        let tuesday = calendar.date(byAdding: .day, value: 3, to: saturday)!
+        let weekdayDateProvider = MockDateProvider(calendar: calendar, now: tuesday)
+        let weekdayVM = WorkspaceViewModel(
+            dataProvider: InMemoryWorkspaceDataProvider(),
+            dateProvider: weekdayDateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+        #expect(weekdayVM.showWeekend.take(1).lastValue() == false)
+        weekdayVM.navigate(date: saturday, mode: .week)
+        #expect(weekdayVM.showWeekend.take(1).lastValue() == true)
     }
 
     private func singleValue<T>(_ single: Single<T>) async throws -> T {

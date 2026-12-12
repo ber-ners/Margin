@@ -36,19 +36,19 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let captureField = NSTextField()
 
     // Buckets
-    private let inboxRow = SidebarBucketRow(iconName: "tray.fill", title: "Inbox")
-    private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: "Today")
-    private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: "Scheduled")
+    private let inboxRow = SidebarBucketRow(iconName: "tray.fill", title: Strings.Workspace.inbox)
+    private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: Strings.Workspace.today)
+    private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: Strings.Workspace.scheduled)
 
     // Unscheduled Tasks List
-    private let sectionHeaderLabel = NSTextField(labelWithString: "UNSCHEDULED")
+    private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
     private let sectionMenuButton = CursorButton(cursor: .pointingHand)
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
     private let emptyHintLabel = NSTextField(labelWithString: "输入想法或待办，回车保存后可直接拖入右侧日历")
 
     // Lists Footer
-    private let listsHeaderLabel = NSTextField(labelWithString: "LISTS")
+    private let listsHeaderLabel = NSTextField(labelWithString: Strings.Workspace.lists.uppercased())
     private let addListButton = CursorButton(cursor: .pointingHand)
     private let listsFlowStack = NSStackView(.vertical)
 
@@ -72,6 +72,9 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         root.onUnscheduleTimeBlock = { [weak self] blockId in
             self?.viewModel.unscheduleTimeBlock(blockId: blockId)
         }
+        root.onAppearanceChanged = { [weak self] in
+            self?.applyTheme()
+        }
         view = root
     }
 
@@ -79,9 +82,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         super.viewDidLoad()
         setUpViews()
         setUpBindings()
-        view.rx.observe(\.effectiveAppearance)
-            .bind { [weak self] _ in self?.applyTheme() }
-            .disposed(by: disposeBag)
+        applyTheme()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        applyTheme()
     }
 
     func focusQuickCapture() {
@@ -142,7 +148,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         captureField.drawsBackground = false
         captureField.focusRingType = .none
         captureField.font = .systemFont(ofSize: 13)
-        captureField.placeholderString = "记录想法或待办..."
+        captureField.placeholderString = Self.cleanCapturePlaceholder
         captureField.delegate = self
 
         let captureStack = NSStackView(views: [captureIcon, captureField]).with(spacing: 8).with(alignment: .centerY)
@@ -276,18 +282,21 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 todayRow.isSelected = bucket == .today
                 scheduledRow.isSelected = bucket == .scheduled
                 switch bucket {
-                case .inbox: sectionHeaderLabel.stringValue = "UNSCHEDULED"
-                case .today: sectionHeaderLabel.stringValue = "TODAY"
-                case .scheduled: sectionHeaderLabel.stringValue = "SCHEDULED"
+                case .inbox: sectionHeaderLabel.stringValue = Strings.Workspace.unscheduled.uppercased()
+                case .today: sectionHeaderLabel.stringValue = Strings.Workspace.today.uppercased()
+                case .scheduled: sectionHeaderLabel.stringValue = Strings.Workspace.scheduled.uppercased()
                 }
             }
             .disposed(by: disposeBag)
 
         viewModel.lists
             .bind { [weak self] lists in
-                self?.currentLists = lists
-                self?.rebuildListPills()
-                self?.tableView.reloadData()
+                guard let self else { return }
+                currentLists = lists
+                rebuildListPills()
+                if tableView.editedRow == -1 {
+                    tableView.reloadData()
+                }
             }
             .disposed(by: disposeBag)
 
@@ -303,7 +312,9 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 guard let self else { return }
                 currentTasks = tasks
                 emptyHintLabel.isHidden = !tasks.isEmpty
-                tableView.reloadData()
+                if tableView.editedRow == -1 {
+                    tableView.reloadData()
+                }
             }
             .disposed(by: disposeBag)
     }
@@ -331,7 +342,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         captureIcon.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
         captureField.textColor = MarginTheme.primaryText(isDark: isDark)
         captureField.placeholderAttributedString = NSAttributedString(
-            string: "记录想法或待办...",
+            string: Self.cleanCapturePlaceholder,
             attributes: [
                 .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
                 .font: NSFont.systemFont(ofSize: 13)
@@ -346,7 +357,14 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
         [inboxRow, todayRow, scheduledRow].forEach { $0.applyTheme(isDark: isDark) }
         rebuildListPills()
-        tableView.reloadData()
+        if tableView.editedRow == -1 {
+            tableView.reloadData()
+        }
+    }
+
+    private static var cleanCapturePlaceholder: String {
+        let raw = Strings.Workspace.capturePlaceholder
+        return raw.hasPrefix("+ ") ? String(raw.dropFirst(2)) : raw
     }
 
     private func rebuildListPills() {
@@ -616,6 +634,7 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
 private final class DropAcceptingSidebarView: NSView {
 
     var onUnscheduleTimeBlock: ((UUID) -> Void)?
+    var onAppearanceChanged: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -625,6 +644,16 @@ private final class DropAcceptingSidebarView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAppearanceChanged?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

@@ -16,6 +16,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         self.sidebarViewController = WorkspaceLeftSidebarViewController(viewModel: viewModel)
         self.calendarViewController = WorkspaceCalendarViewController(viewModel: viewModel)
         super.init(nibName: nil, bundle: nil)
+        preferredContentSize = NSSize(width: 1120, height: 720)
     }
 
     @available(*, unavailable)

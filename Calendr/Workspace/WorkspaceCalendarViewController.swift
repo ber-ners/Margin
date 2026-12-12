@@ -54,16 +54,23 @@ final class WorkspaceCalendarViewController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView()
+        let root = AppearanceObservingView()
+        root.onAppearanceChanged = { [weak self] in
+            self?.applyTheme()
+        }
+        view = root
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         setUpViews()
         setUpBindings()
-        view.rx.observe(\.effectiveAppearance)
-            .bind { [weak self] _ in self?.applyTheme() }
-            .disposed(by: disposeBag)
+        applyTheme()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        applyTheme()
     }
 
     override func viewDidAppear() {
@@ -93,7 +100,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         configureNavChevron(prevButton, symbol: "chevron.left", accessibility: "Previous", action: #selector(handlePrev))
         configureNavChevron(nextButton, symbol: "chevron.right", accessibility: "Next", action: #selector(handleNext))
 
-        todayButton.title = "Today"
+        todayButton.title = Strings.Tooltips.Navigation.today
         todayButton.font = .systemFont(ofSize: 12, weight: .medium)
         todayButton.isBordered = false
         todayButton.wantsLayer = true
@@ -118,7 +125,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         modeSegmentContainer.layer?.cornerRadius = 8
         modeSegmentContainer.layer?.borderWidth = 1
 
-        let modeTitles = ["Day", "Week", "Month"]
+        let modeTitles = [Strings.Workspace.View.day, Strings.Workspace.View.week, Strings.Workspace.View.month]
         for (idx, title) in modeTitles.enumerated() {
             let btn = CursorButton(cursor: .pointingHand)
             btn.title = title
@@ -278,7 +285,9 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         viewModel.showWeekend
             .bind { [weak self] includeWeekend in
-                self?.weekendToggleButton.title = includeWeekend ? "7D" : "5D"
+                guard let self else { return }
+                weekendToggleButton.title = includeWeekend ? "7D" : "5D"
+                applyTheme()
             }
             .disposed(by: disposeBag)
 
@@ -387,8 +396,16 @@ final class WorkspaceCalendarViewController: NSViewController {
             item: item,
             lists: currentLists,
             calendar: viewModel.dateProvider.calendar,
-            onSave: { [weak self, weak popover] title, listId, start, end, notes in
-                self?.viewModel.updateCalendarItemDetails(item, title: title, listId: listId, startDate: start, endDate: end, notes: notes)
+            onSave: { [weak self, weak popover] title, listId, start, end, notes, alertOffset in
+                self?.viewModel.updateCalendarItemDetails(
+                    item,
+                    title: title,
+                    listId: listId,
+                    startDate: start,
+                    endDate: end,
+                    notes: notes,
+                    alertOffset: alertOffset
+                )
                 popover?.close()
             },
             onDelete: { [weak self, weak popover] in
@@ -408,13 +425,24 @@ final class WorkspaceCalendarViewController: NSViewController {
             end: end,
             lists: currentLists,
             calendar: viewModel.dateProvider.calendar
-        ) { [weak self, weak popover] title, listId, createAsTask in
+        ) { [weak self, weak popover] title, listId, createAsTask, alertOffset in
             guard let self else { return }
             if createAsTask {
                 let task = viewModel.dataProvider.createTask(title: title, listId: listId, dueDate: nil)
-                viewModel.scheduleTask(taskId: task.id, startDate: start, duration: end.timeIntervalSince(start))
+                viewModel.scheduleTask(
+                    taskId: task.id,
+                    startDate: start,
+                    duration: end.timeIntervalSince(start),
+                    alertOffset: alertOffset
+                )
             } else {
-                viewModel.createStandaloneEvent(title: title, listId: listId, startDate: start, endDate: end)
+                viewModel.createStandaloneEvent(
+                    title: title,
+                    listId: listId,
+                    startDate: start,
+                    endDate: end,
+                    alertOffset: alertOffset
+                )
             }
             popover?.close()
         }
@@ -608,25 +636,51 @@ private final class WorkspaceMonthGridView: NSView {
 
 // MARK: - On-Demand Inspector & Quick-Range Popovers
 
+private enum WorkspaceAlertPreset {
+    static let options: [(title: String, offset: TimeInterval?)] = [
+        ("无提醒", nil),
+        ("开始时", 0),
+        ("提前 5 分钟", -300),
+        ("提前 15 分钟", -900),
+        ("提前 30 分钟", -1800),
+        ("提前 1 小时", -3600)
+    ]
+
+    static func populate(_ popup: NSPopUpButton, selectedOffset: TimeInterval?) {
+        popup.removeAllItems()
+        for option in options {
+            popup.addItem(withTitle: option.title)
+        }
+        let idx = options.firstIndex { $0.offset == selectedOffset } ?? 0
+        popup.selectItem(at: idx)
+    }
+
+    static func selectedOffset(in popup: NSPopUpButton) -> TimeInterval? {
+        let idx = popup.indexOfSelectedItem
+        return options.indices.contains(idx) ? options[idx].offset : nil
+    }
+}
+
 private final class CalendarItemInspectorViewController: NSViewController {
 
     private let item: WorkspaceCalendarItem
     private let lists: [WorkspaceListItem]
     private let calendar: Calendar
-    private let onSave: (String, UUID, Date, Date, String?) -> Void
+    private let onSave: (String, UUID, Date, Date, String?, TimeInterval?) -> Void
     private let onDelete: () -> Void
 
     private let titleField = NSTextField()
     private let listPopup = NSPopUpButton()
     private let startPicker = NSDatePicker()
     private let endPicker = NSDatePicker()
+    private let alertPopup = NSPopUpButton()
     private let notesField = NSTextField()
 
     init(
         item: WorkspaceCalendarItem,
         lists: [WorkspaceListItem],
         calendar: Calendar,
-        onSave: @escaping (String, UUID, Date, Date, String?) -> Void,
+        onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?) -> Void,
         onDelete: @escaping () -> Void
     ) {
         self.item = item
@@ -643,7 +697,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 224))
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 256))
 
         let kindLabel = NSTextField(labelWithString: item.isTimeBlock ? "时间块 (关联任务)" : "独立日程")
         kindLabel.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -667,6 +721,8 @@ private final class CalendarItemInspectorViewController: NSViewController {
         startPicker.dateValue = item.startDate
         endPicker.dateValue = item.endDate
 
+        WorkspaceAlertPreset.populate(alertPopup, selectedOffset: item.alertOffset)
+
         notesField.stringValue = item.notes ?? ""
         notesField.placeholderString = "备注..."
 
@@ -679,7 +735,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
         saveButton.keyEquivalent = "\r"
 
         let actions = NSStackView(views: [deleteButton, .spacer, saveButton]).with(alignment: .centerY)
-        let stack = NSStackView(views: [kindLabel, titleField, listPopup, startPicker, endPicker, notesField, actions])
+        let stack = NSStackView(views: [kindLabel, titleField, listPopup, startPicker, endPicker, alertPopup, notesField, actions])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 8)
@@ -693,7 +749,8 @@ private final class CalendarItemInspectorViewController: NSViewController {
         let start = startPicker.dateValue
         let end = max(start.addingTimeInterval(300), endPicker.dateValue)
         let notes = notesField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        onSave(titleField.stringValue, listId, start, end, notes.isEmpty ? nil : notes)
+        let alertOffset = WorkspaceAlertPreset.selectedOffset(in: alertPopup)
+        onSave(titleField.stringValue, listId, start, end, notes.isEmpty ? nil : notes, alertOffset)
     }
 
     @objc private func handleDelete() {
@@ -707,10 +764,11 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
     private let end: Date
     private let lists: [WorkspaceListItem]
     private let calendar: Calendar
-    private let onCreate: (String, UUID?, Bool) -> Void
+    private let onCreate: (String, UUID?, Bool, TimeInterval?) -> Void
 
     private let titleField = NSTextField()
     private let listPopup = NSPopUpButton()
+    private let alertPopup = NSPopUpButton()
     private let asTaskCheckbox = NSButton(checkboxWithTitle: "同时保存为任务（时间块）", target: nil, action: nil)
 
     init(
@@ -718,7 +776,7 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
         end: Date,
         lists: [WorkspaceListItem],
         calendar: Calendar,
-        onCreate: @escaping (String, UUID?, Bool) -> Void
+        onCreate: @escaping (String, UUID?, Bool, TimeInterval?) -> Void
     ) {
         self.start = start
         self.end = end
@@ -734,7 +792,7 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 150))
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 184))
 
         let rangeLabel = NSTextField(labelWithString: WorkspaceViewModel.formattedTimeRange(start: start, end: end, calendar: calendar))
         rangeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
@@ -744,12 +802,13 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
         for list in lists {
             listPopup.addItem(withTitle: list.title)
         }
+        WorkspaceAlertPreset.populate(alertPopup, selectedOffset: nil)
 
         let createButton = NSButton(title: "创建", target: self, action: #selector(handleCreate))
         createButton.bezelStyle = .rounded
         createButton.keyEquivalent = "\r"
 
-        let stack = NSStackView(views: [rangeLabel, titleField, listPopup, asTaskCheckbox, createButton])
+        let stack = NSStackView(views: [rangeLabel, titleField, listPopup, alertPopup, asTaskCheckbox, createButton])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 8)
@@ -767,6 +826,6 @@ private final class QuickRangeCreatePopoverViewController: NSViewController {
         guard !title.isEmpty else { return }
         let idx = listPopup.indexOfSelectedItem
         let listId = lists.indices.contains(idx) ? lists[idx].id : lists.first?.id
-        onCreate(title, listId, asTaskCheckbox.state == .on)
+        onCreate(title, listId, asTaskCheckbox.state == .on, WorkspaceAlertPreset.selectedOffset(in: alertPopup))
     }
 }

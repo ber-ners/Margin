@@ -90,7 +90,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                             startDate: block.startDate,
                             endDate: block.endDate,
                             isCompleted: task.isCompleted,
-                            notes: task.notes
+                            notes: task.notes,
+                            alertOffset: block.alertOffset
                         )
                     }
                 }
@@ -112,7 +113,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                         isAllDay: $0.isAllDay,
                         location: $0.location,
                         url: $0.url,
-                        notes: $0.notes
+                        notes: $0.notes,
+                        alertOffset: $0.alertOffset
                     )
                 }
             }
@@ -204,12 +206,13 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     @discardableResult
-    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date) -> WorkspaceTimeBlockItem? {
+    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
         guard let task = try? store.record(LocalTask.self, taskId),
               let block = try? store.createTimeBlock(
                 taskId: taskId,
                 startDate: startDate,
-                endDate: max(startDate.addingTimeInterval(300), endDate)
+                endDate: max(startDate.addingTimeInterval(300), endDate),
+                alertOffset: alertOffset
               ) else {
             return nil
         }
@@ -221,7 +224,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             startDate: block.startDate,
             endDate: block.endDate,
             isCompleted: task.isCompleted,
-            notes: task.notes
+            notes: task.notes,
+            alertOffset: block.alertOffset
         )
     }
 
@@ -230,7 +234,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             id: block.id,
             taskId: block.taskId,
             startDate: block.startDate,
-            endDate: block.endDate
+            endDate: block.endDate,
+            alertOffset: block.alertOffset
         )
         try? store.restoreTimeBlock(local)
     }
@@ -241,6 +246,15 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             startDate: startDate,
             endDate: max(startDate.addingTimeInterval(300), endDate)
         )
+    }
+
+    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) {
+        try? store.mutate {
+            var block = try store.record(LocalTimeBlock.self, id)
+            block.alertOffset = alertOffset
+            block.updatedAt = store.now()
+            try store.save(block)
+        }
     }
 
     func deleteTimeBlock(id: UUID) {
@@ -254,7 +268,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         startDate: Date,
         endDate: Date,
         isAllDay: Bool,
-        notes: String?
+        notes: String?,
+        alertOffset: TimeInterval? = nil
     ) -> WorkspaceCalendarEventItem {
         let calendarCollectionId = resolveCalendarCollectionId(preferred: listId)
         let local = LocalEvent(
@@ -264,6 +279,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             endDate: max(startDate.addingTimeInterval(300), endDate),
             isAllDay: isAllDay,
             notes: notes,
+            alertOffset: alertOffset,
             createdAt: store.now(),
             updatedAt: store.now()
         )
@@ -277,7 +293,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             isAllDay: local.isAllDay,
             location: local.location,
             url: local.url,
-            notes: local.notes
+            notes: local.notes,
+            alertOffset: local.alertOffset
         )
     }
 
@@ -293,13 +310,22 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             location: event.location,
             url: event.url,
             notes: event.notes,
+            alertOffset: event.alertOffset,
             createdAt: store.now(),
             updatedAt: store.now()
         )
         _ = try? store.createEvent(local)
     }
 
-    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?) {
+    func updateEvent(
+        id: UUID,
+        title: String?,
+        listId: UUID?,
+        startDate: Date?,
+        endDate: Date?,
+        notes: String?,
+        alertOffset: TimeInterval?? = nil
+    ) {
         guard var event = try? store.record(LocalEvent.self, id) else { return }
         if let title { event.title = title }
         if let listId, let cal = try? store.record(LocalCollection.self, listId), cal.kind == .calendar {
@@ -308,11 +334,56 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         if let startDate { event.startDate = startDate }
         if let endDate { event.endDate = endDate }
         if let notes { event.notes = notes }
+        if let alertOffset { event.alertOffset = alertOffset }
         try? store.updateEvent(event)
     }
 
     func deleteEvent(id: UUID) {
         try? store.deleteEvent(id: id)
+    }
+
+    func timeBlock(id: UUID) -> WorkspaceTimeBlockItem? {
+        try? store.database.inTransaction { _ in
+            let block = try store.record(LocalTimeBlock.self, id)
+            let task = try store.record(LocalTask.self, block.taskId)
+            return WorkspaceTimeBlockItem(
+                id: block.id,
+                taskId: block.taskId,
+                listId: task.collectionId,
+                title: task.title,
+                startDate: block.startDate,
+                endDate: block.endDate,
+                isCompleted: task.isCompleted,
+                notes: task.notes,
+                alertOffset: block.alertOffset
+            )
+        }
+    }
+
+    func calendarItem(id: String) -> WorkspaceCalendarItem? {
+        if id.hasPrefix("tb:"), let uuid = UUID(uuidString: String(id.dropFirst(3))) {
+            return timeBlock(id: uuid).map { .timeBlock($0) }
+        }
+        if id.hasPrefix("ev:"), let uuid = UUID(uuidString: String(id.dropFirst(3))) {
+            guard let event = try? store.record(LocalEvent.self, uuid) else { return nil }
+            return .event(WorkspaceCalendarEventItem(
+                id: event.id,
+                listId: event.collectionId,
+                title: event.title,
+                startDate: event.startDate,
+                endDate: event.endDate,
+                isAllDay: event.isAllDay,
+                location: event.location,
+                url: event.url,
+                notes: event.notes,
+                alertOffset: event.alertOffset
+            ))
+        }
+        return nil
+    }
+
+    func syncPendingCapturesIfNeeded(from inboxURL: URL) {
+        try? store.migrateCaptureInboxIfNeeded(from: inboxURL)
     }
 
     private func resolveCalendarCollectionId(preferred: UUID?) -> UUID {

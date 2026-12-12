@@ -8,6 +8,23 @@
 
 import AppKit
 
+/// `NSView` root container that reliably notifies controllers when attached to a window
+/// or when the system/app appearance changes (avoiding unreliable KVO on `effectiveAppearance`).
+class AppearanceObservingView: NSView {
+
+    var onAppearanceChanged: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAppearanceChanged?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
+    }
+}
+
 /// Shared Token Monitor-aligned 4-layer color system:
 /// 1. Cool slate gray base (`#303438`) with high-opacity backing + subtle cold-white hairline borders.
 /// 2. Soft cold-white primary text (`#eef5fb`), cool gray-blue secondary text (`#a3adbb`),

@@ -347,6 +347,15 @@ class MainViewController: NSViewController {
         KeyboardShortcuts.onKeyUp(for: .toggleEdgeDock) { [weak controller] in controller?.toggleDock() }
         KeyboardShortcuts.onKeyUp(for: .edgeDockQuickAdd) { [weak controller] in controller?.openQuickAdd() }
         KeyboardShortcuts.onKeyUp(for: .quickCapture) { [weak controller] in controller?.openQuickCapture() }
+
+        captureStore.items
+            .skip(1)
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] _ in
+                self?.workspaceDataProvider.syncPendingCapturesIfNeeded(from: captureStore.storageURL)
+            }
+            .disposed(by: disposeBag)
+
         return controller
     }
 

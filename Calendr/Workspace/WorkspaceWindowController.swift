@@ -39,6 +39,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.contentViewController = splitViewController
 
         if !window.setFrameUsingName("MarginWorkspaceWindow") {
+            window.setContentSize(NSSize(width: 1120, height: 720))
             window.center()
         }
         window.setFrameAutosaveName("MarginWorkspaceWindow")
@@ -151,8 +152,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             if flags.isEmpty, event.keyCode == 51 || event.keyCode == 117 { // Backspace/Delete when not editing text
                 if !(window.firstResponder is NSTextView),
                    let selectedId = try? viewModel.selectedCalendarItemId.value(),
-                   let items = try? viewModel.calendarItems.firstValueSync(),
-                   let selected = items.first(where: { $0.id == selectedId }) {
+                   let selected = viewModel.dataProvider.calendarItem(id: selectedId) {
                     viewModel.deleteCalendarItem(selected)
                     viewModel.selectedCalendarItemId.onNext(nil)
                     return nil
@@ -166,13 +166,4 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 private final class WorkspaceWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-}
-
-private extension ObservableType {
-    func firstValueSync() throws -> Element? {
-        var value: Element?
-        let d = take(1).subscribe(onNext: { value = $0 })
-        d.dispose()
-        return value
-    }
 }

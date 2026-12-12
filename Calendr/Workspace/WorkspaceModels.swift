@@ -68,6 +68,7 @@ struct WorkspaceTimeBlockItem: Equatable, Identifiable, Sendable {
     var endDate: Date
     var isCompleted: Bool
     var notes: String?
+    var alertOffset: TimeInterval? = nil
 }
 
 struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
@@ -80,6 +81,7 @@ struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
     var location: String?
     var url: URL?
     var notes: String?
+    var alertOffset: TimeInterval? = nil
 }
 
 enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
@@ -153,6 +155,13 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         if case .timeBlock = self { return true }
         return false
     }
+
+    var alertOffset: TimeInterval? {
+        switch self {
+        case .timeBlock(let block): return block.alertOffset
+        case .event(let event): return event.alertOffset
+        }
+    }
 }
 
 struct WorkspaceBucketCounts: Equatable, Sendable {
@@ -178,21 +187,28 @@ protocol WorkspaceDataProviding: AnyObject {
     func reorderTasks(orderedIds: [UUID])
     func deleteTask(id: UUID)
 
-    @discardableResult func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date) -> WorkspaceTimeBlockItem?
+    @discardableResult func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) -> WorkspaceTimeBlockItem?
     func restoreTimeBlock(_ block: WorkspaceTimeBlockItem)
     func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date)
+    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?)
     func deleteTimeBlock(id: UUID)
 
-    @discardableResult func createEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?) -> WorkspaceCalendarEventItem
+    @discardableResult func createEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) -> WorkspaceCalendarEventItem
     func restoreEvent(_ event: WorkspaceCalendarEventItem)
-    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?)
+    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??)
     func deleteEvent(id: UUID)
+
+    func timeBlock(id: UUID) -> WorkspaceTimeBlockItem?
+    func calendarItem(id: String) -> WorkspaceCalendarItem?
+    func syncPendingCapturesIfNeeded(from inboxURL: URL)
 }
 
 extension WorkspaceDataProviding {
     var allCollectionColors: Observable<[UUID: NSColor]> {
         lists.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.color) }) }
     }
+
+    func syncPendingCapturesIfNeeded(from inboxURL: URL) {}
 }
 
 /// Deterministic in-memory data provider for previews, tests, and standalone UI runs.
@@ -361,7 +377,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     }
 
     @discardableResult
-    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date) -> WorkspaceTimeBlockItem? {
+    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
         lock.withLock {
             let currentTasks = (try? tasksSubject.value()) ?? []
             guard let task = currentTasks.first(where: { $0.id == taskId }) else { return nil }
@@ -373,7 +389,8 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
                 startDate: startDate,
                 endDate: max(startDate.addingTimeInterval(300), endDate),
                 isCompleted: task.isCompleted,
-                notes: task.notes
+                notes: task.notes,
+                alertOffset: alertOffset
             )
             var blocks = (try? timeBlocksSubject.value()) ?? []
             blocks.append(block)
@@ -406,6 +423,15 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
+    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) {
+        lock.withLock {
+            var blocks = (try? timeBlocksSubject.value()) ?? []
+            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { return }
+            blocks[idx].alertOffset = alertOffset
+            timeBlocksSubject.onNext(blocks)
+        }
+    }
+
     func deleteTimeBlock(id: UUID) {
         lock.withLock {
             var blocks = (try? timeBlocksSubject.value()) ?? []
@@ -423,7 +449,8 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         startDate: Date,
         endDate: Date,
         isAllDay: Bool,
-        notes: String?
+        notes: String?,
+        alertOffset: TimeInterval? = nil
     ) -> WorkspaceCalendarEventItem {
         lock.withLock {
             let currentLists = (try? listsSubject.value()) ?? []
@@ -437,7 +464,8 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
                 isAllDay: isAllDay,
                 location: nil,
                 url: nil,
-                notes: notes
+                notes: notes,
+                alertOffset: alertOffset
             )
             var current = (try? eventsSubject.value()) ?? []
             current.append(event)
@@ -455,7 +483,15 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?) {
+    func updateEvent(
+        id: UUID,
+        title: String?,
+        listId: UUID?,
+        startDate: Date?,
+        endDate: Date?,
+        notes: String?,
+        alertOffset: TimeInterval?? = nil
+    ) {
         lock.withLock {
             var current = (try? eventsSubject.value()) ?? []
             guard let idx = current.firstIndex(where: { $0.id == id }) else { return }
@@ -464,6 +500,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
             if let startDate { current[idx].startDate = startDate }
             if let endDate { current[idx].endDate = endDate }
             if let notes { current[idx].notes = notes }
+            if let alertOffset { current[idx].alertOffset = alertOffset }
             eventsSubject.onNext(current)
         }
     }
@@ -473,6 +510,24 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
             var current = (try? eventsSubject.value()) ?? []
             current.removeAll { $0.id == id }
             eventsSubject.onNext(current)
+        }
+    }
+
+    func timeBlock(id: UUID) -> WorkspaceTimeBlockItem? {
+        lock.withLock {
+            ((try? timeBlocksSubject.value()) ?? []).first(where: { $0.id == id })
+        }
+    }
+
+    func calendarItem(id: String) -> WorkspaceCalendarItem? {
+        lock.withLock {
+            if id.hasPrefix("tb:"), let uuid = UUID(uuidString: String(id.dropFirst(3))) {
+                return ((try? timeBlocksSubject.value()) ?? []).first(where: { $0.id == uuid }).map { .timeBlock($0) }
+            }
+            if id.hasPrefix("ev:"), let uuid = UUID(uuidString: String(id.dropFirst(3))) {
+                return ((try? eventsSubject.value()) ?? []).first(where: { $0.id == uuid }).map { .event($0) }
+            }
+            return nil
         }
     }
 
