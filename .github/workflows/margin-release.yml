@@ -16,7 +16,7 @@ on:
         default: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: margin-release
   cancel-in-progress: false
 
 # Write access is granted only to the publish job below.
@@ -26,8 +26,7 @@ permissions:
 jobs:
   build:
     name: Test, compute version, sign & package
-    # Package.swift requires Swift 6.3+; the xcode-27 label provides it.
-    runs-on: xcode-27
+    runs-on: macos-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -38,25 +37,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Restore file mtimes
-        run: python3 .github/workflows/restore-mtimes.py
-
-      - name: Cache SPM
-        uses: actions/cache@v6
-        with:
-          path: .build
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}-
-
-      - name: Unit tests
+      - name: Xcode unit tests
         run: |
-          set -o pipefail
-          if command -v xcbeautify >/dev/null 2>&1; then
-            swift test --disable-xctest | xcbeautify --renderer github-actions
-          else
-            swift test --disable-xctest
-          fi
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
+            -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
+            -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
 
       - name: Compute and validate release version
         id: version
@@ -68,83 +53,53 @@ jobs:
           GIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # All untrusted values arrive through env:, never inside shell source.
-          OVERRIDE="${INPUT_VERSION_OVERRIDE:-}"
-          if [ -n "$OVERRIDE" ]; then
-            VERSION="$OVERRIDE"
-          elif [ "$EVENT_NAME" = "push" ]; then
-            VERSION="${REF_NAME#margin-v}"
-          else
-            VERSION=$(bash utils/semver-next.sh --format env | awk -F= '$1 == "NEXT_VERSION" { print $2; exit }')
+          VERSION=$INPUT_VERSION_OVERRIDE
+          if [[ "$EVENT_NAME" == push ]]; then
+            VERSION=${REF_NAME#margin-v}
+          elif [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 utils/release.py | sed -n 's/^NEXT_VERSION=//p')
           fi
-
-          SEMVER_RE='^(margin-v)?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
-          if ! printf '%s\n' "$VERSION" | grep -Eq "$SEMVER_RE"; then
-            printf 'error: invalid release version %s (expected X.Y.Z or margin-vX.Y.Z)\n' "$VERSION" >&2
-            exit 1
-          fi
-          VERSION="${VERSION#margin-v}"
-
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           TAG="margin-v$VERSION"
-
-          # Public publication requires a deliberate request with full signing
-          # and notarization secrets; dry runs only produce workflow artifacts.
-          if [ "$EVENT_NAME" = "push" ]; then
+          PUBLISH=false
+          if [[ "$EVENT_NAME" == push || "$DRY_RUN" == false ]]; then
             PUBLISH=true
-          elif [ "$DRY_RUN" = "false" ]; then
-            PUBLISH=true
-          else
-            PUBLISH=false
-          fi
-
-          # Tag integrity: a reused tag must already point at the tested SHA.
-          # Refuse accidental republish onto a different commit or no-bump reuse.
-          git fetch --tags --force --quiet
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            TAG_SHA=$(git rev-list -n 1 "$TAG")
-            if [ "$TAG_SHA" != "$GIT_SHA" ]; then
-              printf 'error: tag %s targets %s, not tested commit %s\n' "$TAG" "$TAG_SHA" "$GIT_SHA" >&2
+            if [[ "$EVENT_NAME" != push && "$GITHUB_REF" != refs/heads/master ]]; then
+              echo "Publish from master or a release tag" >&2
               exit 1
             fi
-            printf 'tag %s already points at tested commit %s\n' "$TAG" "$GIT_SHA"
-          else
-            printf 'tag %s does not exist yet; it will target %s\n' "$TAG" "$GIT_SHA"
           fi
-
+          if [[ "$PUBLISH" == true ]]; then
+            git merge-base --is-ancestor "$GIT_SHA" origin/master
+            latest=$(git tag --sort=-version:refname --list 'margin-v*' |
+              awk '/^margin-v[0-9]+[.][0-9]+[.][0-9]+$/ {print; exit}')
+            if [[ -n "$latest" && "$TAG" != "$latest" ]]; then
+              python3 - "$VERSION" "${latest#margin-v}" <<'PYTHON'
+          import sys
+          def parts(version):
+              return tuple(map(int, version.split(".")))
+          if parts(sys.argv[1]) <= parts(sys.argv[2]):
+              sys.exit("Release version must exceed the latest stable tag")
+          PYTHON
+            fi
+          fi
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ $(git rev-list -n 1 "$TAG") == "$GIT_SHA" ]] || exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          printf 'Release version: %s (tag %s, publish=%s)\n' "$VERSION" "$TAG" "$PUBLISH"
-
-      - name: Verify signing and notarization secrets
-        if: steps.version.outputs.publish == 'true'
-        env:
-          P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
-          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
-          NOTARY_APPLE_ID: ${{ secrets.MARGIN_NOTARY_APPLE_ID }}
-          NOTARY_TEAM_ID: ${{ secrets.MARGIN_NOTARY_TEAM_ID }}
-          NOTARY_PASSWORD: ${{ secrets.MARGIN_NOTARY_APP_PASSWORD }}
-        run: |
-          set -euo pipefail
-          # A missing secret here fails the whole job: never publish an ad-hoc build.
-          : "${P12_BASE64:?PUBLIC RELEASE REFUSED: DEVELOPER_ID_APPLICATION_P12 secret is missing}"
-          : "${P12_PASSWORD:?PUBLIC RELEASE REFUSED: DEVELOPER_ID_APPLICATION_P12_PASSWORD secret is missing}"
-          : "${NOTARY_APPLE_ID:?PUBLIC RELEASE REFUSED: MARGIN_NOTARY_APPLE_ID secret is missing}"
-          : "${NOTARY_TEAM_ID:?PUBLIC RELEASE REFUSED: MARGIN_NOTARY_TEAM_ID secret is missing}"
-          : "${NOTARY_PASSWORD:?PUBLIC RELEASE REFUSED: MARGIN_NOTARY_APP_PASSWORD secret is missing}"
-          echo "Signing and notarization secrets are present."
 
       - name: Import Developer ID signing certificate
         if: steps.version.outputs.publish == 'true'
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.MARGIN_KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${KEYCHAIN_PASSWORD:?MARGIN_KEYCHAIN_PASSWORD secret is required for signing}"
+          : "${P12_BASE64:?missing Developer ID certificate}" "${P12_PASSWORD:?missing certificate password}"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
           KEYCHAIN_PATH="$RUNNER_TEMP/margin-signing.keychain-db"
-          security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -182,37 +137,47 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          bash utils/generate-changelog.sh \
-            --version "$VERSION" \
-            --date "$(date -u +%F)" \
-            --stdout > release-notes.md
-          if [ ! -s release-notes.md ]; then
-            echo "error: generated release notes are empty" >&2
-            exit 1
-          fi
-          cat release-notes.md
+          python3 utils/release.py --version "$VERSION" > release-notes.md
 
       - name: Build and package release
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          TEAM_ID: ${{ steps.version.outputs.publish == 'true' && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
+          PROFILE_BASE64: ${{ steps.version.outputs.publish == 'true' && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
           MARGIN_REQUIRE_NOTARIZED: ${{ steps.version.outputs.publish == 'true' && '1' || '0' }}
         run: |
           set -euo pipefail
-          # assemble.sh receives MARGIN_VERSION_OVERRIDE from package-release.sh;
-          # MARGIN_SIGN_IDENTITY / MARGIN_NOTARY_KEYCHAIN_PROFILE come from GITHUB_ENV.
-          bash utils/package-release.sh \
-            --version "$VERSION" \
-            --output-dir .build/artifacts
+          archive="$RUNNER_TEMP/Margin.xcarchive"
+          if [[ "$MARGIN_REQUIRE_NOTARIZED" == 1 ]]; then
+            : "${PROFILE_BASE64:?MARGIN_DEVELOPER_ID_PROFILE_BASE64 is required}"
+            profile="$RUNNER_TEMP/Margin.provisionprofile"
+            printf '%s' "$PROFILE_BASE64" | base64 --decode > "$profile"
+            security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+            uuid=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")
+            profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+            mkdir -p "$profiles"
+            cp "$profile" "$profiles/$uuid.provisionprofile"
+            signing=("CODE_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY" "DEVELOPMENT_TEAM=$TEAM_ID"
+              "MARGIN_APP_PROFILE=$uuid")
+          else
+            signing=(-xcconfig utils/AdHoc.xcconfig)
+          fi
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Release \
+            -destination generic/platform=macOS -archivePath "$archive" -onlyUsePackageVersionsFromResolvedFile \
+            "${signing[@]}" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+          bash utils/package-release.sh --version "$VERSION" \
+            --app "$archive/Products/Applications/Margin.app" --output-dir dist
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: margin-release-${{ steps.version.outputs.version }}
           path: |
-            .build/artifacts/Margin-${{ steps.version.outputs.version }}.zip
-            .build/artifacts/Margin-${{ steps.version.outputs.version }}.zip.sha256
-            .build/artifacts/Margin-${{ steps.version.outputs.version }}.dmg
-            .build/artifacts/Margin-${{ steps.version.outputs.version }}.dmg.sha256
+            dist/Margin-${{ steps.version.outputs.version }}.zip
+            dist/Margin-${{ steps.version.outputs.version }}.zip.sha256
+            dist/Margin-${{ steps.version.outputs.version }}.dmg
+            dist/Margin-${{ steps.version.outputs.version }}.dmg.sha256
+            dist/update.txt
             release-notes.md
           if-no-files-found: error
 
@@ -231,15 +196,11 @@ jobs:
           path: release-assets
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.build.outputs.tag }}
-          name: Margin ${{ needs.build.outputs.version }}
-          body_path: release-assets/release-notes.md
-          target_commitish: ${{ github.sha }}
-          files: |
-            release-assets/.build/artifacts/Margin-${{ needs.build.outputs.version }}.zip
-            release-assets/.build/artifacts/Margin-${{ needs.build.outputs.version }}.zip.sha256
-            release-assets/.build/artifacts/Margin-${{ needs.build.outputs.version }}.dmg
-            release-assets/.build/artifacts/Margin-${{ needs.build.outputs.version }}.dmg.sha256
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Margin $VERSION" --notes-file release-assets/release-notes.md \
+            release-assets/dist/Margin-"$VERSION".{zip,dmg,zip.sha256,dmg.sha256} release-assets/dist/update.txt

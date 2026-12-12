@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-contained verification suite for Margin release automation.
 # Creates isolated temporary Git repositories; never touches the working tree
-# except for an optional macOS app build used by the packaging check.
+# The macOS job supplies its Release archive.
 set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
@@ -121,12 +121,13 @@ semver_field() {
     local dir="$1" key="$2"
     shift 2
     local output
-    output=$(cd "$dir" && bash "$SCRIPTS/semver-next.sh" "$@" 2>/dev/null) || return 1
+    output=$(cd "$dir" && python3 "$SCRIPTS/release.py" "$@" 2>/dev/null) || return 1
     printf '%s\n' "$output" | awk -F= -v k="$key" '$1 == k { print substr($0, index($0, "=") + 1); exit }'
 }
 
 # ---------------------------------------------------------------------------
-section "semver-next.sh"
+if [[ $# == 0 ]]; then
+section "SemVer"
 
 REPO=$(new_repo)
 bump_readme "$REPO"
@@ -176,23 +177,23 @@ assert_eq "bump-any makes docs a patch" "patch" "$(semver_field "$REPO" BUMP --b
 assert_eq "bump-any yields 0.0.1" "0.0.1" "$(semver_field "$REPO" NEXT_VERSION --bump-any)"
 assert_eq "prerelease is appended" "0.0.1-rc.1" "$(semver_field "$REPO" NEXT_VERSION --bump-any --prerelease rc.1)"
 
-OUTPUT=$(cd "$REPO" && bash "$SCRIPTS/semver-next.sh" --base-version 01.0.0 2>&1)
+OUTPUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --base-version 01.0.0 2>&1)
 RC=$?
 assert_exit_nonzero "leading-zero base version is rejected" "$RC" "$OUTPUT"
 assert_contains "leading-zero version is reported" "$OUTPUT" "invalid --base-version"
 
-OUTPUT=$(cd "$REPO" && bash "$SCRIPTS/semver-next.sh" --base-version 1.0.0- 2>&1)
+OUTPUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --base-version 1.0.0- 2>&1)
 RC=$?
 assert_exit_nonzero "empty prerelease is rejected" "$RC" "$OUTPUT"
 
-OUTPUT=$(cd "$REPO" && bash "$SCRIPTS/semver-next.sh" --base-version 1.0.0-a..b 2>&1)
+OUTPUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --base-version 1.0.0-a..b 2>&1)
 RC=$?
 assert_exit_nonzero "empty prerelease identifier is rejected" "$RC" "$OUTPUT"
 
-JSON_OUT=$(cd "$REPO" && bash "$SCRIPTS/semver-next.sh" --format json 2>/dev/null)
+JSON_OUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --format json 2>/dev/null)
 assert_contains "json includes next_version" "$JSON_OUT" '"next_version"'
 assert_contains "json includes commit_count" "$JSON_OUT" '"commit_count"'
-ENV_OUT=$(cd "$REPO" && bash "$SCRIPTS/semver-next.sh" --format env 2>/dev/null)
+ENV_OUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --format env 2>/dev/null)
 assert_not_contains "env has no prose header" "$ENV_OUT" "SemVer plan"
 
 # ---------------------------------------------------------------------------
@@ -285,7 +286,7 @@ assert_exit_zero "unavailable before SHA falls back cleanly" "$RC" "$OUTPUT"
 assert_contains "force-push fallback validates commits" "$OUTPUT" "validated 2 commit"
 
 # ---------------------------------------------------------------------------
-section "generate-changelog.sh"
+section "Release notes"
 
 REPO=$(new_repo)
 bump_readme "$REPO"
@@ -300,7 +301,7 @@ bump_readme "$REPO"
 commit_msg "$REPO" 'revert(window): undo legacy fade'
 bump_readme "$REPO"
 commit_msg "$REPO" 'feat(settings)!: replace global shortcut API'
-NOTES=$(cd "$REPO" && bash "$SCRIPTS/generate-changelog.sh" --version 0.1.0 --date 2026-12-12 --stdout 2>/dev/null)
+NOTES=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --version 0.1.0 --date 2026-12-12 2>/dev/null)
 assert_contains "version heading present" "$NOTES" '## [0.1.0] - 2026-12-12'
 assert_contains "Added group present" "$NOTES" '### Added'
 assert_contains "Fixed group present" "$NOTES" '### Fixed'
@@ -316,7 +317,7 @@ bump_readme "$REPO"
 commit_msg "$REPO" 'feat(edge-dock): add release notes fixture'
 cp "$ROOT/CHANGELOG.md" "$REPO/CHANGELOG.md"
 git -C "$REPO" add CHANGELOG.md
-OUTPUT=$(cd "$REPO" && bash "$SCRIPTS/generate-changelog.sh" --version 0.1.0 --date 2026-12-12 --update-changelog 2>&1)
+OUTPUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --version 0.1.0 --date 2026-12-12 --update-changelog 2>&1)
 RC=$?
 assert_exit_zero "update-changelog succeeds" "$RC" "$OUTPUT"
 UPDATED=$(cat "$REPO/CHANGELOG.md")
@@ -331,7 +332,7 @@ else
     bad "policy stays above new release section (policy=$POLICY_LINE release=$RELEASE_LINE)"
 fi
 cp "$REPO/CHANGELOG.md" "$TMP_ROOT/changelog.snapshot"
-OUTPUT=$(cd "$REPO" && bash "$SCRIPTS/generate-changelog.sh" --version 0.1.0 --date 2026-12-12 --update-changelog 2>&1)
+OUTPUT=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --version 0.1.0 --date 2026-12-12 --update-changelog 2>&1)
 RC=$?
 assert_exit_zero "second update succeeds" "$RC" "$OUTPUT"
 if cmp -s "$TMP_ROOT/changelog.snapshot" "$REPO/CHANGELOG.md"; then
@@ -350,39 +351,23 @@ commit_msg "$REPO" 'fix(window): correct panel fade'
 bump_readme "$REPO"
 commit_msg "$REPO" 'perf(geometry): cache concave mask'
 git -C "$REPO" tag margin-v0.2.0
-NOTES=$(cd "$REPO" && bash "$SCRIPTS/generate-changelog.sh" --version 0.2.0 --date 2026-12-12 --stdout 2>/dev/null)
+NOTES=$(cd "$REPO" && python3 "$SCRIPTS/release.py" --version 0.2.0 --date 2026-12-12 2>/dev/null)
 assert_contains "tagged HEAD has version heading" "$NOTES" '## [0.2.0] - 2026-12-12'
 assert_contains "tagged HEAD includes fix between tags" "$NOTES" 'correct panel fade'
 assert_contains "tagged HEAD includes perf between tags" "$NOTES" 'cache concave mask'
 assert_not_contains "tagged HEAD excludes previous release commit" "$NOTES" 'add shoulder geometry'
 
 # ---------------------------------------------------------------------------
-section "package-release.sh (end-to-end with --skip-build)"
-
-if [[ "$(uname -s)" != "Darwin" ]] || ! command -v hdiutil >/dev/null 2>&1 || ! xcrun actool --version >/dev/null 2>&1; then
-    skip "macOS packaging (requires macOS, Xcode and hdiutil)"
 else
-    cp assemble.env "$TMP_ROOT/assemble.env"
-    [[ -f resources/AppIcon.icns ]] && cp resources/AppIcon.icns "$TMP_ROOT/AppIcon.icns"
+section "package-release.sh (end-to-end with Xcode)"
 
-    # Build fresh with an explicit override so the packaged plist version is
-    # deterministic and independent of any stale app left in .build/.
-    if MARGIN_VERSION_OVERRIDE=0.1.0 ./assemble.sh debug > "$TMP_ROOT/assemble.log" 2>&1; then
-        ok "assemble.sh debug produced a versioned app bundle"
-    else
-        bad "assemble.sh debug produced a versioned app bundle"
-        tail -n 20 "$TMP_ROOT/assemble.log" >&2
-    fi
-
-    APP_PATH=""
-    for candidate in .build/Calendr.app .build/Margin.app; do
-        if [[ -d "$candidate" ]]; then APP_PATH="$candidate"; break; fi
-    done
-
-    if [[ -n "$APP_PATH" ]]; then
+    APP_PATH=$1
+    if [[ -d "$APP_PATH" ]]; then
+        ok "Xcode produced a versioned app bundle"
         PLIST="$APP_PATH/Contents/Info.plist"
         PLIST_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || true)
-        assert_eq "assembled app version matches override" "0.1.0" "$PLIST_VERSION"
+        assert_eq "Xcode build number matches override" "42" "$(plutil -extract CFBundleVersion raw "$PLIST")"
+        assert_eq "Xcode app version matches override" "0.1.0" "$PLIST_VERSION"
         if [[ -f "$APP_PATH/Contents/Resources/LICENSE" ]]; then
             ok "LICENSE inside app Resources"
         else
@@ -394,16 +379,10 @@ else
             bad "THIRD_PARTY_NOTICES.md inside app Resources"
         fi
 
-        # .build/artifacts is also SwiftPM's binary-artifact store, so never
-        # wipe the directory -- remove only this suite's own outputs.
-        OUT_DIR=".build/artifacts"
-        mkdir -p "$OUT_DIR"
-        rm -f "$OUT_DIR"/Margin-*.zip "$OUT_DIR"/Margin-*.zip.sha256 \
-              "$OUT_DIR"/Margin-*.dmg "$OUT_DIR"/Margin-*.dmg.sha256 \
-              "$OUT_DIR"/LICENSE "$OUT_DIR"/THIRD_PARTY_NOTICES.md
-        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --skip-build --version 0.1.0 --output-dir "$OUT_DIR" 2>&1)
+        OUT_DIR="$TMP_ROOT/artifacts"
+        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --app "$APP_PATH" --version 0.1.0 --output-dir "$OUT_DIR" 2>&1)
         RC=$?
-        assert_exit_zero "package-release --skip-build succeeds" "$RC" "$OUTPUT"
+        assert_exit_zero "package-release succeeds" "$RC" "$OUTPUT"
         assert_contains "packaged plist version is verified" "$OUTPUT" "packaged bundle version verified: 0.1.0"
 
         ZIP="$OUT_DIR/Margin-0.1.0.zip"
@@ -420,6 +399,8 @@ else
         else
             bad "dmg checksum verifies"
         fi
+        assert_contains "updater version" "$(cat "$OUT_DIR/update.txt")" "MARKETING_VERSION=0.1.0"
+        assert_contains "updater OS" "$(cat "$OUT_DIR/update.txt")" "MACOSX_DEPLOYMENT_TARGET=$(plutil -extract LSMinimumSystemVersion raw "$PLIST")"
         if [[ -f "$OUT_DIR/LICENSE" ]]; then ok "LICENSE staged beside archives"; else bad "LICENSE staged beside archives"; fi
         if [[ -f "$OUT_DIR/THIRD_PARTY_NOTICES.md" ]]; then ok "THIRD_PARTY_NOTICES.md staged beside archives"; else bad "THIRD_PARTY_NOTICES.md staged beside archives"; fi
         POLLUTION=$(find "$OUT_DIR" -type f \( -name '*.o' -o -name '*.swiftmodule' \) -print 2>/dev/null | head -n 1)
@@ -429,20 +410,16 @@ else
             bad "artifacts dir has no object/module pollution (found $POLLUTION)"
         fi
 
-        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --skip-build --version 0.1.0 \
+        OUTPUT=$(bash "$SCRIPTS/package-release.sh" --app "$APP_PATH" --version 0.1.0 \
             --output-dir "$TMP_ROOT/notarized-check" --require-notarized 2>&1)
         RC=$?
         assert_exit_nonzero "require-notarized rejects ad-hoc build" "$RC" "$OUTPUT"
         assert_contains "ad-hoc rejection is explicit" "$OUTPUT" "ad-hoc signature is not eligible"
 
-        # Leave SwiftPM's artifact store as we found it.
-        rm -f "$OUT_DIR"/Margin-0.1.0.zip "$OUT_DIR"/Margin-0.1.0.zip.sha256 \
-              "$OUT_DIR"/Margin-0.1.0.dmg "$OUT_DIR"/Margin-0.1.0.dmg.sha256 \
-              "$OUT_DIR"/LICENSE "$OUT_DIR"/THIRD_PARTY_NOTICES.md
+    else
+        bad "Xcode failed to build the packaging fixture"
+        echo "$APP_PATH" >&2
     fi
-
-    cp "$TMP_ROOT/assemble.env" assemble.env
-    [[ -f "$TMP_ROOT/AppIcon.icns" ]] && cp "$TMP_ROOT/AppIcon.icns" resources/AppIcon.icns
 fi
 
 # ---------------------------------------------------------------------------

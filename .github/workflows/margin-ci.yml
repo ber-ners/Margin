@@ -1,103 +1,51 @@
 name: Margin CI
-
 on:
   push:
-    branches: [ master ]
+    branches: [master]
   pull_request:
-    branches: [ master ]
+    branches: [master]
   workflow_dispatch:
 
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
   lint-and-automation:
-    name: Engineering lint & release automation
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout full history
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Determine commit range
-        id: range
+      - name: Check commits and repository
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          set -euo pipefail
-          # Every input arrives via env: - never interpolated into shell source.
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            echo "range=$BASE_SHA..$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            echo "range=$BEFORE_SHA..HEAD" >> "$GITHUB_OUTPUT"
-          else
-            # New branch (all-zero before), missing or force-pushed before, or
-            # manual dispatch: ci-lint.sh derives a safe range from reachable
-            # commits instead of a fixed HEAD~5..HEAD window.
-            echo "range=" >> "$GITHUB_OUTPUT"
-            echo "before=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Lint commits, hooks and Margin modules
-        env:
-          RANGE: ${{ steps.range.outputs.range }}
-          BEFORE: ${{ steps.range.outputs.before }}
-        run: |
-          set -euo pipefail
-          if [ -n "$RANGE" ]; then
-            bash utils/ci-lint.sh --commit-range "$RANGE"
+          if [[ -n "$BASE" ]]; then
+            bash utils/ci-lint.sh --commit-range "$BASE..$HEAD_SHA"
           else
             bash utils/ci-lint.sh --push-before "$BEFORE"
           fi
-
-      - name: Test release automation
-        run: bash utils/test-release-automation.sh
+      - run: bash utils/test-release-automation.sh
 
   build-and-test:
-    name: Build, test & assemble (macOS)
-    # Package.swift requires Swift 6.3+; the xcode-27 label provides it.
-    runs-on: xcode-27
+    runs-on: macos-latest
     steps:
-      - name: Checkout full history
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Restore file mtimes
-        run: python3 .github/workflows/restore-mtimes.py
-
-      - name: Cache SPM
-        uses: actions/cache@v6
-        with:
-          path: .build
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}-
-
-      - name: Check assemble.env is current
+      - uses: actions/checkout@v6
+      - name: Build and test Margin
         run: |
-          ./assemble.sh env
-          git diff --exit-code -- assemble.env
-
-      - name: Unit tests
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
+            -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
+            -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
+      - name: Archive and verify the Release configuration
         run: |
-          set -o pipefail
-          if command -v xcbeautify >/dev/null 2>&1; then
-            swift test --disable-xctest | xcbeautify --renderer github-actions
-          else
-            swift test --disable-xctest
-          fi
-
-      - name: Assemble debug app
-        run: ./assemble.sh debug
-
-      - name: Verify code signature
-        run: codesign --verify --deep --strict .build/Calendr.app
+          archive="$RUNNER_TEMP/Margin.xcarchive"
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Release \
+            -destination generic/platform=macOS -xcconfig utils/AdHoc.xcconfig \
+            -onlyUsePackageVersionsFromResolvedFile -archivePath "$archive" \
+            MARKETING_VERSION=0.1.0 CURRENT_PROJECT_VERSION=42 archive
+          bash utils/test-release-automation.sh "$archive/Products/Applications/Margin.app"
