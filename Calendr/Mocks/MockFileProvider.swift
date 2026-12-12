@@ -13,7 +13,7 @@ class MockFileProvider: FileProviding {
 
     var spyUrlForDirectory: ((FileManager.SearchPathDirectory) -> URL?)?
     var spyRemoveItem: ((URL) throws -> Void)?
-    var spyTrashItem: ((URL) throws -> Void)?
+    var spyInstallUpdate: ((URL, URL, String) throws -> Void)?
 
     var spyResolveSecurityScopedURL: ((Data) -> (url: URL?, isStale: Bool))?
     var spyBookmarkData: ((URL) throws -> Data)?
@@ -28,8 +28,8 @@ class MockFileProvider: FileProviding {
         try spyRemoveItem?(url)
     }
 
-    func trashItem(at url: URL) throws {
-        try spyTrashItem?(url)
+    func installUpdate(at url: URL, archive: URL, version: String) throws {
+        try spyInstallUpdate?(url, archive, version)
     }
 
     func resolveSecurityScopedURL(from bookmark: Data, isStale: inout Bool) -> URL? {
