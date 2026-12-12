@@ -1,0 +1,346 @@
+//
+//  TimeAnalyticsService.swift
+//  Calendr
+//
+//  Produces one internally consistent AnalyticsSnapshot from real focus
+//  sessions and scheduled time blocks. UI never touches storage directly.
+//  Public macOS APIs only.
+//
+
+import Foundation
+import RxSwift
+
+final class TimeAnalyticsService: TimeAnalyticsProviding {
+
+    let snapshot: Observable<AnalyticsSnapshot>
+    let period: Observable<AnalyticsPeriod>
+    let selectedDate: Observable<Date>
+    let filterCategoryId: Observable<UUID?>
+    let bottomMode: Observable<AnalyticsBottomMode>
+
+    private let periodSubject = BehaviorSubject<AnalyticsPeriod>(value: .week)
+    private let selectedDateSubject: BehaviorSubject<Date>
+    private let filterSubject = BehaviorSubject<UUID?>(value: nil)
+    private let bottomModeSubject = BehaviorSubject<AnalyticsBottomMode>(value: .heatmap)
+
+    private let focusStore: FocusStoring
+    private let dataProvider: WorkspaceDataProviding
+    private let dateProvider: DateProviding
+
+    init(
+        focusStore: FocusStoring,
+        dataProvider: WorkspaceDataProviding,
+        dateProvider: DateProviding,
+        scheduler: SchedulerType = MainScheduler.instance
+    ) {
+        self.focusStore = focusStore
+        self.dataProvider = dataProvider
+        self.dateProvider = dateProvider
+        self.selectedDateSubject = BehaviorSubject(
+            value: dateProvider.calendar.startOfDay(for: dateProvider.now)
+        )
+
+        period = periodSubject.asObservable()
+        selectedDate = selectedDateSubject.asObservable()
+        filterCategoryId = filterSubject.asObservable()
+        bottomMode = bottomModeSubject.asObservable()
+
+        let state = Observable.combineLatest(
+            periodSubject, selectedDateSubject, filterSubject, bottomModeSubject
+        )
+        let calendar = dateProvider.calendarUpdated.startWith(dateProvider.calendar)
+
+        snapshot = Observable.combineLatest(
+            state,
+            focusStore.sessions,
+            dataProvider.timeBlocks,
+            dataProvider.lists,
+            calendar
+        )
+        .map { state, sessions, blocks, lists, cal in
+            Self.makeSnapshot(
+                period: state.0,
+                selected: state.1,
+                filterId: state.2,
+                sessions: sessions,
+                blocks: blocks,
+                lists: lists,
+                now: self.dateProvider.now,
+                calendar: cal
+            )
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+    }
+
+    // MARK: - TimeAnalyticsProviding
+
+    func setPeriod(_ period: AnalyticsPeriod) { periodSubject.onNext(period) }
+
+    func selectDate(_ date: Date) { selectedDateSubject.onNext(date) }
+
+    func stepDay(_ delta: Int) {
+        let current = (try? selectedDateSubject.value()) ?? dateProvider.now
+        guard let next = dateProvider.calendar.date(byAdding: .day, value: delta, to: current) else { return }
+        selectedDateSubject.onNext(next)
+    }
+
+    func goToday() {
+        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: dateProvider.now))
+    }
+
+    func selectCategory(_ id: UUID?) { filterSubject.onNext(id) }
+
+    func setBottomMode(_ mode: AnalyticsBottomMode) { bottomModeSubject.onNext(mode) }
+
+    // MARK: - Pure aggregation
+
+    private struct Bucket {
+        let id: String
+        let label: String
+        let date: Date
+        let start: Date
+        let end: Date
+    }
+
+    static func makeSnapshot(
+        period: AnalyticsPeriod,
+        selected: Date,
+        filterId: UUID?,
+        sessions: [FocusSession],
+        blocks: [WorkspaceTimeBlockItem],
+        lists: [WorkspaceListItem],
+        now: Date,
+        calendar: Calendar
+    ) -> AnalyticsSnapshot {
+        let range = self.range(for: period, selected: selected, calendar: calendar)
+        let categories = self.categories(from: lists)
+        let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
+
+        func category(of session: FocusSession) -> AnalyticsCategory {
+            guard let id = session.listId, let match = byId[id] else { return .uncategorized }
+            return match
+        }
+
+        let inRange = sessions.filter { $0.endDate > range.start && $0.startDate < range.end }
+        let relevant = filterId == nil ? inRange : inRange.filter { $0.listId == filterId }
+        let plannedBlocks = blocks.filter {
+            $0.endDate > range.start && $0.startDate < range.end &&
+            (filterId == nil || $0.listId == filterId)
+        }
+
+        let effective = relevant.reduce(0) { $0 + $1.duration }
+        let planned = plannedBlocks.reduce(0) { $0 + max(0, $1.endDate.timeIntervalSince($1.startDate)) }
+        let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
+        let average = effective / Double(dayCount)
+
+        var distributionTotals: [UUID: TimeInterval] = [:]
+        for session in relevant {
+            distributionTotals[category(of: session).id, default: 0] += session.duration
+        }
+        let distribution = categories.compactMap { category -> AnalyticsCategoryTotal? in
+            guard let seconds = distributionTotals[category.id], seconds > 0 else { return nil }
+            return AnalyticsCategoryTotal(
+                category: category,
+                seconds: seconds,
+                ratio: effective > 0 ? seconds / effective : 0
+            )
+        }
+        .sorted { $0.seconds > $1.seconds }
+
+        let trend = buckets(for: period, range: range, calendar: calendar).map { bucket in
+            let segments = relevant.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
+            let bucketBlocks = plannedBlocks.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
+            var perCategory: [UUID: TimeInterval] = [:]
+            for session in segments {
+                perCategory[category(of: session).id, default: 0] += overlap(
+                    session.startDate, session.endDate, bucket.start, bucket.end
+                )
+            }
+            return AnalyticsTrendPoint(
+                id: bucket.id,
+                label: bucket.label,
+                date: bucket.date,
+                plannedSeconds: bucketBlocks.reduce(0) {
+                    $0 + max(0, $1.endDate.timeIntervalSince($1.startDate))
+                },
+                effectiveByCategory: categories.compactMap { category in
+                    guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
+                    return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: 0)
+                }
+            )
+        }
+
+        let selectedDay = calendar.startOfDay(for: selected)
+        let heatEnd = calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay
+        let heatStart = calendar.date(byAdding: .day, value: -6, to: selectedDay) ?? selectedDay
+        var heatmap: [AnalyticsHourCell] = []
+        var day = heatStart
+        while day < heatEnd {
+            for hour in 0..<24 {
+                guard let hourStart = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day),
+                      let hourEnd = calendar.date(byAdding: .hour, value: 1, to: hourStart)
+                else { continue }
+                let cells = relevant.filter { $0.endDate > hourStart && $0.startDate < hourEnd }
+                var perCategory: [UUID: TimeInterval] = [:]
+                for session in cells {
+                    perCategory[category(of: session).id, default: 0] += overlap(
+                        session.startDate, session.endDate, hourStart, hourEnd
+                    )
+                }
+                let seconds = perCategory.values.reduce(0, +)
+                heatmap.append(AnalyticsHourCell(
+                    date: hourStart,
+                    hour: hour,
+                    seconds: seconds,
+                    taskTitles: cells.compactMap(\.taskTitle),
+                    categories: categories.compactMap { category in
+                        guard let value = perCategory[category.id], value > 0 else { return nil }
+                        return AnalyticsCategoryTotal(
+                            category: category,
+                            seconds: value,
+                            ratio: seconds > 0 ? value / seconds : 0
+                        )
+                    }
+                ))
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+
+        let isToday = calendar.isDate(selected, inSameDayAs: now)
+        var points: [AnalyticsLinePoint] = []
+        for hour in 0..<24 {
+            guard let hourStart = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: selectedDay),
+                  let hourEnd = calendar.date(byAdding: .hour, value: 1, to: hourStart)
+            else { continue }
+            let seconds = relevant.reduce(0) {
+                $0 + overlap($1.startDate, $1.endDate, hourStart, hourEnd)
+            }
+            points.append(AnalyticsLinePoint(
+                hour: hour,
+                seconds: seconds,
+                isFuture: isToday && hourStart > now
+            ))
+        }
+        let peak = points.max { $0.seconds < $1.seconds }
+        let daily = AnalyticsDailyDetail(
+            date: selectedDay,
+            points: points,
+            totalSeconds: points.reduce(0) { $0 + $1.seconds },
+            peakHour: (peak?.seconds ?? 0) > 0 ? peak?.hour : nil,
+            peakSeconds: peak?.seconds ?? 0
+        )
+
+        return AnalyticsSnapshot(
+            period: period,
+            range: range,
+            selectedDate: selected,
+            filterCategoryId: filterId,
+            effectiveSeconds: effective,
+            plannedSeconds: planned,
+            dailyAverageSeconds: average,
+            trend: trend,
+            distribution: distribution,
+            heatmap: heatmap,
+            daily: daily
+        )
+    }
+
+    private static func overlap(
+        _ startA: Date, _ endA: Date, _ startB: Date, _ endB: Date
+    ) -> TimeInterval {
+        max(0, min(endA, endB).timeIntervalSince(max(startA, startB)))
+    }
+
+    private static func categories(from lists: [WorkspaceListItem]) -> [AnalyticsCategory] {
+        lists.map { AnalyticsCategory(id: $0.id, name: $0.title, colorHex: $0.colorHex) }
+            + [.uncategorized]
+    }
+
+    private static func range(
+        for period: AnalyticsPeriod, selected: Date, calendar: Calendar
+    ) -> DateInterval {
+        let day = calendar.startOfDay(for: selected)
+        switch period {
+        case .day:
+            return DateInterval(
+                start: day,
+                end: calendar.date(byAdding: .day, value: 1, to: day) ?? day
+            )
+        case .week:
+            var mondayFirst = calendar
+            mondayFirst.firstWeekday = 2
+            let start = mondayFirst.dateInterval(of: .weekOfYear, for: day)?.start ?? day
+            return DateInterval(
+                start: start,
+                end: mondayFirst.date(byAdding: .day, value: 7, to: start) ?? day
+            )
+        case .month:
+            return calendar.dateInterval(of: .month, for: day)
+                ?? DateInterval(start: day, end: day)
+        }
+    }
+
+    private static func buckets(
+        for period: AnalyticsPeriod, range: DateInterval, calendar: Calendar
+    ) -> [Bucket] {
+        switch period {
+        case .day:
+            var result: [Bucket] = []
+            var cursor = range.start
+            while cursor < range.end {
+                guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
+                let hour = calendar.component(.hour, from: cursor)
+                result.append(Bucket(
+                    id: "\(dayId(range.start, calendar: calendar))-\(hour)",
+                    label: String(format: "%02d", hour),
+                    date: cursor,
+                    start: cursor,
+                    end: next
+                ))
+                cursor = next
+            }
+            return result
+        case .week:
+            var result: [Bucket] = []
+            var cursor = range.start
+            var formatter = DateFormatter(format: "EEE", calendar: calendar)
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            while cursor < range.end {
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                result.append(Bucket(
+                    id: dayId(cursor, calendar: calendar),
+                    label: formatter.string(from: cursor),
+                    date: cursor,
+                    start: cursor,
+                    end: next
+                ))
+                cursor = next
+            }
+            return result
+        case .month:
+            var result: [Bucket] = []
+            var cursor = range.start
+            while cursor < range.end {
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                result.append(Bucket(
+                    id: dayId(cursor, calendar: calendar),
+                    label: "\(calendar.component(.day, from: cursor))",
+                    date: cursor,
+                    start: cursor,
+                    end: next
+                ))
+                cursor = next
+            }
+            return result
+        }
+    }
+
+    private static func dayId(_ date: Date, calendar: Calendar) -> String {
+        var formatter = DateFormatter(format: "yyyy-MM-dd", calendar: calendar)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: date)
+    }
+}

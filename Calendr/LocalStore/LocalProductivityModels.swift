@@ -72,3 +72,27 @@ struct TaskScheduleSummary: Codable, Equatable, Identifiable, Sendable {
     var blockCount: Int
     var totalDuration: TimeInterval
 }
+
+/// One contiguous interval of *real* focus. `groupId` links every segment
+/// produced by pause/resume of a single pomodoro run; each row is an
+/// independent interval, so break / pause / sleep time is never persisted.
+struct LocalFocusSession: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var groupId: UUID
+    var taskId: UUID?
+    var listId: UUID?
+    var taskTitle: String?
+    var startDate: Date
+    var endDate: Date
+    var source: FocusSessionSource
+    var createdAt = Date()
+    var updatedAt = Date()
+
+    var asFocusSession: FocusSession {
+        FocusSession(
+            id: id, taskId: taskId, listId: listId, taskTitle: taskTitle,
+            startDate: startDate, endDate: endDate, source: source,
+            createdAt: createdAt, updatedAt: updatedAt
+        )
+    }
+}

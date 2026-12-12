@@ -26,6 +26,13 @@ protocol LocalWorkspaceStoring: AnyObject {
     func updateEvent(_ value: LocalEvent) throws
     func deleteEvent(id: UUID) throws
     func migrateCaptureInboxIfNeeded(from inboxURL: URL) throws
+
+    var focusSessions: Observable<[LocalFocusSession]> { get }
+    func allFocusSessions() throws -> [LocalFocusSession]
+    func focusSessions(from start: Date, to end: Date) throws -> [LocalFocusSession]
+    @discardableResult func createFocusSession(_ session: LocalFocusSession) throws -> LocalFocusSession
+    func updateFocusSession(_ session: LocalFocusSession) throws
+    func deleteFocusSession(id: UUID) throws
 }
 
 extension LocalWorkspaceStoring {
@@ -43,6 +50,7 @@ extension LocalCollection: WorkspaceRecord { static let table = "collections" }
 extension LocalTask: WorkspaceRecord { static let table = "tasks" }
 extension LocalTimeBlock: WorkspaceRecord { static let table = "blocks" }
 extension LocalEvent: WorkspaceRecord { static let table = "events" }
+extension LocalFocusSession: WorkspaceRecord { static let table = "focus_sessions" }
 
 final class LocalWorkspaceStore: LocalWorkspaceStoring {
     let database: LocalDatabase
@@ -324,6 +332,31 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func deleteEvent(id: UUID) throws { try mutate { try remove(LocalEvent.self, id) } }
+
+    // MARK: - Focus sessions
+
+    var focusSessions: Observable<[LocalFocusSession]> { observe { try self.allFocusSessions() } }
+
+    func allFocusSessions() throws -> [LocalFocusSession] {
+        try all(LocalFocusSession.self, "ORDER BY start, id")
+    }
+
+    func focusSessions(from start: Date, to end: Date) throws -> [LocalFocusSession] {
+        try intersecting(LocalFocusSession.self, start, end)
+    }
+
+    @discardableResult
+    func createFocusSession(_ session: LocalFocusSession) throws -> LocalFocusSession {
+        try mutate { try insert(session); return session }
+    }
+
+    func updateFocusSession(_ session: LocalFocusSession) throws {
+        try mutate { try save(session) }
+    }
+
+    func deleteFocusSession(id: UUID) throws {
+        try mutate { try remove(LocalFocusSession.self, id) }
+    }
 
     func migrateCaptureInboxIfNeeded(from inboxURL: URL) throws {
         guard FileManager.default.fileExists(atPath: inboxURL.path) else { return }

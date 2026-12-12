@@ -33,7 +33,8 @@ final class LocalDatabase {
         try execute("PRAGMA foreign_keys = ON")
         try inTransaction { db in
             switch try db.rows("PRAGMA user_version").first {
-            case "1": return
+            case "2": return
+            case "1": try db.migrateFocusSessions()
             case "0": try db.migrate()
             default: throw LocalStoreError.unsupportedSchema
             }
@@ -76,7 +77,28 @@ final class LocalDatabase {
         try execute("CREATE INDEX event_range ON events(end, start)")
         try execute("CREATE INDEX task_blocks ON blocks(task_id)")
         try execute("CREATE TABLE imported_captures (id TEXT PRIMARY KEY NOT NULL)")
-        try execute("PRAGMA user_version = 1")
+        try createFocusSessions()
+        try execute("PRAGMA user_version = 2")
+    }
+
+    /// v1 -> v2: add focus tracking without touching any existing user table.
+    private func migrateFocusSessions() throws {
+        try createFocusSessions()
+        try execute("PRAGMA user_version = 2")
+    }
+
+    private func createFocusSessions() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS focus_sessions (
+                id TEXT PRIMARY KEY NOT NULL,
+                payload TEXT NOT NULL CHECK(json_extract(payload,'$.id') = id),
+                group_id TEXT AS (json_extract(payload,'$.groupId')) NOT NULL,
+                start REAL AS (json_extract(payload,'$.startDate')) NOT NULL,
+                end REAL AS (json_extract(payload,'$.endDate')) NOT NULL CHECK(end >= start)
+            )
+            """)
+        try execute("CREATE INDEX IF NOT EXISTS focus_range ON focus_sessions(end, start)")
+        try execute("CREATE INDEX IF NOT EXISTS focus_group ON focus_sessions(group_id)")
     }
 
     @discardableResult
