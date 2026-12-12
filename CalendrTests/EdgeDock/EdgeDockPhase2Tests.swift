@@ -117,7 +117,7 @@ struct EdgeDockPhase2Tests {
         #expect(storage.edgeDockSize == "large")
         #expect(storage.edgeDockShowLunar)
         #expect(!storage.edgeDockShowUndatedReminders)
-        #expect(storage.edgeDockEnabledModules == ["date", "tasks", "events", "inbox", "quickAdd"])
+        #expect(storage.edgeDockEnabledModules == ["date", "tasks", "events", "pomodoro"])
 
         let placementStore = EdgeDockPlacementStore(defaults: defaults)
         #expect(placementStore.settings.mode == .autoHide)

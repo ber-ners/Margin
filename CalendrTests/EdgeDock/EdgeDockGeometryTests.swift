@@ -104,6 +104,35 @@ class EdgeDockGeometryTests {
         #expect(layout.length == 192)
     }
 
+    @Test func testRailLayoutIncludesFocusStatsButOnlyModulesHaveHitTargets() {
+        let kinds: [EdgeDockCellKind] = [.module, .module, .module, .module, .stat, .stat, .stat]
+        let rail = EdgeDockGeometry.railBounds(workArea: testWorkArea, side: .right, cellKinds: kinds)
+        let peek = EdgeDockGeometry.peekBounds(workArea: testWorkArea, side: .right, railBounds: rail)
+
+        #expect(rail.cells.kinds == kinds)
+        #expect(rail.cells.heights == [70, 70, 70, 70, 56, 56, 56])
+        #expect(rail.cells.tops == [32, 104, 176, 248, 320, 378, 436])
+        #expect(rail.frame.height == 524)
+        #expect(peek.midY == rail.frame.midY)
+        #expect(EdgeDockGeometry.fittingScale(workArea: testWorkArea, cellKinds: kinds, requestedScale: 2) == 1.69)
+
+        func hit(at y: CGFloat) -> Int? {
+            EdgeDockGeometry.cellAt(
+                point: CGPoint(x: rail.frame.midX, y: rail.frame.minY + y), railBounds: rail, cellCount: 4
+            )
+        }
+
+        #expect(hit(at: 67) == 0)
+        #expect(hit(at: 139) == 1)
+        #expect(hit(at: 211) == 2)
+        #expect(hit(at: 283) == 3)
+        #expect(hit(at: 319) == 3)
+        #expect(hit(at: 320) == nil)
+        #expect(hit(at: 348) == nil)
+        #expect(hit(at: 406) == nil)
+        #expect(hit(at: 464) == nil)
+    }
+
     @Test func testCellLayout_compactDensityWhenWorkAreaHeightConstrained() {
         let constrained = CGRect(x: 0, y: 0, width: 1440, height: 200)
         let layout = EdgeDockGeometry.cellLayout(workArea: constrained, cellKinds: [.module, .stat])

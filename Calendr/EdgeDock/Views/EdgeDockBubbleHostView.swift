@@ -25,6 +25,10 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     /// Forwarded only when the user taps an optional permission card. It never gates
     /// module switching or local-first quick capture.
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
+    var onQuickCreateUnscheduledTask: ((String) -> Void)?
+    var onUpdateTaskTitle: ((EventModel, String) -> Void)?
+    var onDeleteTask: ((String) -> Void)?
+    var onUnscheduleTask: ((String) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
     var onInboxSearchQueryChange: ((String) -> Void)?
     var onAddCapture: ((String) -> Bool)?
@@ -44,19 +48,14 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     private let dateView = DateModuleBubbleView()
     private let tasksView = TasksModuleBubbleView()
     private let eventsView = EventsModuleBubbleView()
-    private let quickAddView = QuickAddModuleBubbleView()
-    private let inboxView = InboxBubbleView()
+    private let pomodoroView = PomodoroModuleBubbleView()
     private var childBottomConstraints: [EdgeDockModuleKind: NSLayoutConstraint] = [:]
 
     var textInputResponder: NSResponder? {
         switch currentKind {
         case .tasks:
             return tasksView.textInputResponder
-        case .quickAdd:
-            return quickAddView.textInputResponder
-        case .inbox:
-            return inboxView.textInputResponder
-        case .date, .events:
+        case .date, .events, .pomodoro, .inbox, .quickAdd:
             return nil
         }
     }
@@ -81,10 +80,10 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
             return tasksView.preferredContentHeight(maxHeight: maxHeight)
         case .events:
             return eventsView.preferredContentHeight(maxHeight: maxHeight)
-        case .quickAdd:
-            return quickAddView.preferredContentHeight(maxHeight: maxHeight)
-        case .inbox:
-            return inboxView.preferredContentHeight(maxHeight: maxHeight)
+        case .pomodoro:
+            return pomodoroView.preferredContentHeight(maxHeight: maxHeight)
+        case .inbox, .quickAdd:
+            return 0
         }
     }
 
@@ -118,55 +117,35 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                     calendar: calendar
                 )
             }
-        case .quickAdd:
-            quickAddView.configure(referenceDate: referenceDate, calendar: calendar)
-        case .inbox:
-            let inbox = snapshot?.inbox ?? .empty
-            let pendingRows = inbox.visibleItems.map { item in
-                InboxRowModel(
-                    id: item.id,
-                    text: item.text,
-                    detectedURLs: item.detectedURLs,
-                    tags: item.tags,
-                    createdAt: item.createdAt,
-                    isArchived: false,
-                    convertedKind: item.convertedKind
-                )
-            }
-            let filteredArchived = inbox.searchQuery.isEmpty
-                ? inbox.archivedItems
-                : inbox.archivedItems.filter { $0.matches(query: inbox.searchQuery) }
-            let archivedRows = filteredArchived.map { item in
-                InboxRowModel(
-                    id: item.id,
-                    text: item.text,
-                    detectedURLs: item.detectedURLs,
-                    tags: item.tags,
-                    createdAt: item.createdAt,
-                    isArchived: item.status != .pending,
-                    convertedKind: item.convertedKind
-                )
-            }
-            inboxView.configure(
-                items: pendingRows,
-                archivedItems: archivedRows,
-                totalPendingCount: inbox.pendingCount
+        case .pomodoro:
+            let pomodoro = snapshot?.pomodoro ?? .mockPreview
+            let stats = snapshot?.focusStats ?? .mockPreview
+            pomodoroView.configure(
+                remainingText: pomodoro.remainingText,
+                progress: pomodoro.progress,
+                isFocusing: pomodoro.isRunning,
+                phaseTitle: pomodoro.phaseTitle,
+                todayFocusText: stats.todayText,
+                weekFocusText: stats.weekText,
+                monthFocusText: stats.monthText
             )
+        case .inbox, .quickAdd:
+            // Temporarily retained while Wave 2 removes these kinds from the rail.
+            break
         }
 
         invalidateIntrinsicContentSize()
     }
 
-    func endInboxEditing() {
-        inboxView.endEditing()
-    }
+    /// Inbox was removed from the Bubble host in Wave 2; callers keep invoking this
+    /// during dismissal, so it remains as a harmless no-op.
+    func endInboxEditing() {}
 
     func refreshAppearance() {
         dateView.refreshAppearance()
         tasksView.refreshAppearance()
         eventsView.refreshAppearance()
-        quickAddView.refreshAppearance()
-        inboxView.refreshAppearance()
+        pomodoroView.refreshAppearance()
     }
 
     // MARK: - Setup
@@ -179,8 +158,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
             (.date, dateView),
             (.tasks, tasksView),
             (.events, eventsView),
-            (.quickAdd, quickAddView),
-            (.inbox, inboxView)
+            (.pomodoro, pomodoroView)
         ]
 
         for (kind, child) in children {
@@ -221,6 +199,24 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
             let targetDate = self.latestSnapshot?.date.today ?? Date()
             self.onQuickCreateReminder?(title, targetDate)
         }
+        tasksView.onQuickCreateUnscheduledTask = { [weak self] title in
+            guard let self else { return }
+            if let handler = self.onQuickCreateUnscheduledTask {
+                handler(title)
+            } else {
+                let targetDate = self.latestSnapshot?.date.today ?? Date()
+                self.onQuickCreateReminder?(title, targetDate)
+            }
+        }
+        tasksView.onUpdateTaskTitle = { [weak self] item, title in
+            self?.onUpdateTaskTitle?(item, title)
+        }
+        tasksView.onDeleteTask = { [weak self] id in
+            self?.onDeleteTask?(id)
+        }
+        tasksView.onUnscheduleTask = { [weak self] id in
+            self?.onUnscheduleTask?(id)
+        }
         tasksView.onEditItem = { [weak self] event in
             self?.onEditItem?(event)
         }
@@ -237,50 +233,13 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         eventsView.onOpenPrivacySettings = { [weak self] entity in
             self?.onOpenPrivacySettings?(entity)
         }
-
-        quickAddView.onFocusRequest = { [weak self] responder in
-            self?.onFocusRequest?(responder)
-        }
-        quickAddView.onEscape = { [weak self] in
-            self?.onEscape?()
-        }
-        quickAddView.onQuickCreateReminder = { [weak self] title, date in
-            self?.onQuickCreateReminder?(title, date)
-        }
-        quickAddView.onQuickCreateEvent = { [weak self] title, date in
-            self?.onQuickCreateEvent?(title, date)
-        }
-        quickAddView.onOpenFullEditor = { [weak self] entity, date, title in
-            self?.onOpenFullEditor?(entity, date, title)
-        }
-        quickAddView.onOpenQuickCapture = { [weak self] in self?.onOpenQuickCapture?() }
-
-        inboxView.onFocusRequest = { [weak self] in self?.onFocusRequest?($0) }
-        inboxView.onEscape = { [weak self] in self?.onEscape?() }
-        inboxView.onSearchQueryChange = { [weak self] in self?.onInboxSearchQueryChange?($0) }
-        inboxView.onAddItem = { [weak self] in self?.onAddCapture?($0) ?? false }
-        inboxView.onUpdateItem = { [weak self] in self?.onUpdateCapture?($0, $1) }
-        inboxView.onAttemptUpdateItem = { [weak self] id, text in
-            if let handler = self?.onAttemptUpdateCapture {
-                return handler(id, text)
-            }
-            self?.onUpdateCapture?(id, text)
-            return true
-        }
-        inboxView.onConvertToReminder = { [weak self] in self?.onConvertCaptureToReminder?($0) }
-        inboxView.onConvertToEvent = { [weak self] in self?.onConvertCaptureToEvent?($0) }
-        inboxView.onArchiveItem = { [weak self] in self?.onArchiveCapture?($0) }
-        inboxView.onRestoreItem = { [weak self] in self?.onRestoreCapture?($0) }
-        inboxView.onDeleteItem = { [weak self] in self?.onDeleteCapture?($0) }
-        inboxView.onPreferredHeightChange = { [weak self] in self?.onInboxLayoutChange?() }
     }
 
     private func updateActiveSubview() {
         dateView.isHidden = currentKind != .date
         tasksView.isHidden = currentKind != .tasks
         eventsView.isHidden = currentKind != .events
-        quickAddView.isHidden = currentKind != .quickAdd
-        inboxView.isHidden = currentKind != .inbox
+        pomodoroView.isHidden = currentKind != .pomodoro
         for (kind, constraint) in childBottomConstraints {
             constraint.isActive = (kind == currentKind)
         }

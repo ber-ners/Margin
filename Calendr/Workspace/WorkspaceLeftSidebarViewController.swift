@@ -36,12 +36,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let captureField = NSTextField()
 
     // Buckets
-    private let inboxRow = SidebarBucketRow(iconName: "tray.fill", title: Strings.Workspace.inbox)
+    private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.EdgeDock.Tasks.unscheduledSection)
     private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: Strings.Workspace.today)
     private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: Strings.Workspace.scheduled)
 
     // Unscheduled Tasks List
-    private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
+    private let sectionHeaderLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.unscheduledSection.uppercased())
     private let sectionMenuButton = CursorButton(cursor: .pointingHand)
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
@@ -282,7 +282,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 todayRow.isSelected = bucket == .today
                 scheduledRow.isSelected = bucket == .scheduled
                 switch bucket {
-                case .inbox: sectionHeaderLabel.stringValue = Strings.Workspace.unscheduled.uppercased()
+                case .inbox: sectionHeaderLabel.stringValue = Strings.EdgeDock.Tasks.unscheduledSection.uppercased()
                 case .today: sectionHeaderLabel.stringValue = Strings.Workspace.today.uppercased()
                 case .scheduled: sectionHeaderLabel.stringValue = Strings.Workspace.scheduled.uppercased()
                 }

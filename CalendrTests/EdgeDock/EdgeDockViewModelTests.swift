@@ -84,6 +84,174 @@ struct EdgeDockViewModelTests {
         #expect(queries.count == 2)
     }
 
+    @Test(arguments: [("en_US", "1h 10m left", "1m left"), ("zh_CN", "剩 1h 10m", "剩 1m")])
+    func eventsStateProjectsOngoingProgressAndUpcomingStart(locale: String, remaining: String, lastMinute: String) throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 14)
+        let fixture = DashboardFixture(now: now, locale: Locale(identifier: locale))
+        fixture.service.m_events = [
+            .make(id: "all-day", start: .make(year: 2026, month: 12, day: 12),
+                  end: .make(year: 2026, month: 12, day: 13), isAllDay: true, calendar: fixture.list),
+            .make(id: "already-ended", start: .make(year: 2026, month: 12, day: 12, hour: 12),
+                  end: now, calendar: fixture.list),
+            .make(id: "current", start: .make(year: 2026, month: 12, day: 12, hour: 12, minute: 50),
+                  end: .make(year: 2026, month: 12, day: 12, hour: 15, minute: 10), calendar: fixture.list),
+            .make(id: "overlapping", start: .make(year: 2026, month: 12, day: 12, hour: 13),
+                  end: .make(year: 2026, month: 12, day: 12, hour: 14, minute: 30), calendar: fixture.list),
+            .make(id: "next", start: .make(year: 2026, month: 12, day: 12, hour: 15, minute: 45),
+                  calendar: fixture.list)
+        ]
+
+        fixture.subscribe()
+        let snapshot = try #require(fixture.latest)
+        #expect(snapshot.date.shortMonthText == "DEC")
+        if locale == "en_US" {
+            #expect(snapshot.date.shortWeekdayText == "Sat")
+        }
+        #expect(snapshot.events.currentEvent?.id == "current")
+        #expect(snapshot.events.currentEventRemainingText == remaining)
+        #expect(snapshot.events.currentEventProgress == 0.5)
+        #expect(snapshot.events.nextEvent?.id == "next")
+        #expect(snapshot.events.nextEventStartTimeText == "15:45")
+        #expect(snapshot.pomodoro == .mockPreview)
+        #expect(snapshot.focusStats == .mockPreview)
+
+        fixture.advance(to: .make(year: 2026, month: 12, day: 12, hour: 15, minute: 9, second: 30))
+        #expect(fixture.latest?.events.currentEventRemainingText == lastMinute)
+        fixture.advance(to: .make(year: 2026, month: 12, day: 12, hour: 15, minute: 10))
+        #expect(fixture.latest?.events.currentEvent == nil)
+        #expect(fixture.latest?.events.currentEventRemainingText == nil)
+        #expect(fixture.latest?.events.currentEventProgress == nil)
+    }
+
+    @Test func alwaysIncludesUnscheduledOnlyWithReminderAccess() {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let fixture = DashboardFixture(now: now, alwaysIncludeUnscheduled: true)
+        fixture.service.m_undatedReminders = [
+            .make(id: "idea", start: now, type: .reminder(completed: false), calendar: fixture.list, isUndated: true)
+        ]
+
+        fixture.subscribe()
+        #expect(!fixture.storage.edgeDockShowUndatedReminders)
+        #expect(fixture.latest?.tasks.undatedReminders?.map(\.id) == ["idea"])
+
+        fixture.service.m_hasReminderAccess = false
+        fixture.service.changeObserver.onNext(())
+        fixture.advance(to: now.addingTimeInterval(0.15))
+        #expect(fixture.latest?.authorization.hasReminderAccess == false)
+        #expect(fixture.latest?.tasks.undatedReminders == nil)
+    }
+
+    @MainActor
+    @Test func unifiedTaskActionsPersistAndMoveBetweenDashboardBuckets() throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let calendar = Calendar.gregorian.with(locale: Locale(identifier: "en_US")).with(timeZone: .utc)
+        let dateProvider = MockDateProvider(calendar: calendar, now: now)
+        let scheduler = HistoricalScheduler(initialClock: now)
+        let refreshScheduler = HistoricalScheduler(initialClock: now)
+        let storage = MockLocalStorageProvider()
+        let workspace = MockWorkspaceServiceProvider(localStorage: storage, dateProvider: dateProvider)
+        let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
+        let service = LocalCalendarServiceProvider(store: store, dateProvider: dateProvider, scheduler: scheduler)
+        let list = try #require(service.defaultCalendar(forNew: .reminder))
+        registerDefaultPrefs(in: storage, calendar: calendar, preferredLocalizations: ["en"])
+        let settings = SettingsViewModel(
+            autoLauncher: MockAutoLauncher(), autoUpdater: MockAutoUpdater(), dateProvider: dateProvider,
+            workspace: workspace, localStorage: storage, notificationCenter: NotificationCenter(), scheduler: scheduler
+        )
+        let viewModel = EdgeDockViewModel(
+            calendarService: service, dateProvider: dateProvider, settings: settings, enabledCalendarIDs: .just([list.id]),
+            workspace: workspace, scheduler: scheduler, refreshScheduler: refreshScheduler,
+            workspaceDataProvider: LocalWorkspaceDataAdapter(store: store, scheduler: scheduler), alwaysIncludeUnscheduled: true
+        )
+        let bag = DisposeBag()
+        var latest: EdgeDockDashboardSnapshot?
+        viewModel.snapshot.subscribe(onNext: { latest = $0 }).disposed(by: bag)
+        scheduler.advanceTo(now)
+
+        viewModel.quickCreateUnscheduledTask(title: "  First idea  ", calendarId: list.id)
+            .subscribe(onError: { Issue.record($0) }).disposed(by: bag)
+        scheduler.advanceTo(now)
+        let task = try #require(store.taskSnapshot().first)
+        #expect(task.title == "First idea")
+        #expect(task.dueDate == nil)
+        #expect(latest?.tasks.undatedReminders?.map(\.id) == [task.id.uuidString])
+
+        let due: Date = .make(year: 2026, month: 12, day: 12, hour: 10)
+        try store.setTaskCompleted(id: task.id, completed: true, at: now)
+        viewModel.rescheduleReminder(id: task.id.uuidString, to: due, isAllDay: false)
+            .subscribe(onError: { Issue.record($0) }).disposed(by: bag)
+        scheduler.advanceTo(now)
+        let firstBlock = try store.createTimeBlock(
+            taskId: task.id, startDate: .make(year: 2026, month: 12, day: 11, hour: 23),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 1)
+        )
+        _ = try store.createTimeBlock(
+            taskId: task.id, startDate: .make(year: 2026, month: 12, day: 13, hour: 14),
+            endDate: .make(year: 2026, month: 12, day: 13, hour: 15)
+        )
+        viewModel.updateTaskTitle(id: task.id.uuidString, title: "Renamed", calendarId: list.id, notes: "Keep")
+            .subscribe(onError: { Issue.record($0) }).disposed(by: bag)
+        scheduler.advanceTo(now)
+        let renamed = try store.record(LocalTask.self, task.id)
+        #expect(renamed.title == "Renamed")
+        #expect(renamed.dueDate == due)
+        #expect(renamed.isCompleted)
+        #expect(latest?.tasks.todayReminders.map(\.start) == [firstBlock.startDate])
+        #expect(latest?.tasks.doneTodayCount == 1)
+        #expect(latest?.tasks.overdueReminders == [])
+
+        try store.setTaskCompleted(id: task.id, completed: false, at: now)
+        viewModel.unscheduleTask(id: task.id.uuidString).subscribe(onError: { Issue.record($0) }).disposed(by: bag)
+        scheduler.advanceTo(now)
+        let unscheduled = try store.record(LocalTask.self, task.id)
+        #expect(unscheduled.dueDate == nil)
+        #expect(unscheduled.title == "Renamed")
+        #expect(unscheduled.notes == "Keep")
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+        #expect(latest?.tasks.todayReminders == [])
+        #expect(latest?.tasks.undatedReminders?.map(\.id) == [task.id.uuidString])
+
+        viewModel.deleteTask(id: task.id.uuidString).subscribe(onError: { Issue.record($0) }).disposed(by: bag)
+        scheduler.advanceTo(now)
+        #expect(try store.taskSnapshot().isEmpty)
+        #expect(latest?.tasks.undatedReminders == [])
+    }
+
+    @Test func workspaceWritesTriggerRefreshWithoutACalendarServiceNotification() {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let workspaceData = InMemoryWorkspaceDataProvider()
+        let fixture = DashboardFixture(now: now, workspaceDataProvider: workspaceData)
+        fixture.subscribe()
+        #expect(fixture.latest?.tasks.totalTodayCount == 0)
+
+        fixture.service.m_events = [fixture.reminder(id: "due", date: now, completed: false)]
+        workspaceData.createTask(title: "External write", listId: nil, dueDate: now)
+        fixture.advance(to: now.addingTimeInterval(0.15))
+        #expect(fixture.latest?.tasks.todayReminders.map(\.id) == ["due"])
+    }
+
+    @Test func calendarOnlyUnschedulePreservesTheReminderMetadata() throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let fixture = DashboardFixture(now: now)
+        fixture.service.m_events = [
+            .make(id: "due", start: now, title: "Keep this title", notes: "Keep these notes",
+                  type: .reminder(completed: false), calendar: fixture.list)
+        ]
+        var update: UpdateReminderArgs?
+        fixture.service.spyUpdateReminderObservable.subscribe(onNext: { update = $0 }).disposed(by: fixture.bag)
+
+        fixture.viewModel.unscheduleTask(id: "due").subscribe(onError: { Issue.record($0) }).disposed(by: fixture.bag)
+        fixture.scheduler.advanceTo(now)
+
+        let args = try #require(update)
+        #expect(args.id == "due")
+        #expect(args.title == "Keep this title")
+        #expect(args.notes == "Keep these notes")
+        #expect(args.calendar == fixture.list.id)
+        #expect(args.date == nil)
+        #expect(args.updateDueDate)
+    }
+
     @Test func accessChangesClearOnlyTheAffectedModuleAndActionsUseSharedProviders() throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
         let fixture = DashboardFixture(now: now)
@@ -222,8 +390,15 @@ private final class DashboardFixture {
 
     private(set) var latest: EdgeDockDashboardSnapshot?
 
-    init(now: Date, timeZone: TimeZone = .utc, inboxURL: URL? = nil) {
-        let calendar = Calendar.gregorian.with(locale: Locale(identifier: "en_US")).with(timeZone: timeZone)
+    init(
+        now: Date,
+        timeZone: TimeZone = .utc,
+        inboxURL: URL? = nil,
+        locale: Locale = Locale(identifier: "en_US"),
+        workspaceDataProvider: WorkspaceDataProviding? = nil,
+        alwaysIncludeUnscheduled: Bool = false
+    ) {
+        let calendar = Calendar.gregorian.with(locale: locale).with(timeZone: timeZone)
         dateProvider = MockDateProvider(calendar: calendar, now: now)
         service = MockCalendarServiceProvider(calendars: [list], dateProvider: dateProvider)
         workspace = MockWorkspaceServiceProvider(localStorage: storage, dateProvider: dateProvider)
@@ -248,7 +423,8 @@ private final class DashboardFixture {
         viewModel = EdgeDockViewModel(
             calendarService: service, dateProvider: dateProvider, settings: settings,
             enabledCalendarIDs: enabledCalendarIDs.asObservable(), workspace: workspace,
-            scheduler: scheduler, refreshScheduler: refreshScheduler, captureStore: captureStore, captureConverter: captureConverter
+            scheduler: scheduler, refreshScheduler: refreshScheduler, captureStore: captureStore, captureConverter: captureConverter,
+            workspaceDataProvider: workspaceDataProvider, alwaysIncludeUnscheduled: alwaysIncludeUnscheduled
         )
     }
 

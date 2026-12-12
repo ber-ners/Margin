@@ -79,6 +79,25 @@ struct EdgeDockAccessibilityAndPerfTests {
         #expect(fixture.latest?.events.todayEvents == [])
     }
 
+    @Test func eventCountdownBecomesCurrentWithoutRequeryingCalendar() {
+        let fixture = DashboardPerformanceFixture()
+        fixture.subscribe()
+        let initialQueries = fixture.service.queries
+
+        #expect(fixture.latest?.events.nextEvent?.id == "meeting")
+        #expect(fixture.latest?.events.nextEventCountdownText == "1h")
+        #expect(fixture.latest?.events.currentEvent == nil)
+
+        fixture.advance(by: 60)
+        #expect(fixture.latest?.events.nextEventCountdownText == "59m")
+
+        fixture.advance(by: 59 * 60)
+        #expect(fixture.latest?.events.currentEvent?.id == "meeting")
+        #expect(fixture.latest?.events.currentEventProgress == 0)
+        #expect(fixture.latest?.events.nextEvent == nil)
+        #expect(fixture.service.queries == initialQueries)
+    }
+
     enum AnimationStop: CaseIterable {
         case hide, reset, reduceMotion
     }

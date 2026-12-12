@@ -7,19 +7,25 @@ struct EdgeDockDashboardSnapshot: Equatable {
     let events: EdgeDockEventsState
     let authorization: EdgeDockAuthorizationState
     let inbox: EdgeDockInboxState
+    let pomodoro: EdgeDockPomodoroState
+    let focusStats: EdgeDockFocusStatsState
 
     init(
         date: EdgeDockDateState,
         tasks: EdgeDockTasksState,
         events: EdgeDockEventsState,
         authorization: EdgeDockAuthorizationState,
-        inbox: EdgeDockInboxState = .empty
+        inbox: EdgeDockInboxState = .empty,
+        pomodoro: EdgeDockPomodoroState = .mockPreview,
+        focusStats: EdgeDockFocusStatsState = .mockPreview
     ) {
         self.date = date
         self.tasks = tasks
         self.events = events
         self.authorization = authorization
         self.inbox = inbox
+        self.pomodoro = pomodoro
+        self.focusStats = focusStats
     }
 }
 
@@ -41,6 +47,8 @@ struct EdgeDockDateState: Equatable {
     let today: Date
     let weekdayText: String
     let monthText: String
+    let shortMonthText: String
+    let shortWeekdayText: String
     let lunarDate: ChineseLunarDate?
     let solarTerm: ChineseSolarTerm?
     let selectedDate: Date
@@ -62,6 +70,30 @@ struct EdgeDockEventsState: Equatable {
     let remainingTodayCount: Int
     let nextEvent: EventModel?
     let nextEventCountdownText: String?
+    let currentEvent: EventModel?
+    let currentEventRemainingText: String?
+    let currentEventProgress: Double?
+    let nextEventStartTimeText: String?
+
+    init(
+        todayEvents: [EventModel],
+        remainingTodayCount: Int,
+        nextEvent: EventModel?,
+        nextEventCountdownText: String?,
+        currentEvent: EventModel? = nil,
+        currentEventRemainingText: String? = nil,
+        currentEventProgress: Double? = nil,
+        nextEventStartTimeText: String? = nil
+    ) {
+        self.todayEvents = todayEvents
+        self.remainingTodayCount = remainingTodayCount
+        self.nextEvent = nextEvent
+        self.nextEventCountdownText = nextEventCountdownText
+        self.currentEvent = currentEvent
+        self.currentEventRemainingText = currentEventRemainingText
+        self.currentEventProgress = currentEventProgress
+        self.nextEventStartTimeText = nextEventStartTimeText
+    }
 }
 
 struct EdgeDockAuthorizationState: Equatable {
@@ -76,6 +108,7 @@ final class EdgeDockViewModel {
     private let calendarService: CalendarServiceProviding
     private let dateProvider: DateProviding
     private let workspace: WorkspaceServiceProviding
+    private let workspaceDataProvider: WorkspaceDataProviding?
     private let scheduler: SchedulerType
     private let captureStore: CaptureStoring?
     private let captureConverter: CaptureConverting?
@@ -92,18 +125,34 @@ final class EdgeDockViewModel {
         scheduler: SchedulerType,
         refreshScheduler: SchedulerType,
         captureStore: CaptureStoring? = nil,
-        captureConverter: CaptureConverting? = nil
+        captureConverter: CaptureConverting? = nil,
+        workspaceDataProvider: WorkspaceDataProviding? = nil,
+        alwaysIncludeUnscheduled: Bool = false
     ) {
         self.calendarService = calendarService
         self.dateProvider = dateProvider
         self.workspace = workspace
+        self.workspaceDataProvider = workspaceDataProvider
         self.scheduler = scheduler
         self.captureStore = captureStore
         self.captureConverter = captureConverter
         isEnabled = settings.edgeDockEnabled.distinctUntilChanged().observe(on: scheduler)
 
+        let workspaceChanges: Observable<Void>
+        if let workspaceDataProvider, !(calendarService is LocalCalendarServiceProvider) {
+            workspaceChanges = Observable.merge(
+                workspaceDataProvider.tasks.skip(1).void().catch { _ in .empty() },
+                workspaceDataProvider.timeBlocks.skip(1).void().catch { _ in .empty() },
+                workspaceDataProvider.events.skip(1).void().catch { _ in .empty() }
+            )
+        } else {
+            // The local calendar service already observes the shared store's writes.
+            workspaceChanges = .empty()
+        }
+
         let refresh = Observable.merge(
             calendarService.changeObservable.map { false },
+            workspaceChanges.map { false },
             refreshRequests.map { true }
         )
         .flatMapLatest { immediate -> Observable<Void> in
@@ -129,10 +178,13 @@ final class EdgeDockViewModel {
         let queryDays = clock.distinctUntilChanged { previous, current in
             previous.day == current.day && !current.refresh
         }.map(\.day)
+        let showUndatedReminders = alwaysIncludeUnscheduled
+            ? Observable.just(true)
+            : settings.edgeDockShowUndatedReminders.distinctUntilChanged()
         let queries = Observable.combineLatest(
             queryDays,
             enabledCalendarIDs.map { $0.sorted() }.distinctUntilChanged(),
-            settings.edgeDockShowUndatedReminders.distinctUntilChanged()
+            showUndatedReminders
         )
         .observe(on: scheduler)
         .map { day, ids, showUndated in
@@ -219,6 +271,81 @@ final class EdgeDockViewModel {
     func quickCreateReminder(title: String, calendarId: String, date: Date, isAllDay: Bool, notes: String?) -> Completable {
         mutate { [calendarService] in
             calendarService.createReminder(title: title, calendar: calendarId, date: date, isAllDay: isAllDay, notes: notes)
+        }
+    }
+
+    func quickCreateUnscheduledTask(title: String, calendarId: String) -> Completable {
+        mutate { [calendarService, workspaceDataProvider] in
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let localService = calendarService as? LocalCalendarServiceProvider {
+                return localService.createUnscheduledTask(title: title, calendar: calendarId)
+            }
+            guard let workspaceDataProvider else { return .error(LocalStoreError.unsupportedEdit) }
+            guard let listID = UUID(uuidString: calendarId) else { return .error(LocalStoreError.invalidCollection) }
+            workspaceDataProvider.createTask(title: title, listId: listID, dueDate: nil)
+            return .empty()
+        }
+    }
+
+    func updateTaskTitle(id: String, title: String, calendarId: String, notes: String?) -> Completable {
+        mutate { [calendarService, workspaceDataProvider] in
+            if let workspaceDataProvider, !(calendarService is LocalCalendarServiceProvider) {
+                guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
+                guard let listID = UUID(uuidString: calendarId) else { return .error(LocalStoreError.invalidCollection) }
+                workspaceDataProvider.updateTask(id: taskID, title: title, notes: notes, listId: listID, dueDate: nil)
+                return .empty()
+            }
+            return calendarService.updateReminder(
+                id: id, title: title, calendar: calendarId, date: nil, isAllDay: false, notes: notes, updateDueDate: false
+            )
+        }
+    }
+
+    func deleteTask(id: String) -> Completable {
+        mutate { [calendarService, dateProvider, workspaceDataProvider] in
+            if let localService = calendarService as? LocalCalendarServiceProvider {
+                return localService.deleteTask(id: id)
+            }
+            if let workspaceDataProvider {
+                guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
+                workspaceDataProvider.deleteTask(id: taskID)
+                return .empty()
+            }
+            return calendarService.deleteEvent(id: id, date: dateProvider.now, scope: .thisEvent)
+        }
+    }
+
+    func unscheduleTask(id: String) -> Completable {
+        mutate { [calendarService, dateProvider, workspaceDataProvider] in
+            if let localService = calendarService as? LocalCalendarServiceProvider {
+                return localService.unscheduleTask(id: id)
+            }
+            if let workspaceDataProvider {
+                guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
+                return workspaceDataProvider.timeBlocks.take(1).asSingle().flatMapCompletable { blocks in
+                    workspaceDataProvider.updateTask(id: taskID, title: nil, notes: nil, listId: nil, dueDate: .some(nil))
+                    for block in blocks where block.taskId == taskID {
+                        workspaceDataProvider.deleteTimeBlock(id: block.id)
+                    }
+                    return .empty()
+                }
+            }
+            // CalendarServiceProviding needs the existing title, calendar, and notes to clear the due date.
+            let today = dateProvider.now
+            return calendarService.calendars().flatMap { calendars in
+                let ids = calendars.map(\.id)
+                return Single.zip(
+                    calendarService.dueAndOverdueReminders(on: today, calendars: ids),
+                    calendarService.undatedIncompleteReminders(calendars: ids)
+                )
+            }.flatMapCompletable { due, undated in
+                guard let task = due.first(where: { $0.id == id }) ?? undated.first(where: { $0.id == id })
+                else { return .error(LocalStoreError.missingRecord) }
+                return calendarService.updateReminder(
+                    id: id, title: task.title, calendar: task.calendar.id, date: nil,
+                    isAllDay: true, notes: task.notes, updateDueDate: true
+                )
+            }
         }
     }
 
@@ -352,10 +479,13 @@ private func loadDashboard(for query: DashboardQuery, calendarService: CalendarS
 
     return Single.zip(events, reminders, undated).map { events, reminders, undated in
         let dated = reminders.filter { $0.type.isReminder && !$0.isUndated }.sorted(by: eventOrder)
+        let isToday = { (reminder: EventModel) in
+            reminder.start < day.end && (reminder.start >= day.start || (!reminder.isAllDay && reminder.end > day.start))
+        }
         return DashboardData(
             tasks: EdgeDockTasksState(
-                todayReminders: dated.filter { $0.start >= day.start && $0.start < day.end },
-                overdueReminders: dated.filter { $0.start < day.start && $0.type == .reminder(completed: false) },
+                todayReminders: dated.filter(isToday),
+                overdueReminders: dated.filter { $0.start < day.start && !isToday($0) && $0.type == .reminder(completed: false) },
                 undatedReminders: query.canShowUndated ? undated : nil
             ),
             events: events.filter {
@@ -371,10 +501,13 @@ private func eventOrder(_ first: EventModel, _ second: EventModel) -> Bool {
 
 private func dateState(for day: DockDay, selected: Date?, showLunar: Bool) -> EdgeDockDateState {
     let calendar = day.calendar
+    let posixCalendar = calendar.with(locale: Locale(identifier: "en_US_POSIX"))
     return EdgeDockDateState(
         today: day.start,
         weekdayText: DateFormatter(template: "EEEE", calendar: calendar).string(from: day.start),
         monthText: DateFormatter(template: "LLLL", calendar: calendar).string(from: day.start),
+        shortMonthText: DateFormatter(format: "MMM", calendar: posixCalendar).string(from: day.start).uppercased(),
+        shortWeekdayText: DateFormatter(template: "EEE", calendar: calendar).string(from: day.start),
         lunarDate: showLunar ? ChineseLunarDate(from: day.start, timeZone: calendar.timeZone) : nil,
         solarTerm: showLunar ? solarTerm(on: day) : nil,
         selectedDate: selected.map(calendar.startOfDay(for:)) ?? day.start
@@ -390,6 +523,7 @@ private func solarTerm(on day: DockDay) -> ChineseSolarTerm? {
 
 private func eventsState(for events: [EventModel], now: Date, calendar: Calendar) -> EdgeDockEventsState {
     let nextEvent = events.first { !$0.isAllDay && $0.start > now }
+    let currentEvent = events.first { !$0.isAllDay && $0.start <= now && $0.end > now }
     return EdgeDockEventsState(
         todayEvents: events,
         remainingTodayCount: events.count { $0.end > now || $0.start > now },
@@ -401,6 +535,24 @@ private func eventsState(for events: [EventModel], now: Date, calendar: Calendar
             formatter.allowedUnits = [.hour, .minute]
             let roundedMinutes = ceil(event.start.timeIntervalSince(now) / 60)
             return formatter.string(from: roundedMinutes * 60)
-        }
+        },
+        currentEvent: currentEvent,
+        currentEventRemainingText: currentEvent.map { remainingEventText(until: $0.end, now: now, locale: calendar.locale) },
+        currentEventProgress: currentEvent.map { event in
+            let duration = max(1, event.end.timeIntervalSince(event.start))
+            return min(max(now.timeIntervalSince(event.start) / duration, 0), 1)
+        },
+        nextEventStartTimeText: nextEvent.map { DateFormatter(format: "HH:mm", calendar: calendar).string(from: $0.start) }
     )
+}
+
+private func remainingEventText(until end: Date, now: Date, locale: Locale?) -> String {
+    let remainingMinutes = max(1, Int(ceil(end.timeIntervalSince(now) / 60)))
+    let (hours, minutes) = remainingMinutes.quotientAndRemainder(dividingBy: 60)
+    let duration = switch (hours, minutes) {
+    case (0, _): "\(minutes)m"
+    case (_, 0): "\(hours)h"
+    default: "\(hours)h \(minutes)m"
+    }
+    return locale?.language.languageCode?.identifier == "zh" ? "剩 \(duration)" : "\(duration) left"
 }

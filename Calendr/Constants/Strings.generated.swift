@@ -231,8 +231,8 @@ internal enum Strings {
       internal static let nextDay = Strings.tr("Localizable", "edge_dock.date.next_day", fallback: "Next Day")
     }
     internal enum Tasks {
-      /// Tasks
-      internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks")
+      /// Tasks & Ideas
+      internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks & Ideas")
       /// Clear
       internal static let clear = Strings.tr("Localizable", "edge_dock.tasks.clear", fallback: "Clear")
       /// All done
@@ -257,10 +257,54 @@ internal enum Strings {
       internal static let accessMessage = Strings.tr("Localizable", "edge_dock.tasks.access_message", fallback: "Local tasks are ready. Grant Reminders access to include system reminders.")
       /// Tomorrow
       internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
+      /// Add task or idea, press Return...
+      internal static let capturePlaceholder = Strings.tr("Localizable", "edge_dock.tasks.capture_placeholder", fallback: "Add task or idea, press Return...")
+      /// Today
+      internal static let todaySection = Strings.tr("Localizable", "edge_dock.tasks.today_section", fallback: "Today")
+      /// Unscheduled
+      internal static let unscheduledSection = Strings.tr("Localizable", "edge_dock.tasks.unscheduled_section", fallback: "Unscheduled")
+      /// Move to Unscheduled
+      internal static let unschedule = Strings.tr("Localizable", "edge_dock.tasks.unschedule", fallback: "Move to Unscheduled")
+      /// Delete
+      internal static let delete = Strings.tr("Localizable", "edge_dock.tasks.delete", fallback: "Delete")
+      /// No tasks for today
+      internal static let emptyToday = Strings.tr("Localizable", "edge_dock.tasks.empty_today", fallback: "No tasks for today")
+      /// No unscheduled items
+      internal static let emptyUnscheduled = Strings.tr("Localizable", "edge_dock.tasks.empty_unscheduled", fallback: "No unscheduled items")
     }
     internal enum Events {
       /// Local calendar is ready. Grant Calendar access to include system events.
       internal static let accessMessage = Strings.tr("Localizable", "edge_dock.events.access_message", fallback: "Local calendar is ready. Grant Calendar access to include system events.")
+      /// IN PROGRESS
+      internal static let inProgress = Strings.tr("Localizable", "edge_dock.events.in_progress", fallback: "IN PROGRESS")
+      /// %@ left
+      internal static func remainingShort(_ p1: Any) -> String {
+        return Strings.tr("Localizable", "edge_dock.events.remaining_short", String(describing: p1), fallback: "%@ left")
+      }
+    }
+    internal enum Pomodoro {
+      /// Focusing
+      internal static let focusing = Strings.tr("Localizable", "edge_dock.pomodoro.focusing", fallback: "Focusing")
+      /// Paused
+      internal static let paused = Strings.tr("Localizable", "edge_dock.pomodoro.paused", fallback: "Paused")
+      /// 25 min Focus
+      internal static let focusCycle = Strings.tr("Localizable", "edge_dock.pomodoro.focus_cycle", fallback: "25 min Focus")
+      /// Today
+      internal static let todayFocus = Strings.tr("Localizable", "edge_dock.pomodoro.today_focus", fallback: "Today")
+      /// This Week
+      internal static let weekFocus = Strings.tr("Localizable", "edge_dock.pomodoro.week_focus", fallback: "This Week")
+      /// This Month
+      internal static let monthFocus = Strings.tr("Localizable", "edge_dock.pomodoro.month_focus", fallback: "This Month")
+      /// Pause
+      internal static let pause = Strings.tr("Localizable", "edge_dock.pomodoro.pause", fallback: "Pause")
+      /// Resume
+      internal static let resume = Strings.tr("Localizable", "edge_dock.pomodoro.resume", fallback: "Resume")
+      /// Reset
+      internal static let reset = Strings.tr("Localizable", "edge_dock.pomodoro.reset", fallback: "Reset")
+      /// Mock timer & focus stats preview
+      internal static let previewNote = Strings.tr("Localizable", "edge_dock.pomodoro.preview_note", fallback: "Mock timer & focus stats preview")
+      /// Pomodoro
+      internal static let title = Strings.tr("Localizable", "edge_dock.pomodoro.title", fallback: "Pomodoro")
     }
     internal enum QuickAdd {
       /// Quick Add

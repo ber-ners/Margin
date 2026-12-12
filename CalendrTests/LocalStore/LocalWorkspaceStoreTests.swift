@@ -107,26 +107,64 @@ struct LocalWorkspaceStoreTests {
             change.fulfill()
         })
         defer { observer.dispose() }
-        let undated = try store.createTask(title: "Unscheduled")
+        let undated = try store.createTask(title: "Scheduled")
         let block = try store.createTimeBlock(taskId: undated.id, startDate: date, endDate: date + 60)
         try await provider.createReminder(title: "Due", calendar: list.id, date: date, isAllDay: false, notes: nil).value
         try await provider.createEvent(title: "All day", calendar: cal.id, start: date, end: date, isAllDay: true,
                                        location: nil, url: nil, notes: nil, alertOffset: nil, timeZone: .gmt).value
         await fulfillment(of: [change])
         let models = try await provider.events(from: date, to: date + 60, calendars: ids).value
-        #expect(Set(models.map(\.title)) == ["Unscheduled", "Due", "All day"])
+        #expect(Set(models.map(\.title)) == ["Scheduled", "Due", "All day"])
         let scheduled = try await provider.calendarEvents(from: date, to: date + 60, calendars: ids).value
         #expect(scheduled.count == 2)
         let projected = try #require(scheduled.first { $0.id == "timeblock:\(block.id.uuidString)" })
         #expect(projected.externalId == undated.id.uuidString)
         #expect(projected.calendar.id == list.id)
         let dues = try await provider.dueAndOverdueReminders(on: date, calendars: ids).value
-        #expect(dues.map(\.title) == ["Due"])
+        #expect(Set(dues.map(\.title)) == ["Due", "Scheduled"])
         let inbox = try await provider.undatedIncompleteReminders(calendars: ids).value
-        #expect(inbox.map(\.isUndated) == [true])
+        #expect(inbox.isEmpty)
         try await provider.deleteEvent(id: projected.id, date: date, scope: .thisEvent).value
         #expect(try store.record(LocalTask.self, undated.id) == undated)
         #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
+    @Test func reminderBucketsUseTheEarliestIntersectingBlockAndExcludeTasksScheduledOnOtherDays() async throws {
+        let today: Date = .make(year: 2026, month: 12, day: 12)
+        let calendar = Calendar.gregorian.with(locale: Locale(identifier: "en_US")).with(timeZone: .utc)
+        let providerDate = MockDateProvider(calendar: calendar, now: today)
+        let store = try store()
+        let provider = LocalCalendarServiceProvider(store: store, dateProvider: providerDate)
+        let otherList = try store.createCollection(kind: .taskList, title: "Hidden", colorHex: "#FFFFFF")
+        let hidden = try store.createTask(title: "Hidden block", collectionId: otherList.id)
+        let free = try store.createTask(title: "Truly unscheduled")
+        let completed = try store.createTask(title: "Completed", dueDate: .make(year: 2026, month: 12, day: 10))
+        try store.setTaskCompleted(id: completed.id, completed: true, at: today)
+        let later = try store.createTask(title: "Scheduled tomorrow")
+        let earlier = try store.createTask(title: "Block ends at midnight")
+        let earlyStart: Date = .make(year: 2026, month: 12, day: 11, hour: 23)
+        let earlyEnd: Date = .make(year: 2026, month: 12, day: 12, hour: 1)
+        let laterStart: Date = .make(year: 2026, month: 12, day: 12, hour: 14)
+        let laterEnd: Date = .make(year: 2026, month: 12, day: 12, hour: 15)
+        let tomorrow: Date = .make(year: 2026, month: 12, day: 13)
+        _ = try store.createTimeBlock(taskId: completed.id, startDate: laterStart, endDate: laterEnd)
+        _ = try store.createTimeBlock(taskId: completed.id, startDate: earlyStart, endDate: earlyEnd)
+        _ = try store.createTimeBlock(taskId: hidden.id, startDate: laterStart, endDate: laterEnd)
+        _ = try store.createTimeBlock(taskId: later.id, startDate: tomorrow, endDate: tomorrow + 3600)
+        _ = try store.createTimeBlock(taskId: earlier.id, startDate: earlyStart, endDate: today)
+
+        let ids = [free.collectionId.uuidString]
+        let due = try await provider.dueAndOverdueReminders(on: today, calendars: ids).value
+        #expect(due.map(\.id) == [completed.id.uuidString])
+        let scheduled = try #require(due.first)
+        #expect(scheduled.start == .make(year: 2026, month: 12, day: 11, hour: 23))
+        #expect(scheduled.end == .make(year: 2026, month: 12, day: 12, hour: 1))
+        #expect(!scheduled.isAllDay)
+        #expect(!scheduled.isUndated)
+        #expect(scheduled.type == .reminder(completed: true))
+        let unscheduled = try await provider.undatedIncompleteReminders(calendars: ids).value
+        #expect(unscheduled.map(\.id) == [free.id.uuidString])
+        #expect(unscheduled.first?.isUndated == true)
     }
 
     @Test func providerPartialEditsPreserveOtherFieldsAndRespectCompletion() async throws {

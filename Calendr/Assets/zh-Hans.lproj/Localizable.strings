@@ -53,7 +53,7 @@
 "edge_dock.date.open_calendar" = "打开日历";
 "edge_dock.date.prev_day" = "前一天";
 "edge_dock.date.next_day" = "后一天";
-"edge_dock.tasks.title" = "任务";
+"edge_dock.tasks.title" = "待办与想法";
 "edge_dock.tasks.clear" = "清空";
 "edge_dock.tasks.all_done" = "全部完成";
 "edge_dock.tasks.overdue_count" = "%ld 项逾期";
@@ -70,6 +70,28 @@
 "edge_dock.quick_add.open_full_editor" = "打开完整编辑器…";
 "edge_dock.quick_add.reminder_placeholder" = "新提醒事项标题…";
 "edge_dock.quick_add.event_placeholder" = "新日程标题…";
+
+// MARK: - Edge Dock v2（待办、日程与番茄钟）
+"edge_dock.tasks.capture_placeholder" = "记录想法或待办，回车加入未安排...";
+"edge_dock.tasks.today_section" = "今天";
+"edge_dock.tasks.unscheduled_section" = "未安排";
+"edge_dock.tasks.unschedule" = "移回未安排";
+"edge_dock.tasks.delete" = "删除";
+"edge_dock.tasks.empty_today" = "今天暂无安排";
+"edge_dock.tasks.empty_unscheduled" = "暂无未安排事项";
+"edge_dock.events.in_progress" = "进行中";
+"edge_dock.events.remaining_short" = "剩 %@";
+"edge_dock.pomodoro.title" = "番茄钟";
+"edge_dock.pomodoro.focusing" = "专注中";
+"edge_dock.pomodoro.paused" = "已暂停";
+"edge_dock.pomodoro.focus_cycle" = "25 分钟专注周期";
+"edge_dock.pomodoro.today_focus" = "今日专注";
+"edge_dock.pomodoro.week_focus" = "本周专注";
+"edge_dock.pomodoro.month_focus" = "本月专注";
+"edge_dock.pomodoro.preview_note" = "专注计时与统计预览（模拟数据）";
+"edge_dock.pomodoro.pause" = "暂停";
+"edge_dock.pomodoro.resume" = "继续";
+"edge_dock.pomodoro.reset" = "重置";
 
 "inbox.title" = "收件箱";
 "inbox.empty" = "空";
@@ -323,7 +345,7 @@
 "workspace.inbox" = "收件箱";
 "workspace.today" = "今天";
 "workspace.scheduled" = "已排期";
-"workspace.unscheduled" = "未排期";
+"workspace.unscheduled" = "未安排";
 "workspace.lists" = "列表";
 "workspace.new_list" = "新建列表";
 "workspace.view.day" = "日";

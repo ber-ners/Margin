@@ -16,7 +16,7 @@ struct SettingsViewModelEdgeDockTests {
         #expect(harness.viewModel.edgeDockEnabled.lastValue() == true)
         #expect(harness.viewModel.edgeDockShowLunar.lastValue() == false)
         #expect(harness.viewModel.edgeDockShowUndatedReminders.lastValue() == false)
-        #expect(harness.viewModel.edgeDockEnabledModules.lastValue() == ["date", "tasks", "events", "inbox", "quickAdd"])
+        #expect(harness.viewModel.edgeDockEnabledModules.lastValue() == ["date", "tasks", "events", "pomodoro"])
         #expect(harness.viewModel.edgeDockMode.lastValue() == EdgeDockMode.autoHide.rawValue)
         #expect(harness.viewModel.edgeDockSide.lastValue() == EdgeDockSide.right.rawValue)
         #expect(harness.viewModel.edgeDockSize.lastValue() == EdgeDockSize.medium.rawValue)
@@ -24,7 +24,42 @@ struct SettingsViewModelEdgeDockTests {
         #expect(harness.storage.edgeDockEnabled == true)
         #expect(harness.storage.edgeDockShowLunar == false)
         #expect(harness.storage.edgeDockShowUndatedReminders == false)
-        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "inbox", "quickAdd"])
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "pomodoro"])
+    }
+
+    @Test func moduleSelectionUsesActiveDockOrderWhenTogglingPomodoro() {
+        let harness = Harness()
+        #expect(EdgeDockModuleKind.activeDockCases == [.date, .tasks, .events, .pomodoro])
+
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(["pomodoro", "events", "tasks", "date", "other"])
+        let disabled = EdgeDockSettingsViewController.enabledModules(
+            harness.storage.edgeDockEnabledModules, updating: .pomodoro, isEnabled: false
+        )
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(disabled)
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "other"])
+
+        let enabled = EdgeDockSettingsViewController.enabledModules(
+            harness.storage.edgeDockEnabledModules, updating: .pomodoro, isEnabled: true
+        )
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(enabled)
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "tasks", "events", "pomodoro", "other"])
+    }
+
+    @Test(arguments: [
+        (["date", "tasks", "events", "inbox", "quickAdd"], ["date", "tasks", "events", "pomodoro"]),
+        (["events", "inbox", "date", "tasks", "quickAdd"], ["events", "tasks", "date"]),
+        (["pomodoro", "quickAdd", "events"], ["pomodoro", "tasks", "events"]),
+        (["events", "date"], ["events", "date"]),
+        ([], [])
+    ])
+    func edgeDockModuleMigrationPreservesCustomOrderAndSelections(legacy: [String], expected: [String]) {
+        let storage = MockLocalStorageProvider()
+        storage.edgeDockEnabledModules = legacy
+
+        registerDefaultPrefs(in: storage, preferredLocalizations: ["en"])
+        #expect(storage.edgeDockEnabledModules == expected)
+        registerDefaultPrefs(in: storage, preferredLocalizations: ["en"])
+        #expect(storage.edgeDockEnabledModules == expected)
     }
 
     @Test func edgeDockShowLunarDefaultFollowsLocalizationAndKeepsExplicitPreference() {
@@ -87,12 +122,12 @@ struct SettingsViewModelEdgeDockTests {
 
         var modules: [String]?
         harness.viewModel.edgeDockEnabledModules.bind { modules = $0 }.disposed(by: bag)
-        #expect(modules == ["date", "tasks", "events", "inbox", "quickAdd"])
+        #expect(modules == ["date", "tasks", "events", "pomodoro"])
 
-        harness.viewModel.edgeDockEnabledModulesObserver.onNext(["date", "quickAdd"])
-        #expect(modules == ["date", "quickAdd"])
-        #expect(harness.storage.edgeDockEnabledModules == ["date", "quickAdd"])
-        #expect(harness.storage.stringArray(forKey: Prefs.edgeDockEnabledModules) == ["date", "quickAdd"])
+        harness.viewModel.edgeDockEnabledModulesObserver.onNext(["date", "pomodoro"])
+        #expect(modules == ["date", "pomodoro"])
+        #expect(harness.storage.edgeDockEnabledModules == ["date", "pomodoro"])
+        #expect(harness.storage.stringArray(forKey: Prefs.edgeDockEnabledModules) == ["date", "pomodoro"])
 
         harness.viewModel.edgeDockEnabledModulesObserver.onNext([])
         #expect(modules == [])

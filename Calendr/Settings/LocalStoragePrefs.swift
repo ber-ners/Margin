@@ -164,7 +164,7 @@ func registerDefaultPrefs(
         Prefs.edgeDockSize: EdgeDockSize.medium.rawValue,
         Prefs.edgeDockShowLunar: ChineseCalendarSupport.isSupported(preferredLocalizations),
         Prefs.edgeDockShowUndatedReminders: false,
-        Prefs.edgeDockEnabledModules: ["date", "tasks", "events", "inbox", "quickAdd"],
+        Prefs.edgeDockEnabledModules: EdgeDockModuleKind.activeDockCases.map(\.rawValue),
 
         // Event Details
         Prefs.showMap: true,
@@ -200,6 +200,19 @@ func registerDefaultPrefs(
 }
 
 private func migrateEdgeDockPrefs(in localStorage: LocalStorageProvider) {
+    if let modules = localStorage.stringArray(forKey: Prefs.edgeDockEnabledModules) {
+        let legacyModules: Set<String> = ["inbox", "quickAdd"]
+        if modules.contains(where: legacyModules.contains) {
+            var seen: Set<String> = []
+            var migrated = modules.map { legacyModules.contains($0) ? "tasks" : $0 }
+                .filter { seen.insert($0).inserted }
+            if modules == ["date", "tasks", "events", "inbox", "quickAdd"] {
+                migrated.append("pomodoro")
+            }
+            localStorage.set(migrated, forKey: Prefs.edgeDockEnabledModules)
+        }
+    }
+
     let key = EdgeDockPlacementStore.storageKey
     guard var placement = localStorage.dictionary(forKey: key) else { return }
     let migratedKeys = ["mode": Prefs.edgeDockMode, "side": Prefs.edgeDockSide, "size": Prefs.edgeDockSize]

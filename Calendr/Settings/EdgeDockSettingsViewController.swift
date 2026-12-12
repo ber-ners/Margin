@@ -32,8 +32,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let dateModuleCheckbox = Checkbox(title: Strings.EdgeDock.Date.title)
     private let tasksModuleCheckbox = Checkbox(title: Strings.EdgeDock.Tasks.title)
     private let eventsModuleCheckbox = Checkbox(title: Strings.Settings.events)
-    private let inboxModuleCheckbox = Checkbox(title: Strings.Inbox.title)
-    private let quickAddModuleCheckbox = Checkbox(title: Strings.EdgeDock.QuickAdd.title)
+    private let pomodoroModuleCheckbox = Checkbox(title: Strings.EdgeDock.Pomodoro.title)
 
     // Shortcuts
     private let toggleDockRecorder = KeyboardShortcuts.RecorderCocoa(for: .toggleEdgeDock)
@@ -96,10 +95,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         tasksModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.tasks")
         eventsModuleCheckbox.setAccessibilityLabel("Events module")
         eventsModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.events")
-        inboxModuleCheckbox.setAccessibilityLabel("Inbox module")
-        inboxModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.inbox")
-        quickAddModuleCheckbox.setAccessibilityLabel("Quick Add module")
-        quickAddModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.quickAdd")
+        pomodoroModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Pomodoro.title)
+        pomodoroModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.pomodoro")
 
         toggleDockRecorder.setAccessibilityLabel("Toggle Edge Dock shortcut")
         toggleDockRecorder.setAccessibilityIdentifier("settings.edgeDock.shortcut.toggle")
@@ -116,9 +113,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         showUndatedRemindersCheckbox.nextKeyView = dateModuleCheckbox
         dateModuleCheckbox.nextKeyView = tasksModuleCheckbox
         tasksModuleCheckbox.nextKeyView = eventsModuleCheckbox
-        eventsModuleCheckbox.nextKeyView = inboxModuleCheckbox
-        inboxModuleCheckbox.nextKeyView = quickAddModuleCheckbox
-        quickAddModuleCheckbox.nextKeyView = toggleDockRecorder
+        eventsModuleCheckbox.nextKeyView = pomodoroModuleCheckbox
+        pomodoroModuleCheckbox.nextKeyView = toggleDockRecorder
         toggleDockRecorder.nextKeyView = quickAddRecorder
         quickAddRecorder.nextKeyView = quickCaptureRecorder
     }
@@ -149,8 +145,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             dateModuleCheckbox,
             tasksModuleCheckbox,
             eventsModuleCheckbox,
-            inboxModuleCheckbox,
-            quickAddModuleCheckbox,
+            pomodoroModuleCheckbox,
         ])
         .with(orientation: .vertical)
     }()
@@ -239,8 +234,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             dateModuleCheckbox,
             tasksModuleCheckbox,
             eventsModuleCheckbox,
-            inboxModuleCheckbox,
-            quickAddModuleCheckbox,
+            pomodoroModuleCheckbox,
         ]
         for control in dependentControls {
             viewModel.edgeDockEnabled
@@ -279,10 +273,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             (.date, dateModuleCheckbox),
             (.tasks, tasksModuleCheckbox),
             (.events, eventsModuleCheckbox),
-            (.inbox, inboxModuleCheckbox),
-            (.quickAdd, quickAddModuleCheckbox),
+            (.pomodoro, pomodoroModuleCheckbox),
         ]
-        let canonicalOrder = modulePairs.map(\.kind.rawValue)
 
         for (kind, checkbox) in modulePairs {
             viewModel.edgeDockEnabledModules
@@ -293,18 +285,23 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             checkbox.rx.state
                 .skip(1)
                 .withLatestFrom(viewModel.edgeDockEnabledModules) { state, current in
-                    var active = Set(current)
-                    if state == .on {
-                        active.insert(kind.rawValue)
-                    } else {
-                        active.remove(kind.rawValue)
-                    }
-                    let ordered = canonicalOrder.filter { active.contains($0) }
-                    let extras = current.filter { !canonicalOrder.contains($0) && active.contains($0) }
-                    return ordered + extras
+                    Self.enabledModules(current, updating: kind, isEnabled: state == .on)
                 }
                 .bind(to: viewModel.edgeDockEnabledModulesObserver)
                 .disposed(by: disposeBag)
         }
+    }
+
+    nonisolated static func enabledModules(_ current: [String], updating kind: EdgeDockModuleKind, isEnabled: Bool) -> [String] {
+        let canonicalOrder = EdgeDockModuleKind.activeDockCases.map(\.rawValue)
+        var active = Set(current)
+        if isEnabled {
+            active.insert(kind.rawValue)
+        } else {
+            active.remove(kind.rawValue)
+        }
+        let ordered = canonicalOrder.filter { active.contains($0) }
+        let extras = current.filter { !canonicalOrder.contains($0) && active.contains($0) }
+        return ordered + extras
     }
 }
