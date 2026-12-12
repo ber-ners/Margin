@@ -361,6 +361,18 @@ final class TimelineCanvasView: NSView {
                     ? timeRange : String(timeRange.prefix(5))
                 (timeText as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
             }
+
+            // Notes render inside the card. The cardPath clip above makes the card
+            // behave like a small window: whatever doesn't fit is hidden automatically.
+            if let notes = item.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let noteAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 10),
+                    .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
+                ]
+                let noteY = rect.minY + (rect.height >= 40 ? 37 : 22)
+                let noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 12), height: 400)
+                (notes as NSString).draw(with: noteRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: noteAttrs)
+            }
         }
     }
 

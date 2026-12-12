@@ -24,6 +24,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
+- Show event and task notes inside Workspace timeline cards; overflow is clipped automatically when a card is short.
 - Add Margin branding (`CFBundleDisplayName = Margin`), native `AppIcon.appiconset` / `AppIcon.icns`, Calendr & Token Monitor MIT credits in `AboutViewController` and `THIRD_PARTY_NOTICES.md`, and VoiceOver accessibility + `nextKeyView` keyboard order across Edge Dock and Quick Capture.
 - Add Quick Capture (`CapturePanel` / `CaptureView` / `CaptureStore` / `CaptureConverter`) from the Edge Dock or a configurable global shortcut (`.quickCapture`), with a searchable local Inbox that can convert captures into reminders or events.
 - Connect the Edge Dock's Date, Tasks, Events, and Quick Add views to live EventKit data, with an Edge Dock settings tab and global shortcuts.
