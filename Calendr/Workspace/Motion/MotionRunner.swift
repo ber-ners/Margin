@@ -28,7 +28,7 @@ final class MotionRunner {
         reduceMotion = MarginMotion.reduceMotionEnabled
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
-            selector: #selector(accessibilityOptionsChanged),
+            selector: #selector(accessibilityOptionsChanged(_:)),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil
         )
@@ -122,17 +122,19 @@ final class MotionRunner {
         stopTimerIfIdle()
     }
 
-    @objc private func accessibilityOptionsChanged() {
-        let enabled = MarginMotion.reduceMotionEnabled
-        guard enabled != reduceMotion else { return }
-        reduceMotion = enabled
-        guard enabled else { return }
+    @objc private func accessibilityOptionsChanged(_ notification: Notification) {
+        reduceMotion = MarginMotion.reduceMotionEnabled
+        if reduceMotion { finishAll() }
+    }
 
-        let pending = animations
-        animations.removeAll()
-        for (key, animation) in pending {
-            guard animations[key] == nil else { continue }
+    /// Commit the latest targets when a view disappears. Removing the keyed
+    /// entry after its update lets disclosure delegates read the final height.
+    func finishAll() {
+        for (key, animation) in animations {
+            guard animations[key]?.id == animation.id else { continue }
             animation.update(1)
+            guard animations[key]?.id == animation.id else { continue }
+            animations[key] = nil
             animation.completion?()
         }
         stopTimerIfIdle()

@@ -113,6 +113,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         applyTheme()
     }
 
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        motionRunner.finishAll()
+    }
+
     func focusQuickCapture() {
         view.window?.makeFirstResponder(captureField)
     }
@@ -295,7 +300,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         )
         .observe(on: MainScheduler.instance)
         .bind { [weak self] focus, calendar in
-            self?.miniCalendar.configure(focus: focus, calendar: calendar)
+            guard let self else { return }
+            miniCalendar.configure(focus: focus, today: viewModel.dateProvider.now, calendar: calendar)
         }
         .disposed(by: disposeBag)
 
@@ -678,6 +684,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         let target: CGFloat = expandedTaskIDs.contains(id) ? 1 : 0
         let key = "disclosure.\(id.uuidString)"
         let from = expansionProgress[id] ?? (target == 1 ? 0 : 1)
+        expansionProgress[id] = from
         motionRunner.run(key, timing: MarginMotion.disclosure, update: { [weak self] progress in
             guard let self else { return }
             expansionProgress[id] = MarginMotion.lerp(from, target, progress)
@@ -1414,13 +1421,9 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     }
 
     @objc private func handleToggle() {
-        guard var task else { return }
+        guard let task else { return }
         animateCompletion()
-        task.isCompleted.toggle()
-        self.task = task
-        titleField.stringValue = task.title
-        applyVisuals()
-        onToggleCompleted?(task.isCompleted)
+        onToggleCompleted?(!task.isCompleted)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -1815,6 +1818,7 @@ private final class SidebarMonthView: NSView {
     private var gridView: NSStackView!
     private let selectionLayer = CALayer()
     private var lastSelectedDay: Date?
+    private var today = Date()
     private weak var selectedDayButton: NSButton?
     private var hasConfigured = false
 
@@ -1911,7 +1915,8 @@ private final class SidebarMonthView: NSView {
         refresh()
     }
 
-    func configure(focus: Date, calendar: Calendar) {
+    func configure(focus: Date, today: Date, calendar: Calendar) {
+        self.today = today
         self.calendar = calendar
         self.focus = focus
         let nextMonth = calendar.dateInterval(of: .month, for: focus)?.start ?? focus
@@ -1960,9 +1965,18 @@ private final class SidebarMonthView: NSView {
             button.isHidden = hideRow
             let selected = calendar.isDate(date, inSameDayAs: focus)
             let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
-            let today = calendar.isDateInToday(date)
+            let isToday = calendar.isDate(date, inSameDayAs: today)
             let color = selected ? MarginTheme.canvasBackground(isDark: dark)
-                : (today ? MarginTheme.currentTimeRed : (inMonth ? primary : MarginTheme.subtleText(isDark: dark)))
+                : (isToday ? MarginTheme.currentTimeRed : (inMonth ? primary : MarginTheme.subtleText(isDark: dark)))
+            if let lastSelectedDay, lastSelectedDay != focus,
+               calendar.isDate(lastSelectedDay, equalTo: focus, toGranularity: .month),
+               selected || calendar.isDate(date, inSameDayAs: lastSelectedDay),
+               !MarginMotion.reduceMotionEnabled {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = MarginMotion.selection.duration
+                button.layer?.add(fade, forKey: "day.title")
+            }
             button.layer?.backgroundColor = NSColor.clear.cgColor
             button.attributedTitle = NSAttributedString(
                 string: String(calendar.component(.day, from: date)),

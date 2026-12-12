@@ -83,6 +83,11 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
         runner.cancelAll()
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        runner.finishAll()
+    }
+
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: Self.collapsedWidth)
     }

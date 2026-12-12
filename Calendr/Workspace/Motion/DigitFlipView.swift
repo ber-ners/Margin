@@ -29,6 +29,11 @@ final class DigitFlipView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        runner.finishAll()
+    }
+
     override var intrinsicContentSize: NSSize {
         NSSize(width: cellWidths.reduce(0, +), height: ceil(font.ascender + font.descender + 4))
     }
@@ -37,13 +42,16 @@ final class DigitFlipView: NSView {
         super.layout()
         var x: CGFloat = 0
         for (cell, width) in zip(cells, cellWidths) {
-            cell.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            let rect = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            if cell.frame != rect { cell.frame = rect }
             x += width
         }
     }
 
     private func measure() {
-        cellWidths = cells.map { ($0.target as NSString).size(withAttributes: [.font: font]).width }
+        let widths = cells.map { ($0.target as NSString).size(withAttributes: [.font: font]).width }
+        guard widths != cellWidths else { return }
+        cellWidths = widths
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -90,13 +98,15 @@ private final class GlyphView: NSView {
         self.angle = angle
         guard let layer else { return }
         // AppKit owns the backing layer's anchor. Rotate about the glyph center.
+        let x = bounds.width * (0.5 - layer.anchorPoint.x)
         let y = bounds.height * (0.5 - layer.anchorPoint.y)
         var transform = CATransform3DIdentity
         if angle != 0 {
-            transform = CATransform3DMakeTranslation(0, y, 0)
-            transform.m34 = -1 / max(160, bounds.height * 12)
+            var perspective = CATransform3DIdentity
+            perspective.m34 = -1 / max(160, bounds.height * 12)
+            transform = CATransform3DConcat(perspective, CATransform3DMakeTranslation(x, y, 0))
             transform = CATransform3DRotate(transform, angle, 1, 0, 0)
-            transform = CATransform3DTranslate(transform, 0, -y, 0)
+            transform = CATransform3DTranslate(transform, -x, -y, 0)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -111,13 +121,13 @@ private final class GlyphView: NSView {
         let edge: CGFloat = forward ? .pi / 2 : -.pi / 2
         // Reversing before the handoff only needs to unfold the visible face.
         if visible == value {
-            runner.run(key, timing: MarginMotion.focus) { [weak self] t in
+            runner.run(key, timing: MarginMotion.focus, update: { [weak self] t in
                 self?.render(value, angle: start * (1 - t))
-            }
+            })
             return
         }
         let split = CGFloat(MarginMotion.digitFlipFirstPhase / MarginMotion.digitFlip.duration)
-        runner.run(key, timing: MarginMotion.digitFlip) { [weak self] t in
+        runner.run(key, timing: MarginMotion.digitFlip, update: { [weak self] t in
             if t < split {
                 let q = MarginMotion.easeInQuad(t / split)
                 self?.render(visible, angle: MarginMotion.lerp(start, edge, q))
@@ -125,7 +135,7 @@ private final class GlyphView: NSView {
                 let q = MarginMotion.easeOutQuad((t - split) / (1 - split))
                 self?.render(value, angle: -edge * (1 - q))
             }
-        }
+        })
     }
 
     var glyph: String = "" {

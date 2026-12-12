@@ -89,6 +89,12 @@ final class WorkspaceCalendarViewController: NSViewController {
         applyTheme()
     }
 
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        motionRunner.cancel("scroll")
+        motionRunner.finishAll()
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
         NSLog("DEBUG viewDidAppear header=\(dayHeaderView.bounds.width) clip=\(timelineScrollView.contentView.bounds.width) canvas=\(timelineCanvas.bounds.width) frame=\(timelineCanvas.frame)")
@@ -436,7 +442,9 @@ final class WorkspaceCalendarViewController: NSViewController {
             let weekday = DateFormatter(template: "EEE", calendar: cal).string(from: focus)
             period = "\(dayFormatter.string(from: focus)) · \(weekday)"
         }
-        periodLabel.display(period, forward: forward, animated: animate)
+        let rangeChanged = mode == .week && previousMode == .week && !visibleDays.isEmpty && dates != visibleDays
+        let rangeForward = animate ? forward : (dates.first ?? focus) >= (visibleDays.first ?? focus)
+        periodLabel.display(period, forward: rangeForward, animated: animate || rangeChanged)
     }
 
     private func applyTheme(moveModePill: Bool = true) {
@@ -877,7 +885,14 @@ private final class WorkspaceDayHeaderView: NSView {
 
     override var isFlipped: Bool { true }
 
+    private var labels: [(weekday: String, number: String)] = []
+
     func configure(days: [Date], today: Date, calendar: Calendar) {
+        if self.days != days || self.calendar != calendar {
+            let weekday = DateFormatter(template: "EEE", calendar: calendar)
+            let day = DateFormatter(format: "d", calendar: calendar)
+            labels = days.map { (weekday.string(from: $0), day.string(from: $0)) }
+        }
         self.days = days
         self.today = today
         self.calendar = calendar
@@ -898,9 +913,6 @@ private final class WorkspaceDayHeaderView: NSView {
         context?.translateBy(x: contentOffsetX, y: 0)
         context?.setAlpha(contentAlpha)
 
-        let weekdayFmt = DateFormatter(template: "EEE", calendar: calendar)
-        let dayNumFmt = DateFormatter(format: "d", calendar: calendar)
-
         for (idx, day) in days.enumerated() {
             guard columnFrames.indices.contains(idx) else { continue }
             let column = columnFrames[idx]
@@ -917,14 +929,14 @@ private final class WorkspaceDayHeaderView: NSView {
                 MarginTheme.todayColumnBackground(isDark: isDark).setFill()
                 NSRect(x: x, y: 0, width: colWidth, height: bounds.height).fill()
             }
-            let weekday = weekdayFmt.string(from: day) as NSString
+            let weekday = labels[idx].weekday as NSString
             let wAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
             ]
             let wSize = weekday.size(withAttributes: wAttrs)
             let labelWidth = min(wSize.width, max(0, colWidth - 34))
-            let dayNum = dayNumFmt.string(from: day)
+            let dayNum = labels[idx].number
             let dAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold),
                 .foregroundColor: isToday ? NSColor.white : MarginTheme.primaryText(isDark: isDark)
