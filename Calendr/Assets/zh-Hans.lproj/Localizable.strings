@@ -311,3 +311,26 @@
 "tooltips.toolbar.open_menu" = "打开菜单";
 
 "calendars.source.others" = "其他";
+
+// MARK: - Dock visibility
+"settings.general.dock_visibility" = "程序坞图标";
+"settings.general.dock_visibility.automatic" = "自动";
+"settings.general.dock_visibility.always_show" = "始终显示";
+"settings.general.dock_visibility.menu_bar_only" = "仅菜单栏";
+
+// MARK: - Workspace
+"workspace.capture_placeholder" = "+ 记录想法或待办...";
+"workspace.inbox" = "收件箱";
+"workspace.today" = "今天";
+"workspace.scheduled" = "已排期";
+"workspace.unscheduled" = "未排期";
+"workspace.lists" = "列表";
+"workspace.new_list" = "新建列表";
+"workspace.view.day" = "日";
+"workspace.view.week" = "周";
+"workspace.view.month" = "月";
+"workspace.scheduled_hours" = "计划时长";
+
+// MARK: - Edge Dock local-mode access notices
+"edge_dock.events.access_message" = "本地日历已就绪。授予日历权限以包含系统日程。";
+"edge_dock.tasks.access_message" = "本地任务已就绪。授予提醒事项权限以包含系统提醒。";
