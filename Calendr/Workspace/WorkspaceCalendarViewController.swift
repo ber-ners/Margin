@@ -17,6 +17,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private let backgroundView = NSVisualEffectView()
     private let tintOverlay = NSView()
+    private let foregroundContainer = NSView()
 
     // Top Header
     private let monthTitleLabel = NSTextField(labelWithString: "")
@@ -77,22 +78,32 @@ final class WorkspaceCalendarViewController: NSViewController {
         super.viewDidAppear()
         if !hasScrolledToInitialHour {
             hasScrolledToInitialHour = true
-            scrollToHour(7.5)
+            scrollToInitialHour()
         }
     }
 
     // MARK: - Setup
 
     private func setUpViews() {
+        view.wantsLayer = true
+
         backgroundView.material = .hudWindow
         backgroundView.blendingMode = .behindWindow
         backgroundView.state = .active
+        backgroundView.wantsLayer = true
+        backgroundView.layer?.zPosition = -20
         view.addSubview(backgroundView)
         backgroundView.edges(equalTo: view)
 
         tintOverlay.wantsLayer = true
+        tintOverlay.layer?.zPosition = -10
         view.addSubview(tintOverlay)
         tintOverlay.edges(equalTo: view)
+
+        foregroundContainer.wantsLayer = true
+        foregroundContainer.layer?.zPosition = 10
+        view.addSubview(foregroundContainer)
+        foregroundContainer.edges(equalTo: view)
 
         // Top Bar
         monthTitleLabel.font = .systemFont(ofSize: 20, weight: .bold)
@@ -215,38 +226,43 @@ final class WorkspaceCalendarViewController: NSViewController {
             self?.viewModel.navigate(date: date, mode: .day)
         }
 
-        view.addSubview(topBar)
-        view.addSubview(topDivider)
-        view.addSubview(dayHeaderView)
-        view.addSubview(dayHeaderDivider)
-        view.addSubview(timelineScrollView)
-        view.addSubview(monthGridView)
+        foregroundContainer.addSubview(topBar)
+        foregroundContainer.addSubview(topDivider)
+        foregroundContainer.addSubview(dayHeaderView)
+        foregroundContainer.addSubview(dayHeaderDivider)
+        foregroundContainer.addSubview(timelineScrollView)
+        foregroundContainer.addSubview(monthGridView)
 
-        topBar.top(equalTo: view, constant: 12)
-        topBar.leading(equalTo: view, constant: 20)
-        topBar.trailing(equalTo: view, constant: -20)
+        topBar.wantsLayer = true
+        topBar.top(equalTo: foregroundContainer, constant: 12)
+        topBar.leading(equalTo: foregroundContainer, constant: 20)
+        topBar.trailing(equalTo: foregroundContainer, constant: -20)
 
         topDivider.top(equalTo: topBar.bottomAnchor, constant: 10)
-        topDivider.leading(equalTo: view)
-        topDivider.trailing(equalTo: view)
+        topDivider.leading(equalTo: foregroundContainer)
+        topDivider.trailing(equalTo: foregroundContainer)
 
+        dayHeaderView.wantsLayer = true
+        dayHeaderView.clipsToBounds = true
         dayHeaderView.top(equalTo: topDivider.bottomAnchor)
-        dayHeaderView.leading(equalTo: view)
-        dayHeaderView.trailing(equalTo: view)
+        dayHeaderView.leading(equalTo: foregroundContainer)
+        dayHeaderView.trailing(equalTo: foregroundContainer)
 
         dayHeaderDivider.top(equalTo: dayHeaderView.bottomAnchor)
-        dayHeaderDivider.leading(equalTo: view)
-        dayHeaderDivider.trailing(equalTo: view)
+        dayHeaderDivider.leading(equalTo: foregroundContainer)
+        dayHeaderDivider.trailing(equalTo: foregroundContainer)
 
         timelineScrollView.top(equalTo: dayHeaderDivider.bottomAnchor)
-        timelineScrollView.leading(equalTo: view)
-        timelineScrollView.trailing(equalTo: view)
-        timelineScrollView.bottom(equalTo: view)
+        timelineScrollView.leading(equalTo: foregroundContainer)
+        timelineScrollView.trailing(equalTo: foregroundContainer)
+        timelineScrollView.bottom(equalTo: foregroundContainer)
 
+        monthGridView.wantsLayer = true
+        monthGridView.clipsToBounds = true
         monthGridView.top(equalTo: topDivider.bottomAnchor)
-        monthGridView.leading(equalTo: view)
-        monthGridView.trailing(equalTo: view)
-        monthGridView.bottom(equalTo: view)
+        monthGridView.leading(equalTo: foregroundContainer)
+        monthGridView.trailing(equalTo: foregroundContainer)
+        monthGridView.bottom(equalTo: foregroundContainer)
     }
 
     private func setUpBindings() {
@@ -381,6 +397,13 @@ final class WorkspaceCalendarViewController: NSViewController {
         button.size(equalTo: 24)
     }
 
+    private func scrollToInitialHour() {
+        let comps = viewModel.dateProvider.calendar.dateComponents([.hour, .minute], from: viewModel.dateProvider.now)
+        let nowHour = CGFloat(comps.hour ?? 8) + CGFloat(comps.minute ?? 0) / 60.0
+        let targetHour = nowHour > 16.5 ? min(15.0, max(7.5, nowHour - 8.0)) : 7.5
+        scrollToHour(targetHour)
+    }
+
     private func scrollToHour(_ hour: CGFloat) {
         let y = hour * TimelineLayout.defaultHourHeight
         timelineScrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
@@ -483,8 +506,6 @@ private final class WorkspaceDayHeaderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isDark = MarginTheme.isDark(effectiveAppearance)
-        MarginTheme.canvasBackground(isDark: isDark).setFill()
-        dirtyRect.fill()
 
         guard !days.isEmpty else { return }
         let colWidth = TimelineLayout.dayColumnWidth(canvasWidth: bounds.width, dayCount: days.count)
@@ -554,8 +575,6 @@ private final class WorkspaceMonthGridView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isDark = MarginTheme.isDark(effectiveAppearance)
-        MarginTheme.canvasBackground(isDark: isDark).setFill()
-        dirtyRect.fill()
 
         guard !dates.isEmpty else { return }
         let cols = 7

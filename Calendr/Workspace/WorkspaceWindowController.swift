@@ -31,6 +31,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.title = "Margin"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
