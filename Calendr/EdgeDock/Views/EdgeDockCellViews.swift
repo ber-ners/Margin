@@ -718,6 +718,8 @@ private final class EdgeDockRingIndicatorView: EdgeDockFlippedView {
 /// a vertically centered caption / value pair.
 final class EdgeDockStatCellView: EdgeDockFlippedView {
 
+    var onSelect: (() -> Void)?
+
     var showsTopDivider: Bool {
         didSet {
             if oldValue != showsTopDivider { applyDividerVisibility() }
@@ -751,6 +753,21 @@ final class EdgeDockStatCellView: EdgeDockFlippedView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshAppearance()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onSelect?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect?()
+        return true
     }
 
     func apply(item: EdgeDockStatItem, isCompact: Bool, showsTopDivider: Bool) {
@@ -824,7 +841,7 @@ final class EdgeDockStatCellView: EdgeDockFlippedView {
 
     private func updateAccessibility() {
         setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
+        setAccessibilityRole(.button)
         setAccessibilityLabel("\(item.label), \(item.valueText)")
         setAccessibilityIdentifier("edgeDock.stat.\(item.kind.rawValue)")
     }

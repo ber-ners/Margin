@@ -35,6 +35,7 @@ struct EdgeDockStatItem: Identifiable, Equatable {
 
 struct EdgeDockPomodoroState: Equatable {
     let isRunning: Bool
+    let hasSession: Bool
     let remainingSeconds: Int
     let totalSeconds: Int
     let remainingText: String
@@ -44,6 +45,7 @@ struct EdgeDockPomodoroState: Equatable {
 
     static let mockPreview = Self(
         isRunning: true,
+        hasSession: true,
         remainingSeconds: 18 * 60 + 42,
         totalSeconds: 25 * 60,
         remainingText: "18:42",

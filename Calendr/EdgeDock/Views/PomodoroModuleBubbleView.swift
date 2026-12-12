@@ -22,9 +22,13 @@ private let pomodoroMintColor = NSColor(
 /// so the bubble can be previewed on its own before real timer state is wired in.
 final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
+    var onPauseResume: (() -> Void)?
+    var onReset: (() -> Void)?
+
     private var remainingText = "18:42"
     private var progress: Double = 0.75
     private var isFocusing = true
+    private var hasSession = true
     private var phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
     private var todayFocusText = "2h 35m"
     private var weekFocusText = "18h 20m"
@@ -86,6 +90,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         remainingText: String = "18:42",
         progress: Double = 0.75,
         isFocusing: Bool = true,
+        hasSession: Bool = true,
         phaseTitle: String = Strings.EdgeDock.Pomodoro.focusCycle,
         todayFocusText: String = "2h 35m",
         weekFocusText: String = "18h 20m",
@@ -94,10 +99,12 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         self.remainingText = remainingText
         self.progress = progress
         self.isFocusing = isFocusing
+        self.hasSession = hasSession
         self.phaseTitle = phaseTitle
         self.todayFocusText = todayFocusText
         self.weekFocusText = weekFocusText
         self.monthFocusText = monthFocusText
+        previewNoteLabel.isHidden = true
 
         applyState()
         applyAppearance()
@@ -263,7 +270,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             let buttonFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
             let pauseResumeTitle = isFocusing
                 ? Strings.EdgeDock.Pomodoro.pause
-                : Strings.EdgeDock.Pomodoro.resume
+                : (hasSession ? Strings.EdgeDock.Pomodoro.resume : Strings.EdgeDock.Pomodoro.start)
             pauseResumeButton.attributedTitle = NSAttributedString(
                 string: pauseResumeTitle,
                 attributes: [.foregroundColor: primary, .font: buttonFont]
@@ -284,22 +291,11 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     // MARK: - Actions
 
     @objc private func handlePauseResume() {
-        isFocusing.toggle()
-        applyState()
-        applyAppearance()
+        onPauseResume?()
     }
 
     @objc private func handleReset() {
-        // Restore the preview state so the mock bubble always resets to a clean baseline.
-        remainingText = "18:42"
-        progress = 0.75
-        isFocusing = true
-        phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
-        todayFocusText = "2h 35m"
-        weekFocusText = "18h 20m"
-        monthFocusText = "76h 15m"
-        applyState()
-        applyAppearance()
+        onReset?()
     }
 }
 

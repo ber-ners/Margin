@@ -114,6 +114,8 @@ final class EdgeDockViewModel {
     private let scheduler: SchedulerType
     private let captureStore: CaptureStoring?
     private let captureConverter: CaptureConverting?
+    private let pomodoroTimer: PomodoroTimer?
+    private let focusStore: FocusStoring?
     private let selectedDate = BehaviorSubject<Date?>(value: nil)
     private let inboxSearchQuery = BehaviorSubject(value: "")
     private let refreshRequests = PublishSubject<Void>()
@@ -129,6 +131,8 @@ final class EdgeDockViewModel {
         captureStore: CaptureStoring? = nil,
         captureConverter: CaptureConverting? = nil,
         workspaceDataProvider: WorkspaceDataProviding? = nil,
+        pomodoroTimer: PomodoroTimer? = nil,
+        focusStore: FocusStoring? = nil,
         alwaysIncludeUnscheduled: Bool = false
     ) {
         self.calendarService = calendarService
@@ -138,6 +142,8 @@ final class EdgeDockViewModel {
         self.scheduler = scheduler
         self.captureStore = captureStore
         self.captureConverter = captureConverter
+        self.pomodoroTimer = pomodoroTimer
+        self.focusStore = focusStore
         isEnabled = settings.edgeDockEnabled.distinctUntilChanged().observe(on: scheduler)
 
         let workspaceChanges: Observable<Void>
@@ -273,8 +279,51 @@ final class EdgeDockViewModel {
                 )
             }
 
-        let dashboard = Observable.combineLatest(clock, dates, queries, data, inbox)
-            .compactMap { time, date, query, response, inbox -> EdgeDockDashboardSnapshot? in
+        let pomodoroState: Observable<EdgeDockPomodoroState> = pomodoroTimer?
+            .state
+            .map { state in
+                EdgeDockPomodoroState(
+                    isRunning: state.isRunning,
+                    hasSession: state.hasSession,
+                    remainingSeconds: state.remainingSeconds,
+                    totalSeconds: state.totalSeconds,
+                    remainingText: Self.clockText(state.remainingSeconds),
+                    progress: state.progress,
+                    phaseTitle: state.phaseTitle,
+                    statusText: state.statusText
+                )
+            }
+            .distinctUntilChanged()
+            .share(replay: 1)
+            ?? .just(.mockPreview)
+
+        let focusStatsState: Observable<EdgeDockFocusStatsState> = focusStore.map { store in
+            Observable.combineLatest(store.sessions, clock)
+                .map { sessions, time -> EdgeDockFocusStatsState in
+                    var mondayFirst = time.day.calendar
+                    mondayFirst.firstWeekday = 2
+                    let todayStart = time.day.calendar.startOfDay(for: time.now)
+                    let todayEnd = time.day.calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
+                    let weekStart = mondayFirst.dateInterval(of: .weekOfYear, for: time.now)?.start ?? todayStart
+                    let weekEnd = mondayFirst.date(byAdding: .day, value: 7, to: weekStart) ?? todayStart
+                    let month = time.day.calendar.dateInterval(of: .month, for: time.now)
+                    func total(from start: Date, to end: Date) -> TimeInterval {
+                        sessions.filter { $0.endDate > start && $0.startDate < end }
+                            .reduce(0) { $0 + $1.duration }
+                    }
+                    return EdgeDockFocusStatsState(
+                        todayText: AnalyticsFormat.duration(total(from: todayStart, to: todayEnd)),
+                        weekText: AnalyticsFormat.duration(total(from: weekStart, to: weekEnd)),
+                        monthText: AnalyticsFormat.duration(total(from: month?.start ?? todayStart,
+                                                                 to: month?.end ?? todayEnd))
+                    )
+                }
+                .distinctUntilChanged()
+                .share(replay: 1)
+        } ?? .just(.mockPreview)
+
+        let dashboard = Observable.combineLatest(clock, dates, queries, data, inbox, pomodoroState, focusStatsState)
+            .compactMap { time, date, query, response, inbox, pomodoro, focusStats -> EdgeDockDashboardSnapshot? in
                 guard time.day == date.0, time.day == query.day else { return nil }
                 let data = response.flatMap { $0.0 == query ? $0.1 : nil }
                     ?? DashboardData.empty(showUndated: query.canShowUndated)
@@ -283,7 +332,9 @@ final class EdgeDockViewModel {
                     tasks: data.tasks,
                     events: eventsState(for: data.events, now: time.now, calendar: time.day.calendar),
                     authorization: query.authorization,
-                    inbox: inbox
+                    inbox: inbox,
+                    pomodoro: pomodoro,
+                    focusStats: focusStats
                 )
             }
             .distinctUntilChanged()
@@ -465,6 +516,20 @@ final class EdgeDockViewModel {
 
     func refresh() {
         refreshRequests.onNext(())
+    }
+
+    // MARK: - Pomodoro controls
+
+    func togglePomodoro() { pomodoroTimer?.toggle() }
+
+    func resetPomodoro() { pomodoroTimer?.reset() }
+
+    func startPomodoro(taskId: UUID?, listId: UUID?, taskTitle: String?) {
+        pomodoroTimer?.start(taskId: taskId, listId: listId, taskTitle: taskTitle)
+    }
+
+    private static func clockText(_ seconds: Int) -> String {
+        String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 
     private func mutate(_ operation: @escaping () -> Completable) -> Completable {

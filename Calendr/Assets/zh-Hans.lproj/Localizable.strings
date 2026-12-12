@@ -100,6 +100,7 @@
 "edge_dock.pomodoro.preview_note" = "专注计时与统计预览（模拟数据）";
 "edge_dock.pomodoro.pause" = "暂停";
 "edge_dock.pomodoro.resume" = "继续";
+"edge_dock.pomodoro.start" = "开始";
 "edge_dock.pomodoro.reset" = "重置";
 
 "inbox.title" = "收件箱";

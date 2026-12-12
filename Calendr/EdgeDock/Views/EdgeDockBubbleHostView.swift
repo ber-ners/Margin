@@ -40,6 +40,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onDeleteCapture: ((UUID) -> Void)?
     var onOpenQuickCapture: (() -> Void)?
     var onInboxLayoutChange: (() -> Void)?
+    var onPomodoroPauseResume: (() -> Void)?
+    var onPomodoroReset: (() -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
     private var latestSnapshot: EdgeDockDashboardSnapshot?
@@ -123,6 +125,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 remainingText: pomodoro.remainingText,
                 progress: pomodoro.progress,
                 isFocusing: pomodoro.isRunning,
+                hasSession: pomodoro.hasSession,
                 phaseTitle: pomodoro.phaseTitle,
                 todayFocusText: stats.todayText,
                 weekFocusText: stats.weekText,
@@ -228,6 +231,13 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         eventsView.onOpenPrivacySettings = { [weak self] entity in
             self?.onOpenPrivacySettings?(entity)
+        }
+
+        pomodoroView.onPauseResume = { [weak self] in
+            self?.onPomodoroPauseResume?()
+        }
+        pomodoroView.onReset = { [weak self] in
+            self?.onPomodoroReset?()
         }
     }
 

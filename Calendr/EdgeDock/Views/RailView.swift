@@ -72,6 +72,7 @@ final class RailView: EdgeDockFlippedView {
     }
 
     var onSelectModule: ((Int) -> Void)?
+    var onSelectStat: ((EdgeDockStatKind) -> Void)?
     var onHoverModule: ((Int?) -> Void)?
 
     private let stackView = NSStackView(.vertical)
@@ -271,6 +272,7 @@ final class RailView: EdgeDockFlippedView {
                 isCompact: isCompact,
                 showsTopDivider: index == 0
             )
+            cell.onSelect = { [weak self] in self?.onSelectStat?(item.kind) }
             stackView.addArrangedSubview(cell)
             cell.width(equalTo: stackView.widthAnchor)
             statViews.append(cell)

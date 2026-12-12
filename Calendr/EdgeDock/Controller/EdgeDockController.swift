@@ -12,6 +12,7 @@ final class EdgeDockController: NSObject {
     private var dashboardDisposeBag = DisposeBag()
 
     var onOpenCalendar: ((Date) -> Void)?
+    var onOpenAnalytics: ((AnalyticsPeriod) -> Void)?
     var onRevealEvent: ((EventModel) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
@@ -126,6 +127,15 @@ final class EdgeDockController: NSObject {
         pointerTracker.onRailClick = { [weak self] point in self?.clickRail(at: point) }
         pointerTracker.onRailDrag = { [weak self] start, point, ended in self?.dragRail(from: start, to: point, ended: ended) }
         railPanel.railView.onSelectModule = { [weak self] index in self?.selectCell(index) }
+        railPanel.railView.onSelectStat = { [weak self] kind in
+            let period: AnalyticsPeriod
+            switch kind {
+            case .todayFocus: period = .day
+            case .weekFocus: period = .week
+            case .monthFocus: period = .month
+            }
+            self?.onOpenAnalytics?(period)
+        }
 
         fullScreenMonitor.screen = { [weak self] in self?.activeScreen }
         fullScreenMonitor.onSample = { [weak self] isFullScreen in self?.fullScreenDidChange(isFullScreen) }
@@ -139,6 +149,8 @@ final class EdgeDockController: NSObject {
         bubbleView.onEscape = { [weak self] in self?.dismissBubble() }
         bubblePanel.onEscapePressed = { [weak self] in self?.dismissBubble() }
         bubbleView.onSelectDate = { [weak self] in self?.viewModel.selectDate($0) }
+        bubbleView.onPomodoroPauseResume = { [weak self] in self?.viewModel.togglePomodoro() }
+        bubbleView.onPomodoroReset = { [weak self] in self?.viewModel.resetPomodoro() }
         bubbleView.onOpenCalendarApp = { [weak self] in
             guard let self, let date = dashboard?.date.selectedDate else { return }
             onOpenCalendar?(date)

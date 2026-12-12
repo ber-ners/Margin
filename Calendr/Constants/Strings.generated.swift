@@ -299,6 +299,8 @@ internal enum Strings {
       internal static let pause = Strings.tr("Localizable", "edge_dock.pomodoro.pause", fallback: "Pause")
       /// Resume
       internal static let resume = Strings.tr("Localizable", "edge_dock.pomodoro.resume", fallback: "Resume")
+      /// Start
+      internal static let start = Strings.tr("Localizable", "edge_dock.pomodoro.start", fallback: "Start")
       /// Reset
       internal static let reset = Strings.tr("Localizable", "edge_dock.pomodoro.reset", fallback: "Reset")
       /// Mock timer & focus stats preview

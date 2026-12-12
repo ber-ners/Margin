@@ -100,6 +100,7 @@
 "edge_dock.pomodoro.preview_note" = "Mock timer & focus stats preview";
 "edge_dock.pomodoro.pause" = "Pause";
 "edge_dock.pomodoro.resume" = "Resume";
+"edge_dock.pomodoro.start" = "Start";
 "edge_dock.pomodoro.reset" = "Reset";
 
 "inbox.title" = "Inbox";
