@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Add native Workspace motion: 3D digit flip on the date heading, animated day/week and 7D/5D column reflow, overlapping time-block reflow, sliding selections, task disclosure, an expanding search capsule, and a one-shot current-time highlight after Today. All animations are interruptible and honor Reduce Motion.
 - Expand a task directly in Scheduled to see all its sessions and jump to a time on the calendar. Remove the separate task panel.
 
 - Plan one task across multiple dates with individual durations or Option-drag its calendar block to add another session.
