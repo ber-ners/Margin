@@ -11,8 +11,8 @@ This repo splits agent guidance by concern:
 
 - **Margin** is a native macOS screen-edge calendar, reminders, and quick-capture workbench (Edge Dock with `Peek`, `Rail`, and `Bubble` panels).
 - **Base project**: [`Calendr`](.) is the primary Margin codebase. Preserve upstream Calendr licensing, copyright notices, and existing menu bar workflows.
-- **Read-only reference**: `../references/token-monitor` is a **strictly read-only** UI and interaction reference. **Never modify** any file inside `../references/token-monitor`.
-- **Planning & audit docs**: See `../docs/feasibility-report.md`, `../docs/implementation-phases.md`, and `../docs/private-api-audit.md`.
+- **Read-only reference**: `references/token-monitor` is a **strictly read-only** UI and interaction reference. **Never modify** any file inside `references/token-monitor`.
+- **Planning & audit docs**: See `docs/feasibility-report.md`, `docs/implementation-phases.md`, and `docs/private-api-audit.md`.
 
 ## Technology stack & architecture constraints
 
@@ -22,7 +22,7 @@ This repo splits agent guidance by concern:
 - **EventKit**: System calendar events and reminders are managed via EventKit (`CalendarServiceProvider`). Keep Quick Capture / local Inbox completely separate from EventKit and Apple Notes.
 - **Core Graphics & Core Animation on demand**: Use `CGPath` / `NSBezierPath`, `NSVisualEffectView.maskImage`, `CAShapeLayer`, and Core Animation / AppKit animation for custom concave-shoulder shapes, wide-neck bubbles, and damped spring transitions.
 - **Strictly prohibited stack**: **Never** introduce Electron, `WKWebView` / WebView UI, or external backend services.
-- **Public API boundary**: New Margin modules (`Calendr/EdgeDock/`, `Calendr/QuickCapture/`) must use **public macOS APIs only**. Do not introduce `SkyLight`, `ReminderKit` KVC, `_setPreventsActivation:`, `safeValue(forKey:)`, `dlopen`, `dlsym`, or private selectors. Existing Calendr private mechanisms are isolated per `../docs/private-api-audit.md` and must not spread.
+- **Public API boundary**: New Margin modules (`Calendr/EdgeDock/`, `Calendr/QuickCapture/`) must use **public macOS APIs only**. Do not introduce `SkyLight`, `ReminderKit` KVC, `_setPreventsActivation:`, `safeValue(forKey:)`, `dlopen`, `dlsym`, or private selectors. Existing Calendr private mechanisms are isolated per `docs/private-api-audit.md` and must not spread.
 - **Measured performance only**: Never fabricate or extrapolate CPU, memory, energy, or frame-rate metrics; record actual measurements via Instruments / Activity Monitor when evaluating performance.
 
 ## Development phases & scope boundaries

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package an assembled Margin/Calendr .app into verified zip + dmg artifacts
+# Package an assembled Margin .app into verified zip + dmg artifacts
 # with SHA-256 checksums. Native bash + macOS tooling only.
 set -euo pipefail
 

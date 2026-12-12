@@ -4,3 +4,4 @@ xcuserdata
 .swiftpm
 Config.local.xcconfig
 sbxenv.local.yaml
+references/
