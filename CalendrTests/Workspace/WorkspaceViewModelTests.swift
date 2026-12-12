@@ -184,4 +184,63 @@ struct WorkspaceViewModelTests {
         #expect(positioned.allSatisfy { $0.columnCount == 2 })
         #expect(Set(positioned.map(\.columnIndex)) == [0, 1])
     }
+
+    @MainActor
+    @Test func localWorkspaceAdapterSharesSingleSourceOfTruthWithCalendarService() async throws {
+        let calendar = Calendar(identifier: .gregorian)
+        var comps = DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 0)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let now = calendar.date(from: comps)!
+        let dateProvider = MockDateProvider(calendar: calendar, now: now)
+
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { now })
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: MainScheduler.instance)
+        let calendarService = LocalCalendarServiceProvider(store: store, dateProvider: dateProvider)
+
+        let vm = WorkspaceViewModel(
+            dataProvider: adapter,
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+
+        #expect(calendarService.hasAccess(to: .event))
+        #expect(calendarService.hasAccess(to: .reminder))
+
+        let task = try #require(vm.quickCaptureTask(title: "开发 Margin"))
+        let blockStart = now.addingTimeInterval(3600)
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: blockStart, duration: 5400))
+
+        let allCalendarIds = try await singleValue(calendarService.calendars()).map(\.id)
+        let dayInterval = calendar.dateInterval(of: .day, for: now)!
+        let projectedEvents = try await singleValue(
+            calendarService.calendarEvents(from: dayInterval.start, to: dayInterval.end, calendars: allCalendarIds)
+        )
+        #expect(projectedEvents.contains { $0.id == "timeblock:\(block.id.uuidString)" && $0.title == "开发 Margin" })
+
+        // Unschedule removes the TimeBlock from calendarService projection while preserving the Task in store
+        vm.unscheduleTimeBlock(blockId: block.id)
+        let remainingEvents = try await singleValue(
+            calendarService.calendarEvents(from: dayInterval.start, to: dayInterval.end, calendars: allCalendarIds)
+        )
+        #expect(!remainingEvents.contains { $0.id == "timeblock:\(block.id.uuidString)" })
+        #expect(try store.taskSnapshot().contains { $0.id == task.id })
+    }
+
+    private func singleValue<T>(_ single: Single<T>) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            var disposable: Disposable?
+            disposable = single.subscribe(
+                onSuccess: { value in
+                    continuation.resume(returning: value)
+                    disposable?.dispose()
+                },
+                onFailure: { error in
+                    continuation.resume(throwing: error)
+                    disposable?.dispose()
+                }
+            )
+        }
+    }
 }

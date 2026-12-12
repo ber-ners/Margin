@@ -68,7 +68,7 @@ private extension GlobalShortcuts {
 }
 
 extension KeyboardShortcuts.Name {
-    static let showMainPopover = Self("showMainPopover")
+    static let showMainPopover = Self("showMainPopover", initial: .init(.f, modifiers: [.shift, .command]))
     static let newEvent = Self("newEvent")
     static let newReminder = Self("newReminder")
     static let showNextEventPopover = Self("showNextEventPopover")

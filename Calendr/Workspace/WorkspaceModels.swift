@@ -163,6 +163,7 @@ struct WorkspaceBucketCounts: Equatable, Sendable {
 
 protocol WorkspaceDataProviding: AnyObject {
     var lists: Observable<[WorkspaceListItem]> { get }
+    var allCollectionColors: Observable<[UUID: NSColor]> { get }
     var tasks: Observable<[WorkspaceTaskItem]> { get }
     var timeBlocks: Observable<[WorkspaceTimeBlockItem]> { get }
     var events: Observable<[WorkspaceCalendarEventItem]> { get }
@@ -186,6 +187,12 @@ protocol WorkspaceDataProviding: AnyObject {
     func restoreEvent(_ event: WorkspaceCalendarEventItem)
     func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?)
     func deleteEvent(id: UUID)
+}
+
+extension WorkspaceDataProviding {
+    var allCollectionColors: Observable<[UUID: NSColor]> {
+        lists.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.color) }) }
+    }
 }
 
 /// Deterministic in-memory data provider for previews, tests, and standalone UI runs.

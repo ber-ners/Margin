@@ -71,6 +71,13 @@ class MainViewController: NSViewController {
     private let localStorage: LocalStorageProvider
     private let notificationCenter: NotificationCenter
     private var heightConstraint: NSLayoutConstraint?
+    private let workspaceDataProvider: WorkspaceDataProviding
+    private let dockPolicyManager = DockPolicyManager()
+    private lazy var workspaceViewModel = WorkspaceViewModel(
+        dataProvider: workspaceDataProvider,
+        dateProvider: dateProvider
+    )
+    private lazy var workspaceWindowController = WorkspaceWindowController(viewModel: workspaceViewModel)
 
     // MARK: - Initalization
 
@@ -81,6 +88,7 @@ class MainViewController: NSViewController {
         autoUpdater: AutoUpdating,
         workspace: WorkspaceServiceProviding,
         calendarService: CalendarServiceProviding,
+        workspaceDataProvider: WorkspaceDataProviding = InMemoryWorkspaceDataProvider(),
         geocoder: GeocodeServiceProviding,
         weatherService: WeatherServiceProviding,
         dateProvider: DateProviding,
@@ -98,6 +106,7 @@ class MainViewController: NSViewController {
         self.autoUpdater = autoUpdater
         self.workspace = workspace
         self.calendarService = calendarService
+        self.workspaceDataProvider = workspaceDataProvider
         self.dateProvider = dateProvider
         self.screenProvider = screenProvider
         self.localStorage = localStorage
@@ -315,7 +324,9 @@ class MainViewController: NSViewController {
             dateProvider: dateProvider,
             placementStore: .init(localStorage: localStorage)
         )
-        controller.onOpenCalendar = { [weak self] in self?.mainViewModel.openCalendarDateObserver.onNext($0) }
+        controller.onOpenCalendar = { [weak self] date in
+            self?.workspaceWindowController.navigate(date: date, mode: .day)
+        }
         controller.onEditItem = { [weak self] item in
             guard let self else { return }
             if item.type.isReminder {
@@ -432,17 +443,32 @@ class MainViewController: NSViewController {
         nextBtn.rx.tap.bind(to: mainViewModel.nextMonthObserver).disposed(by: disposeBag)
 
         calendarBtn.rx.tap
-            .bind(to: mainViewModel.openCalendarObserver)
+            .bind { [weak self] in
+                guard let self else { return }
+                Popover.closeAll()
+                workspaceWindowController.navigate(date: mainViewModel.currentSelectedDate)
+            }
             .disposed(by: disposeBag)
 
         calendarViewModel.title
             .bind(to: titleLabel.rx.title)
             .disposed(by: disposeBag)
 
-        remindersBtn.rx.tap.bind { [workspace] in
-            workspace.openReminders()
+        remindersBtn.rx.tap.bind { [weak self] in
+            Popover.closeAll()
+            self?.workspaceWindowController.navigate(bucket: .today)
         }
         .disposed(by: disposeBag)
+
+        workspaceWindowController.onVisibilityChanged = { [weak self] isVisible in
+            self?.dockPolicyManager.setMainWindowVisible(isVisible)
+        }
+
+        settingsViewModel.dockVisibilityMode
+            .bind { [weak self] mode in
+                self?.dockPolicyManager.setMode(mode)
+            }
+            .disposed(by: disposeBag)
 
         mainViewModel.pinnedObservable
             .map { $0 ? .on : .off }
@@ -979,11 +1005,17 @@ class MainViewController: NSViewController {
         }
     }
 
+    func openWorkspaceWindow() {
+        closeModals { [weak self] in
+            self?.workspaceWindowController.showOrFocus()
+        }
+    }
+
     private func setUpGlobalShortcuts() {
 
         KeyboardShortcuts.onKeyUp(for: .showMainPopover) { [weak self] in
             self?.closeModals {
-                self?.mainStatusItemClickHandler.leftClick.onNext(())
+                self?.workspaceWindowController.toggleWindow()
             }
         }
 

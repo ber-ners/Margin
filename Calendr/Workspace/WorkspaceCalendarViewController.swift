@@ -247,13 +247,18 @@ final class WorkspaceCalendarViewController: NSViewController {
             .bind(to: monthTitleLabel.rx.text)
             .disposed(by: disposeBag)
 
-        viewModel.lists
-            .bind { [weak self] lists in
+        viewModel.dataProvider.allCollectionColors
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] map in
                 guard let self else { return }
-                currentLists = lists
-                let map = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.color) })
                 timelineCanvas.listColors = map
                 monthGridView.listColors = map
+            }
+            .disposed(by: disposeBag)
+
+        viewModel.lists
+            .bind { [weak self] lists in
+                self?.currentLists = lists
             }
             .disposed(by: disposeBag)
 
