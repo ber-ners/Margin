@@ -175,6 +175,12 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         let selectedDay = calendar.startOfDay(for: selected)
         let heatEnd = calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay
         let heatStart = calendar.date(byAdding: .day, value: -6, to: selectedDay) ?? selectedDay
+        // The heatmap always covers the 7 days ending on the selected day,
+        // independent of the trend period. Draw its sessions from that window
+        // rather than the period-scoped `relevant` set, otherwise days outside
+        // a day/week period would render blank despite having focus records.
+        let heatSessions = sessions.filter { $0.endDate > heatStart && $0.startDate < heatEnd }
+        let heatRelevant = filterId == nil ? heatSessions : heatSessions.filter { $0.listId == filterId }
         var heatmap: [AnalyticsHourCell] = []
         var day = heatStart
         while day < heatEnd {
@@ -182,7 +188,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 guard let hourStart = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day),
                       let hourEnd = calendar.date(byAdding: .hour, value: 1, to: hourStart)
                 else { continue }
-                let cells = relevant.filter { $0.endDate > hourStart && $0.startDate < hourEnd }
+                let cells = heatRelevant.filter { $0.endDate > hourStart && $0.startDate < hourEnd }
                 var perCategory: [UUID: TimeInterval] = [:]
                 for session in cells {
                     perCategory[category(of: session).id, default: 0] += overlap(

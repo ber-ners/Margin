@@ -58,6 +58,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Fix Time Analytics heatmap hit testing and scope its 7-day cells to the selected week window, so focus records outside the trend period still render.
 - Select sidebar mini-calendar days with a single click while keeping drag-to-change-month.
 - Keep Edge Dock month formatting available in Release builds without Debug-only calendar helpers.
 

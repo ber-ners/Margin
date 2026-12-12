@@ -161,7 +161,7 @@ final class HeatmapView: NSView {
             options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
     }
 
-    private func hitTest(_ p: NSPoint) -> (day: Int, hour: Int)? {
+    private func hitCell(at p: NSPoint) -> (day: Int, hour: Int)? {
         let plot = plotRect()
         guard plot.contains(p) else { return nil }
         let colW = plot.width / 24
@@ -174,7 +174,7 @@ final class HeatmapView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let hit = hitTest(p)
+        let hit = hitCell(at: p)
         guard hit?.day != hovered?.day || hit?.hour != hovered?.hour else { return }
         hovered = hit
         needsDisplay = true
@@ -205,7 +205,7 @@ final class HeatmapView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let hit = hitTest(convert(event.locationInWindow, from: nil)),
+        guard let hit = hitCell(at: convert(event.locationInWindow, from: nil)),
               days.indices.contains(hit.day) else { return }
         onSelect?(days[hit.day], hit.hour)
     }
