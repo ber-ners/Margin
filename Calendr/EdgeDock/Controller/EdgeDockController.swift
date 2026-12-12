@@ -12,6 +12,7 @@ final class EdgeDockController: NSObject {
     private var dashboardDisposeBag = DisposeBag()
 
     var onOpenCalendar: ((Date) -> Void)?
+    var onRevealEvent: ((EventModel) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
 
@@ -146,10 +147,6 @@ final class EdgeDockController: NSObject {
             guard let self else { return }
             perform(viewModel.toggleReminderCompletion(id: id, complete: complete))
         }
-        bubbleView.onRescheduleReminder = { [weak self] id, date, isAllDay in
-            guard let self else { return }
-            perform(viewModel.rescheduleReminder(id: id, to: date, isAllDay: isAllDay))
-        }
         bubbleView.onQuickCreateReminder = { [weak self] title, date in
             guard let self else { return }
             perform(creationCalendar(for: .reminder).flatMapCompletable { [viewModel] calendar in
@@ -167,10 +164,6 @@ final class EdgeDockController: NSObject {
             guard let self else { return }
             perform(viewModel.deleteTask(id: id))
         }
-        bubbleView.onUnscheduleTask = { [weak self] id in
-            guard let self else { return }
-            perform(viewModel.unscheduleTask(id: id))
-        }
         bubbleView.onQuickCreateEvent = { [weak self] title, date in
             guard let self else { return }
             let start = timedEntryDate(on: date)
@@ -185,6 +178,11 @@ final class EdgeDockController: NSObject {
             self?.onEditItem?(item)
         }
         bubbleView.onOpenEvent = { [weak self] in self?.viewModel.openEvent($0) }
+        bubbleView.onRevealEvent = { [weak self] event in
+            guard let self else { return }
+            dismissBubble(restorePreviousApp: false)
+            onRevealEvent?(event)
+        }
         bubbleView.onOpenPrivacySettings = { [weak self] in _ = self?.viewModel.openPrivacySettings(for: $0) }
         bubbleView.onOpenFullEditor = { [weak self] entity, date, title in
             guard let self else { return }

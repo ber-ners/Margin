@@ -17,18 +17,17 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onSelectDate: ((Date) -> Void)?
     var onOpenCalendarApp: (() -> Void)?
     var onToggleReminder: ((String, Bool) -> Void)?
-    var onRescheduleReminder: ((String, Date, Bool) -> Void)?
     var onQuickCreateReminder: ((String, Date) -> Void)?
     var onQuickCreateEvent: ((String, Date) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenEvent: ((EventModel) -> Void)?
+    var onRevealEvent: ((EventModel) -> Void)?
     /// Forwarded only when the user taps an optional permission card. It never gates
     /// module switching or local-first quick capture.
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
     var onQuickCreateUnscheduledTask: ((String) -> Void)?
     var onUpdateTaskTitle: ((EventModel, String) -> Void)?
     var onDeleteTask: ((String) -> Void)?
-    var onUnscheduleTask: ((String) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
     var onInboxSearchQueryChange: ((String) -> Void)?
     var onAddCapture: ((String) -> Bool)?
@@ -191,9 +190,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         tasksView.onToggleReminder = { [weak self] id, complete in
             self?.onToggleReminder?(id, complete)
         }
-        tasksView.onRescheduleReminder = { [weak self] id, date, isAllDay in
-            self?.onRescheduleReminder?(id, date, isAllDay)
-        }
         tasksView.onQuickCreateReminder = { [weak self] title in
             guard let self else { return }
             let targetDate = self.latestSnapshot?.date.today ?? Date()
@@ -214,9 +210,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         tasksView.onDeleteTask = { [weak self] id in
             self?.onDeleteTask?(id)
         }
-        tasksView.onUnscheduleTask = { [weak self] id in
-            self?.onUnscheduleTask?(id)
-        }
         tasksView.onEditItem = { [weak self] event in
             self?.onEditItem?(event)
         }
@@ -226,6 +219,9 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
 
         eventsView.onOpenEvent = { [weak self] event in
             self?.onOpenEvent?(event)
+        }
+        eventsView.onRevealEvent = { [weak self] event in
+            self?.onRevealEvent?(event)
         }
         eventsView.onEditItem = { [weak self] event in
             self?.onEditItem?(event)

@@ -15,21 +15,18 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     var onFocusRequest: ((NSResponder) -> Void)?
     var onEscape: (() -> Void)?
     var onToggleReminder: ((String, Bool) -> Void)?
-    var onRescheduleReminder: ((String, Date, Bool) -> Void)?
     var onQuickCreateReminder: ((String) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
     var onQuickCreateUnscheduledTask: ((String) -> Void)?
     var onUpdateTaskTitle: ((EventModel, String) -> Void)?
     var onDeleteTask: ((String) -> Void)?
-    var onUnscheduleTask: ((String) -> Void)?
 
     private var hasReminderAccess = true
     private var state: EdgeDockTasksState?
     private var referenceDate: Date = Date()
     private var calendar: Calendar = .current
     private var rowItems: [EventModel] = []
-    private var rowIsScheduled: [Bool] = []
     private var rowTitleFields: [(field: EdgeDockBubbleTextField, isCompleted: Bool)] = []
     private var rowTimeBadges: [NSTextField] = []
     private var rowOverdueCheckboxes: [NSButton] = []
@@ -317,7 +314,6 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             $0.removeFromSuperview()
         }
         rowItems.removeAll()
-        rowIsScheduled.removeAll()
         emptyLabels.removeAll()
         sectionHeaders.removeAll()
         rowTitleFields.removeAll()
@@ -374,7 +370,6 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     private func makeTaskRow(for item: EventModel, index: Int, isScheduled: Bool) -> NSView {
         rowItems.append(item)
-        rowIsScheduled.append(isScheduled)
 
         let isCompleted = item.type == .reminder(completed: true)
         let isOverdue = isScheduled && !isCompleted && item.start < calendar.startOfDay(for: referenceDate)
@@ -432,33 +427,6 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         originalTitles[index] = item.title
         rowTitleFields.append((field: titleField, isCompleted: isCompleted))
 
-        let rescheduleButton = EdgeDockBubbleUI.makeSymbolButton(
-            symbolName: "calendar.badge.clock",
-            accessibilityDescription: "Reschedule",
-            pointSize: 11.5
-        )
-        rescheduleButton.tag = index
-        rescheduleButton.target = self
-        rescheduleButton.action = #selector(handleRescheduleMenu(_:))
-        rescheduleButton.setContentHuggingPriority(.required, for: .horizontal)
-        rescheduleButton.setAccessibilityLabel("Reschedule \(item.title)")
-        rescheduleButton.setAccessibilityHelp("Choose Today or Tomorrow")
-        rescheduleButton.setAccessibilityIdentifier("edgeDock.tasks.reschedule.\(index)")
-        rowActionButtons.append(rescheduleButton)
-
-        let deleteButton = EdgeDockBubbleUI.makeSymbolButton(
-            symbolName: "trash",
-            accessibilityDescription: Strings.EdgeDock.Tasks.delete,
-            pointSize: 11.5
-        )
-        deleteButton.tag = index
-        deleteButton.target = self
-        deleteButton.action = #selector(handleDeleteButton(_:))
-        deleteButton.setContentHuggingPriority(.required, for: .horizontal)
-        deleteButton.setAccessibilityLabel("\(Strings.EdgeDock.Tasks.delete) \(item.title)")
-        deleteButton.setAccessibilityIdentifier("edgeDock.tasks.delete.\(index)")
-        rowActionButtons.append(deleteButton)
-
         var views: [NSView] = [checkbox]
         if let badgeText = timeBadgeText(for: item) {
             let badge = NSTextField(labelWithString: badgeText)
@@ -469,7 +437,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             rowTimeBadges.append(badge)
             views.append(badge)
         }
-        views.append(contentsOf: [titleField, rescheduleButton, deleteButton])
+        views.append(titleField)
 
         let row = NSStackView(views: views)
             .with(alignment: .centerY)
@@ -555,55 +523,6 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         guard let item = rowItems[safe: sender.tag] else { return }
         let isCompleted = item.type == .reminder(completed: true)
         onToggleReminder?(item.id, !isCompleted)
-    }
-
-    @objc private func handleRescheduleMenu(_ sender: NSButton) {
-        guard rowItems.indices.contains(sender.tag) else { return }
-        let index = sender.tag
-        let menu = NSMenu()
-
-        let todayItem = NSMenuItem(title: Strings.Formatter.Date.today, action: #selector(handleRescheduleToday(_:)), keyEquivalent: "")
-        todayItem.target = self
-        todayItem.tag = index
-        menu.addItem(todayItem)
-
-        let tomorrowItem = NSMenuItem(title: Strings.EdgeDock.Tasks.tomorrow, action: #selector(handleRescheduleTomorrow(_:)), keyEquivalent: "")
-        tomorrowItem.target = self
-        tomorrowItem.tag = index
-        menu.addItem(tomorrowItem)
-
-        // Unscheduled rows have no date to clear; scheduled rows (including overdue ones) do.
-        if rowIsScheduled[safe: index] == true {
-            let unscheduleItem = NSMenuItem(title: Strings.EdgeDock.Tasks.unschedule, action: #selector(handleUnschedule(_:)), keyEquivalent: "")
-            unscheduleItem.target = self
-            unscheduleItem.tag = index
-            menu.addItem(unscheduleItem)
-        }
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
-    }
-
-    @objc private func handleRescheduleToday(_ sender: NSMenuItem) {
-        guard let item = rowItems[safe: sender.tag] else { return }
-        let target = calendar.startOfDay(for: referenceDate)
-        onRescheduleReminder?(item.id, target, true)
-    }
-
-    @objc private func handleRescheduleTomorrow(_ sender: NSMenuItem) {
-        guard let item = rowItems[safe: sender.tag] else { return }
-        let todayStart = calendar.startOfDay(for: referenceDate)
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
-        onRescheduleReminder?(item.id, tomorrow, true)
-    }
-
-    @objc private func handleUnschedule(_ sender: NSMenuItem) {
-        guard let item = rowItems[safe: sender.tag] else { return }
-        onUnscheduleTask?(item.id)
-    }
-
-    @objc private func handleDeleteButton(_ sender: NSButton) {
-        guard let item = rowItems[safe: sender.tag] else { return }
-        onDeleteTask?(item.id)
     }
 
     @objc private func handleDeleteMenu(_ sender: NSMenuItem) {

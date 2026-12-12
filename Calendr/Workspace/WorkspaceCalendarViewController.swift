@@ -147,10 +147,11 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         configureCircleIconButton(
             schedulingButton,
-            image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: Strings.Workspace.dropMode),
-            tooltip: Strings.Workspace.dropMode,
-            accessibilityLabel: Strings.Workspace.dropMode,
-            action: #selector(showSchedulingMenu)
+            image: NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Overview")?
+                .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)),
+            tooltip: nil,
+            accessibilityLabel: "Overview",
+            action: nil
         )
         let defaults = UserDefaults.standard
         let minutes = defaults.integer(forKey: "workspace.dropMinutes")
@@ -158,11 +159,11 @@ final class WorkspaceCalendarViewController: NSViewController {
             sequential: defaults.bool(forKey: "workspace.dropSequential"),
             minutes: (5...1440).contains(minutes) ? minutes : 60
         )
-        updateSchedulingTooltip()
 
-        weekendToggleButton.title = "5D"
-        weekendToggleButton.font = .systemFont(ofSize: 11, weight: .semibold)
-        weekendToggleButton.alignment = .center
+        weekendToggleButton.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: Strings.Workspace.weekendToggleTooltip)?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
+        weekendToggleButton.imagePosition = .imageOnly
+        weekendToggleButton.imageScaling = .scaleProportionallyDown
         weekendToggleButton.isBordered = false
         weekendToggleButton.wantsLayer = true
         weekendToggleButton.layer?.cornerRadius = 16
@@ -378,8 +379,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             .distinctUntilChanged()
             .bind { [weak self] includeWeekend in
                 guard let self else { return }
-                weekendToggleButton.title = includeWeekend ? "7D" : "5D"
-                stylePillButton(weekendToggleButton, isDark: MarginTheme.isDark(view.effectiveAppearance))
+                weekendToggleButton.toolTip = "\(includeWeekend ? "7D" : "5D") · \(Strings.Workspace.weekendToggleTooltip)"
             }
             .disposed(by: disposeBag)
 
@@ -521,9 +521,9 @@ final class WorkspaceCalendarViewController: NSViewController {
     private func configureCircleIconButton(
         _ button: NSButton,
         image: NSImage?,
-        tooltip: String,
+        tooltip: String?,
         accessibilityLabel: String,
-        action: Selector
+        action: Selector?
     ) {
         button.image = image
         button.imagePosition = .imageOnly
@@ -534,8 +534,10 @@ final class WorkspaceCalendarViewController: NSViewController {
         button.layer?.borderWidth = 1
         button.toolTip = tooltip
         button.setAccessibilityLabel(accessibilityLabel)
-        button.target = self
-        button.action = action
+        if let action {
+            button.target = self
+            button.action = action
+        }
         button.size(equalTo: 32)
     }
 
@@ -792,68 +794,6 @@ final class WorkspaceCalendarViewController: NSViewController {
         }, completion: { [weak self] in
             if highlight { self?.timelineCanvas.flashCurrentTime() }
         })
-    }
-
-    private func updateSchedulingTooltip() {
-        let options = timelineCanvas.dropOptions
-        let mode = options.sequential ? Strings.Workspace.sequential : Strings.Workspace.parallel
-        schedulingButton.toolTip = [Strings.Workspace.dropMode, mode, Strings.Workspace.snapMinutes(options.minutes),
-                                    Strings.Workspace.optionHint].joined(separator: " · ")
-    }
-
-    @objc private func showSchedulingMenu() {
-        let menu = NSMenu()
-        let options = timelineCanvas.dropOptions
-        func choice(_ title: String, tag: Int, checked: Bool) {
-            let item = menu.addItem(withTitle: title, action: #selector(changeScheduling(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = tag
-            item.state = checked ? .on : .off
-        }
-        menu.addItem(withTitle: Strings.Workspace.dropMode, action: nil, keyEquivalent: "")
-        choice(Strings.Workspace.parallel, tag: 0, checked: !options.sequential)
-        choice(Strings.Workspace.sequential, tag: 1, checked: options.sequential)
-        menu.addItem(withTitle: Strings.Workspace.optionHint, action: nil, keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: Strings.Workspace.dropDuration, action: nil, keyEquivalent: "")
-        for minutes in Set([15, 25, 30, 45, 60, 90, 120, options.minutes]).sorted() {
-            choice(Strings.Workspace.snapMinutes(minutes), tag: minutes, checked: options.minutes == minutes)
-        }
-        choice(Strings.Workspace.customDuration, tag: -1, checked: false)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: schedulingButton.bounds.height), in: schedulingButton)
-    }
-
-    @objc private func changeScheduling(_ sender: NSMenuItem) {
-        var options = timelineCanvas.dropOptions
-        switch sender.tag {
-        case 0, 1:
-            options.sequential = sender.tag == 1
-        case -1:
-            let alert = NSAlert()
-            alert.messageText = Strings.Workspace.dropDuration
-            alert.informativeText = Strings.Workspace.customDuration
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 180, height: 24))
-            field.integerValue = options.minutes
-            alert.accessoryView = field
-            alert.window.initialFirstResponder = field
-            alert.addButton(withTitle: Strings.Workspace.save)
-            alert.addButton(withTitle: Strings.Workspace.cancel)
-            while true {
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                if let value = Int(field.stringValue), (5...1440).contains(value) {
-                    options.minutes = value
-                    break
-                }
-                NSSound.beep()
-                field.selectText(nil)
-            }
-        default:
-            options.minutes = sender.tag
-        }
-        timelineCanvas.dropOptions = options
-        UserDefaults.standard.set(options.minutes, forKey: "workspace.dropMinutes")
-        UserDefaults.standard.set(options.sequential, forKey: "workspace.dropSequential")
-        updateSchedulingTooltip()
     }
 
     @objc private func handleToggleWeekend() { viewModel.toggleWeekend() }
