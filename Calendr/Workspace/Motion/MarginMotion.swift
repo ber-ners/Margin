@@ -39,6 +39,39 @@ enum MarginMotion {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    static func move(_ layer: CALayer, to rect: CGRect, animated: Bool) {
+        guard layer.frame != rect else { return }
+        let from = layer.presentation()?.position ?? layer.position
+        let hasPosition = !layer.bounds.isEmpty
+        layer.removeAnimation(forKey: "position")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = rect
+        CATransaction.commit()
+        guard hasPosition, animated, !reduceMotionEnabled else { return }
+        let slide = CABasicAnimation(keyPath: "position")
+        slide.fromValue = NSValue(point: from)
+        slide.toValue = NSValue(point: layer.position)
+        slide.duration = selection.duration
+        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(slide, forKey: "position")
+    }
+
+    static func fill(_ layer: CALayer?, with color: NSColor, timing: Timing) {
+        guard let layer, layer.backgroundColor != color.cgColor else { return }
+        let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.backgroundColor = color.cgColor
+        CATransaction.commit()
+        guard let from, !reduceMotionEnabled else { return }
+        let fade = CABasicAnimation(keyPath: "backgroundColor")
+        fade.fromValue = from
+        fade.toValue = color.cgColor
+        fade.duration = timing.duration
+        layer.add(fade, forKey: "fill")
+    }
+
     // MARK: - Easing (low rebound, low visual noise)
 
     static func linear(_ t: CGFloat) -> CGFloat { t }

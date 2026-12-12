@@ -21,6 +21,8 @@ final class WorkspaceViewModel {
     let focusDate: BehaviorSubject<Date>
     let showWeekend: BehaviorSubject<Bool>
     let snapInterval = BehaviorSubject<WorkspaceSnapInterval>(value: .fifteenMinutes)
+    // A task highlight does not make a calendar item a keyboard deletion target.
+    let linkedTaskID = BehaviorSubject<UUID?>(value: nil)
     let selectedCalendarItemId = BehaviorSubject<String?>(value: nil)
     let searchQuery = BehaviorSubject<String>(value: "")
     let workspaceAppearance: Observable<WorkspaceAppearance>

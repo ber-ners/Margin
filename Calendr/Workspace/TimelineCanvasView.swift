@@ -73,6 +73,21 @@ final class TimelineCanvasView: NSView {
         }
     }
 
+    var linkedTaskID: UUID? {
+        didSet {
+            guard oldValue != linkedTaskID else { return }
+            let start = linkedStrength
+            let target = linkedTaskID
+            motionRunner.run("task.selection", timing: MarginMotion.selection) { [weak self] t in
+                guard let self else { return }
+                linkedStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
+                if let target { linkedStrength[target] = MarginMotion.lerp(start[target] ?? 0, 1, t) }
+                needsDisplay = true
+            }
+        }
+    }
+    private var linkedStrength: [UUID: CGFloat] = [:]
+
     var selectedItemId: String? {
         didSet {
             guard selectedItemId != oldValue else { return }
@@ -483,7 +498,10 @@ final class TimelineCanvasView: NSView {
             } else {
                 isPreview = false
             }
-            let selected = selectionStrength[item.id] ?? 0
+            var selected = selectionStrength[item.id] ?? 0
+            if case .timeBlock(let block) = item {
+                selected = max(selected, linkedStrength[block.taskId] ?? 0)
+            }
             let isHovered = item.id == hoveredItemId
 
             let cardPath = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)

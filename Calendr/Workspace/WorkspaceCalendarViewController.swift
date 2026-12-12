@@ -246,6 +246,11 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
         timelineCanvas.onSelectItem = { [weak self] item in
             self?.viewModel.selectedCalendarItemId.onNext(item?.id)
+            if case .timeBlock(let block)? = item {
+                self?.viewModel.linkedTaskID.onNext(block.taskId)
+            } else {
+                self?.viewModel.linkedTaskID.onNext(nil)
+            }
         }
         timelineCanvas.onInspectItem = { [weak self] item, rect in
             self?.showItemInspectorPopover(for: item, anchorRect: rect)
@@ -373,6 +378,11 @@ final class WorkspaceCalendarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
+        viewModel.linkedTaskID
+            .distinctUntilChanged()
+            .bind { [weak self] id in self?.timelineCanvas.linkedTaskID = id }
+            .disposed(by: disposeBag)
+
         viewModel.selectedCalendarItemId
             .bind { [weak self] itemId in
                 self?.timelineCanvas.selectedItemId = itemId
@@ -467,28 +477,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     private func updateModeSelectionPill(animated: Bool) {
         let index = currentMode.rawValue
         let target = CGRect(x: 3 + CGFloat(index) * 50, y: 3, width: 48, height: 24)
-        let from = modeSelectionPill.presentation()?.frame ?? modeSelectionPill.frame
-        modeSelectionPill.removeAnimation(forKey: "slide")
-
-        guard animated, !MarginMotion.reduceMotionEnabled, from.width > 0, from.origin.x != target.origin.x else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            modeSelectionPill.frame = target
-            CATransaction.commit()
-            return
-        }
-
-        let animation = CABasicAnimation(keyPath: "position.x")
-        animation.fromValue = from.origin.x + from.width / 2
-        animation.toValue = target.origin.x + target.width / 2
-        animation.duration = MarginMotion.selection.duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        modeSelectionPill.add(animation, forKey: "slide")
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        modeSelectionPill.frame = target
-        CATransaction.commit()
+        MarginMotion.move(modeSelectionPill, to: target, animated: animated)
     }
 
     private func stylePillButton(_ button: NSButton, isDark: Bool) {
