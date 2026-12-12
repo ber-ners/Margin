@@ -73,6 +73,7 @@ class SettingsViewModelTests {
     var localStorageFutureEventsDays: NSNumber? { localStorage.object(forKey: Prefs.futureEventsDays) as? NSNumber }
     var localStorageShowMonthOutline: Bool? { localStorage.object(forKey: Prefs.showMonthOutline) as? Bool }
     var localStorageAutoCheckForUpdates: Bool? { localStorage.object(forKey: Prefs.autoCheckForUpdates) as? Bool }
+    var localStorageDockVisibilityMode: String? { localStorage.object(forKey: Prefs.dockVisibilityMode) as? String }
 
     init() {
 
@@ -117,6 +118,7 @@ class SettingsViewModelTests {
         #expect(localStorageFutureEventsDays == nil)
         #expect(localStorageShowMonthOutline == nil)
         #expect(localStorageAutoCheckForUpdates == nil)
+        #expect(localStorageDockVisibilityMode == nil)
 
         registerDefaultPrefs(
             in: localStorage,
@@ -168,6 +170,7 @@ class SettingsViewModelTests {
         #expect(viewModel.futureEventsDays.lastValue() == 0)
         #expect(viewModel.showMonthOutline.lastValue() == true)
         #expect(viewModel.autoCheckForUpdates.lastValue() == false)
+        #expect(viewModel.dockVisibilityMode.lastValue() == .automatic)
 
         #expect(localStorageStatusItemIconEnabled == true)
         #expect(localStorageStatusItemDateEnabled == true)
@@ -207,6 +210,30 @@ class SettingsViewModelTests {
         #expect(localStorageFutureEventsDays == 0)
         #expect(localStorageShowMonthOutline == true)
         #expect(localStorageAutoCheckForUpdates == false)
+        #expect(localStorageDockVisibilityMode == DockVisibilityMode.automatic.rawValue)
+    }
+
+    @Test func testChangeDockVisibilityMode() {
+
+        localStorage.dockVisibilityMode = DockVisibilityMode.alwaysShow.rawValue
+
+        var mode: DockVisibilityMode?
+        viewModel.dockVisibilityMode
+            .bind { mode = $0 }
+            .disposed(by: disposeBag)
+
+        #expect(mode == .alwaysShow)
+        #expect(localStorageDockVisibilityMode == DockVisibilityMode.alwaysShow.rawValue)
+
+        viewModel.dockVisibilityModeObserver.onNext(.menuBarOnly)
+
+        #expect(mode == .menuBarOnly)
+        #expect(localStorageDockVisibilityMode == DockVisibilityMode.menuBarOnly.rawValue)
+
+        viewModel.dockVisibilityModeObserver.onNext(.automatic)
+
+        #expect(mode == .automatic)
+        #expect(localStorageDockVisibilityMode == DockVisibilityMode.automatic.rawValue)
     }
 
     @Test func testNaturalLanguageEventInputDefaultsOnForRegionalEnglishLocalization() {

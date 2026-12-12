@@ -23,6 +23,7 @@ enum Prefs {
     static let legacyStatusItemBackgroundEnabled = "status_item_background_enabled"
     static let statusItemTextScaling = "status_item_text_scaling"
     static let statusItemOpenOnHover = "status_item_open_on_hover"
+    static let dockVisibilityMode = "dock_visibility_mode"
 
     // Next Event
     static let showEventStatusItem = "show_event_status_item"
@@ -129,6 +130,7 @@ func registerDefaultPrefs(
         Prefs.statusItemBackgroundStyle: StatusItemBackgroundStyle.transparent.rawValue,
         Prefs.statusItemTextScaling: 1.2,
         Prefs.statusItemOpenOnHover: false,
+        Prefs.dockVisibilityMode: DockVisibilityMode.automatic.rawValue,
 
         // Next Event
         Prefs.showEventStatusItem: false,
@@ -307,6 +309,11 @@ extension LocalStorageProvider {
     @objc dynamic var statusItemOpenOnHover: Bool {
         get { bool(forKey: Prefs.statusItemOpenOnHover) }
         set { set(newValue, forKey: Prefs.statusItemOpenOnHover) }
+    }
+
+    @objc dynamic var dockVisibilityMode: String {
+        get { string(forKey: Prefs.dockVisibilityMode) ?? "" }
+        set { set(newValue, forKey: Prefs.dockVisibilityMode) }
     }
 
     // Next Event

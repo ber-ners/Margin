@@ -23,6 +23,8 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private let statusItemBackgroundLabel = Label(text: Strings.Settings.MenuBar.background)
     private let statusItemBackgroundDropdown = Dropdown()
     private let openOnHoverCheckbox = Checkbox(title: Strings.Settings.MenuBar.openOnHover)
+    private let dockVisibilityLabel = Label(text: Strings.Settings.General.dockVisibility)
+    private let dockVisibilityDropdown = Dropdown()
     private let iconStyleDropdown = Dropdown()
     private let dateFormatDropdown = Dropdown()
     private let dateFormatTextField = NSTextField()
@@ -132,6 +134,9 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         statusItemBackgroundDropdown.isBordered = false
         statusItemBackgroundDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
+        dockVisibilityDropdown.isBordered = false
+        dockVisibilityDropdown.setContentHuggingPriority(.required, for: .horizontal)
+
         let launchAgentTooltip = makeToolTip(
             Strings.Settings.MenuBar.launchAgentTooltip
         ).disposed(by: disposeBag)
@@ -145,6 +150,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             showMenuBarLunarDateCheckbox,
             NSStackView(views: [dateFormatDropdown, dateFormatTextField]),
             NSStackView(views: [statusItemBackgroundLabel, statusItemBackgroundDropdown]),
+            NSStackView(views: [dockVisibilityLabel, dockVisibilityDropdown]),
         ])
         .with(orientation: .vertical)
     }()
@@ -337,6 +343,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         setUpDateFormat()
 
         setUpStatusItemBackgroundStyle()
+        setUpDockVisibility()
 
         bind(
             control: openOnHoverCheckbox,
@@ -498,6 +505,28 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         viewModel.statusItemBackgroundStyle
             .compactMap(options.firstIndex(of:))
             .bind(to: backgroundStyleControl)
+            .disposed(by: disposeBag)
+    }
+
+    private func setUpDockVisibility() {
+
+        let options = DockVisibilityMode.allCases
+        dockVisibilityDropdown.addItems(withTitles: options.map(\.title))
+
+        let dockVisibilityControl = dockVisibilityDropdown.rx.controlProperty(
+            getter: \.indexOfSelectedItem,
+            setter: { $0.selectItem(at: $1) }
+        )
+
+        dockVisibilityControl
+            .skip(1)
+            .map { options[$0] }
+            .bind(to: viewModel.dockVisibilityModeObserver)
+            .disposed(by: disposeBag)
+
+        viewModel.dockVisibilityMode
+            .compactMap(options.firstIndex(of:))
+            .bind(to: dockVisibilityControl)
             .disposed(by: disposeBag)
     }
 
