@@ -89,7 +89,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                             title: task.title,
                             startDate: block.startDate,
                             endDate: block.endDate,
-                            isCompleted: task.isCompleted,
+                            isCompleted: block.isCompleted ?? task.isCompleted,
                             notes: task.notes,
                             alertOffset: block.alertOffset
                         )
@@ -183,8 +183,40 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         try? store.updateTask(task)
     }
 
+    func setTimeBlockCompleted(id: UUID, isCompleted: Bool) {
+        try? store.mutate {
+            let target = try store.record(LocalTimeBlock.self, id)
+            var task = try store.record(LocalTask.self, target.taskId)
+            let date = store.now()
+            // Materialize every session's state first so none keeps following the old task state.
+            var allDone = true
+            for var block in try store.all(LocalTimeBlock.self).filter({ $0.taskId == target.taskId }) {
+                block.isCompleted = block.id == id ? isCompleted : (block.isCompleted ?? task.isCompleted)
+                block.updatedAt = date
+                allDone = allDone && block.isCompleted == true
+                try store.save(block)
+            }
+            task.isCompleted = allDone
+            task.completedAt = allDone ? (task.completedAt ?? date) : nil
+            task.updatedAt = date
+            try store.save(task)
+        }
+    }
+
     func setTaskCompleted(id: UUID, isCompleted: Bool) {
-        try? store.setTaskCompleted(id: id, completed: isCompleted, at: store.now())
+        try? store.mutate {
+            let date = store.now()
+            for var block in try store.all(LocalTimeBlock.self).filter({ $0.taskId == id }) {
+                block.isCompleted = isCompleted
+                block.updatedAt = date
+                try store.save(block)
+            }
+            var task = try store.record(LocalTask.self, id)
+            task.isCompleted = isCompleted
+            task.completedAt = isCompleted ? date : nil
+            task.updatedAt = date
+            try store.save(task)
+        }
     }
 
     func reorderTasks(orderedIds: [UUID]) {
@@ -235,7 +267,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             taskId: block.taskId,
             startDate: block.startDate,
             endDate: block.endDate,
-            alertOffset: block.alertOffset
+            alertOffset: block.alertOffset,
+            isCompleted: block.isCompleted
         )
         try? store.restoreTimeBlock(local)
     }

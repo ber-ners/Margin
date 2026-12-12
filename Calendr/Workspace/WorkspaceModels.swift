@@ -207,6 +207,7 @@ protocol WorkspaceDataProviding: AnyObject {
     @discardableResult func createTask(title: String, listId: UUID?, dueDate: Date?) -> WorkspaceTaskItem
     func updateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??)
     func setTaskCompleted(id: UUID, isCompleted: Bool)
+    func setTimeBlockCompleted(id: UUID, isCompleted: Bool)
     func reorderTasks(orderedIds: [UUID])
     func deleteTask(id: UUID)
 
@@ -354,6 +355,23 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
             tasksSubject.onNext(currentTasks)
             if updatedBlocks != blocks {
                 timeBlocksSubject.onNext(updatedBlocks)
+            }
+        }
+    }
+
+    func setTimeBlockCompleted(id: UUID, isCompleted: Bool) {
+        lock.withLock {
+            var blocks = (try? timeBlocksSubject.value()) ?? []
+            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { return }
+            let taskId = blocks[idx].taskId
+            blocks[idx].isCompleted = isCompleted
+            let allDone = blocks.filter { $0.taskId == taskId }.allSatisfy(\.isCompleted)
+            timeBlocksSubject.onNext(blocks)
+
+            var tasks = (try? tasksSubject.value()) ?? []
+            if let t = tasks.firstIndex(where: { $0.id == taskId }) {
+                tasks[t].isCompleted = allDone
+                tasksSubject.onNext(tasks)
             }
         }
     }

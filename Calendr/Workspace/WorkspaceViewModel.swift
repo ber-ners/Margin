@@ -270,6 +270,10 @@ final class WorkspaceViewModel {
         dataProvider.updateTask(id: id, title: trimmed, notes: nil, listId: nil, dueDate: nil)
     }
 
+    func toggleSessionCompleted(_ block: WorkspaceTimeBlockItem) {
+        dataProvider.setTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+    }
+
     func toggleTaskCompleted(id: UUID, isCompleted: Bool) {
         dataProvider.setTaskCompleted(id: id, isCompleted: isCompleted)
     }
@@ -521,7 +525,7 @@ final class WorkspaceViewModel {
 
     func toggleCalendarItemCompletion(_ item: WorkspaceCalendarItem) {
         guard case .timeBlock(let block) = item else { return }
-        dataProvider.setTaskCompleted(id: block.taskId, isCompleted: !block.isCompleted)
+        dataProvider.setTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
     }
 
     func updateCalendarItemDetails(

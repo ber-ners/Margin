@@ -262,7 +262,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         // Keep at least one task visible when the window is short and the sidebar is wide.
         listContainer.height(greaterThanOrEqualTo: 44)
         view.addSubview(miniCalendar)
-        miniCalendar.top(equalTo: footerContent.bottomAnchor, constant: 6)
+        footerContent.bottomAnchor.constraint(equalTo: miniCalendar.contentTopAnchor, constant: -6).isActive = true
         miniCalendar.bottom(equalTo: view, constant: -18)
         miniCalendar.center(in: footerContent, orientation: .horizontal)
         miniCalendar.height(equalTo: miniCalendar.widthAnchor)
@@ -580,6 +580,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
                          calendar: viewModel.dateProvider.calendar)
         cell.onDisclosure = { [weak self] in self?.toggleSessions(for: task.id) }
         cell.onReveal = { [weak self] block in self?.onRevealSession?(block) }
+        cell.onToggleSession = { [weak self] block in self?.viewModel.toggleSessionCompleted(block) }
         cell.onToggleCompleted = { [weak self] completed in
             self?.viewModel.toggleTaskCompleted(id: task.id, isCompleted: completed)
         }
@@ -969,9 +970,11 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     var onReveal: ((WorkspaceTimeBlockItem) -> Void)?
     private let disclosure = CursorButton(cursor: .pointingHand)
     private var sessionButtons: [NSButton] = []
+    private var sessionChecks: [NSButton] = []
     private var sessions: [WorkspaceTimeBlockItem] = []
 
     var onToggleCompleted: ((Bool) -> Void)?
+    var onToggleSession: ((WorkspaceTimeBlockItem) -> Void)?
     var onCommitRename: ((String) -> Void)?
 
     private let cardView = NSView()
@@ -1087,9 +1090,11 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         titleField.isEditable = !expandable
         sessionButtons.forEach { $0.removeFromSuperview() }
         sessionButtons.removeAll()
+        sessionChecks.forEach { $0.removeFromSuperview() }
+        sessionChecks.removeAll()
         guard !blocks.isEmpty else { return }
 
-        let date = DateFormatter(format: "yyyy.MM.dd", calendar: calendar)
+        let date = DateFormatter(format: "MM.dd", calendar: calendar)
         let time = DateFormatter(format: "HH:mm", calendar: calendar)
         for (index, block) in blocks.enumerated() {
             let button = CursorButton(cursor: .pointingHand)
@@ -1107,15 +1112,37 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             button.action = #selector(revealSession(_:))
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             cardView.addSubview(button)
-            button.leading(equalTo: cardView, constant: 30)
+            button.leading(equalTo: cardView, constant: 52)
             button.trailing(equalTo: cardView, constant: -6)
             button.top(equalTo: cardView, constant: Self.headerHeight - 2 + CGFloat(index) * Self.sessionHeight)
             button.height(equalTo: Self.sessionHeight - 2)
             sessionButtons.append(button)
+
+            let check = CursorButton(cursor: .pointingHand)
+            check.isBordered = false
+            check.image = NSImage(systemSymbolName: block.isCompleted ? "checkmark.circle.fill" : "circle",
+                                  accessibilityDescription: "Complete")?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+            check.contentTintColor = block.isCompleted
+                ? MarginTheme.secondaryText(isDark: isDark)
+                : MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.75)
+            check.tag = index
+            check.target = self
+            check.action = #selector(toggleSession(_:))
+            cardView.addSubview(check)
+            check.leading(equalTo: cardView, constant: 32)
+            check.size(equalTo: 18)
+            check.centerYAnchor.constraint(equalTo: button.centerYAnchor).isActive = true
+            sessionChecks.append(check)
         }
     }
 
     @objc private func handleDisclosure() { onDisclosure?() }
+
+    @objc private func toggleSession(_ sender: NSButton) {
+        guard sessions.indices.contains(sender.tag) else { return }
+        onToggleSession?(sessions[sender.tag])
+    }
 
     @objc private func revealSession(_ sender: NSButton) {
         guard sessions.indices.contains(sender.tag) else { return }
@@ -1536,6 +1563,13 @@ private final class SidebarMonthView: NSView {
     private var markers: [Date: [NSColor]] = [:]
     private static let maxDots = 3
     private static let dotSize: CGFloat = 4
+    private let contentGuide = NSLayoutGuide()
+    /// Top edge of the visible calendar content (below any empty trailing week).
+    var contentTopAnchor: NSLayoutYAxisAnchor { contentGuide.topAnchor }
+    private var swipeDelta: CGFloat = 0
+    private var swipeHandled = false
+    private var headerTop: NSLayoutConstraint?
+    private var gridBottom: NSLayoutConstraint?
     private var dates: [Date] = []
     private var calendar = Calendar.current
     private var focus = Date()
@@ -1543,33 +1577,16 @@ private final class SidebarMonthView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        let header = NSStackView(views: [title, .spacer]).with(spacing: 2).with(alignment: .centerY)
-        for step in [-1, 1] {
-            let button = CursorButton(cursor: .pointingHand)
-            let name = step < 0 ? Strings.Tooltips.Navigation.prevMonth : Strings.Tooltips.Navigation.nextMonth
-            button.image = NSImage(systemSymbolName: step < 0 ? "chevron.left" : "chevron.right", accessibilityDescription: name)?
-                .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-            button.tag = step
-            button.isBordered = false
-            button.target = self
-            button.action = #selector(changeMonth(_:))
-            button.size(equalTo: 22)
-            header.addArrangedSubview(button)
-        }
-
-        addSubview(header)
-        header.top(equalTo: self)
-        header.leading(equalTo: self)
-        header.trailing(equalTo: self)
-        header.height(equalTo: 24)
-
         let grid = NSStackView(.vertical).with(spacing: 0).with(distribution: .fillEqually)
         addSubview(grid)
-        grid.top(equalTo: header.bottomAnchor)
+        addLayoutGuide(contentGuide)
+        contentGuide.topAnchor.constraint(equalTo: grid.topAnchor).isActive = true
+        headerTop = grid.top(equalTo: self)
         grid.leading(equalTo: self)
         grid.trailing(equalTo: self)
-        grid.bottom(equalTo: self)
+        gridBottom = grid.bottom(equalTo: self)
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        addGestureRecognizer(pan)
         for r in 0...6 {
             let row = NSStackView(.horizontal).with(spacing: 0).with(distribution: .fillEqually)
             row.alignment = .centerY
@@ -1624,6 +1641,14 @@ private final class SidebarMonthView: NSView {
         super.layout()
         for button in buttons {
             button.layer?.cornerRadius = button.bounds.height / 2
+        }
+        // A month with five weeks leaves an empty row at the bottom: shift the calendar down into it.
+        let hiddenWeeks = (0..<6).filter { rowIsHidden($0 * 7) }.count
+        let rowHeight = max(0, bounds.height) / 7
+        let offset = CGFloat(hiddenWeeks) * rowHeight
+        if headerTop?.constant != offset {
+            headerTop?.constant = offset
+            gridBottom?.constant = offset
         }
     }
 
@@ -1690,10 +1715,37 @@ private final class SidebarMonthView: NSView {
         return buttons[index].isHidden
     }
 
-    @objc private func changeMonth(_ sender: NSButton) {
-        guard let next = calendar.date(byAdding: .month, value: sender.tag, to: month) else { return }
+    private func shiftMonth(by step: Int) {
+        guard let next = calendar.date(byAdding: .month, value: step, to: month) else { return }
         month = next
         refresh()
+    }
+
+    /// Drag left for the next month, right for the previous one.
+    @objc private func handlePan(_ recognizer: NSPanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let dx = recognizer.translation(in: self).x
+        guard abs(dx) > 40 else { return }
+        shiftMonth(by: dx < 0 ? 1 : -1)
+    }
+
+    /// Trackpad two-finger horizontal swipe.
+    override func scrollWheel(with event: NSEvent) {
+        guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
+            return super.scrollWheel(with: event)
+        }
+        switch event.phase {
+        case .began:
+            swipeDelta = 0
+            swipeHandled = false
+        case .changed:
+            swipeDelta += event.scrollingDeltaX
+            if !swipeHandled, abs(swipeDelta) > 40 {
+                swipeHandled = true
+                shiftMonth(by: swipeDelta < 0 ? 1 : -1)
+            }
+        default: break
+        }
     }
 
     @objc private func selectDay(_ sender: NSButton) {

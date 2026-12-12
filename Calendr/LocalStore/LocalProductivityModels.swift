@@ -39,6 +39,8 @@ struct LocalTimeBlock: Codable, Equatable, Identifiable, Sendable {
     var startDate: Date
     var endDate: Date
     var alertOffset: TimeInterval?
+    /// Per-session completion; `nil` follows the task (records created before sessions tracked it).
+    var isCompleted: Bool?
     var createdAt = Date()
     var updatedAt = Date()
 }
