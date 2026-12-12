@@ -33,7 +33,7 @@ jobs:
       - run: bash utils/test-release-automation.sh
 
   build-and-test:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v6
       - name: Build and test Margin

@@ -1,6 +1,6 @@
 # Developing Margin
 
-Open `Calendr.xcodeproj` in Xcode, select the shared **Calendr** scheme and choose your development team for Margin and its launcher. Enable WeatherKit on the app ID for a full signed build. Xcode manages package dependencies and the workspace lockfile.
+Open `Calendr.xcodeproj` in Xcode 27 (Swift 6.4), select the shared **Calendr** scheme and choose your development team for Margin and its launcher. Enable WeatherKit on the app ID for a full signed build. Xcode manages package dependencies and the workspace lockfile.
 
 Run once per clone to enable lightweight hooks.
 
