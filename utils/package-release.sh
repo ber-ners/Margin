@@ -16,6 +16,11 @@ done
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${app##*/}" == Margin.app ]] || die "expected --app Margin.app --version X.Y.Z"
 codesign --verify --deep --strict "$app"
+if [[ $public == 1 ]]; then
+    signature=$(codesign -dv --verbose=4 "$app" 2>&1)
+    [[ "$signature" == *"Authority=Developer ID Application:"* ]] || die "ad-hoc signature is not eligible"
+    : "${MARGIN_NOTARY_KEYCHAIN_PROFILE:?missing notary credentials}"
+fi
 plist="$app/Contents/Info.plist"
 id=io.github.ber-ners.Margin
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == "$id" ]] || die "wrong bundle ID"
@@ -34,9 +39,6 @@ printf 'MARKETING_VERSION=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$version" "$minimu
 zip="Margin-$version.zip"
 dmg="Margin-$version.dmg"
 if [[ $public == 1 ]]; then
-    signature=$(codesign -dv --verbose=4 "$app" 2>&1)
-    [[ "$signature" == *"Authority=Developer ID Application:"* ]] || die "ad-hoc signature is not eligible"
-    : "${MARGIN_NOTARY_KEYCHAIN_PROFILE:?missing notary credentials}"
     submit() { xcrun notarytool submit "$1" --keychain-profile "$MARGIN_NOTARY_KEYCHAIN_PROFILE" --wait; }
     ditto -c -k --keepParent "$app" "$out/submission.zip"
     submit "$out/submission.zip"
