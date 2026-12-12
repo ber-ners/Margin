@@ -1,0 +1,345 @@
+import Foundation
+import RxSwift
+
+protocol LocalWorkspaceStoring: AnyObject {
+    func upcomingAlerts(after start: Date, through end: Date) throws -> [LocalWorkspaceAlert]
+    var changeObservable: Observable<Void> { get }
+    var collections: Observable<[LocalCollection]> { get }
+    var tasks: Observable<[LocalTask]> { get }
+    var taskScheduleSummaries: Observable<[UUID: TaskScheduleSummary]> { get }
+    func timeBlocks(from start: Date, to end: Date) -> Observable<[LocalTimeBlock]>
+    func events(from start: Date, to end: Date) -> Observable<[LocalEvent]>
+    func createCollection(kind: LocalCollectionKind, title: String, colorHex: String) throws -> LocalCollection
+    func updateCollection(_ value: LocalCollection) throws
+    func deleteCollection(id: UUID, reassignTo destination: UUID?) throws
+    func reorderCollections(orderedIds: [UUID]) throws
+    func createTask(title: String, collectionId: UUID?, notes: String?, dueDate: Date?, isAllDayDue: Bool) throws -> LocalTask
+    func updateTask(_ value: LocalTask) throws
+    func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws
+    func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws
+    func deleteTask(id: UUID) throws
+    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) throws -> LocalTimeBlock
+    func restoreTimeBlock(_ block: LocalTimeBlock) throws
+    func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws -> LocalTimeBlock
+    func deleteTimeBlock(id: UUID) throws
+    func createEvent(_ value: LocalEvent) throws -> LocalEvent
+    func updateEvent(_ value: LocalEvent) throws
+    func deleteEvent(id: UUID) throws
+    func migrateCaptureInboxIfNeeded(from inboxURL: URL) throws
+}
+
+extension LocalWorkspaceStoring {
+    @discardableResult
+    func createTask(title: String, collectionId: UUID? = nil) throws -> LocalTask {
+        try createTask(title: title, collectionId: collectionId, notes: nil, dueDate: nil, isAllDayDue: false)
+    }
+}
+
+protocol WorkspaceRecord: Identifiable, Codable where ID == UUID {
+    static var table: String { get }
+}
+
+extension LocalCollection: WorkspaceRecord { static let table = "collections" }
+extension LocalTask: WorkspaceRecord { static let table = "tasks" }
+extension LocalTimeBlock: WorkspaceRecord { static let table = "blocks" }
+extension LocalEvent: WorkspaceRecord { static let table = "events" }
+
+final class LocalWorkspaceStore: LocalWorkspaceStoring {
+    let database: LocalDatabase
+    let now: () -> Date
+    private let changes = PublishSubject<Void>()
+
+    init(database: LocalDatabase, now: @escaping () -> Date = Date.init) throws {
+        self.database = database
+        self.now = now
+        try database.inTransaction { _ in
+            guard try all(LocalCollection.self).isEmpty else { return }
+            let date = now()
+            for (i, title) in ["学习", "个人", "软件开发", "日历"].enumerated() {
+                try insert(LocalCollection(kind: i == 3 ? .calendar : .taskList, title: title,
+                                           colorHex: ["#4285F4", "#49A3B0", "#9B7EDE", "#4285F4"][i],
+                                           sortOrder: i, isDefault: i == 0 || i == 3, createdAt: date, updatedAt: date))
+            }
+        }
+    }
+
+    var changeObservable: Observable<Void> { changes.asObservable() }
+
+    private func observe<T>(_ query: @escaping () throws -> T) -> Observable<T> {
+        changeObservable.startWith(()).map(query)
+    }
+
+    var collections: Observable<[LocalCollection]> { observe { try self.collectionSnapshot() } }
+    var tasks: Observable<[LocalTask]> { observe { try self.taskSnapshot() } }
+    var taskScheduleSummaries: Observable<[UUID: TaskScheduleSummary]> {
+        observe {
+            try self.database.inTransaction { _ in
+                var result = Dictionary(uniqueKeysWithValues: try self.all(LocalTask.self).map {
+                    ($0.id, TaskScheduleSummary(taskId: $0.id, blockCount: 0, totalDuration: 0))
+                })
+                for block in try self.all(LocalTimeBlock.self) {
+                    result[block.taskId]?.blockCount += 1
+                    result[block.taskId]?.totalDuration += block.endDate.timeIntervalSince(block.startDate)
+                }
+                return result
+            }
+        }
+    }
+
+    func timeBlocks(from start: Date, to end: Date) -> Observable<[LocalTimeBlock]> {
+        observe { try self.intersecting(LocalTimeBlock.self, start, end) }
+    }
+
+    func events(from start: Date, to end: Date) -> Observable<[LocalEvent]> {
+        observe { try self.intersecting(LocalEvent.self, start, end) }
+    }
+
+    func intersecting<T: WorkspaceRecord>(_ type: T.Type, _ start: Date, _ end: Date) throws -> [T] {
+        guard start < end else { return [] }
+        return try all(type, "WHERE start < ? AND end > ? ORDER BY start, id",
+                       [String(end.timeIntervalSinceReferenceDate), String(start.timeIntervalSinceReferenceDate)])
+    }
+
+    func all<T: WorkspaceRecord>(_ type: T.Type, _ clause: String = "", _ args: [String] = []) throws -> [T] {
+        try database.rows("SELECT payload FROM \(T.table) \(clause)", args).map {
+            try JSONDecoder().decode(type, from: Data($0.utf8))
+        }
+    }
+
+    func record<T: WorkspaceRecord>(_ type: T.Type, _ id: UUID) throws -> T {
+        guard let value = try all(type, "WHERE id = ?", [id.uuidString]).first else { throw LocalStoreError.missingRecord }
+        return value
+    }
+
+    func collectionSnapshot() throws -> [LocalCollection] {
+        try all(LocalCollection.self, "ORDER BY json_extract(payload,'$.sortOrder'), id")
+    }
+
+    func taskSnapshot() throws -> [LocalTask] {
+        try all(LocalTask.self, "ORDER BY collection_id, json_extract(payload,'$.sortOrder'), id")
+    }
+
+    func mutate<T>(_ work: () throws -> T) throws -> T {
+        let value = try database.inTransaction { _ in try work() }
+        DispatchQueue.main.async { self.changes.onNext(()) }
+        return value
+    }
+
+    private func payload<T: WorkspaceRecord>(_ item: T) throws -> String {
+        String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+    }
+
+    private func insert<T: WorkspaceRecord>(_ item: T) throws {
+        try database.execute("INSERT INTO \(T.table)(id,payload) VALUES (?,?)", [item.id.uuidString, try payload(item)])
+    }
+
+    func save<T: WorkspaceRecord>(_ item: T) throws {
+        guard try database.execute("UPDATE \(T.table) SET payload=? WHERE id=?", [payload(item), item.id.uuidString]) == 1
+        else { throw LocalStoreError.missingRecord }
+    }
+
+    private func remove<T: WorkspaceRecord>(_ type: T.Type, _ id: UUID) throws {
+        guard try database.execute("DELETE FROM \(T.table) WHERE id=?", [id.uuidString]) == 1
+        else { throw LocalStoreError.missingRecord }
+    }
+
+    func validate(_ collection: UUID, kind: LocalCollectionKind) throws {
+        guard try record(LocalCollection.self, collection).kind == kind else { throw LocalStoreError.invalidCollection }
+    }
+
+    @discardableResult
+    func createCollection(kind: LocalCollectionKind, title: String, colorHex: String) throws -> LocalCollection {
+        try mutate {
+            let existing = try collectionSnapshot()
+            let collection = LocalCollection(kind: kind, title: title, colorHex: colorHex,
+                                             sortOrder: (existing.last?.sortOrder ?? -1) + 1,
+                                             isDefault: !existing.contains { $0.kind == kind }, createdAt: now(), updatedAt: now())
+            try insert(collection)
+            return collection
+        }
+    }
+
+    func updateCollection(_ value: LocalCollection) throws {
+        try mutate {
+            let previous = try record(LocalCollection.self, value.id)
+            guard value.kind == previous.kind, value.isDefault || !previous.isDefault else { throw LocalStoreError.invalidCollection }
+            if value.isDefault && !previous.isDefault {
+                for var other in try collectionSnapshot() where other.kind == value.kind && other.isDefault {
+                    other.isDefault = false
+                    other.updatedAt = now()
+                    try save(other)
+                }
+            }
+            var collection = value
+            collection.updatedAt = now()
+            try save(collection)
+        }
+    }
+
+    func deleteCollection(id: UUID, reassignTo destination: UUID? = nil) throws {
+        try mutate {
+            let source = try record(LocalCollection.self, id)
+            if let destination {
+                guard destination != id else { throw LocalStoreError.invalidCollection }
+                try validate(destination, kind: source.kind)
+                for var task in try all(LocalTask.self, "WHERE collection_id=?", [id.uuidString]) {
+                    task.collectionId = destination
+                    task.updatedAt = now()
+                    try save(task)
+                }
+                for var event in try all(LocalEvent.self, "WHERE collection_id=?", [id.uuidString]) {
+                    event.collectionId = destination
+                    event.updatedAt = now()
+                    try save(event)
+                }
+            }
+            try remove(LocalCollection.self, id)
+            if source.isDefault, var replacement = try collectionSnapshot().first(where: {
+                $0.kind == source.kind && (destination == nil || $0.id == destination)
+            }) {
+                replacement.isDefault = true
+                replacement.updatedAt = now()
+                try save(replacement)
+            }
+        }
+    }
+
+    func reorderCollections(orderedIds: [UUID]) throws {
+        try mutate {
+            let values = try collectionSnapshot()
+            try validateOrder(orderedIds, values)
+            for (index, id) in orderedIds.enumerated() {
+                var value = try record(LocalCollection.self, id)
+                value.sortOrder = index
+                value.updatedAt = now()
+                try save(value)
+            }
+        }
+    }
+
+    private func validateOrder<T: WorkspaceRecord>(_ ids: [UUID], _ values: [T]) throws {
+        guard ids.count == values.count, Set(ids) == Set(values.map(\.id)) else { throw LocalStoreError.invalidOrder }
+    }
+
+    @discardableResult
+    func createTask(title: String, collectionId: UUID? = nil, notes: String? = nil, dueDate: Date? = nil, isAllDayDue: Bool = false) throws -> LocalTask {
+        try mutate {
+            let list = try taskList(collectionId)
+            let task = LocalTask(collectionId: list, title: title, notes: notes, dueDate: dueDate, isAllDayDue: isAllDayDue,
+                                 sortOrder: try nextOrder(list), createdAt: now(), updatedAt: now())
+            try insert(task)
+            return task
+        }
+    }
+
+    private func taskList(_ id: UUID?) throws -> UUID {
+        if let id {
+            try validate(id, kind: .taskList)
+            return id
+        }
+        guard let list = try collectionSnapshot().first(where: { $0.kind == .taskList && $0.isDefault })
+        else { throw LocalStoreError.invalidCollection }
+        return list.id
+    }
+
+    private func nextOrder(_ id: UUID) throws -> Int {
+        let rows = try database.rows("SELECT COALESCE(MAX(json_extract(payload,'$.sortOrder')), -1)+1 FROM tasks WHERE collection_id=?", [id.uuidString])
+        return Int(rows[0]) ?? 0
+    }
+
+    func updateTask(_ value: LocalTask) throws {
+        try mutate {
+            try validate(value.collectionId, kind: .taskList)
+            var task = value
+            task.updatedAt = now()
+            try save(task)
+        }
+    }
+
+    func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws {
+        try mutate {
+            var task = try record(LocalTask.self, id)
+            task.isCompleted = completed
+            task.completedAt = completed ? date : nil
+            task.updatedAt = date
+            try save(task)
+        }
+    }
+
+    func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws {
+        try mutate {
+            try validateOrder(orderedIds, all(LocalTask.self, "WHERE collection_id=?", [id.uuidString]))
+            for (index, id) in orderedIds.enumerated() {
+                var task = try record(LocalTask.self, id)
+                task.sortOrder = index
+                task.updatedAt = now()
+                try save(task)
+            }
+        }
+    }
+
+    func deleteTask(id: UUID) throws { try mutate { try remove(LocalTask.self, id) } }
+
+    @discardableResult
+    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) throws -> LocalTimeBlock {
+        let block = LocalTimeBlock(taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: alertOffset,
+                                   createdAt: now(), updatedAt: now())
+        try restoreTimeBlock(block)
+        return block
+    }
+
+    func restoreTimeBlock(_ block: LocalTimeBlock) throws { try mutate { try insert(block) } }
+
+    @discardableResult
+    func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws -> LocalTimeBlock {
+        try mutate {
+            let previous = try record(LocalTimeBlock.self, id)
+            var block = previous
+            block.startDate = startDate
+            block.endDate = endDate
+            block.updatedAt = now()
+            try save(block)
+            return previous
+        }
+    }
+
+    func deleteTimeBlock(id: UUID) throws { try mutate { try remove(LocalTimeBlock.self, id) } }
+
+    @discardableResult
+    func createEvent(_ value: LocalEvent) throws -> LocalEvent {
+        try mutate {
+            try validate(value.collectionId, kind: .calendar)
+            try insert(value)
+            return value
+        }
+    }
+
+    func updateEvent(_ value: LocalEvent) throws {
+        try mutate {
+            try validate(value.collectionId, kind: .calendar)
+            var event = value
+            event.updatedAt = now()
+            try save(event)
+        }
+    }
+
+    func deleteEvent(id: UUID) throws { try mutate { try remove(LocalEvent.self, id) } }
+
+    func migrateCaptureInboxIfNeeded(from inboxURL: URL) throws {
+        guard FileManager.default.fileExists(atPath: inboxURL.path) else { return }
+        let data = try Data(contentsOf: inboxURL)
+        let items = try JSONDecoder().decode([CaptureItem].self, from: data)
+        try mutate {
+            let backup = inboxURL.appendingPathExtension("bak")
+            if !FileManager.default.fileExists(atPath: backup.path) { try data.write(to: backup, options: .withoutOverwriting) }
+            for item in items where item.status == .pending {
+                let id = item.id.uuidString
+                guard try database.rows("SELECT id FROM imported_captures WHERE id=?", [id]).isEmpty else { continue }
+                let list = try taskList(nil)
+                try insert(LocalTask(collectionId: list, title: item.text, sortOrder: nextOrder(list), sourceCaptureId: item.id,
+                                     createdAt: item.createdAt, updatedAt: item.updatedAt))
+                try database.execute("INSERT INTO imported_captures VALUES (?)", [id])
+            }
+        }
+    }
+}
