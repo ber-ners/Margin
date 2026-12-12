@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Prevent the sidebar list scrollbar from flashing during Quick Capture transitions.
 - Expand lists downward during Quick Capture, sliding the full-size month below the divider and scrolling once the list reaches the bottom.
 - Keep date flips, calendar columns and task disclosures continuous when navigation reverses. Preserve search focus, align overnight blocks with their hit areas, and show live timing during scheduling.
 - Add native Workspace motion: 3D digit flip on the date heading, animated day/week and 7D/5D column reflow, overlapping time-block reflow, sliding selections, task disclosure, an expanding search capsule, and a one-shot current-time highlight after Today. All animations are interruptible and honor Reduce Motion.

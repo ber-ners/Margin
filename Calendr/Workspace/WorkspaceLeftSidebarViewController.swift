@@ -288,6 +288,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         listsScroll.hasVerticalScroller = true
         listsScroll.autohidesScrollers = true
         listsScroll.scrollerStyle = .overlay
+        listsScroll.verticalScroller?.refusesFirstResponder = true
         listsScroll.documentView = listRows
         listRows.top(equalTo: listsScroll.contentView)
         listRows.leading(equalTo: listsScroll.contentView)
@@ -591,12 +592,28 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             listHeight.constant = progress >= 1 ? target : startHeight + (visibleTarget - startHeight) * progress
             calendarRestTop.constant = startTop + (-compact - startTop) * progress
         }
-        if view.window?.isVisible == true {
-            motionRunner.run("capture.lists", timing: MarginMotion.disclosure, update: update)
-        } else {
+        guard view.window?.isVisible == true, !MarginMotion.reduceMotionEnabled else {
             motionRunner.cancel("capture.lists")
             update(1)
+            restoreListScroller()
+            return
         }
+
+        // Intermediate clip sizes can briefly reveal the overlay thumb.
+        // Leave space-reserving system scrollbars alone to avoid a width change.
+        if listsScroll.scrollerStyle == .overlay {
+            listsScroll.hasVerticalScroller = false
+        }
+        motionRunner.run("capture.lists", timing: MarginMotion.disclosure, update: update) { [weak self] in
+            self?.restoreListScroller()
+        }
+    }
+
+    private func restoreListScroller() {
+        guard !listsScroll.hasVerticalScroller else { return }
+        view.layoutSubtreeIfNeeded()
+        listsScroll.hasVerticalScroller = true
+        listsScroll.verticalScroller?.refusesFirstResponder = true
     }
 
     private func rebuildListRows() {
