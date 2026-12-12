@@ -9,7 +9,7 @@ import AppKit
 import OSLog
 import ServiceManagement
 
-let logger = Logger(subsystem: "br.paker.Calendr.launcher", category: "main")
+let logger = Logger(subsystem: "io.github.ber-ners.Margin.launcher", category: "main")
 
 func isTargetApp(at url: URL) -> Bool {
     if BuildConfig.isDebug {
@@ -20,8 +20,8 @@ func isTargetApp(at url: URL) -> Bool {
 }
 
 func getRunningApp() -> NSRunningApplication? {
-    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "br.paker.Calendr").first {
-        logger.log("Calendr is already running.")
+    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.ber-ners.Margin").first {
+        logger.log("Margin is already running.")
         return app
     }
     return nil
@@ -29,13 +29,13 @@ func getRunningApp() -> NSRunningApplication? {
 
 func launchApp() async throws -> NSRunningApplication {
 
-    let apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: "br.paker.Calendr")
+    let apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: "io.github.ber-ners.Margin")
 
     guard let appURL = apps.first(where: isTargetApp(at:)) else {
-        logger.error("Invalid URL: Calendr app could not be found.")
+        logger.error("Invalid URL: Margin app could not be found.")
         throw URLError(.resourceUnavailable)
     }
-    logger.log("Relaunching Calendr from: \(appURL.path, privacy: .public)")
+    logger.log("Relaunching Margin from: \(appURL.path, privacy: .public)")
 
     return try await NSWorkspace.shared.openApplication(at: appURL, configuration: .init())
 }
@@ -54,7 +54,7 @@ func main() async throws {
         observation = app.observe(\.isTerminated, options: [.initial, .new]) { observedApp, change in
             if change.newValue == true && !resumed {
                 resumed = true
-                logger.log("Calendr has terminated.")
+                logger.log("Margin has terminated.")
                 continuation.resume()
             }
         }

@@ -3,10 +3,10 @@
         {
             "type": "swift",
             "request": "launch",
-            "name": "Debug Calendr",
-            "cwd": "${workspaceFolder}/.build/Calendr.app/Contents/MacOS",
-            "program": "Calendr",
-            "preLaunchTask": "Assemble Debug Calendr"
+            "name": "Debug Margin",
+            "cwd": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin.app/Contents/MacOS",
+            "program": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin.app/Contents/MacOS/Margin",
+            "preLaunchTask": "Build Debug Margin"
         }
     ]
 }

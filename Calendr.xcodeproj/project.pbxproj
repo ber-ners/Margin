@@ -7,11 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BBCD1234ABCD1234ABCD1231 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = ABCD1234ABCD1234ABCD1231 /* THIRD_PARTY_NOTICES.md */; };
+		BBCD1234ABCD1234ABCD1230 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = ABCD1234ABCD1234ABCD1230 /* LICENSE */; };
 		340A6A8F2FE9C1A30043CD69 /* Clocks in Frameworks */ = {isa = PBXBuildFile; productRef = 340A6A8E2FE9C1A30043CD69 /* Clocks */; };
 		3418207E26755CC80075B3DC /* RxSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 3418207D26755CC80075B3DC /* RxSwift */; };
 		3418208426755CC80075B3DC /* RxCocoa in Frameworks */ = {isa = PBXBuildFile; productRef = 3418208326755CC80075B3DC /* RxCocoa */; };
 		342AEE412DFF35F2008CBBE0 /* Collections in Frameworks */ = {isa = PBXBuildFile; productRef = 342AEE402DFF35F2008CBBE0 /* Collections */; };
-		3474A1982FC77DE000BB0844 /* CalendrLauncher.app in CopyFiles */ = {isa = PBXBuildFile; fileRef = 3474A1802FC77D8600BB0844 /* CalendrLauncher.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3474A1982FC77DE000BB0844 /* MarginLauncher.app in CopyFiles */ = {isa = PBXBuildFile; fileRef = 3474A1802FC77D8600BB0844 /* MarginLauncher.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3477E70C2C67A6A9008D3844 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 3477E70B2C67A6A9008D3844 /* Sentry */; };
 		34E259832B659B5600074D3A /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = 34E259822B659B5600074D3A /* KeyboardShortcuts */; };
 		34E8556D2C711D1A00757B58 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 34E8556C2C711D1A00757B58 /* ZIPFoundation */; };
@@ -51,15 +53,17 @@
 			dstPath = "";
 			dstSubfolderSpec = 6;
 			files = (
-				3474A1982FC77DE000BB0844 /* CalendrLauncher.app in CopyFiles */,
+				3474A1982FC77DE000BB0844 /* MarginLauncher.app in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		3474A1802FC77D8600BB0844 /* CalendrLauncher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CalendrLauncher.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		347D0F9425952F89002451EC /* Calendr.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Calendr.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABCD1234ABCD1234ABCD1231 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
+		ABCD1234ABCD1234ABCD1230 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		3474A1802FC77D8600BB0844 /* MarginLauncher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MarginLauncher.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		347D0F9425952F89002451EC /* Margin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Margin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		347D0FA425952F8A002451EC /* CalendrTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CalendrTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -67,7 +71,7 @@
 		343F1B2E2F534401000BFD2E /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Config/br.paker.Calendr.launcher.plist,
+				Config/io.github.ber-ners.Margin.launcher.plist,
 				Config/Config.local.xcconfig,
 				Config/Config.xcconfig,
 				Config/Info.plist,
@@ -98,13 +102,13 @@
 		3474A14C2FC746F500BB0844 /* PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet;
 			attributesByRelativePath = {
-				Config/br.paker.Calendr.launcher.plist = (
+				Config/io.github.ber-ners.Margin.launcher.plist = (
 					CodeSignOnCopy,
 				);
 			};
 			buildPhase = 3474A14A2FC745DE00BB0844 /* Copy Files */;
 			membershipExceptions = (
-				Config/br.paker.Calendr.launcher.plist,
+				Config/io.github.ber-ners.Margin.launcher.plist,
 			);
 		};
 /* End PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
@@ -150,6 +154,8 @@
 		347D0F8B25952F89002451EC = {
 			isa = PBXGroup;
 			children = (
+				ABCD1234ABCD1234ABCD1231 /* THIRD_PARTY_NOTICES.md */,
+				ABCD1234ABCD1234ABCD1230 /* LICENSE */,
 				343F1A782F534401000BFD2E /* Calendr */,
 				343F1B662F53453B000BFD2E /* CalendrTests */,
 				3474A1652FC76DD100BB0844 /* CalendrLauncher */,
@@ -160,9 +166,9 @@
 		347D0F9525952F89002451EC /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				347D0F9425952F89002451EC /* Calendr.app */,
+				347D0F9425952F89002451EC /* Margin.app */,
 				347D0FA425952F8A002451EC /* CalendrTests.xctest */,
-				3474A1802FC77D8600BB0844 /* CalendrLauncher.app */,
+				3474A1802FC77D8600BB0844 /* MarginLauncher.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -186,15 +192,13 @@
 			packageProductDependencies = (
 			);
 			productName = CalendrLauncher;
-			productReference = 3474A1802FC77D8600BB0844 /* CalendrLauncher.app */;
+			productReference = 3474A1802FC77D8600BB0844 /* MarginLauncher.app */;
 			productType = "com.apple.product-type.application";
 		};
 		347D0F9325952F89002451EC /* Calendr */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 347D0FB825952F8A002451EC /* Build configuration list for PBXNativeTarget "Calendr" */;
 			buildPhases = (
-				345E93BB2CA064A00048EEA4 /* SyncLocalizations */,
-				34651EFA25E1B10000518C5A /* SwiftGen */,
 				347D0F9025952F89002451EC /* Sources */,
 				347D0F9125952F89002451EC /* Frameworks */,
 				347D0F9225952F89002451EC /* Resources */,
@@ -219,7 +223,7 @@
 				342AEE402DFF35F2008CBBE0 /* Collections */,
 			);
 			productName = Calendr;
-			productReference = 347D0F9425952F89002451EC /* Calendr.app */;
+			productReference = 347D0F9425952F89002451EC /* Margin.app */;
 			productType = "com.apple.product-type.application";
 		};
 		347D0FA325952F8A002451EC /* CalendrTests */ = {
@@ -329,6 +333,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BBCD1234ABCD1234ABCD1231 /* THIRD_PARTY_NOTICES.md in Resources */,
+				BBCD1234ABCD1234ABCD1230 /* LICENSE in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -340,71 +346,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		345E93BB2CA064A00048EEA4 /* SyncLocalizations */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${SRCROOT}/${TARGET_NAME}/Tools/SyncLocalizations.swift",
-				"${SRCROOT}/${TARGET_NAME}/Assets/en.lproj/Localizable.strings",
-			);
-			name = SyncLocalizations;
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"${SRCROOT}/MISSING_TRANSLATIONS.md",
-				"${SRCROOT}/${TARGET_NAME}/Assets/de.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/zh-Hans.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/zh-Hant-TW.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/es.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/it.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/sk.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/sv.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/cs.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/fr.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/pt.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/pl.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/ja.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/ko.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/el.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/sq.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/ru.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/tr.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/uk.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/he.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Assets/nl.lproj/Localizable.strings",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [[ -z $CI ]]; then\n    swift \"${SRCROOT}/${TARGET_NAME}/Tools/SyncLocalizations.swift\"\nfi\n";
-		};
-		34651EFA25E1B10000518C5A /* SwiftGen */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${SRCROOT}/${TARGET_NAME}/Assets/en.lproj/Localizable.strings",
-				"${SRCROOT}/${TARGET_NAME}/Config/swiftgen.yml",
-			);
-			name = SwiftGen;
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"${SRCROOT}/${TARGET_NAME}/Constants/Strings.generated.swift",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [[ -z $CI ]]; then\n    PATH=$PATH:/opt/homebrew/bin\n    if ! [ -x \"$(command -v swiftgen)\" ]; then\n        echo \"error: Please install SwiftGen\"\n        exit -1\n    fi\n    swiftgen --config \"Calendr/Config/swiftgen.yml\"\nfi\n";
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		3474A17C2FC77D8600BB0844 /* Sources */ = {
@@ -451,7 +392,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 32973VC289;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -464,9 +404,9 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.Calendr.launcher;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin.launcher;
+				PRODUCT_NAME = MarginLauncher;
 				REGISTER_APP_GROUPS = YES;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -485,8 +425,6 @@
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = 32973VC289;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -499,9 +437,9 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.Calendr.launcher;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin.launcher;
+				PRODUCT_NAME = MarginLauncher;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
 				SKIP_INSTALL = YES;
@@ -549,7 +487,6 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 32973VC289;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -614,7 +551,6 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 32973VC289;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -660,9 +596,10 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.26.4;
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.Calendr;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin;
+				PRODUCT_MODULE_NAME = Calendr;
+				PRODUCT_NAME = Margin;
 				SWIFT_OBJC_BRIDGING_HEADER = "Calendr/ObjC/Calendr-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -684,8 +621,6 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = 32973VC289;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -696,11 +631,12 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.26.4;
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.Calendr;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin;
+				PRODUCT_MODULE_NAME = Calendr;
+				PRODUCT_NAME = Margin;
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "Calendr Developer ID";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "$(MARGIN_APP_PROFILE)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Calendr/ObjC/Calendr-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 			};
@@ -721,11 +657,11 @@
 					"@executable_path/../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.CalendrTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.MarginTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Calendr.app/Contents/MacOS/Calendr";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Margin.app/Contents/MacOS/Margin";
 			};
 			name = Debug;
 		};
@@ -744,11 +680,11 @@
 					"@executable_path/../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = br.paker.CalendrTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.MarginTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Calendr.app/Contents/MacOS/Calendr";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Margin.app/Contents/MacOS/Margin";
 			};
 			name = Release;
 		};

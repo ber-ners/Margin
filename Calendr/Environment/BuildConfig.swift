@@ -6,9 +6,6 @@
 //
 
 import Foundation
-#if canImport(CalendrObjC)
-import CalendrObjC
-#endif
 
 enum BuildConfig {
 
@@ -17,7 +14,7 @@ enum BuildConfig {
     static let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
     static let appVersion = "v\(shortVersion)"
-    static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "br.paker.Calendr"
+    static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "io.github.ber-ners.Margin"
     static let isSandboxed = ProcessInfo.processInfo.environment.keys.contains("APP_SANDBOX_CONTAINER_ID")
     static let isPreview = ProcessInfo.processInfo.environment.keys.contains("XCODE_RUNNING_FOR_PREVIEWS")
     static let isTesting = ProcessInfo.processInfo.isTesting
