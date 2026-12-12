@@ -1837,6 +1837,8 @@ private final class SidebarMonthView: NSView {
         grid.trailing(equalTo: self)
         gridBottom = grid.bottom(equalTo: self)
         let pan = NSPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        // A pan recognizer delays primary mouse events by default, which makes day buttons need a second click.
+        pan.delaysPrimaryMouseButtonEvents = false
         addGestureRecognizer(pan)
         for r in 0...6 {
             let row = NSStackView(.horizontal).with(spacing: 0).with(distribution: .fillEqually)

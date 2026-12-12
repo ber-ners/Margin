@@ -51,6 +51,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Select sidebar mini-calendar days with a single click while keeping drag-to-change-month.
 - Keep Edge Dock month formatting available in Release builds without Debug-only calendar helpers.
 
 - `test(settings): pin en_US locale in SettingsViewModelTests` — Inject explicit `en_US` locale into `MockDateProvider` so `DateComponentsFormatter` tests pass deterministically regardless of host system locale.
