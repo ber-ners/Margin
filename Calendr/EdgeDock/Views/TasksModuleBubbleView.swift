@@ -38,10 +38,12 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private var progressFillWidthConstraint: NSLayoutConstraint?
     private let separator = EdgeDockBubbleUI.makeSeparator()
 
+    /// Informational only: local tasks work without Reminders access, so this card
+    /// never blocks quick capture or the rest of the module.
     private lazy var permissionCard = EdgeDockBubbleUI.makePermissionCard(
         symbolName: "checklist",
-        message: Strings.AccessRequired.reminders,
-        buttonTitle: Strings.EdgeDock.Tasks.grantAccess,
+        message: Strings.EdgeDock.Tasks.accessMessage,
+        buttonTitle: Strings.AccessRequired.openSettings,
         accentColor: .systemBlue,
         target: self,
         action: #selector(handleGrantAccess)
@@ -52,8 +54,10 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private lazy var scrollContainer = EdgeDockBubbleUI.makeScrollContainer(documentView: listDocumentView, maxHeight: 220)
     private let quickAddField = EdgeDockBubbleTextField()
 
+    /// Quick capture is local-first, so the input stays focusable even when system
+    /// Reminders access is unavailable.
     var textInputResponder: NSResponder? {
-        hasReminderAccess ? quickAddField : nil
+        quickAddField
     }
 
     override init(frame frameRect: NSRect) {
@@ -102,7 +106,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         permissionCard.isHidden = hasReminderAccess
         progressTrack.isHidden = !hasReminderAccess
         scrollContainer.scrollView.isHidden = !hasReminderAccess
-        quickAddField.isHidden = !hasReminderAccess
+        // Local capture remains available in all access states.
+        quickAddField.isHidden = false
 
         if hasReminderAccess {
             rebuildSections(for: state)

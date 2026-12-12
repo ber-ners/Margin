@@ -286,6 +286,10 @@ final class EdgeDockViewModel {
         }
     }
 
+    /// Opens the system privacy pane from the optional permission card. This is a
+    /// user-initiated, non-blocking action: local-first data stays available and the
+    /// dashboard never depends on it. `hasAccess(to:)` continues to gate only the
+    /// matching system query (it returns `true` for the local store).
     @discardableResult
     func openPrivacySettings(for entity: CalendarEntityType) -> Bool {
         workspace.open(.privacySettings(for: entity == .event ? .calendars : .reminders))

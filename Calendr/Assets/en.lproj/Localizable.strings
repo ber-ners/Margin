@@ -311,3 +311,26 @@
 "tooltips.toolbar.open_menu" = "Open menu";
 
 "calendars.source.others" = "Others";
+
+// MARK: - Dock visibility
+"settings.general.dock_visibility" = "Dock Icon";
+"settings.general.dock_visibility.automatic" = "Automatic";
+"settings.general.dock_visibility.always_show" = "Always Show";
+"settings.general.dock_visibility.menu_bar_only" = "Menu Bar Only";
+
+// MARK: - Workspace
+"workspace.capture_placeholder" = "+ Capture thought or task...";
+"workspace.inbox" = "Inbox";
+"workspace.today" = "Today";
+"workspace.scheduled" = "Scheduled";
+"workspace.unscheduled" = "Unscheduled";
+"workspace.lists" = "Lists";
+"workspace.new_list" = "New List";
+"workspace.view.day" = "Day";
+"workspace.view.week" = "Week";
+"workspace.view.month" = "Month";
+"workspace.scheduled_hours" = "Scheduled hours";
+
+// MARK: - Edge Dock local-mode access notices
+"edge_dock.events.access_message" = "Local calendar is ready. Grant Calendar access to include system events.";
+"edge_dock.tasks.access_message" = "Local tasks are ready. Grant Reminders access to include system reminders.";

@@ -66,6 +66,11 @@ protocol EdgeDockSettings {
     var edgeDockShowUndatedReminders: Observable<Bool> { get }
 }
 
+/// General app settings for the dynamic Dock icon policy.
+protocol DockSettings {
+    var dockVisibilityMode: Observable<DockVisibilityMode> { get }
+}
+
 protocol EventEditorSettings {
     var naturalLanguageEventInputEnabled: Observable<Bool> { get }
     var naturalLanguageEventInputLanguage: Observable<EventTitleParserLanguage> { get }
@@ -104,7 +109,7 @@ protocol NextEventSettings: EventListSettings {
 }
 
 class SettingsViewModel:
-    MainViewSettings, EventEditorSettings, EdgeDockSettings,
+    MainViewSettings, EventEditorSettings, EdgeDockSettings, DockSettings,
     StatusItemSettings, NextEventSettings, CalendarSettings,
     EventListSettings, EventSettings, AppearanceSettings {
 
@@ -192,6 +197,7 @@ class SettingsViewModel:
     let toggleAutoCheckForUpdates: AnyObserver<Bool>
     let toggleIsPresented: AnyObserver<Bool>
     let toggleEdgeDockEnabled: AnyObserver<Bool>
+    let dockVisibilityModeObserver: AnyObserver<DockVisibilityMode>
     let edgeDockModeObserver: AnyObserver<String>
     let edgeDockSideObserver: AnyObserver<String>
     let edgeDockSizeObserver: AnyObserver<String>
@@ -239,6 +245,7 @@ class SettingsViewModel:
     let showWeekNumbers: Observable<Bool>
     let showLunarCalendar: Observable<Bool>
     let edgeDockEnabled: Observable<Bool>
+    let dockVisibilityMode: Observable<DockVisibilityMode>
     let edgeDockMode: Observable<String>
     let edgeDockSide: Observable<String>
     let edgeDockSize: Observable<String>
@@ -391,6 +398,7 @@ class SettingsViewModel:
         appearanceModeObserver = localStorage.rx.observer(for: \.appearanceMode).mapObserver(\.rawValue)
         toggleAutoCheckForUpdates = localStorage.rx.observer(for: \.autoCheckForUpdates)
         toggleEdgeDockEnabled = localStorage.rx.observer(for: \.edgeDockEnabled)
+        dockVisibilityModeObserver = localStorage.rx.observer(for: \.dockVisibilityMode).mapObserver(\.rawValue)
         edgeDockModeObserver = localStorage.rx.observer(for: \.edgeDockMode)
         edgeDockSideObserver = localStorage.rx.observer(for: \.edgeDockSide)
         edgeDockSizeObserver = localStorage.rx.observer(for: \.edgeDockSize)
@@ -433,6 +441,7 @@ class SettingsViewModel:
         showWeekNumbers = localStorage.rx.observe(\.showWeekNumbers)
         showLunarCalendar = localStorage.rx.observe(\.showLunarCalendar)
         edgeDockEnabled = localStorage.rx.observe(\.edgeDockEnabled)
+        dockVisibilityMode = localStorage.rx.observe(\.dockVisibilityMode).map { .init(rawValue: $0) ?? .automatic }
         edgeDockMode = localStorage.rx.observe(\.edgeDockMode)
         edgeDockSide = localStorage.rx.observe(\.edgeDockSide)
         edgeDockSize = localStorage.rx.observe(\.edgeDockSize)
