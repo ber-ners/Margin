@@ -101,6 +101,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func navigate(bucket: WorkspaceBucket? = nil, date: Date? = nil, mode: WorkspaceCalendarMode? = nil, itemId: String? = nil) {
+        splitViewController.showCalendar()
         viewModel.navigate(bucket: bucket, date: date, mode: mode, itemId: itemId)
         showOrFocus()
     }

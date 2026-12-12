@@ -79,6 +79,10 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         rightPane.show(.analytics)
     }
 
+    func showCalendar() {
+        rightPane.show(.calendar)
+    }
+
     private func setUpWindowBorder() {
         guard let split = splitView as? BorderlessSplitView else { return }
         split.wantsLayer = true
