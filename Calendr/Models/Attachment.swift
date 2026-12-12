@@ -12,9 +12,7 @@ enum AttachmentType {
     case reminder
 }
 
-/// A Foundation-only attachment model. EventKit decoding lives in
-/// `Calendr/Import/EventKitAttachmentAdapter.swift` so this module boundary stays
-/// free of EventKit imports.
+/// A Foundation-only attachment model, kept free of EventKit imports.
 struct Attachment: Equatable {
     let url: URL?
     let localURL: URL?
@@ -32,20 +30,6 @@ extension Attachment {
         return switch type {
             case .event: container.appendingPathComponent("group.com.apple.calendar/Attachments")
             case .reminder: container.appendingPathComponent("group.com.apple.reminders/Container_v1/Files")
-        }
-    }
-
-    func bookmarkData(using localStorage: LocalStorageProvider) -> Data? {
-        switch type {
-            case .event: localStorage.attachmentsBookmarkForEvents
-            case .reminder: localStorage.attachmentsBookmarkForReminders
-        }
-    }
-
-    func setBookmarkData(_ data: Data?, using localStorage: LocalStorageProvider) {
-        switch type {
-            case .event: localStorage.attachmentsBookmarkForEvents = data
-            case .reminder: localStorage.attachmentsBookmarkForReminders = data
         }
     }
 }

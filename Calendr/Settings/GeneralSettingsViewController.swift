@@ -57,10 +57,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private let dateHoverOptionCheckbox = Checkbox(title: Strings.Settings.Calendar.dateHoverOption)
     private let eventDotsLabel = Label(text: Strings.Settings.Calendar.eventDots)
     private let eventDotsDropdown = Dropdown()
-    private let calendarAppViewModeLabel = Label(text: Strings.Settings.Calendar.calendarAppViewMode)
-    private let calendarAppViewModeDropdown = Dropdown()
-    private let defaultCalendarAppLabel = Label(text: Strings.Settings.Calendar.defaultCalendarApp)
-    private let defaultCalendarAppDropdown = Dropdown()
 
     // Events
     private let showMapCheckbox = Checkbox(title: Strings.Settings.Events.showMap)
@@ -200,13 +196,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         .with(spacing: 4, after: showNextEventStack)
     }()
 
-    private lazy var calendarAppStack: NSView? = {
-        guard viewModel.calendarAppOptions.count > 1 else {
-            return nil
-        }
-        return NSStackView(views: [defaultCalendarAppLabel, defaultCalendarAppDropdown])
-    }()
-
     private lazy var calendarContent: NSView = {
 
         firstWeekdayPrev.setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
@@ -214,9 +203,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
 
         eventDotsDropdown.isBordered = false
         eventDotsDropdown.setContentHuggingPriority(.required, for: .horizontal)
-
-        calendarAppViewModeDropdown.isBordered = false
-        calendarAppViewModeDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
         weekCountStepper.minValue = 6
         weekCountStepper.maxValue = 10
@@ -239,9 +225,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             NSStackView(
                 views: [
                     NSStackView(views: [weekCountLabel, .spacer, weekCountStepperLabel, weekCountStepper]),
-                    NSStackView(views: [eventDotsLabel, eventDotsDropdown]),
-                    NSStackView(views: [calendarAppViewModeLabel, calendarAppViewModeDropdown]),
-                    calendarAppStack
+                    NSStackView(views: [eventDotsLabel, eventDotsDropdown])
                 ].compact()
             )
             .with(spacing: is26 ? 0 : 4)
@@ -611,68 +595,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
             .disposed(by: disposeBag)
     }
 
-    private func setUpCalendarAppViewMode() {
-
-        let calendarAppViewModeControl = calendarAppViewModeDropdown.rx.controlProperty(
-            getter: \.indexOfSelectedItem,
-            setter: { $0.selectItem(at: $1) }
-        )
-
-        let options = viewModel.calendarAppViewModeOptions
-        calendarAppViewModeDropdown.addItems(withTitles: options.map { "\($0.title) " })
-
-        calendarAppViewModeControl
-            .skip(1)
-            .map { options[$0].mode }
-            .bind(to: viewModel.calendarAppViewModeObserver)
-            .disposed(by: disposeBag)
-
-        viewModel.calendarAppViewMode
-            .compactMap(options.map(\.mode).firstIndex(of:))
-            .bind(to: calendarAppViewModeControl)
-            .disposed(by: disposeBag)
-    }
-
-    private func setUpDefaultCalendarApp() {
-
-        guard calendarAppStack != nil else {
-            return
-        }
-        defaultCalendarAppDropdown.isBordered = false
-        defaultCalendarAppDropdown.imagePosition = .imageOnly
-        defaultCalendarAppDropdown.setContentHuggingPriority(.required, for: .horizontal)
-
-        let options = viewModel.calendarAppOptions
-
-        let menu = NSMenu()
-
-        for (index, option) in options.enumerated() {
-            let item = NSMenuItem()
-            item.image = option.icon.with(size: .init(width: 16, height: 16))
-            item.title = option.name
-            item.tag = index
-            menu.addItem(item)
-        }
-
-        defaultCalendarAppDropdown.menu = menu
-
-        let defaultCalendarAppControl = defaultCalendarAppDropdown.rx.controlProperty(
-            getter: \.indexOfSelectedItem,
-            setter: { $0.selectItem(at: $1) }
-        )
-
-        defaultCalendarAppControl
-            .skip(1)
-            .map { options[$0].id }
-            .bind(to: viewModel.defaultCalendarAppObserver)
-            .disposed(by: disposeBag)
-
-        viewModel.defaultCalendarApp
-            .compactMap(options.map(\.id).firstIndex(of:))
-            .bind(to: defaultCalendarAppControl)
-            .disposed(by: disposeBag)
-    }
-
     private func setUpCalendar() {
 
         setUpfirstWeekday()
@@ -715,8 +637,6 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         setUpEventDots()
-        setUpCalendarAppViewMode()
-        setUpDefaultCalendarApp()
     }
 
     private func setUpWeekCountStepper() {
