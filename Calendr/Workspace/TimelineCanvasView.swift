@@ -83,7 +83,13 @@ final class TimelineCanvasView: NSView {
         }.min { abs($0.midY - center) < abs($1.midY - center) }
     }
 
-    func frame(forItemId id: String) -> CGRect? { displayedFrames[id] }
+    /// Displayed frames are keyed by segmentKey (`<itemID>@<day>`), because one
+    /// overnight item can occupy more than one day column. Look up by the bare
+    /// item id so callers revealing an event can check whether it is on screen.
+    func frame(forItemId id: String) -> CGRect? {
+        if let exact = displayedFrames[id] { return exact }
+        return displayedFrames.first { key, _ in key.hasPrefix(id + "@") }?.value
+    }
 
     var linkedTaskID: UUID? {
         didSet {
