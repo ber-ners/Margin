@@ -219,6 +219,66 @@ internal enum Strings {
       internal static let agenda = Strings.tr("Localizable", "event_list.summary.agenda", fallback: "Agenda")
     }
   }
+  internal enum EdgeDock {
+    internal enum Date {
+      /// Date
+      internal static let title = Strings.tr("Localizable", "edge_dock.date.title", fallback: "Date")
+      /// Open Calendar
+      internal static let openCalendar = Strings.tr("Localizable", "edge_dock.date.open_calendar", fallback: "Open Calendar")
+      /// Previous Day
+      internal static let prevDay = Strings.tr("Localizable", "edge_dock.date.prev_day", fallback: "Previous Day")
+      /// Next Day
+      internal static let nextDay = Strings.tr("Localizable", "edge_dock.date.next_day", fallback: "Next Day")
+    }
+    internal enum Tasks {
+      /// Tasks
+      internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks")
+      /// Clear
+      internal static let clear = Strings.tr("Localizable", "edge_dock.tasks.clear", fallback: "Clear")
+      /// All done
+      internal static let allDone = Strings.tr("Localizable", "edge_dock.tasks.all_done", fallback: "All done")
+      /// %ld overdue
+      internal static func overdueCount(_ p1: Int) -> String {
+        return Strings.tr("Localizable", "edge_dock.tasks.overdue_count", p1, fallback: "%ld overdue")
+      }
+      /// %ld left
+      internal static func leftCount(_ p1: Int) -> String {
+        return Strings.tr("Localizable", "edge_dock.tasks.left_count", p1, fallback: "%ld left")
+      }
+      /// Undated
+      internal static let undated = Strings.tr("Localizable", "edge_dock.tasks.undated", fallback: "Undated")
+      /// No reminders for today
+      internal static let noRemindersToday = Strings.tr("Localizable", "edge_dock.tasks.no_reminders_today", fallback: "No reminders for today")
+      /// Add reminder for today...
+      internal static let addPlaceholder = Strings.tr("Localizable", "edge_dock.tasks.add_placeholder", fallback: "Add reminder for today...")
+      /// Grant Reminders Access
+      internal static let grantAccess = Strings.tr("Localizable", "edge_dock.tasks.grant_access", fallback: "Grant Reminders Access")
+      /// Local tasks are ready. Grant Reminders access to include system reminders.
+      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.tasks.access_message", fallback: "Local tasks are ready. Grant Reminders access to include system reminders.")
+      /// Tomorrow
+      internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
+    }
+    internal enum Events {
+      /// Local calendar is ready. Grant Calendar access to include system events.
+      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.events.access_message", fallback: "Local calendar is ready. Grant Calendar access to include system events.")
+    }
+    internal enum QuickAdd {
+      /// Quick Add
+      internal static let title = Strings.tr("Localizable", "edge_dock.quick_add.title", fallback: "Quick Add")
+      /// Add
+      internal static let short = Strings.tr("Localizable", "edge_dock.quick_add.short", fallback: "Add")
+      /// Reminder
+      internal static let reminder = Strings.tr("Localizable", "edge_dock.quick_add.reminder", fallback: "Reminder")
+      /// Event
+      internal static let event = Strings.tr("Localizable", "edge_dock.quick_add.event", fallback: "Event")
+      /// Open Full Editor…
+      internal static let openFullEditor = Strings.tr("Localizable", "edge_dock.quick_add.open_full_editor", fallback: "Open Full Editor…")
+      /// New reminder title…
+      internal static let reminderPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.reminder_placeholder", fallback: "New reminder title…")
+      /// New event title…
+      internal static let eventPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.event_placeholder", fallback: "New event title…")
+    }
+  }
   internal enum Events {
     /// Edit
     internal static let edit = Strings.tr("Localizable", "events.edit", fallback: "Edit")
@@ -266,7 +326,67 @@ internal enum Strings {
         }
       }
     }
+    internal enum EdgeDock {
+    internal enum Date {
+      /// Date
+      internal static let title = Strings.tr("Localizable", "edge_dock.date.title", fallback: "Date")
+      /// Open Calendar
+      internal static let openCalendar = Strings.tr("Localizable", "edge_dock.date.open_calendar", fallback: "Open Calendar")
+      /// Previous Day
+      internal static let prevDay = Strings.tr("Localizable", "edge_dock.date.prev_day", fallback: "Previous Day")
+      /// Next Day
+      internal static let nextDay = Strings.tr("Localizable", "edge_dock.date.next_day", fallback: "Next Day")
+    }
+    internal enum Tasks {
+      /// Tasks
+      internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks")
+      /// Clear
+      internal static let clear = Strings.tr("Localizable", "edge_dock.tasks.clear", fallback: "Clear")
+      /// All done
+      internal static let allDone = Strings.tr("Localizable", "edge_dock.tasks.all_done", fallback: "All done")
+      /// %ld overdue
+      internal static func overdueCount(_ p1: Int) -> String {
+        return Strings.tr("Localizable", "edge_dock.tasks.overdue_count", p1, fallback: "%ld overdue")
+      }
+      /// %ld left
+      internal static func leftCount(_ p1: Int) -> String {
+        return Strings.tr("Localizable", "edge_dock.tasks.left_count", p1, fallback: "%ld left")
+      }
+      /// Undated
+      internal static let undated = Strings.tr("Localizable", "edge_dock.tasks.undated", fallback: "Undated")
+      /// No reminders for today
+      internal static let noRemindersToday = Strings.tr("Localizable", "edge_dock.tasks.no_reminders_today", fallback: "No reminders for today")
+      /// Add reminder for today...
+      internal static let addPlaceholder = Strings.tr("Localizable", "edge_dock.tasks.add_placeholder", fallback: "Add reminder for today...")
+      /// Grant Reminders Access
+      internal static let grantAccess = Strings.tr("Localizable", "edge_dock.tasks.grant_access", fallback: "Grant Reminders Access")
+      /// Local tasks are ready. Grant Reminders access to include system reminders.
+      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.tasks.access_message", fallback: "Local tasks are ready. Grant Reminders access to include system reminders.")
+      /// Tomorrow
+      internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
+    }
     internal enum Events {
+      /// Local calendar is ready. Grant Calendar access to include system events.
+      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.events.access_message", fallback: "Local calendar is ready. Grant Calendar access to include system events.")
+    }
+    internal enum QuickAdd {
+      /// Quick Add
+      internal static let title = Strings.tr("Localizable", "edge_dock.quick_add.title", fallback: "Quick Add")
+      /// Add
+      internal static let short = Strings.tr("Localizable", "edge_dock.quick_add.short", fallback: "Add")
+      /// Reminder
+      internal static let reminder = Strings.tr("Localizable", "edge_dock.quick_add.reminder", fallback: "Reminder")
+      /// Event
+      internal static let event = Strings.tr("Localizable", "edge_dock.quick_add.event", fallback: "Event")
+      /// Open Full Editor…
+      internal static let openFullEditor = Strings.tr("Localizable", "edge_dock.quick_add.open_full_editor", fallback: "Open Full Editor…")
+      /// New reminder title…
+      internal static let reminderPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.reminder_placeholder", fallback: "New reminder title…")
+      /// New event title…
+      internal static let eventPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.event_placeholder", fallback: "New event title…")
+    }
+  }
+  internal enum Events {
       /// %@ events
       internal static func plural(_ p1: Any) -> String {
         return Strings.tr("Localizable", "formatter.events.plural", String(describing: p1), fallback: "%@ events")
@@ -462,9 +582,37 @@ internal enum Strings {
         internal static let singleNeutral = Strings.tr("Localizable", "settings.calendar.event_dots.single_neutral", fallback: "neutral")
       }
     }
+    internal enum General {
+      /// Dock Icon
+      internal static let dockVisibility = Strings.tr("Localizable", "settings.general.dock_visibility", fallback: "Dock Icon")
+      internal enum DockVisibility {
+        /// Automatic
+        internal static let automatic = Strings.tr("Localizable", "settings.general.dock_visibility.automatic", fallback: "Automatic")
+        /// Always Show
+        internal static let alwaysShow = Strings.tr("Localizable", "settings.general.dock_visibility.always_show", fallback: "Always Show")
+        /// Menu Bar Only
+        internal static let menuBarOnly = Strings.tr("Localizable", "settings.general.dock_visibility.menu_bar_only", fallback: "Menu Bar Only")
+      }
+    }
     internal enum EdgeDock {
       /// No calendar or reminder list is available for writing.
       internal static let noWritableCalendar = Strings.tr("Localizable", "settings.edge_dock.no_writable_calendar", fallback: "No calendar or reminder list is available for writing.")
+      /// Enable Edge Dock
+      internal static let enable = Strings.tr("Localizable", "settings.edge_dock.enable", fallback: "Enable Edge Dock")
+      /// Behavior
+      internal static let behavior = Strings.tr("Localizable", "settings.edge_dock.behavior", fallback: "Behavior")
+      /// Screen Edge
+      internal static let screenEdge = Strings.tr("Localizable", "settings.edge_dock.screen_edge", fallback: "Screen Edge")
+      /// Dock Size
+      internal static let dockSize = Strings.tr("Localizable", "settings.edge_dock.dock_size", fallback: "Dock Size")
+      /// Show Undated Reminders
+      internal static let showUndatedReminders = Strings.tr("Localizable", "settings.edge_dock.show_undated_reminders", fallback: "Show Undated Reminders")
+      /// Modules
+      internal static let modules = Strings.tr("Localizable", "settings.edge_dock.modules", fallback: "Modules")
+      /// Toggle Edge Dock
+      internal static let toggleShortcut = Strings.tr("Localizable", "settings.edge_dock.toggle_shortcut", fallback: "Toggle Edge Dock")
+      /// Edge Dock Quick Add
+      internal static let quickAddShortcut = Strings.tr("Localizable", "settings.edge_dock.quick_add_shortcut", fallback: "Edge Dock Quick Add")
     }
     internal enum Events {
       /// Show all events in local time zone
@@ -623,6 +771,32 @@ internal enum Strings {
       internal static let openReminders = Strings.tr("Localizable", "tooltips.toolbar.open_reminders", fallback: "Open Reminders")
       /// Stay open
       internal static let stayOpen = Strings.tr("Localizable", "tooltips.toolbar.stay_open", fallback: "Stay open")
+    }
+  }
+  internal enum Workspace {
+    /// + Capture thought or task...
+    internal static let capturePlaceholder = Strings.tr("Localizable", "workspace.capture_placeholder", fallback: "+ Capture thought or task...")
+    /// Inbox
+    internal static let inbox = Strings.tr("Localizable", "workspace.inbox", fallback: "Inbox")
+    /// Today
+    internal static let today = Strings.tr("Localizable", "workspace.today", fallback: "Today")
+    /// Scheduled
+    internal static let scheduled = Strings.tr("Localizable", "workspace.scheduled", fallback: "Scheduled")
+    /// Unscheduled
+    internal static let unscheduled = Strings.tr("Localizable", "workspace.unscheduled", fallback: "Unscheduled")
+    /// Lists
+    internal static let lists = Strings.tr("Localizable", "workspace.lists", fallback: "Lists")
+    /// New List
+    internal static let newList = Strings.tr("Localizable", "workspace.new_list", fallback: "New List")
+    /// Scheduled hours
+    internal static let scheduledHours = Strings.tr("Localizable", "workspace.scheduled_hours", fallback: "Scheduled hours")
+    internal enum View {
+      /// Day
+      internal static let day = Strings.tr("Localizable", "workspace.view.day", fallback: "Day")
+      /// Week
+      internal static let week = Strings.tr("Localizable", "workspace.view.week", fallback: "Week")
+      /// Month
+      internal static let month = Strings.tr("Localizable", "workspace.view.month", fallback: "Month")
     }
   }
 }

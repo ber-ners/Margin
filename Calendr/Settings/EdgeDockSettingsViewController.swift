@@ -16,24 +16,24 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let viewModel: SettingsViewModel
 
     // General
-    private let enabledCheckbox = Checkbox(title: "Enable Edge Dock")
-    private let modeLabel = Label(text: "Behavior")
+    private let enabledCheckbox = Checkbox(title: Strings.Settings.EdgeDock.enable)
+    private let modeLabel = Label(text: Strings.Settings.EdgeDock.behavior)
     private let modeDropdown = Dropdown()
-    private let sideLabel = Label(text: "Screen Edge")
+    private let sideLabel = Label(text: Strings.Settings.EdgeDock.screenEdge)
     private let sideDropdown = Dropdown()
-    private let sizeLabel = Label(text: "Dock Size")
+    private let sizeLabel = Label(text: Strings.Settings.EdgeDock.dockSize)
     private let sizeDropdown = Dropdown()
 
     // Content
     private let showLunarCheckbox = Checkbox(title: Strings.Settings.Calendar.showLunarCalendar)
-    private let showUndatedRemindersCheckbox = Checkbox(title: "Show Undated Reminders")
+    private let showUndatedRemindersCheckbox = Checkbox(title: Strings.Settings.EdgeDock.showUndatedReminders)
 
     // Modules
-    private let dateModuleCheckbox = Checkbox(title: "Date")
-    private let tasksModuleCheckbox = Checkbox(title: "Tasks")
-    private let eventsModuleCheckbox = Checkbox(title: "Events")
+    private let dateModuleCheckbox = Checkbox(title: Strings.EdgeDock.Date.title)
+    private let tasksModuleCheckbox = Checkbox(title: Strings.EdgeDock.Tasks.title)
+    private let eventsModuleCheckbox = Checkbox(title: Strings.Settings.events)
     private let inboxModuleCheckbox = Checkbox(title: Strings.Inbox.title)
-    private let quickAddModuleCheckbox = Checkbox(title: "Quick Add")
+    private let quickAddModuleCheckbox = Checkbox(title: Strings.EdgeDock.QuickAdd.title)
 
     // Shortcuts
     private let toggleDockRecorder = KeyboardShortcuts.RecorderCocoa(for: .toggleEdgeDock)
@@ -58,7 +58,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         let stackView = NSStackView(
             views: Sections.create([
                 makeSection(title: Strings.Settings.Tab.edgeDock, content: generalContent),
-                makeSection(title: "Modules", content: modulesContent),
+                makeSection(title: Strings.Settings.EdgeDock.modules, content: modulesContent),
                 makeSection(title: Strings.Settings.Keyboard.GlobalShortcuts.title, content: shortcutsContent),
             ])
             .disposed(by: disposeBag)
@@ -157,8 +157,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
     private lazy var shortcutsContent: NSView = {
         NSStackView(views: [
-            makeShortcutRow(title: "Toggle Edge Dock", recorder: toggleDockRecorder),
-            makeShortcutRow(title: "Edge Dock Quick Add", recorder: quickAddRecorder),
+            makeShortcutRow(title: Strings.Settings.EdgeDock.toggleShortcut, recorder: toggleDockRecorder),
+            makeShortcutRow(title: Strings.Settings.EdgeDock.quickAddShortcut, recorder: quickAddRecorder),
             makeShortcutRow(title: Strings.Inbox.quickCapture, recorder: quickCaptureRecorder),
         ])
         .with(orientation: .vertical)
@@ -239,6 +239,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             dateModuleCheckbox,
             tasksModuleCheckbox,
             eventsModuleCheckbox,
+            inboxModuleCheckbox,
             quickAddModuleCheckbox,
         ]
         for control in dependentControls {

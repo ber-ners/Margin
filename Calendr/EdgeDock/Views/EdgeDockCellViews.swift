@@ -9,16 +9,19 @@
 import AppKit
 import QuartzCore
 
-/// Layout constants for `EdgeDockModuleCellView` matching Phase 1 Rail metrics.
+/// Layout constants for `EdgeDockModuleCellView` matching Token Monitor Rail metrics.
 enum EdgeDockCellMetrics {
     static let railWidth: CGFloat = 64
     static let standardHeight: CGFloat = 70
     static let compactHeight: CGFloat = 54
     static let horizontalInset: CGFloat = 4
     static let cornerRadius: CGFloat = 12
+    static let standardRingSize: CGFloat = 42
+    static let compactRingSize: CGFloat = 34
 }
 
-/// Individual module cell rendered inside `RailView` (`64pt` wide, `70pt` standard or `54pt` compact).
+/// Individual module cell rendered inside `RailView` (`64pt` wide, `70pt` standard or `54pt` compact),
+/// matching Token Monitor's `42x42` ring + single-line readout rhythm.
 final class EdgeDockModuleCellView: EdgeDockFlippedView {
 
     var onSelect: (() -> Void)?
@@ -29,17 +32,14 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
     private var isSelected = false
     private var isCompact = false
 
-    private let highlightView = EdgeDockFlippedView()
     private let contentStack = NSStackView(.vertical)
     private let indicatorContainer = EdgeDockFlippedView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
+    private let valueLabel = NSTextField(labelWithString: "")
 
-    private var ringView: EdgeDockProgressRingView?
+    private var ringView: EdgeDockRingIndicatorView?
+    private var dateBadgeView: EdgeDockDateTileView?
     private var trackingArea: NSTrackingArea?
     private var heightConstraint: NSLayoutConstraint?
-    private var highlightTopConstraint: NSLayoutConstraint?
-    private var highlightBottomConstraint: NSLayoutConstraint?
     private var indicatorWidthConstraint: NSLayoutConstraint?
     private var indicatorHeightConstraint: NSLayoutConstraint?
 
@@ -84,7 +84,6 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // The labels and badges belong to the same click target as the cell.
         super.hitTest(point) == nil ? nil : self
     }
 
@@ -99,7 +98,13 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
         updateHighlightAppearance(animated: false)
+        ringView?.refreshAppearance()
+        dateBadgeView?.refreshAppearance()
     }
 
     /// Updates cell content, density, and hover/selection state.
@@ -123,10 +128,7 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
             : EdgeDockCellMetrics.standardHeight
 
         applyDensityLayout(isCompact: isCompact)
-
-        titleLabel.stringValue = module.title
-        subtitleLabel.stringValue = module.subtitle
-        subtitleLabel.isHidden = isCompact || module.subtitle.isEmpty
+        valueLabel.stringValue = displayReadout(for: module)
 
         if kindChanged || densityChanged || indicatorContainer.subviews.isEmpty {
             rebuildIndicator(for: module)
@@ -136,6 +138,39 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
 
         updateHighlightAppearance(animated: stateChanged)
         updateAccessibility(for: module, isSelected: isSelected)
+    }
+
+    private func displayReadout(for module: EdgeDockMockModule) -> String {
+        switch module.kind {
+        case .date:
+            return module.subtitle.isEmpty ? module.title : module.subtitle
+        case .tasks:
+            return module.badgeText
+        case .events:
+            return module.subtitle.isEmpty ? module.badgeText : module.subtitle
+        case .inbox:
+            if let count = Int(module.badgeText), count > 0 {
+                return module.badgeText
+            }
+            return module.subtitle.isEmpty ? module.badgeText : module.subtitle
+        case .quickAdd:
+            return module.title
+        }
+    }
+
+    private func isMutedReadout(for module: EdgeDockMockModule) -> Bool {
+        switch module.kind {
+        case .date:
+            return false
+        case .tasks:
+            return module.badgeText == "0/0"
+        case .events:
+            return (Int(module.badgeText) ?? 0) == 0
+        case .inbox:
+            return (Int(module.badgeText) ?? 0) == 0
+        case .quickAdd:
+            return false
+        }
     }
 
     private func updateAccessibility(for module: EdgeDockMockModule, isSelected: Bool) {
@@ -148,25 +183,26 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         let label: String
         switch module.kind {
         case .date:
-            let parts = [module.title, module.badgeText, module.subtitle]
+            label = [module.title, module.badgeText, module.subtitle]
                 .filter { !$0.isEmpty }
-            label = parts.joined(separator: ", ")
+                .joined(separator: ", ")
         case .tasks:
             let components = module.badgeText.split(separator: "/")
             if components.count == 2 {
                 label = "\(module.title), \(components[0]) of \(components[1]) completed"
             } else {
-                let parts = [module.title, module.badgeText, module.subtitle]
+                label = [module.title, module.badgeText, module.subtitle]
                     .filter { !$0.isEmpty }
-                label = parts.joined(separator: ", ")
+                    .joined(separator: ", ")
             }
         case .events:
             if let count = Int(module.badgeText), count > 0 {
                 let detail = module.subtitle.isEmpty ? "\(count) remaining" : "\(count) remaining, \(module.subtitle)"
                 label = "\(module.title), \(detail)"
             } else {
-                let parts = [module.title, module.subtitle].filter { !$0.isEmpty }
-                label = parts.joined(separator: ", ")
+                label = [module.title, module.subtitle]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: ", ")
             }
         case .inbox:
             if let count = Int(module.badgeText) {
@@ -187,98 +223,70 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         heightConstraint = heightAnchor.constraint(equalToConstant: EdgeDockCellMetrics.standardHeight)
         heightConstraint?.isActive = true
 
-        highlightView.wantsLayer = true
-        highlightView.layer?.cornerRadius = EdgeDockCellMetrics.cornerRadius
-        highlightView.layer?.borderWidth = 1
-        addSubview(highlightView)
-        highlightTopConstraint = highlightView.topAnchor.constraint(equalTo: topAnchor, constant: 2)
-        highlightBottomConstraint = highlightView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
-        highlightTopConstraint?.isActive = true
-        highlightBottomConstraint?.isActive = true
-        highlightView.leading(equalTo: leadingAnchor, constant: EdgeDockCellMetrics.horizontalInset)
-        highlightView.trailing(equalTo: trailingAnchor, constant: -EdgeDockCellMetrics.horizontalInset)
-
         _ = contentStack
             .with(alignment: .centerX)
             .with(distribution: .fill)
-            .with(spacing: 3)
+            .with(spacing: 5)
 
         addSubview(contentStack)
         contentStack.center(in: self)
-        contentStack.leading(greaterThanOrEqualTo: leadingAnchor, constant: 6)
-        contentStack.trailing(lessThanOrEqualTo: trailingAnchor, constant: -6)
+        contentStack.leading(greaterThanOrEqualTo: leadingAnchor, constant: 4)
+        contentStack.trailing(lessThanOrEqualTo: trailingAnchor, constant: -4)
 
+        indicatorContainer.wantsLayer = true
         indicatorContainer.translatesAutoresizingMaskIntoConstraints = false
-        indicatorWidthConstraint = indicatorContainer.widthAnchor.constraint(equalToConstant: 28)
-        indicatorHeightConstraint = indicatorContainer.heightAnchor.constraint(equalToConstant: 28)
+        indicatorWidthConstraint = indicatorContainer.widthAnchor.constraint(equalToConstant: EdgeDockCellMetrics.standardRingSize)
+        indicatorHeightConstraint = indicatorContainer.heightAnchor.constraint(equalToConstant: EdgeDockCellMetrics.standardRingSize)
         indicatorWidthConstraint?.isActive = true
         indicatorHeightConstraint?.isActive = true
 
-        titleLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        titleLabel.textColor = .labelColor
-        titleLabel.alignment = .center
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.usesSingleLineMode = true
-        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-
-        subtitleLabel.font = .systemFont(ofSize: 9, weight: .regular)
-        subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.alignment = .center
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.usesSingleLineMode = true
-        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        valueLabel.textColor = .labelColor
+        valueLabel.alignment = .center
+        valueLabel.lineBreakMode = .byTruncatingTail
+        valueLabel.maximumNumberOfLines = 1
+        valueLabel.usesSingleLineMode = true
+        valueLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         contentStack.addArrangedSubview(indicatorContainer)
-        contentStack.addArrangedSubview(titleLabel)
-        contentStack.addArrangedSubview(subtitleLabel)
+        contentStack.addArrangedSubview(valueLabel)
 
-        highlightView.setAccessibilityElement(false)
         contentStack.setAccessibilityElement(false)
         indicatorContainer.setAccessibilityElement(false)
-        titleLabel.setAccessibilityElement(false)
-        subtitleLabel.setAccessibilityElement(false)
+        valueLabel.setAccessibilityElement(false)
     }
 
     private func applyDensityLayout(isCompact: Bool) {
-        let indicatorSize: CGFloat = isCompact ? 24 : 28
+        let indicatorSize = isCompact ? EdgeDockCellMetrics.compactRingSize : EdgeDockCellMetrics.standardRingSize
         indicatorWidthConstraint?.constant = indicatorSize
         indicatorHeightConstraint?.constant = indicatorSize
-
-        highlightTopConstraint?.constant = isCompact ? 1.5 : 2
-        highlightBottomConstraint?.constant = isCompact ? -1.5 : -2
-        highlightView.layer?.cornerRadius = isCompact ? 10 : EdgeDockCellMetrics.cornerRadius
-
-        contentStack.spacing = isCompact ? 2 : 3
-        titleLabel.font = .systemFont(ofSize: isCompact ? 9.5 : 10, weight: .medium)
+        contentStack.spacing = isCompact ? 2 : 5
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: isCompact ? 10.5 : 11.5, weight: .semibold)
     }
 
     private func rebuildIndicator(for module: EdgeDockMockModule) {
         indicatorContainer.subviews.forEach { $0.removeFromSuperview() }
         ringView = nil
-
-        let badgeCornerRadius: CGFloat = isCompact ? 7 : 8
-        let symbolCornerRadius: CGFloat = isCompact ? 12 : 14
-        let symbolPointSize: CGFloat = isCompact ? 11.5 : 13
+        dateBadgeView = nil
 
         switch module.kind {
         case .date:
-            let badge = makeRoundedBadge(
-                text: module.badgeText,
-                font: .monospacedDigitSystemFont(ofSize: isCompact ? 11.5 : 13, weight: .bold),
-                textColor: .white,
-                backgroundColor: module.accentColor,
-                cornerRadius: badgeCornerRadius
+            let tile = EdgeDockDateTileView(
+                dayText: module.badgeText,
+                accentColor: module.accentColor,
+                isCompact: isCompact
             )
-            indicatorContainer.addSubview(badge)
-            badge.edges(equalTo: indicatorContainer)
+            dateBadgeView = tile
+            indicatorContainer.addSubview(tile)
+            tile.edges(equalTo: indicatorContainer)
 
         case .tasks:
-            let ring = EdgeDockProgressRingView(
+            let ring = EdgeDockRingIndicatorView(
                 progress: module.progress ?? 0,
-                text: module.badgeText,
+                symbolName: "checklist",
+                accessibilityDescription: module.title,
                 accentColor: module.accentColor,
+                fillTrackWhenZero: false,
                 isCompact: isCompact
             )
             ringView = ring
@@ -286,52 +294,63 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
             ring.edges(equalTo: indicatorContainer)
 
         case .events:
-            let badge = makeRoundedBadge(
-                text: module.badgeText,
-                font: .monospacedDigitSystemFont(ofSize: isCompact ? 11 : 12, weight: .semibold),
-                textColor: module.accentColor,
-                backgroundColor: module.accentColor.withAlphaComponent(0.16),
-                cornerRadius: badgeCornerRadius
+            let count = Int(module.badgeText) ?? 0
+            let ring = EdgeDockRingIndicatorView(
+                progress: module.progress ?? (count > 0 ? 1 : 0),
+                symbolName: "calendar",
+                accessibilityDescription: module.title,
+                accentColor: module.accentColor,
+                fillTrackWhenZero: false,
+                isCompact: isCompact
             )
-            indicatorContainer.addSubview(badge)
-            badge.edges(equalTo: indicatorContainer)
+            ringView = ring
+            indicatorContainer.addSubview(ring)
+            ring.edges(equalTo: indicatorContainer)
 
         case .inbox:
-            let iconView = makeSymbolBadge(
+            let count = Int(module.badgeText) ?? 0
+            let ring = EdgeDockRingIndicatorView(
+                progress: count > 0 ? 1 : 0,
                 symbolName: "tray.fill",
                 accessibilityDescription: module.title,
-                tintColor: module.accentColor,
-                badgeText: module.badgeText,
-                cornerRadius: symbolCornerRadius,
-                symbolPointSize: symbolPointSize
+                accentColor: module.accentColor,
+                fillTrackWhenZero: false,
+                isCompact: isCompact
             )
-            indicatorContainer.addSubview(iconView)
-            iconView.edges(equalTo: indicatorContainer)
+            ringView = ring
+            indicatorContainer.addSubview(ring)
+            ring.edges(equalTo: indicatorContainer)
 
         case .quickAdd:
-            let plusView = makeSymbolBadge(
+            let ring = EdgeDockRingIndicatorView(
+                progress: 1,
                 symbolName: "plus",
                 accessibilityDescription: module.title,
-                tintColor: module.accentColor,
-                badgeText: nil,
-                cornerRadius: symbolCornerRadius,
-                symbolPointSize: symbolPointSize
+                accentColor: module.accentColor,
+                fillTrackWhenZero: true,
+                tintSymbolWithAccent: true,
+                isCompact: isCompact
             )
-            indicatorContainer.addSubview(plusView)
-            plusView.edges(equalTo: indicatorContainer)
+            ringView = ring
+            indicatorContainer.addSubview(ring)
+            ring.edges(equalTo: indicatorContainer)
         }
     }
 
     private func updateIndicator(for module: EdgeDockMockModule) {
-        if module.kind == .tasks, let ringView {
-            ringView.update(
-                progress: module.progress ?? 0,
-                text: module.badgeText,
-                accentColor: module.accentColor,
-                isCompact: isCompact
-            )
-        } else {
-            rebuildIndicator(for: module)
+        switch module.kind {
+        case .date:
+            dateBadgeView?.update(dayText: module.badgeText, accentColor: module.accentColor, isCompact: isCompact)
+        case .tasks:
+            ringView?.update(progress: module.progress ?? 0, accentColor: module.accentColor, isCompact: isCompact)
+        case .events:
+            let count = Int(module.badgeText) ?? 0
+            ringView?.update(progress: module.progress ?? (count > 0 ? 1 : 0), accentColor: module.accentColor, isCompact: isCompact)
+        case .inbox:
+            let count = Int(module.badgeText) ?? 0
+            ringView?.update(progress: count > 0 ? 1 : 0, accentColor: module.accentColor, isCompact: isCompact)
+        case .quickAdd:
+            ringView?.update(progress: 1, accentColor: module.accentColor, isCompact: isCompact)
         }
     }
 
@@ -339,128 +358,157 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let backgroundColor: NSColor
-            let borderColor: NSColor
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
             if isSelected {
-                backgroundColor = module.accentColor.withAlphaComponent(0.22)
-                borderColor = module.accentColor.withAlphaComponent(0.35)
+                valueLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
             } else if isHovered {
-                backgroundColor = NSColor.labelColor.withAlphaComponent(0.10)
-                borderColor = NSColor.labelColor.withAlphaComponent(0.08)
+                valueLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            } else if isMutedReadout(for: module) {
+                valueLabel.textColor = EdgeDockTheme.mutedTextColor(isDark: isDark)
             } else {
-                backgroundColor = .clear
-                borderColor = .clear
+                valueLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
             }
 
-            let targetBG = backgroundColor.cgColor
-            let targetBorder = borderColor.cgColor
+            let targetGlowColor = module.accentColor.cgColor
+            let targetShadowOpacity: Float = isSelected ? 0.90 : (isHovered ? 0.55 : 0)
+            let targetShadowRadius: CGFloat = isSelected ? 7 : 4
 
-            if shouldAnimate, let layer = highlightView.layer {
-                let bgAnimation = CABasicAnimation(keyPath: "backgroundColor")
-                bgAnimation.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
-                bgAnimation.toValue = targetBG
-                bgAnimation.duration = 0.14
-                bgAnimation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-                let borderAnimation = CABasicAnimation(keyPath: "borderColor")
-                borderAnimation.fromValue = layer.presentation()?.borderColor ?? layer.borderColor
-                borderAnimation.toValue = targetBorder
-                borderAnimation.duration = 0.14
-                borderAnimation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            if shouldAnimate, let indicatorLayer = indicatorContainer.layer {
+                let glowAnimation = CABasicAnimation(keyPath: "shadowOpacity")
+                glowAnimation.fromValue = indicatorLayer.presentation()?.shadowOpacity ?? indicatorLayer.shadowOpacity
+                glowAnimation.toValue = targetShadowOpacity
+                glowAnimation.duration = 0.16
+                glowAnimation.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                layer.backgroundColor = targetBG
-                layer.borderColor = targetBorder
-                layer.add(bgAnimation, forKey: "hoverBackground")
-                layer.add(borderAnimation, forKey: "hoverBorder")
+                indicatorLayer.shadowColor = targetGlowColor
+                indicatorLayer.shadowOffset = .zero
+                indicatorLayer.shadowRadius = targetShadowRadius
+                indicatorLayer.shadowOpacity = targetShadowOpacity
+                indicatorLayer.add(glowAnimation, forKey: "focusGlow")
                 CATransaction.commit()
             } else {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                highlightView.layer?.backgroundColor = targetBG
-                highlightView.layer?.borderColor = targetBorder
+                indicatorContainer.layer?.shadowColor = targetGlowColor
+                indicatorContainer.layer?.shadowOffset = .zero
+                indicatorContainer.layer?.shadowRadius = targetShadowRadius
+                indicatorContainer.layer?.shadowOpacity = targetShadowOpacity
                 CATransaction.commit()
             }
         }
-    }
-
-    private func makeRoundedBadge(
-        text: String,
-        font: NSFont,
-        textColor: NSColor,
-        backgroundColor: NSColor,
-        cornerRadius: CGFloat
-    ) -> NSView {
-        let container = EdgeDockFlippedView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = cornerRadius
-        container.layer?.backgroundColor = backgroundColor.cgColor
-
-        let label = NSTextField(labelWithString: text)
-        label.font = font
-        label.textColor = textColor
-        label.alignment = .center
-        container.addSubview(label)
-        label.center(in: container)
-
-        return container
-    }
-
-    private func makeSymbolBadge(
-        symbolName: String,
-        accessibilityDescription: String,
-        tintColor: NSColor,
-        badgeText: String?,
-        cornerRadius: CGFloat,
-        symbolPointSize: CGFloat
-    ) -> NSView {
-        let container = EdgeDockFlippedView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = cornerRadius
-        container.layer?.backgroundColor = tintColor.withAlphaComponent(0.16).cgColor
-
-        let imageView = NSImageView()
-        let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .semibold)
-        imageView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescription)?
-            .withSymbolConfiguration(config)
-        imageView.contentTintColor = tintColor
-        container.addSubview(imageView)
-        imageView.center(in: container)
-
-        if let badgeText, !badgeText.isEmpty {
-            let pill = NSTextField(labelWithString: badgeText)
-            pill.font = .monospacedDigitSystemFont(ofSize: isCompact ? 7.5 : 8, weight: .bold)
-            pill.textColor = .white
-            pill.alignment = .center
-            pill.wantsLayer = true
-            pill.layer?.backgroundColor = tintColor.cgColor
-            pill.layer?.cornerRadius = 5
-            container.addSubview(pill)
-            pill.top(equalTo: container.topAnchor, constant: -2)
-            pill.trailing(equalTo: container.trailingAnchor, constant: 2)
-            pill.width(greaterThanOrEqualTo: 12)
-        }
-
-        return container
     }
 }
 
-/// Circular progress ring indicator for the Tasks module cell.
-private final class EdgeDockProgressRingView: EdgeDockFlippedView {
+/// Crisp Apple-style calendar page icon inside the 42x42 / 34x34 Date cell slot.
+private final class EdgeDockDateTileView: EdgeDockFlippedView {
+    private let cardView = EdgeDockFlippedView()
+    private let headerStrip = EdgeDockFlippedView()
+    private let dayLabel = NSTextField(labelWithString: "")
+    private var accentColor: NSColor
+    private var isCompact: Bool
+    private var headerHeightConstraint: NSLayoutConstraint?
+
+    init(dayText: String, accentColor: NSColor, isCompact: Bool) {
+        self.accentColor = accentColor
+        self.isCompact = isCompact
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        cardView.wantsLayer = true
+        cardView.clipsToBounds = true
+        addSubview(cardView)
+
+        let inset: CGFloat = isCompact ? 2 : 3
+        cardView.top(equalTo: topAnchor, constant: inset)
+        cardView.bottom(equalTo: bottomAnchor, constant: -inset)
+        cardView.leading(equalTo: leadingAnchor, constant: inset)
+        cardView.trailing(equalTo: trailingAnchor, constant: -inset)
+
+        headerStrip.wantsLayer = true
+        cardView.addSubview(headerStrip)
+        headerStrip.top(equalTo: cardView.topAnchor)
+        headerStrip.leading(equalTo: cardView.leadingAnchor)
+        headerStrip.trailing(equalTo: cardView.trailingAnchor)
+        headerHeightConstraint = headerStrip.heightAnchor.constraint(equalToConstant: isCompact ? 8 : 10)
+        headerHeightConstraint?.isActive = true
+
+        dayLabel.alignment = .center
+        cardView.addSubview(dayLabel)
+        dayLabel.translatesAutoresizingMaskIntoConstraints = false
+        dayLabel.centerXAnchor.constraint(equalTo: cardView.centerXAnchor).isActive = true
+        dayLabel.topAnchor.constraint(equalTo: headerStrip.bottomAnchor, constant: isCompact ? 1 : 2).isActive = true
+
+        update(dayText: dayText, accentColor: accentColor, isCompact: isCompact)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    func update(dayText: String, accentColor: NSColor, isCompact: Bool) {
+        self.accentColor = accentColor
+        self.isCompact = isCompact
+        cardView.layer?.cornerRadius = isCompact ? 7 : 9
+        headerHeightConstraint?.constant = isCompact ? 8 : 10
+        dayLabel.font = .monospacedDigitSystemFont(ofSize: isCompact ? 13 : 16, weight: .bold)
+        dayLabel.stringValue = dayText
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            cardView.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+                isDark: isDark,
+                alpha: isDark ? 0.12 : 0.72
+            ).cgColor
+            cardView.layer?.borderWidth = 1
+            cardView.layer?.borderColor = EdgeDockTheme.strokeColor(isDark: isDark).cgColor
+            headerStrip.layer?.backgroundColor = accentColor.cgColor
+            dayLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
+        }
+    }
+}
+
+/// Token Monitor-aligned circular progress ring (`42x42` / `34x34`) with centered SF Symbol mark.
+private final class EdgeDockRingIndicatorView: EdgeDockFlippedView {
 
     private let trackLayer = CAShapeLayer()
     private let progressLayer = CAShapeLayer()
-    private let label = NSTextField(labelWithString: "")
+    private let symbolView = NSImageView()
 
     private var progress: Double
     private var previousProgress: Double?
     private var accentColor: NSColor
+    private var fillTrackWhenZero: Bool
+    private var tintSymbolWithAccent: Bool
     private var isCompact: Bool
+    private let symbolName: String
+    private let accessibilityDescriptionText: String
 
-    init(progress: Double, text: String, accentColor: NSColor, isCompact: Bool) {
+    init(
+        progress: Double,
+        symbolName: String,
+        accessibilityDescription: String,
+        accentColor: NSColor,
+        fillTrackWhenZero: Bool,
+        tintSymbolWithAccent: Bool = false,
+        isCompact: Bool
+    ) {
         self.progress = progress
+        self.symbolName = symbolName
+        self.accessibilityDescriptionText = accessibilityDescription
         self.accentColor = accentColor
+        self.fillTrackWhenZero = fillTrackWhenZero
+        self.tintSymbolWithAccent = tintSymbolWithAccent
         self.isCompact = isCompact
         super.init(frame: .zero)
 
@@ -473,13 +521,12 @@ private final class EdgeDockProgressRingView: EdgeDockFlippedView {
         progressLayer.lineCap = .round
         layer?.addSublayer(progressLayer)
 
-        label.textColor = .labelColor
-        label.alignment = .center
-        addSubview(label)
-        label.center(in: self)
+        addSubview(symbolView)
+        symbolView.center(in: self)
 
         updateBackingScale()
-        update(progress: progress, text: text, accentColor: accentColor, isCompact: isCompact)
+        updateSymbol()
+        update(progress: progress, accentColor: accentColor, isCompact: isCompact)
     }
 
     @available(*, unavailable)
@@ -499,7 +546,8 @@ private final class EdgeDockProgressRingView: EdgeDockFlippedView {
 
     override func layout() {
         super.layout()
-        let insetBounds = bounds.insetBy(dx: 2, dy: 2)
+        let lineWidth: CGFloat = isCompact ? 3.0 : 3.5
+        let insetBounds = bounds.insetBy(dx: lineWidth / 2 + 1, dy: lineWidth / 2 + 1)
         let center = CGPoint(x: insetBounds.midX, y: insetBounds.midY)
         let radius = max(1, min(insetBounds.width, insetBounds.height) / 2)
 
@@ -523,46 +571,79 @@ private final class EdgeDockProgressRingView: EdgeDockFlippedView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyColors()
+        refreshAppearance()
     }
 
-    func update(progress: Double, text: String, accentColor: NSColor, isCompact: Bool) {
-        self.progress = min(max(progress, 0), 1)
+    func update(progress: Double, accentColor: NSColor, isCompact: Bool) {
+        let clamped = min(max(progress, 0), 1)
+        let densityChanged = self.isCompact != isCompact
+        self.progress = clamped
         self.accentColor = accentColor
         self.isCompact = isCompact
 
-        let lineWidth: CGFloat = isCompact ? 2.2 : 2.5
+        if densityChanged {
+            updateSymbol()
+            needsLayout = true
+        }
+
+        let lineWidth: CGFloat = isCompact ? 3.0 : 3.5
         trackLayer.lineWidth = lineWidth
         progressLayer.lineWidth = lineWidth
-        label.font = .monospacedDigitSystemFont(ofSize: isCompact ? 7.5 : 8, weight: .semibold)
-        label.stringValue = text
 
-        let newStrokeEnd = CGFloat(self.progress)
+        let newStrokeEnd = CGFloat(clamped)
         let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             && previousProgress != nil
-            && previousProgress != self.progress
-        previousProgress = self.progress
+            && previousProgress != clamped
+        previousProgress = clamped
 
         if shouldAnimate {
             let animation = CABasicAnimation(keyPath: "strokeEnd")
             animation.fromValue = progressLayer.presentation()?.strokeEnd ?? progressLayer.strokeEnd
             animation.toValue = newStrokeEnd
-            animation.duration = 0.22
+            animation.duration = 0.32
             animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             progressLayer.strokeEnd = newStrokeEnd
+            progressLayer.opacity = clamped > 0 ? 1 : 0
             progressLayer.add(animation, forKey: "strokeEnd")
             CATransaction.commit()
         } else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             progressLayer.strokeEnd = newStrokeEnd
+            progressLayer.opacity = clamped > 0 ? 1 : 0
             CATransaction.commit()
         }
 
-        applyColors()
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            trackLayer.strokeColor = accentColor.withAlphaComponent(0.22).cgColor
+            if fillTrackWhenZero {
+                trackLayer.fillColor = accentColor.withAlphaComponent(isDark ? 0.14 : 0.10).cgColor
+            } else {
+                trackLayer.fillColor = nil
+            }
+            progressLayer.strokeColor = accentColor.cgColor
+            symbolView.contentTintColor = tintSymbolWithAccent
+                ? accentColor
+                : EdgeDockTheme.primaryTextColor(isDark: isDark)
+        }
+        CATransaction.commit()
+    }
+
+    private func updateSymbol() {
+        let pointSize: CGFloat = isCompact ? 12.5 : 15
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        symbolView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescriptionText)?
+            .withSymbolConfiguration(config)
     }
 
     private func updateBackingScale() {
@@ -571,16 +652,6 @@ private final class EdgeDockProgressRingView: EdgeDockFlippedView {
         CATransaction.setDisableActions(true)
         trackLayer.contentsScale = scale
         progressLayer.contentsScale = scale
-        CATransaction.commit()
-    }
-
-    private func applyColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            trackLayer.strokeColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
-            progressLayer.strokeColor = accentColor.cgColor
-        }
         CATransaction.commit()
     }
 }
@@ -617,7 +688,7 @@ extension EdgeDockMockModule {
             return EdgeDockMockModule(
                 id: kind.rawValue,
                 kind: kind,
-                title: "Date",
+                title: Strings.EdgeDock.Date.title,
                 badgeText: "\(day)",
                 subtitle: subtitle,
                 progress: nil,
@@ -632,16 +703,16 @@ extension EdgeDockMockModule {
             let remainingCount = max(0, tasks.totalTodayCount - tasks.doneTodayCount)
             let subtitle: String
             if overdueCount > 0 {
-                subtitle = "\(overdueCount) overdue"
+                subtitle = Strings.EdgeDock.Tasks.overdueCount(overdueCount)
             } else if remainingCount == 0 {
-                subtitle = tasks.totalTodayCount == 0 ? "Clear" : "All done"
+                subtitle = tasks.totalTodayCount == 0 ? Strings.EdgeDock.Tasks.clear : Strings.EdgeDock.Tasks.allDone
             } else {
-                subtitle = "\(remainingCount) left"
+                subtitle = Strings.EdgeDock.Tasks.leftCount(remainingCount)
             }
             return EdgeDockMockModule(
                 id: kind.rawValue,
                 kind: kind,
-                title: "Tasks",
+                title: Strings.EdgeDock.Tasks.title,
                 badgeText: "\(tasks.doneTodayCount)/\(tasks.totalTodayCount)",
                 subtitle: subtitle,
                 progress: tasks.progress,
@@ -652,13 +723,15 @@ extension EdgeDockMockModule {
 
         case .events:
             let events = snapshot.events
+            let totalToday = max(events.todayEvents.count, events.remainingTodayCount)
+            let progress = totalToday > 0 ? Double(events.remainingTodayCount) / Double(totalToday) : 0
             return EdgeDockMockModule(
                 id: kind.rawValue,
                 kind: kind,
-                title: "Events",
+                title: Strings.Settings.events,
                 badgeText: "\(events.remainingTodayCount)",
-                subtitle: events.nextEventCountdownText ?? "Free",
-                progress: nil,
+                subtitle: events.nextEventCountdownText ?? (events.remainingTodayCount > 0 ? Strings.Events.remainingCount(events.remainingTodayCount) : Strings.Events.free),
+                progress: progress,
                 accentColor: .systemOrange,
                 sampleItems: [],
                 supportsInput: false
@@ -687,9 +760,9 @@ extension EdgeDockMockModule {
             return EdgeDockMockModule(
                 id: kind.rawValue,
                 kind: kind,
-                title: "Quick Add",
+                title: Strings.EdgeDock.QuickAdd.title,
                 badgeText: "+",
-                subtitle: "Quick",
+                subtitle: Strings.EdgeDock.QuickAdd.short,
                 progress: nil,
                 accentColor: .systemGreen,
                 sampleItems: [],

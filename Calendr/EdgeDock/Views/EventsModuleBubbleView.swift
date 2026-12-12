@@ -18,18 +18,25 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
 
     private var hasCalendarAccess = true
     private var calendar: Calendar = .current
+    private var lastState: EdgeDockEventsState?
     private var nextEvent: EventModel?
     private var listEvents: [EventModel] = []
+    private var emptyLabel: NSTextField?
+    private var eventRowTimeLabels: [NSTextField] = []
+    private var eventRowTitleButtons: [(button: NSButton, title: String)] = []
+    private var eventRowEditButtons: [NSButton] = []
 
     private let rootStack = NSStackView(.vertical)
     private let titleLabel = NSTextField(labelWithString: Strings.Settings.events)
     private let countBadge = EdgeDockBubbleUI.makeHeaderBadge(text: "0")
     private let separator = EdgeDockBubbleUI.makeSeparator()
 
+    /// Informational only: local data needs no system permission, so this card never
+    /// replaces or disables the module — it just offers to include system events.
     private lazy var permissionCard = EdgeDockBubbleUI.makePermissionCard(
         symbolName: "calendar.badge.exclamationmark",
-        message: Strings.AccessRequired.calendars,
-        buttonTitle: Strings.Events.grantCalendarAccess,
+        message: Strings.EdgeDock.Events.accessMessage,
+        buttonTitle: Strings.AccessRequired.openSettings,
         accentColor: .systemOrange,
         target: self,
         action: #selector(handleGrantAccess)
@@ -60,6 +67,10 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         applyAppearance()
     }
 
+    func refreshAppearance() {
+        applyAppearance()
+    }
+
     func preferredContentHeight(maxHeight: CGFloat) -> CGFloat {
         EdgeDockBubbleUI.preferredContentHeight(for: self, maxHeight: maxHeight)
     }
@@ -69,6 +80,11 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         hasCalendarAccess: Bool,
         calendar: Calendar = .current
     ) {
+        if lastState == state && self.hasCalendarAccess == hasCalendarAccess && self.calendar == calendar {
+            applyAppearance()
+            return
+        }
+        self.lastState = state
         self.hasCalendarAccess = hasCalendarAccess
         self.calendar = calendar
         self.nextEvent = state.nextEvent
@@ -210,14 +226,18 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
             $0.removeFromSuperview()
         }
         listEvents = events
+        emptyLabel = nil
+        eventRowTimeLabels.removeAll()
+        eventRowTitleButtons.removeAll()
+        eventRowEditButtons.removeAll()
 
         if events.isEmpty {
             let emptyLabel = NSTextField(labelWithString: Strings.Events.noEventsRemainingToday)
             emptyLabel.font = .systemFont(ofSize: 12)
-            emptyLabel.textColor = .tertiaryLabelColor
             emptyLabel.alignment = .center
             eventsStack.addArrangedSubview(emptyLabel)
             emptyLabel.width(equalTo: eventsStack.widthAnchor)
+            self.emptyLabel = emptyLabel
             scrollContainer.heightConstraint.constant = 32
             upNextCard.nextKeyView = nil
             return
@@ -284,6 +304,9 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         let row = NSStackView(views: [dot, timeLabel, titleButton, NSView(), editButton])
             .with(alignment: .centerY)
             .with(spacing: 6)
+        eventRowTimeLabels.append(timeLabel)
+        eventRowTitleButtons.append((button: titleButton, title: event.title))
+        eventRowEditButtons.append(editButton)
         return (row, [titleButton, editButton])
     }
 
@@ -308,7 +331,29 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            titleLabel.textColor = primary
+            countBadge.textColor = muted
+            upNextTitle.textColor = primary
+            upNextTime.textColor = muted
+            emptyLabel?.textColor = muted
+            for label in eventRowTimeLabels {
+                label.textColor = muted
+            }
+            for entry in eventRowTitleButtons {
+                entry.button.attributedTitle = NSAttributedString(
+                    string: entry.title,
+                    attributes: [
+                        .foregroundColor: primary,
+                        .font: NSFont.systemFont(ofSize: 12)
+                    ]
+                )
+            }
+            for button in eventRowEditButtons {
+                button.contentTintColor = muted
+            }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             let accent = nextEvent?.calendar.color ?? .systemOrange
             upNextCard.layer?.backgroundColor = accent.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor

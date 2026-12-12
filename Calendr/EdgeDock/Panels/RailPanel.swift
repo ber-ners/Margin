@@ -21,7 +21,7 @@ final class RailPanel: EdgeDockPanel {
         super.init(
             contentRect: contentRect,
             material: .hudWindow,
-            hasShadow: true,
+            hasShadow: false,
             allowsKeyFocus: false
         )
 

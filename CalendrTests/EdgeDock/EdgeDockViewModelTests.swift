@@ -98,13 +98,10 @@ struct EdgeDockViewModelTests {
         #expect(fixture.latest?.tasks.totalTodayCount == 0)
         #expect(fixture.latest?.events.todayEvents == [event])
 
-        var openedEvent: EventModel?
         var openedURL: URL?
-        fixture.workspace.didOpenEvent = { openedEvent = $0 }
         fixture.workspace.didOpenURL = { openedURL = $0 }
         fixture.viewModel.openEvent(event)
         #expect(fixture.viewModel.openPrivacySettings(for: .reminder))
-        #expect(openedEvent == event)
         #expect(openedURL?.absoluteString.hasSuffix("?Privacy_Reminders") == true)
 
         var args: CreateEventArgs?

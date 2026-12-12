@@ -23,13 +23,13 @@ final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private var calendar: Calendar = .current
 
     private let rootStack = NSStackView(.vertical)
-    private let titleLabel = NSTextField(labelWithString: "Quick Add")
-    private let kindSwitch = NSSegmentedControl(labels: ["Reminder", "Event"], trackingMode: .selectOne, target: nil, action: nil)
+    private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.QuickAdd.title)
+    private let kindSwitch = NSSegmentedControl(labels: [Strings.EdgeDock.QuickAdd.reminder, Strings.EdgeDock.QuickAdd.event], trackingMode: .selectOne, target: nil, action: nil)
     private let separator = EdgeDockBubbleUI.makeSeparator()
     private let inputField = EdgeDockBubbleTextField()
-    private let dateChipSwitch = NSSegmentedControl(labels: [Strings.Formatter.Date.today, "Tomorrow"], trackingMode: .selectOne, target: nil, action: nil)
-    private let addButton = EdgeDockBubbleUI.makePillButton(title: "Add", fontSize: 11.5, weight: .semibold)
-    private let fullEditorButton = EdgeDockBubbleUI.makePillButton(title: "Open Full Editor…", fontSize: 11, weight: .regular)
+    private let dateChipSwitch = NSSegmentedControl(labels: [Strings.Formatter.Date.today, Strings.EdgeDock.Tasks.tomorrow], trackingMode: .selectOne, target: nil, action: nil)
+    private let addButton = EdgeDockBubbleUI.makePillButton(title: Strings.EdgeDock.QuickAdd.short, fontSize: 11.5, weight: .semibold)
+    private let fullEditorButton = EdgeDockBubbleUI.makePillButton(title: Strings.EdgeDock.QuickAdd.openFullEditor, fontSize: 11, weight: .regular)
     private let quickCaptureButton = EdgeDockBubbleUI.makePillButton(title: Strings.Inbox.quickCapture, fontSize: 11, weight: .regular)
 
     var textInputResponder: NSResponder? { inputField }
@@ -50,6 +50,10 @@ final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func refreshAppearance() {
         applyAppearance()
     }
 
@@ -188,9 +192,9 @@ final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     private func updatePlaceholder() {
-        inputField.placeholderString = isReminderSelected ? "New reminder title…" : "New event title…"
-        inputField.setAccessibilityLabel(isReminderSelected ? "New reminder title" : "New event title")
-        addButton.setAccessibilityLabel(isReminderSelected ? "Add Reminder" : "Add Event")
+        inputField.placeholderString = isReminderSelected ? Strings.EdgeDock.QuickAdd.reminderPlaceholder : Strings.EdgeDock.QuickAdd.eventPlaceholder
+        inputField.setAccessibilityLabel(isReminderSelected ? Strings.EdgeDock.QuickAdd.reminderPlaceholder : Strings.EdgeDock.QuickAdd.eventPlaceholder)
+        addButton.setAccessibilityLabel(isReminderSelected ? Strings.EdgeDock.QuickAdd.reminder : Strings.EdgeDock.QuickAdd.event)
         applyAppearance()
     }
 
@@ -216,7 +220,11 @@ final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            titleLabel.textColor = primary
+            fullEditorButton.contentTintColor = muted
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             inputField.applyBubbleAppearance(isDark: isDark)
         }

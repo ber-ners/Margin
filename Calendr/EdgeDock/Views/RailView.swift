@@ -72,7 +72,7 @@ final class RailView: EdgeDockFlippedView {
         hoveredIndex: Int? = nil,
         selectedIndex: Int? = nil,
         isCompact: Bool = false,
-        shoulderPadding: CGFloat = 28,
+        shoulderPadding: CGFloat = 32,
         cellGap: CGFloat = 2
     ) {
         self.modules = modules
@@ -101,7 +101,12 @@ final class RailView: EdgeDockFlippedView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
         updateFloatingAppearance(animated: false)
+        cellViews.forEach { $0.refreshAppearance() }
     }
 
     /// Updates modules, hover/selection state, and compact density together.
@@ -150,6 +155,8 @@ final class RailView: EdgeDockFlippedView {
     private func setupDragAffordance() {
         dragAffordanceView.wantsLayer = true
         dragAffordanceView.layer?.cornerRadius = 1.5
+        // Keep the accessibility element without painting a pill across the concave shoulder notch.
+        dragAffordanceView.isHidden = true
         addSubview(dragAffordanceView)
         dragAffordanceView.translatesAutoresizingMaskIntoConstraints = false
         affordanceTopConstraint = dragAffordanceView.topAnchor.constraint(

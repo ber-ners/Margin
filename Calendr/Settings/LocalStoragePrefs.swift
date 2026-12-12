@@ -23,6 +23,7 @@ enum Prefs {
     static let legacyStatusItemBackgroundEnabled = "status_item_background_enabled"
     static let statusItemTextScaling = "status_item_text_scaling"
     static let statusItemOpenOnHover = "status_item_open_on_hover"
+    static let dockVisibilityMode = "dock_visibility_mode"
 
     // Next Event
     static let showEventStatusItem = "show_event_status_item"
@@ -52,8 +53,6 @@ enum Prefs {
     static let showDeclinedEvents = "show_declined_events"
     static let preserveSelectedDate = "preserve_selected_date"
     static let dateHoverOption = "date_hover_option"
-    static let calendarAppViewMode = "calendar_app_view_mode"
-    static let defaultCalendarApp = "default_calendar_app"
     static let calendarTextScaling = "calendar_text_scaling"
     static let eventDotsStyle = "event_dots_style"
     static let showChineseLunarCalendar = "show_chinese_lunar_calendar"
@@ -92,14 +91,10 @@ enum Prefs {
     // Misc
     static let lastCheckedVersion = "last_checked_version"
     static let updatedVersion = "updated_version"
-    static let permissionSuppressed = "permission_suppressed"
     static let defaultBrowserPerCalendar = "default_browser_per_calendar"
     static let autoCheckForUpdates = "auto_check_for_updates"
 
     // Security Scope Bookmarks
-    static let legacyAttachmentsBookmark = "attachments_folder_bookmark"
-    static let attachmentsBookmarkForEvents = "attachments_folder_bookmark_for_events"
-    static let attachmentsBookmarkForReminders = "attachments_folder_bookmark_for_reminders"
     static let installationBookmark = "installation_bookmark"
 
     // System
@@ -114,7 +109,6 @@ func registerDefaultPrefs(
     let eventTitleParserLanguage = EventTitleParserLanguage(preferredLocalizations: preferredLocalizations)
 
     migrateStatusItemBackgroundStyle(in: localStorage)
-    migrateAttachmentsBookmark(in: localStorage)
     migrateEdgeDockPrefs(in: localStorage)
 
     localStorage.register(defaults: [
@@ -129,6 +123,7 @@ func registerDefaultPrefs(
         Prefs.statusItemBackgroundStyle: StatusItemBackgroundStyle.transparent.rawValue,
         Prefs.statusItemTextScaling: 1.2,
         Prefs.statusItemOpenOnHover: false,
+        Prefs.dockVisibilityMode: DockVisibilityMode.automatic.rawValue,
 
         // Next Event
         Prefs.showEventStatusItem: false,
@@ -158,8 +153,6 @@ func registerDefaultPrefs(
         Prefs.preserveSelectedDate: false,
         Prefs.dateHoverOption: false,
         Prefs.eventDotsStyle: EventDotsStyle.multiple.rawValue,
-        Prefs.calendarAppViewMode: CalendarViewMode.month.rawValue,
-        Prefs.defaultCalendarApp: CalendarApp.calendar.rawValue,
         Prefs.calendarTextScaling: 1,
         Prefs.showChineseLunarCalendar: ChineseCalendarSupport.isSupported(preferredLocalizations),
         Prefs.holidayCalendars: [],
@@ -232,14 +225,6 @@ private func migrateStatusItemBackgroundStyle(in localStorage: LocalStorageProvi
     localStorage.removeObject(forKey: Prefs.legacyStatusItemBackgroundEnabled)
 }
 
-private func migrateAttachmentsBookmark(in localStorage: LocalStorageProvider) {
-
-    guard let data = localStorage.data(forKey: Prefs.legacyAttachmentsBookmark) else { return }
-
-    localStorage.attachmentsBookmarkForEvents = data
-    localStorage.removeObject(forKey: Prefs.legacyAttachmentsBookmark)
-}
-
 extension LocalStorageProvider {
 
     // Menu Bar
@@ -307,6 +292,11 @@ extension LocalStorageProvider {
     @objc dynamic var statusItemOpenOnHover: Bool {
         get { bool(forKey: Prefs.statusItemOpenOnHover) }
         set { set(newValue, forKey: Prefs.statusItemOpenOnHover) }
+    }
+
+    @objc dynamic var dockVisibilityMode: String {
+        get { string(forKey: Prefs.dockVisibilityMode) ?? "" }
+        set { set(newValue, forKey: Prefs.dockVisibilityMode) }
     }
 
     // Next Event
@@ -436,16 +426,6 @@ extension LocalStorageProvider {
     @objc dynamic var eventDotsStyle: String {
         get { string(forKey: Prefs.eventDotsStyle) ?? "" }
         set { set(newValue, forKey: Prefs.eventDotsStyle) }
-    }
-
-    @objc dynamic var calendarAppViewMode: String {
-        get { string(forKey: Prefs.calendarAppViewMode) ?? "" }
-        set { set(newValue, forKey: Prefs.calendarAppViewMode) }
-    }
-
-    @objc dynamic var defaultCalendarApp: String {
-        get { string(forKey: Prefs.defaultCalendarApp) ?? "" }
-        set { set(newValue, forKey: Prefs.defaultCalendarApp) }
     }
 
     @objc dynamic var calendarTextScaling: Double {
@@ -593,11 +573,6 @@ extension LocalStorageProvider {
         set { set(newValue, forKey: Prefs.updatedVersion) }
     }
 
-    @objc dynamic var permissionSuppressed: [String] {
-        get { stringArray(forKey: Prefs.permissionSuppressed) ?? [] }
-        set { set(newValue, forKey: Prefs.permissionSuppressed) }
-    }
-
     @objc dynamic var defaultBrowserPerCalendar: [String: String] {
         get { dictionary(forKey: Prefs.defaultBrowserPerCalendar) as? [String: String] ?? [:] }
         set { set(newValue, forKey: Prefs.defaultBrowserPerCalendar) }
@@ -609,16 +584,6 @@ extension LocalStorageProvider {
     }
 
     // Security Scope Bookmarks
-    @objc dynamic var attachmentsBookmarkForEvents: Data? {
-        get { data(forKey: Prefs.attachmentsBookmarkForEvents) }
-        set { set(newValue, forKey: Prefs.attachmentsBookmarkForEvents) }
-    }
-
-    @objc dynamic var attachmentsBookmarkForReminders: Data? {
-        get { data(forKey: Prefs.attachmentsBookmarkForReminders) }
-        set { set(newValue, forKey: Prefs.attachmentsBookmarkForReminders) }
-    }
-
     @objc dynamic var installationBookmark: Data? {
         get { data(forKey: Prefs.installationBookmark) }
         set { set(newValue, forKey: Prefs.installationBookmark) }

@@ -74,6 +74,7 @@ final class EdgeDockController: NSObject {
     private var bubble: PointerTracker.Bubble?
     private var bubbleInset: NSLayoutConstraint!
     private var bubbleWidth: NSLayoutConstraint!
+    private var bubbleHeight: NSLayoutConstraint!
     private var dismissedCell: Int?
     private var lastPointerPoint: CGPoint?
     private var drag: Drag?
@@ -102,11 +103,13 @@ final class EdgeDockController: NSObject {
         bubbleView.forAutoLayout()
         bubbleInset = bubbleView.leftAnchor.constraint(equalTo: container.leftAnchor)
         bubbleWidth = bubbleView.widthAnchor.constraint(equalToConstant: metrics.bubbleWidth)
+        bubbleHeight = bubbleView.heightAnchor.constraint(equalToConstant: 200)
+        bubbleHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
             bubbleView.topAnchor.constraint(equalTo: container.topAnchor),
-            bubbleView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             bubbleInset,
-            bubbleWidth
+            bubbleWidth,
+            bubbleHeight
         ])
 
         for panel in [peekPanel, railPanel, bubblePanel] as [EdgeDockPanel] {
@@ -261,6 +264,13 @@ final class EdgeDockController: NSObject {
                 guard let self else { return }
                 placementStore.dockSavedPlacements(on: placementStore.settings.placement.side)
                 applyPlacementSettings(placementChanged: true)
+            })
+            .disposed(by: disposeBag)
+
+        settingsViewModel.appearanceMode
+            .observe(on: MainScheduler.asyncInstance)
+            .subscribe(onNext: { [weak self] _ in
+                self?.refreshAllAppearances()
             })
             .disposed(by: disposeBag)
 
@@ -630,10 +640,23 @@ final class EdgeDockController: NSObject {
         let boundsSize = CGSize(
             width: layout.rail.frame.width / horizontalScale, height: layout.rail.frame.height / verticalScale
         )
-        if railView.bounds.size != boundsSize {
+        if horizontalScale == 1 && verticalScale == 1 {
+            if railView.bounds.size != railView.frame.size {
+                railView.setBoundsSize(railView.frame.size)
+            }
+        } else if railView.bounds.size != boundsSize {
             railPanel.contentView?.layoutSubtreeIfNeeded()
             railView.setBoundsSize(boundsSize)
         }
+    }
+
+    private func refreshAllAppearances() {
+        for panel in [peekPanel, railPanel, bubblePanel] as [EdgeDockPanel] {
+            panel.refreshAppearance()
+        }
+        capturePanel?.refreshAppearance()
+        railPanel.railView.refreshAppearance()
+        bubbleView.refreshAppearance()
     }
 
     private func renderPeek(progress: CGFloat) {
@@ -727,14 +750,17 @@ final class EdgeDockController: NSObject {
                         }
                     }
                 } else {
-                    animator.hide(peekPanel)
+                    animator.hide(peekPanel, animated: true)
                     renderRail(floatingProgress: floatingProgress)
-                    animator.show(railPanel, at: frame)
+                    let slideOffset: CGFloat = placement.floatingX == nil
+                        ? (placement.side == .right ? 14 : -14)
+                        : 0
+                    animator.show(railPanel, at: frame, slideFromOffset: slideOffset)
                 }
                 configureRailView()
             case .retract:
                 pointerTracker.scheduleSample(at: nil)
-                animator.hide(railPanel)
+                animator.hide(railPanel, animated: true)
                 showPeek(animated: true)
                 setHoveredCell(nil)
                 dismissedCell = nil
@@ -838,17 +864,34 @@ final class EdgeDockController: NSObject {
 
     private func refreshBubble() {
         guard let screen = activeScreen, let layout, let index = intent.snapshot.cell else { return }
-        let width = metrics.bubbleWidth + metrics.bubbleTail + metrics.bubbleGap
+        let preferredWidth = metrics.bubbleWidth + metrics.bubbleTail + metrics.bubbleGap
+        let rightSpace = workArea.maxX - layout.rail.frame.maxX
+        let leftSpace = layout.rail.frame.minX - workArea.minX
         let side = placement.side == .left
-            ? (layout.rail.frame.maxX + width <= workArea.maxX ? EdgeDockSide.left : .right)
-            : (layout.rail.frame.minX - width >= workArea.minX ? EdgeDockSide.right : .left)
+            ? (rightSpace >= preferredWidth || rightSpace >= leftSpace ? EdgeDockSide.left : .right)
+            : (leftSpace >= preferredWidth || leftSpace >= rightSpace ? EdgeDockSide.right : .left)
+        let cardSpace = side == .left ? rightSpace : leftSpace
+        let clampedBubbleWidth = max(180, min(metrics.bubbleWidth, cardSpace - metrics.bubbleGap - metrics.bubbleTail - metrics.screenMargin))
         bubbleInset.constant = side == .left ? metrics.bubbleTail : 0
+        bubbleWidth.constant = clampedBubbleWidth
         bubblePanel.contentView?.layoutSubtreeIfNeeded()
-        let height = bubbleView.preferredContentHeight(maxHeight: workArea.height - 2 * metrics.screenMargin)
-        let (frame, tailY) = EdgeDockGeometry.bubbleBounds(
+        let maxHeight = workArea.height - 2 * metrics.screenMargin
+        let height = bubbleView.preferredContentHeight(maxHeight: maxHeight)
+        bubbleHeight.constant = height
+        bubbleView.layoutSubtreeIfNeeded()
+        let rawFrame = EdgeDockGeometry.bubbleBounds(
             railBounds: layout.rail, cellIndex: index, height: height, workArea: workArea, side: side, metrics: metrics
         )
+        let widthDelta = clampedBubbleWidth - metrics.bubbleWidth
+        let frame = CGRect(
+            x: side == .right ? rawFrame.frame.minX - widthDelta : rawFrame.frame.minX,
+            y: rawFrame.frame.minY,
+            width: clampedBubbleWidth + metrics.bubbleTail,
+            height: rawFrame.frame.height
+        )
+        let tailY = rawFrame.tailY
         let backingScale = screen.backingScaleFactor
+        let wasVisible = bubble != nil && bubblePanel.isVisible
         animator.animateBubble(bubblePanel, to: .init(y: frame.minY, height: frame.height, tailY: tailY)) { [weak self] sample in
             guard let self else { return }
             self.renderBubble(sample.frame, x: frame.minX, width: frame.width, side: side, scale: backingScale)
@@ -856,7 +899,7 @@ final class EdgeDockController: NSObject {
                 self.pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
             }
         }
-        if let bubble {
+        if !wasVisible, let bubble {
             animator.show(bubblePanel, at: globalFrame(bubble.frame, on: screen))
             refreshHitTesting()
         }
@@ -868,6 +911,10 @@ final class EdgeDockController: NSObject {
         let height = max(40, (sample.height * scale).rounded() / scale)
         let tailY = (sample.tailY * scale).rounded() / scale
         let frame = CGRect(x: x, y: sample.y, width: width, height: height)
+        let windowFrame = globalFrame(frame, on: screen)
+        if bubblePanel.frame != windowFrame {
+            bubblePanel.setFrame(windowFrame, display: false)
+        }
         let key = BubbleShapeKey(size: frame.size, tailY: tailY, side: side, backingScale: scale, metrics: metrics)
         let path: CGPath
         if let bubbleShape, bubbleShape.key == key {
@@ -883,10 +930,6 @@ final class EdgeDockController: NSObject {
         bubble = PointerTracker.Bubble(
             frame: frame, path: path, corridor: EdgeDockGeometry.corridorBounds(railBounds: layout.rail, bubbleBounds: frame)
         )
-        let windowFrame = globalFrame(frame, on: screen)
-        if bubblePanel.frame != windowFrame {
-            bubblePanel.setFrame(windowFrame, display: false)
-        }
         refreshHitTesting()
     }
 
@@ -902,7 +945,7 @@ final class EdgeDockController: NSObject {
         railPanel.railView.selectedIndex = nil
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)
         bubbleView.endInboxEditing()
-        animator.hide(bubblePanel)
+        animator.hide(bubblePanel, animated: true)
     }
 }
 

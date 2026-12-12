@@ -22,6 +22,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onQuickCreateEvent: ((String, Date) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenEvent: ((EventModel) -> Void)?
+    /// Forwarded only when the user taps an optional permission card. It never gates
+    /// module switching or local-first quick capture.
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
     var onInboxSearchQueryChange: ((String) -> Void)?
@@ -44,6 +46,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     private let eventsView = EventsModuleBubbleView()
     private let quickAddView = QuickAddModuleBubbleView()
     private let inboxView = InboxBubbleView()
+    private var childBottomConstraints: [EdgeDockModuleKind: NSLayoutConstraint] = [:]
 
     var textInputResponder: NSResponder? {
         switch currentKind {
@@ -158,20 +161,37 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         inboxView.endEditing()
     }
 
+    func refreshAppearance() {
+        dateView.refreshAppearance()
+        tasksView.refreshAppearance()
+        eventsView.refreshAppearance()
+        quickAddView.refreshAppearance()
+        inboxView.refreshAppearance()
+    }
+
     // MARK: - Setup
 
     private func setupView() {
         wantsLayer = true
         clipsToBounds = true
 
-        for child in [dateView, tasksView, eventsView, quickAddView, inboxView] {
+        let children: [(EdgeDockModuleKind, NSView)] = [
+            (.date, dateView),
+            (.tasks, tasksView),
+            (.events, eventsView),
+            (.quickAdd, quickAddView),
+            (.inbox, inboxView)
+        ]
+
+        for (kind, child) in children {
             addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
+            let bottomConstraint = child.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor)
+            childBottomConstraints[kind] = bottomConstraint
             NSLayoutConstraint.activate([
                 child.topAnchor.constraint(equalTo: topAnchor),
                 child.leadingAnchor.constraint(equalTo: leadingAnchor),
-                child.trailingAnchor.constraint(equalTo: trailingAnchor),
-                child.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor)
+                child.trailingAnchor.constraint(equalTo: trailingAnchor)
             ])
         }
     }
@@ -261,5 +281,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         eventsView.isHidden = currentKind != .events
         quickAddView.isHidden = currentKind != .quickAdd
         inboxView.isHidden = currentKind != .inbox
+        for (kind, constraint) in childBottomConstraints {
+            constraint.isActive = (kind == currentKind)
+        }
     }
 }

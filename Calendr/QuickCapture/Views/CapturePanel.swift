@@ -36,8 +36,8 @@ final class CapturePanel: EdgeDockPanel {
         self.cornerRadius = cornerRadius
         super.init(
             contentRect: contentRect,
-            material: .popover,
-            hasShadow: true,
+            material: .hudWindow,
+            hasShadow: false,
             allowsKeyFocus: true
         )
 

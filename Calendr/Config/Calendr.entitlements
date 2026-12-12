@@ -6,9 +6,5 @@
 	<true/>
 	<key>com.apple.security.files.user-selected.executable</key>
 	<true/>
-	<key>com.apple.security.temporary-exception.apple-events</key>
-	<array>
-		<string>com.apple.ical</string>
-	</array>
 </dict>
 </plist>

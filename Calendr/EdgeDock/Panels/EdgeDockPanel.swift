@@ -9,11 +9,67 @@
 import AppKit
 import QuartzCore
 
+/// Shared Token Monitor-aligned surface, border, and text palette for Edge Dock panels.
+enum EdgeDockTheme {
+
+    static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    static func glassFillColor(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 56 / 255, alpha: 0.78)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.76)
+    }
+
+    static func strokeColor(isDark: Bool, floatBoost: CGFloat = 0) -> NSColor {
+        let clampedBoost = max(0, min(1, floatBoost))
+        return isDark
+            ? NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: 0.15 + 0.06 * clampedBoost)
+            : NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: 0.14 + 0.06 * clampedBoost)
+    }
+
+    static func primaryTextColor(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 238 / 255, green: 245 / 255, blue: 251 / 255, alpha: 1)
+            : NSColor(srgbRed: 31 / 255, green: 30 / 255, blue: 28 / 255, alpha: 1)
+    }
+
+    static func mutedTextColor(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 186 / 255, green: 196 / 255, blue: 208 / 255, alpha: 1)
+            : NSColor(srgbRed: 84 / 255, green: 82 / 255, blue: 78 / 255, alpha: 1)
+    }
+
+    static func subtleTextColor(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 152 / 255, green: 162 / 255, blue: 176 / 255, alpha: 1)
+            : NSColor(srgbRed: 112 / 255, green: 110 / 255, blue: 106 / 255, alpha: 1)
+    }
+
+    static func separatorColor(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: 0.10)
+            : NSColor(srgbRed: 31 / 255, green: 30 / 255, blue: 28 / 255, alpha: 0.10)
+    }
+
+    static func elevatedOverlayColor(isDark: Bool, alpha: CGFloat = 0.06) -> NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(alpha)
+            : NSColor(srgbRed: 15 / 255, green: 18 / 255, blue: 24 / 255, alpha: alpha)
+    }
+
+    static func panelMaterial(isDark: Bool) -> NSVisualEffectView.Material {
+        isDark ? .hudWindow : .popover
+    }
+}
+
 /// Base `NSPanel` subclass for Margin's three-layer Edge Dock windows (`Peek`, `Rail`, `Bubble`).
 ///
 /// Configured as a borderless, non-activating floating panel with transparent background,
-/// Retina-sharp `CGPath` masking on `NSVisualEffectView`, and an appearance-adaptive
-/// `CAShapeLayer` outline stroke.
+/// Retina-sharp `CGPath` masking directly on `NSVisualEffectView` (keeping macOS 26 behind-window
+/// vibrancy intact without layer-backed washout), a Token Monitor-aligned glass tint fill,
+/// and an appearance-adaptive silhouette outline stroke.
 class EdgeDockPanel: NSPanel {
 
     /// Controls whether this panel can become the key window (e.g., for text input in `BubblePanel`).
@@ -28,7 +84,9 @@ class EdgeDockPanel: NSPanel {
     let visualEffectView: NSVisualEffectView
     let contentContainerView: NSView
 
-    private let rootContainerView: EdgeDockRootContainerView
+    private let effectContainerView: EdgeDockEffectHostView
+    private let surfaceFillView = EdgeDockShapeDrawView(role: .fill)
+    private let surfaceStrokeView = EdgeDockShapeDrawView(role: .stroke)
 
     override var canBecomeKey: Bool {
         allowsKeyFocus
@@ -41,25 +99,20 @@ class EdgeDockPanel: NSPanel {
     init(
         contentRect: CGRect = .zero,
         material: NSVisualEffectView.Material = .hudWindow,
-        hasShadow: Bool = true,
+        hasShadow: Bool = false,
         allowsKeyFocus: Bool = false
     ) {
         self.allowsKeyFocus = allowsKeyFocus
 
-        let effectView = NSVisualEffectView()
+        let effectView = EdgeDockEffectHostView()
         effectView.state = .active
         effectView.material = material
         effectView.blendingMode = .behindWindow
+        self.effectContainerView = effectView
         self.visualEffectView = effectView
 
         let container = EdgeDockFlippedView()
         self.contentContainerView = container
-
-        let root = EdgeDockRootContainerView(
-            visualEffectView: effectView,
-            contentContainerView: container
-        )
-        self.rootContainerView = root
 
         super.init(
             contentRect: contentRect,
@@ -78,32 +131,48 @@ class EdgeDockPanel: NSPanel {
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
 
-        contentView = root
+        effectView.addSubview(surfaceFillView)
+        surfaceFillView.edges(equalTo: effectView)
+
+        effectView.addSubview(container)
+        container.edges(equalTo: effectView)
+
+        effectView.addSubview(surfaceStrokeView)
+        surfaceStrokeView.edges(equalTo: effectView)
+
+        effectView.onAppearanceChanged = { [weak self] in
+            self?.syncSurfaceAppearance()
+        }
+
+        contentView = effectView
+        syncSurfaceAppearance()
     }
 
     /// Applies a Top-Left coordinate `CGPath` mask and optional open/closed outline stroke at the given scale.
     func applyShape(path: CGPath, strokePath: CGPath? = nil, size: CGSize, scale: CGFloat) {
         let resolvedScale = scale > 0 ? scale : (screen?.backingScaleFactor ?? backingScaleFactor)
         visualEffectView.maskImage = flippedMaskImage(from: path, size: size, scale: resolvedScale)
-        rootContainerView.updateStroke(path: strokePath ?? path)
+        surfaceFillView.path = path
+        surfaceStrokeView.path = strokePath ?? path
         if hasShadow {
             invalidateShadow()
         }
     }
 
-    /// Re-applies appearance-dependent stroke, inner rim, and shadow state.
+    /// Re-applies appearance-dependent material, tint fill, stroke, and shadow state.
     func refreshAppearance() {
-        rootContainerView.refreshAppearance()
+        syncSurfaceAppearance()
         visualEffectView.needsDisplay = true
         if hasShadow {
             invalidateShadow()
         }
     }
 
-    /// Adjusts border/inner-rim contrast and shadow invalidation as the panel detaches into a floating capsule.
+    /// Adjusts border contrast as the panel detaches into a floating capsule.
     func setFloatingAppearance(_ isFloating: Bool, floatingProgress: CGFloat) {
         let clampedProgress = max(0, min(1, floatingProgress.isFinite ? floatingProgress : 0))
-        rootContainerView.setFloatingAppearance(isFloating, floatingProgress: clampedProgress)
+        surfaceStrokeView.isFloatingAppearance = isFloating
+        surfaceStrokeView.floatingProgress = clampedProgress
         if hasShadow {
             invalidateShadow()
         }
@@ -140,7 +209,7 @@ class EdgeDockPanel: NSPanel {
         context.translateBy(x: 0, y: CGFloat(pixelHeight))
         context.scaleBy(x: effectiveScale, y: -effectiveScale)
         context.addPath(path)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fillPath()
 
         guard let cgImage = context.makeImage() else {
@@ -149,6 +218,17 @@ class EdgeDockPanel: NSPanel {
 
         return NSImage(cgImage: cgImage, size: size)
     }
+
+    private func syncSurfaceAppearance() {
+        let appearance = effectContainerView.effectiveAppearance
+        let isDark = EdgeDockTheme.isDark(appearance)
+        let targetMaterial = EdgeDockTheme.panelMaterial(isDark: isDark)
+        if visualEffectView.material != targetMaterial {
+            visualEffectView.material = targetMaterial
+        }
+        surfaceFillView.needsDisplay = true
+        surfaceStrokeView.needsDisplay = true
+    }
 }
 
 /// Flipped `NSView` so subviews and `CAShapeLayer` paths share Top-Left coordinates.
@@ -156,43 +236,42 @@ class EdgeDockFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class EdgeDockRootContainerView: EdgeDockFlippedView {
+private final class EdgeDockEffectHostView: NSVisualEffectView {
+    var onAppearanceChanged: (() -> Void)?
 
-    private let visualEffectView: NSVisualEffectView
-    private let contentContainerView: NSView
-    private let strokeLayer = CAShapeLayer()
-    private let innerRimLayer = CAShapeLayer()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAppearanceChanged?()
+    }
 
-    private var isFloatingAppearance = false
-    private var floatingProgress: CGFloat = 0
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
+    }
+}
 
-    init(visualEffectView: NSVisualEffectView, contentContainerView: NSView) {
-        self.visualEffectView = visualEffectView
-        self.contentContainerView = contentContainerView
+private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
+    enum Role {
+        case fill, stroke
+    }
+
+    private let role: Role
+
+    var path: CGPath? {
+        didSet { needsDisplay = true }
+    }
+
+    var isFloatingAppearance = false {
+        didSet { needsDisplay = true }
+    }
+
+    var floatingProgress: CGFloat = 0 {
+        didSet { needsDisplay = true }
+    }
+
+    init(role: Role) {
+        self.role = role
         super.init(frame: .zero)
-
-        wantsLayer = true
-
-        addSubview(visualEffectView)
-        visualEffectView.edges(equalTo: self)
-
-        addSubview(contentContainerView)
-        contentContainerView.edges(equalTo: self)
-
-        innerRimLayer.fillColor = nil
-        innerRimLayer.lineWidth = 0.5
-        innerRimLayer.lineCap = .round
-        innerRimLayer.lineJoin = .round
-        layer?.addSublayer(innerRimLayer)
-
-        strokeLayer.fillColor = nil
-        strokeLayer.lineWidth = 1
-        strokeLayer.lineCap = .round
-        strokeLayer.lineJoin = .round
-        layer?.addSublayer(strokeLayer)
-
-        updateBackingScale()
-        updateStrokeAppearance()
     }
 
     @available(*, unavailable)
@@ -200,80 +279,33 @@ private final class EdgeDockRootContainerView: EdgeDockFlippedView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        innerRimLayer.frame = bounds
-        strokeLayer.frame = bounds
-        CATransaction.commit()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateBackingScale()
-        updateStrokeAppearance()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        updateBackingScale()
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateStrokeAppearance()
-        if window?.hasShadow == true {
-            window?.invalidateShadow()
-        }
+        needsDisplay = true
     }
 
-    func refreshAppearance() {
-        updateBackingScale()
-        updateStrokeAppearance()
-    }
-
-    func setFloatingAppearance(_ isFloating: Bool, floatingProgress: CGFloat) {
-        self.isFloatingAppearance = isFloating
-        self.floatingProgress = floatingProgress
-        updateStrokeAppearance()
-    }
-
-    func updateStroke(path: CGPath?) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        strokeLayer.path = path
-        strokeLayer.isHidden = path == nil
-        innerRimLayer.path = path
-        innerRimLayer.isHidden = path == nil
-        CATransaction.commit()
-    }
-
-    private func updateBackingScale() {
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        strokeLayer.contentsScale = scale
-        innerRimLayer.contentsScale = scale
-        CATransaction.commit()
-    }
-
-    private func updateStrokeAppearance() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+    override func draw(_ dirtyRect: NSRect) {
+        guard let path, let context = NSGraphicsContext.current?.cgContext else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress
-            let strokeColor = isDark
-                ? NSColor.white.withAlphaComponent(0.16 + 0.06 * floatBoost)
-                : NSColor.black.withAlphaComponent(0.12 + 0.05 * floatBoost)
-            let rimColor = isDark
-                ? NSColor.white.withAlphaComponent(0.06 + 0.04 * floatBoost)
-                : NSColor.white.withAlphaComponent(0.28 + 0.08 * floatBoost)
-            strokeLayer.strokeColor = strokeColor.cgColor
-            strokeLayer.lineWidth = 1.0 + 0.25 * floatBoost
-            innerRimLayer.strokeColor = rimColor.cgColor
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            switch role {
+            case .fill:
+                context.addPath(path)
+                context.setFillColor(EdgeDockTheme.glassFillColor(isDark: isDark).cgColor)
+                context.fillPath()
+            case .stroke:
+                let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress
+                context.addPath(path)
+                context.setStrokeColor(EdgeDockTheme.strokeColor(isDark: isDark, floatBoost: floatBoost).cgColor)
+                context.setLineWidth(1.0)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.strokePath()
+            }
         }
-        CATransaction.commit()
     }
 }

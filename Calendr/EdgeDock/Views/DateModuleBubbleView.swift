@@ -17,7 +17,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
 
     private var state: EdgeDockDateState?
     private var calendar: Calendar = .current
-    private var dayCells: [(button: NSButton, date: Date)] = []
+    private var dayCells: [(button: NSButton, date: Date, dayNumber: Int, isCurrentMonth: Bool, isToday: Bool, isSelected: Bool)] = []
+    private var weekdayHeaderLabels: [NSTextField] = []
 
     private let rootStack = NSStackView(.vertical)
     private let dayNumberLabel = NSTextField(labelWithString: "")
@@ -25,7 +26,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     private let monthLabel = NSTextField(labelWithString: "")
     private let openCalendarButton = EdgeDockBubbleUI.makeSymbolButton(
         symbolName: "calendar",
-        accessibilityDescription: "Open Calendar",
+        accessibilityDescription: Strings.EdgeDock.Date.openCalendar,
         pointSize: 13,
         weight: .medium,
         tintColor: .systemRed
@@ -37,13 +38,13 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     private let navMonthLabel = NSTextField(labelWithString: "")
     private let prevDayButton = EdgeDockBubbleUI.makeSymbolButton(
         symbolName: "chevron.left",
-        accessibilityDescription: "Previous Day",
+        accessibilityDescription: Strings.EdgeDock.Date.prevDay,
         pointSize: 11
     )
     private let todayButton = EdgeDockBubbleUI.makePillButton(title: Strings.Formatter.Date.today, fontSize: 10.5)
     private let nextDayButton = EdgeDockBubbleUI.makeSymbolButton(
         symbolName: "chevron.right",
-        accessibilityDescription: "Next Day",
+        accessibilityDescription: Strings.EdgeDock.Date.nextDay,
         pointSize: 11
     )
 
@@ -64,11 +65,19 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         applyAppearance()
     }
 
+    func refreshAppearance() {
+        applyAppearance()
+    }
+
     func preferredContentHeight(maxHeight: CGFloat) -> CGFloat {
         EdgeDockBubbleUI.preferredContentHeight(for: self, maxHeight: maxHeight)
     }
 
     func configure(with state: EdgeDockDateState, calendar: Calendar = .current) {
+        if self.state == state && self.calendar == calendar {
+            applyAppearance()
+            return
+        }
         self.state = state
         self.calendar = calendar
 
@@ -209,6 +218,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             $0.removeFromSuperview()
         }
         dayCells.removeAll()
+        weekdayHeaderLabels.removeAll()
 
         // Weekday headers aligned to calendar.firstWeekday
         let headerRow = NSStackView(.horizontal)
@@ -219,8 +229,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             let index = (calendar.firstWeekday - 1 + offset) % 7
             let label = NSTextField(labelWithString: symbols[index])
             label.font = .systemFont(ofSize: 9.5, weight: .medium)
-            label.textColor = .tertiaryLabelColor
             label.alignment = .center
+            weekdayHeaderLabels.append(label)
             headerRow.addArrangedSubview(label)
         }
         gridContainer.addArrangedSubview(headerRow)
@@ -310,7 +320,14 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                     )
                 }
 
-                dayCells.append((button: button, date: cellDate))
+                dayCells.append((
+                    button: button,
+                    date: cellDate,
+                    dayNumber: dayNumber,
+                    isCurrentMonth: isCurrentMonth,
+                    isToday: isToday,
+                    isSelected: isSelected
+                ))
                 weekRow.addArrangedSubview(button)
             }
 
@@ -331,11 +348,33 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            let subtle = EdgeDockTheme.subtleTextColor(isDark: isDark)
+            weekdayLabel.textColor = primary
+            monthLabel.textColor = muted
+            lunarLabel.textColor = muted
+            navMonthLabel.textColor = primary
+            prevDayButton.contentTintColor = muted
+            nextDayButton.contentTintColor = muted
+            for label in weekdayHeaderLabels {
+                label.textColor = muted
+            }
+            for cell in dayCells where !cell.isSelected && !cell.isToday {
+                cell.button.attributedTitle = NSAttributedString(
+                    string: "\(cell.dayNumber)",
+                    attributes: [
+                        .foregroundColor: cell.isCurrentMonth ? primary : subtle,
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+                    ]
+                )
+            }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
-            lunarContainer.layer?.backgroundColor = NSColor.labelColor
-                .withAlphaComponent(isDark ? 0.08 : 0.05)
-                .cgColor
+            lunarContainer.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+                isDark: isDark,
+                alpha: isDark ? 0.08 : 0.05
+            ).cgColor
         }
     }
 

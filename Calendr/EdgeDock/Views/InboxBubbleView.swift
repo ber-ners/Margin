@@ -54,10 +54,8 @@ private final class EdgeDockBubbleSearchField: NSSearchField {
     }
 
     func applyBubbleAppearance(isDark: Bool) {
-        textColor = .labelColor
-        backgroundColor = isDark
-            ? NSColor.white.withAlphaComponent(0.08)
-            : NSColor.black.withAlphaComponent(0.05)
+        textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
+        backgroundColor = EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.08 : 0.05)
     }
 }
 
@@ -85,6 +83,10 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
     private var showingArchive = false
     private var editingItemID: UUID?
     private weak var editingField: EdgeDockBubbleTextField?
+    private var emptyLabel: NSTextField?
+    private var rowPrimaryLabels: [NSTextField] = []
+    private var rowMutedLabels: [NSTextField] = []
+    private var rowActionButtons: [NSButton] = []
 
     private var displayedItems: [InboxRowModel] {
         showingArchive ? archivedItems : items
@@ -126,6 +128,10 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func refreshAppearance() {
         applyAppearance()
     }
 
@@ -354,6 +360,10 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
         let draft = editor?.string ?? editingField?.stringValue
         let restoreEditorFocus = focusEditor || (editor != nil && editor === window?.firstResponder)
         editingField = nil
+        emptyLabel = nil
+        rowPrimaryLabels.removeAll()
+        rowMutedLabels.removeAll()
+        rowActionButtons.removeAll()
         itemsStack.arrangedSubviews.forEach {
             itemsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -369,10 +379,10 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
             }
             let emptyLabel = NSTextField(wrappingLabelWithString: message)
             emptyLabel.font = .systemFont(ofSize: 11.5)
-            emptyLabel.textColor = .tertiaryLabelColor
             emptyLabel.alignment = .center
             itemsStack.addArrangedSubview(emptyLabel)
             emptyLabel.width(equalTo: itemsStack.widthAnchor)
+            self.emptyLabel = emptyLabel
             scrollContainer.heightConstraint.constant = 48
             return
         }
@@ -430,8 +440,12 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
         } else {
             let textLabel = NSTextField(wrappingLabelWithString: item.text)
             textLabel.font = .systemFont(ofSize: 12, weight: .regular)
-            textLabel.textColor = item.isArchived ? .secondaryLabelColor : .labelColor
             textLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+            if item.isArchived {
+                rowMutedLabels.append(textLabel)
+            } else {
+                rowPrimaryLabels.append(textLabel)
+            }
 
             if !item.isArchived {
                 let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(handleDoubleClickRow(_:)))
@@ -481,7 +495,7 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
 
         let timeLabel = NSTextField(labelWithString: relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date()))
         timeLabel.font = .systemFont(ofSize: 10)
-        timeLabel.textColor = .tertiaryLabelColor
+        rowMutedLabels.append(timeLabel)
 
         let deleteButton = EdgeDockBubbleUI.makeSymbolButton(
             symbolName: "trash",
@@ -537,6 +551,7 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
             editButton.action = #selector(handleEditButton(_:))
             editButton.setAccessibilityLabel(Strings.Inbox.editCapture)
             editButton.setAccessibilityIdentifier("edgeDock.inbox.edit.\(index)")
+            rowActionButtons.append(editButton)
 
             let reminderButton = EdgeDockBubbleUI.makePillButton(title: Strings.Inbox.toTask, fontSize: 10, weight: .medium)
             reminderButton.tag = index
@@ -564,6 +579,7 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
             archiveButton.action = #selector(handleArchiveItem(_:))
             archiveButton.setAccessibilityLabel(Strings.Inbox.archiveCapture)
             archiveButton.setAccessibilityIdentifier("edgeDock.inbox.archive.\(index)")
+            rowActionButtons.append(archiveButton)
 
             actionRow = NSStackView(views: [
                 timeLabel,
@@ -586,14 +602,26 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            titleLabel.textColor = primary
+            pendingBadge.textColor = muted
+            emptyLabel?.textColor = muted
+            for label in rowPrimaryLabels {
+                label.textColor = primary
+            }
+            for label in rowMutedLabels {
+                label.textColor = muted
+            }
+            for button in rowActionButtons {
+                button.contentTintColor = muted
+            }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             searchField.applyBubbleAppearance(isDark: isDark)
             quickAddField.applyBubbleAppearance(isDark: isDark)
 
-            let cardBackground = isDark
-                ? NSColor.white.withAlphaComponent(0.06)
-                : NSColor.black.withAlphaComponent(0.04)
+            let cardBackground = EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.06 : 0.04)
 
             for view in itemsStack.arrangedSubviews {
                 if view is EdgeDockFlippedView {

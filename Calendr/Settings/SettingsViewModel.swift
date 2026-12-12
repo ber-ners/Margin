@@ -26,7 +26,6 @@ protocol MainViewSettings {
     var toggleIsPresented: AnyObserver<Bool> { get }
 
     var preserveSelectedDate: Observable<Bool> { get }
-    var calendarAppViewMode: Observable<CalendarViewMode> { get }
 
     var showWeekNumbers: Observable<Bool> { get }
     var toggleWeekNumbers: AnyObserver<Bool> { get }
@@ -49,7 +48,6 @@ protocol CalendarSettings {
     var showDeclinedEvents: Observable<Bool> { get }
     var dateHoverOption: Observable<Bool> { get }
     var eventDotsStyle: Observable<EventDotsStyle> { get }
-    var defaultCalendarApp: Observable<CalendarApp> { get }
     var futureEventsDays: Observable<Int> { get }
     var showAllDayEvents: Observable<Bool> { get }
 }
@@ -64,6 +62,11 @@ protocol EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { get }
     var edgeDockShowLunar: Observable<Bool> { get }
     var edgeDockShowUndatedReminders: Observable<Bool> { get }
+}
+
+/// General app settings for the dynamic Dock icon policy.
+protocol DockSettings {
+    var dockVisibilityMode: Observable<DockVisibilityMode> { get }
 }
 
 protocol EventEditorSettings {
@@ -104,7 +107,7 @@ protocol NextEventSettings: EventListSettings {
 }
 
 class SettingsViewModel:
-    MainViewSettings, EventEditorSettings, EdgeDockSettings,
+    MainViewSettings, EventEditorSettings, EdgeDockSettings, DockSettings,
     StatusItemSettings, NextEventSettings, CalendarSettings,
     EventListSettings, EventSettings, AppearanceSettings {
 
@@ -117,17 +120,6 @@ class SettingsViewModel:
     struct DateFormatOption: Equatable {
         let style: StatusItemDateStyle
         let title: String
-    }
-
-    struct CalendarViewModeOption: Equatable {
-        let mode: CalendarViewMode
-        let title: String
-    }
-
-    struct CalendarAppOption: Equatable {
-        let id: CalendarApp
-        let icon: NSImage
-        let name: String
     }
 
     struct EventTitleParserLanguageOption: Equatable {
@@ -186,12 +178,11 @@ class SettingsViewModel:
     let textScalingObserver: AnyObserver<Double>
     let calendarTextScalingObserver: AnyObserver<Double>
     let eventDotsStyleObserver: AnyObserver<EventDotsStyle>
-    let calendarAppViewModeObserver: AnyObserver<CalendarViewMode>
-    let defaultCalendarAppObserver: AnyObserver<CalendarApp>
     let appearanceModeObserver: AnyObserver<AppearanceMode>
     let toggleAutoCheckForUpdates: AnyObserver<Bool>
     let toggleIsPresented: AnyObserver<Bool>
     let toggleEdgeDockEnabled: AnyObserver<Bool>
+    let dockVisibilityModeObserver: AnyObserver<DockVisibilityMode>
     let edgeDockModeObserver: AnyObserver<String>
     let edgeDockSideObserver: AnyObserver<String>
     let edgeDockSizeObserver: AnyObserver<String>
@@ -239,6 +230,7 @@ class SettingsViewModel:
     let showWeekNumbers: Observable<Bool>
     let showLunarCalendar: Observable<Bool>
     let edgeDockEnabled: Observable<Bool>
+    let dockVisibilityMode: Observable<DockVisibilityMode>
     let edgeDockMode: Observable<String>
     let edgeDockSide: Observable<String>
     let edgeDockSize: Observable<String>
@@ -266,48 +258,11 @@ class SettingsViewModel:
     let textScaling: Observable<Double>
     let calendarTextScaling: Observable<Double>
     let eventDotsStyle: Observable<EventDotsStyle>
-    let calendarAppViewMode: Observable<CalendarViewMode>
-    let defaultCalendarApp: Observable<CalendarApp>
     let appearanceMode: Observable<AppearanceMode>
     let autoCheckForUpdates: Observable<Bool>
     let isPresented: Observable<Bool>
 
     private let disposeBag = DisposeBag()
-
-    private func localizedUnit(for mode: CalendarViewMode) -> String {
-
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .full
-        formatter.maximumUnitCount = 1
-        formatter.zeroFormattingBehavior = .dropAll
-        formatter.calendar = dateProvider.calendar
-
-        let components: DateComponents = switch mode {
-            case .month: .init(month: 1)
-            case .week: .init(weekOfMonth: 1)
-            case .day: .init(day: 1)
-        }
-
-        return formatter.string(from: components)?.trimmingCharacters(in: .decimalDigits.union(.whitespaces)) ?? mode.rawValue
-    }
-
-    private(set) lazy var calendarAppViewModeOptions: [CalendarViewModeOption] = {
-
-        return CalendarViewMode.allCases.map {
-            let title = switch $0 {
-            case .month:
-                localizedUnit(for: .month)
-            case .week:
-                localizedUnit(for: .week)
-            case .day:
-                localizedUnit(for: .day)
-            }
-
-            return CalendarViewModeOption(mode: $0, title: title)
-        }
-    }()
-
-    let calendarAppOptions: [CalendarAppOption]
 
     let eventTitleParserLanguageOptions: [EventTitleParserLanguageOption]
 
@@ -386,11 +341,10 @@ class SettingsViewModel:
         textScalingObserver = localStorage.rx.observer(for: \.textScaling)
         calendarTextScalingObserver = localStorage.rx.observer(for: \.calendarTextScaling)
         eventDotsStyleObserver = localStorage.rx.observer(for: \.eventDotsStyle).mapObserver(\.rawValue)
-        calendarAppViewModeObserver = localStorage.rx.observer(for: \.calendarAppViewMode).mapObserver(\.rawValue)
-        defaultCalendarAppObserver = localStorage.rx.observer(for: \.defaultCalendarApp).mapObserver(\.rawValue)
         appearanceModeObserver = localStorage.rx.observer(for: \.appearanceMode).mapObserver(\.rawValue)
         toggleAutoCheckForUpdates = localStorage.rx.observer(for: \.autoCheckForUpdates)
         toggleEdgeDockEnabled = localStorage.rx.observer(for: \.edgeDockEnabled)
+        dockVisibilityModeObserver = localStorage.rx.observer(for: \.dockVisibilityMode).mapObserver(\.rawValue)
         edgeDockModeObserver = localStorage.rx.observer(for: \.edgeDockMode)
         edgeDockSideObserver = localStorage.rx.observer(for: \.edgeDockSide)
         edgeDockSizeObserver = localStorage.rx.observer(for: \.edgeDockSize)
@@ -433,6 +387,7 @@ class SettingsViewModel:
         showWeekNumbers = localStorage.rx.observe(\.showWeekNumbers)
         showLunarCalendar = localStorage.rx.observe(\.showLunarCalendar)
         edgeDockEnabled = localStorage.rx.observe(\.edgeDockEnabled)
+        dockVisibilityMode = localStorage.rx.observe(\.dockVisibilityMode).map { .init(rawValue: $0) ?? .automatic }
         edgeDockMode = localStorage.rx.observe(\.edgeDockMode)
         edgeDockSide = localStorage.rx.observe(\.edgeDockSide)
         edgeDockSize = localStorage.rx.observe(\.edgeDockSize)
@@ -458,8 +413,6 @@ class SettingsViewModel:
         textScaling = localStorage.rx.observe(\.textScaling)
         calendarTextScaling = localStorage.rx.observe(\.calendarTextScaling)
         eventDotsStyle = localStorage.rx.observe(\.eventDotsStyle).map { .init(rawValue: $0) ?? .none }
-        calendarAppViewMode = localStorage.rx.observe(\.calendarAppViewMode).map { .init(rawValue: $0) ?? .month }
-        defaultCalendarApp = localStorage.rx.observe(\.defaultCalendarApp).map { .init(rawValue: $0) ?? .calendar }
         appearanceMode = localStorage.rx.observe(\.appearanceMode).map { .init(rawValue: $0) ?? .automatic }
         autoCheckForUpdates = localStorage.rx.observe(\.autoCheckForUpdates)
 
@@ -571,29 +524,6 @@ class SettingsViewModel:
             .share(replay: 1)
 
         popoverMaterial = popoverTransparency.map(PopoverMaterial.init(transparency:))
-
-        calendarAppOptions = CalendarApp.allCases.compactMap { app -> CalendarAppOption? in
-            guard
-                let url = workspace.urlForApplication(toOpen: app.baseURL),
-                url.lastPathComponent.hasSuffix(".app"),
-                url.deletingLastPathComponent().lastPathComponent == "Applications",
-                let res = try? url.resourceValues(forKeys: [.nameKey, .effectiveIconKey]),
-                let icon = res.effectiveIcon as? NSImage,
-                let name = res.name
-            else {
-                return nil
-            }
-            return .init(
-                id: app,
-                icon: icon,
-                name: String(name.dropLast(4))
-            )
-        }
-
-        if let appId = defaultCalendarApp.lastValue(), !calendarAppOptions.contains(where: { $0.id == appId }) {
-            // Previous calendar app missing. Defaulting to Calendar.app
-            defaultCalendarAppObserver.onNext(.calendar)
-        }
 
         autoCheckForUpdates
             .debounce(.seconds(5), scheduler: scheduler)

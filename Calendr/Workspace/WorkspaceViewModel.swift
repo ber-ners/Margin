@@ -1,0 +1,609 @@
+//
+//  WorkspaceViewModel.swift
+//  Calendr
+//
+//  Single-source-of-truth RxSwift ViewModel for Margin's 2-column Workspace.
+//  Manages Capture/Tasks state, Calendar visible range, Time-Blocking mutations,
+//  and NSUndoManager undo/redo without duplicating storage state.
+//
+
+import AppKit
+import RxSwift
+
+final class WorkspaceViewModel {
+
+    // MARK: - Navigation & Filter State
+
+    let selectedBucket = BehaviorSubject<WorkspaceBucket>(value: .inbox)
+    let selectedListFilterId = BehaviorSubject<UUID?>(value: nil)
+    let showCompletedTasks = BehaviorSubject<Bool>(value: false)
+    let calendarMode = BehaviorSubject<WorkspaceCalendarMode>(value: .week)
+    let focusDate: BehaviorSubject<Date>
+    let showWeekend: BehaviorSubject<Bool>
+    let snapInterval = BehaviorSubject<WorkspaceSnapInterval>(value: .fifteenMinutes)
+    let selectedCalendarItemId = BehaviorSubject<String?>(value: nil)
+    let searchQuery = BehaviorSubject<String>(value: "")
+
+    // MARK: - Derived Streams
+
+    let lists: Observable<[WorkspaceListItem]>
+    let bucketCounts: Observable<WorkspaceBucketCounts>
+    let sidebarTasks: Observable<[WorkspaceTaskItem]>
+    let visibleDates: Observable<[Date]>
+    let calendarHeaderTitle: Observable<String>
+    let calendarItems: Observable<[WorkspaceCalendarItem]>
+
+    let dataProvider: WorkspaceDataProviding
+    let dateProvider: DateProviding
+    let undoManager: UndoManager
+
+    private let disposeBag = DisposeBag()
+
+    init(
+        dataProvider: WorkspaceDataProviding,
+        dateProvider: DateProviding,
+        undoManager: UndoManager = UndoManager(),
+        scheduler: SchedulerType = MainScheduler.instance
+    ) {
+        self.dataProvider = dataProvider
+        self.dateProvider = dateProvider
+        self.undoManager = undoManager
+        self.undoManager.groupsByEvent = false
+        self.focusDate = BehaviorSubject(value: dateProvider.calendar.startOfDay(for: dateProvider.now))
+        self.showWeekend = BehaviorSubject(value: dateProvider.calendar.isDateInWeekend(dateProvider.now))
+
+        let calendarObs = dateProvider.calendarUpdated.startWith(dateProvider.calendar).share(replay: 1)
+
+        lists = dataProvider.lists
+            .map { $0.sorted { $0.sortOrder < $1.sortOrder } }
+            .distinctUntilChanged()
+            .observe(on: scheduler)
+            .share(replay: 1)
+
+        bucketCounts = Observable.combineLatest(
+            dataProvider.tasks,
+            dataProvider.timeBlocks,
+            calendarObs
+        )
+        .map { [dateProvider] tasks, blocks, cal in
+            let todayStart = cal.startOfDay(for: dateProvider.now)
+            let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart)!
+            let activeTasks = tasks.filter { !$0.isCompleted }
+
+            let inboxCount = activeTasks.count { $0.isUnscheduled }
+            let scheduledTaskIds = Set(blocks.map(\.taskId))
+            let todayBlockTaskIds = Set(
+                blocks
+                    .filter { $0.endDate > todayStart && $0.startDate < todayEnd }
+                    .map(\.taskId)
+            )
+            let todayCount = activeTasks.count { task in
+                if let due = task.dueDate, cal.isDate(due, inSameDayAs: todayStart) {
+                    return true
+                }
+                return todayBlockTaskIds.contains(task.id)
+            }
+            let scheduledCount = activeTasks.count { task in
+                task.dueDate != nil || scheduledTaskIds.contains(task.id)
+            }
+            return WorkspaceBucketCounts(inbox: inboxCount, today: todayCount, scheduled: scheduledCount)
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+
+        sidebarTasks = Observable.combineLatest(
+            dataProvider.tasks,
+            dataProvider.timeBlocks,
+            selectedBucket,
+            selectedListFilterId,
+            showCompletedTasks,
+            calendarObs
+        )
+        .map { [dateProvider] tasks, blocks, bucket, listFilterId, showCompleted, cal in
+            Self.filterAndSortSidebarTasks(
+                tasks: tasks,
+                blocks: blocks,
+                bucket: bucket,
+                listFilterId: listFilterId,
+                showCompleted: showCompleted,
+                now: dateProvider.now,
+                calendar: cal
+            )
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+
+        visibleDates = Observable.combineLatest(
+            focusDate,
+            calendarMode,
+            showWeekend,
+            calendarObs
+        )
+        .map { focus, mode, includeWeekend, cal in
+            Self.computeVisibleDates(focus: focus, mode: mode, includeWeekend: includeWeekend, calendar: cal)
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+
+        calendarHeaderTitle = Observable.combineLatest(focusDate, calendarObs)
+            .map { focus, cal in
+                let formatter = DateFormatter(format: "MMMM yyyy", calendar: cal)
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                return formatter.string(from: focus)
+            }
+            .distinctUntilChanged()
+            .observe(on: scheduler)
+            .share(replay: 1)
+
+        calendarItems = Observable.combineLatest(
+            dataProvider.timeBlocks,
+            dataProvider.events,
+            visibleDates,
+            selectedListFilterId,
+            calendarObs
+        )
+        .map { blocks, events, dates, listFilterId, cal in
+            guard let firstDay = dates.first, let lastDay = dates.last else { return [] }
+            let rangeStart = cal.startOfDay(for: firstDay)
+            let rangeEnd = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: lastDay))!
+
+            let mappedBlocks: [WorkspaceCalendarItem] = blocks
+                .filter { block in
+                    if let listFilterId, block.listId != listFilterId { return false }
+                    return block.endDate > rangeStart && block.startDate < rangeEnd
+                }
+                .map { .timeBlock($0) }
+
+            let mappedEvents: [WorkspaceCalendarItem] = events
+                .filter { event in
+                    if let listFilterId, event.listId != listFilterId { return false }
+                    return event.endDate > rangeStart && event.startDate < rangeEnd
+                }
+                .map { .event($0) }
+
+            return (mappedBlocks + mappedEvents).sorted {
+                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
+                return $0.endDate < $1.endDate
+            }
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+    }
+
+    // MARK: - Navigation
+
+    func previousPeriod() {
+        shiftPeriod(by: -1)
+    }
+
+    func nextPeriod() {
+        shiftPeriod(by: 1)
+    }
+
+    func goToToday() {
+        let today = dateProvider.calendar.startOfDay(for: dateProvider.now)
+        if dateProvider.calendar.isDateInWeekend(today) && ((try? showWeekend.value()) == false) {
+            showWeekend.onNext(true)
+        }
+        focusDate.onNext(today)
+    }
+
+    func setCalendarMode(_ mode: WorkspaceCalendarMode) {
+        calendarMode.onNext(mode)
+    }
+
+    func toggleWeekend() {
+        let current = (try? showWeekend.value()) ?? false
+        showWeekend.onNext(!current)
+    }
+
+    func setSnapInterval(_ interval: WorkspaceSnapInterval) {
+        snapInterval.onNext(interval)
+    }
+
+    func toggleListFilter(_ listId: UUID) {
+        let current = try? selectedListFilterId.value()
+        selectedListFilterId.onNext(current == listId ? nil : listId)
+    }
+
+    func navigate(bucket: WorkspaceBucket? = nil, date: Date? = nil, mode: WorkspaceCalendarMode? = nil, itemId: String? = nil) {
+        if let bucket { selectedBucket.onNext(bucket) }
+        if let date {
+            let day = dateProvider.calendar.startOfDay(for: date)
+            if dateProvider.calendar.isDateInWeekend(day) && ((try? showWeekend.value()) == false) {
+                showWeekend.onNext(true)
+            }
+            focusDate.onNext(day)
+        }
+        if let mode { calendarMode.onNext(mode) }
+        if let itemId { selectedCalendarItemId.onNext(itemId) }
+    }
+
+    private func shiftPeriod(by direction: Int) {
+        let cal = dateProvider.calendar
+        let current = (try? focusDate.value()) ?? dateProvider.now
+        let mode = (try? calendarMode.value()) ?? .week
+        let component: Calendar.Component
+        let value: Int
+        switch mode {
+        case .day:
+            component = .day
+            value = direction
+        case .week:
+            component = .weekOfYear
+            value = direction
+        case .month:
+            component = .month
+            value = direction
+        }
+        if let next = cal.date(byAdding: component, value: value, to: current) {
+            focusDate.onNext(cal.startOfDay(for: next))
+        }
+    }
+
+    // MARK: - Task & List Actions
+
+    @discardableResult
+    func quickCaptureTask(title: String) -> WorkspaceTaskItem? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let listId = try? selectedListFilterId.value()
+        let bucket = (try? selectedBucket.value()) ?? .inbox
+        let dueDate: Date? = bucket == .today ? dateProvider.calendar.startOfDay(for: dateProvider.now) : nil
+        return dataProvider.createTask(title: trimmed, listId: listId, dueDate: dueDate)
+    }
+
+    func renameTask(id: UUID, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        dataProvider.updateTask(id: id, title: trimmed, notes: nil, listId: nil, dueDate: nil)
+    }
+
+    func toggleTaskCompleted(id: UUID, isCompleted: Bool) {
+        dataProvider.setTaskCompleted(id: id, isCompleted: isCompleted)
+    }
+
+    func reorderVisibleTasks(movingIds: [UUID], beforeTargetId targetId: UUID?) {
+        let tasks = (try? dataProvider.tasks.firstValue()) ?? []
+        let blocks = (try? dataProvider.timeBlocks.firstValue()) ?? []
+        let visible = Self.filterAndSortSidebarTasks(
+            tasks: tasks,
+            blocks: blocks,
+            bucket: (try? selectedBucket.value()) ?? .inbox,
+            listFilterId: try? selectedListFilterId.value(),
+            showCompleted: (try? showCompletedTasks.value()) ?? false,
+            now: dateProvider.now,
+            calendar: dateProvider.calendar
+        )
+        var ids = visible.map(\.id)
+        let movingSet = Set(movingIds)
+        let moved = ids.filter { movingSet.contains($0) }
+        ids.removeAll { movingSet.contains($0) }
+        if let targetId, let targetIndex = ids.firstIndex(of: targetId) {
+            ids.insert(contentsOf: moved, at: targetIndex)
+        } else {
+            ids.append(contentsOf: moved)
+        }
+        dataProvider.reorderTasks(orderedIds: ids)
+    }
+
+    static func filterAndSortSidebarTasks(
+        tasks: [WorkspaceTaskItem],
+        blocks: [WorkspaceTimeBlockItem],
+        bucket: WorkspaceBucket,
+        listFilterId: UUID?,
+        showCompleted: Bool,
+        now: Date,
+        calendar: Calendar
+    ) -> [WorkspaceTaskItem] {
+        let todayStart = calendar.startOfDay(for: now)
+        let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart)!
+        let todayBlockTaskIds = Set(
+            blocks
+                .filter { $0.endDate > todayStart && $0.startDate < todayEnd }
+                .map(\.taskId)
+        )
+
+        return tasks
+            .filter { task in
+                if !showCompleted && task.isCompleted { return false }
+                if let listFilterId, task.listId != listFilterId { return false }
+
+                switch bucket {
+                case .inbox:
+                    return task.isUnscheduled
+                case .today:
+                    if let due = task.dueDate, calendar.isDate(due, inSameDayAs: todayStart) {
+                        return true
+                    }
+                    return todayBlockTaskIds.contains(task.id)
+                case .scheduled:
+                    return !task.isUnscheduled
+                }
+            }
+            .sorted { lhs, rhs in
+                if lhs.isCompleted != rhs.isCompleted {
+                    return !lhs.isCompleted
+                }
+                if lhs.sortOrder != rhs.sortOrder {
+                    return lhs.sortOrder < rhs.sortOrder
+                }
+                return lhs.createdAt > rhs.createdAt
+            }
+    }
+
+    func createList(title: String, colorHex: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        dataProvider.createList(title: trimmed, colorHex: colorHex)
+    }
+
+    func updateList(id: UUID, title: String?, colorHex: String?) {
+        dataProvider.updateList(id: id, title: title, colorHex: colorHex)
+    }
+
+    func deleteList(id: UUID) {
+        if (try? selectedListFilterId.value()) == id {
+            selectedListFilterId.onNext(nil)
+        }
+        dataProvider.deleteList(id: id)
+    }
+
+    // MARK: - Time Blocking & Undoable Calendar Actions
+
+    @discardableResult
+    func scheduleTask(taskId: UUID, startDate: Date, duration: TimeInterval = 3600, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
+        let endDate = startDate.addingTimeInterval(max(300, duration))
+        guard let created = dataProvider.createTimeBlock(
+            taskId: taskId,
+            startDate: startDate,
+            endDate: endDate,
+            alertOffset: alertOffset
+        ) else {
+            return nil
+        }
+        withUndoStep(named: "Schedule Task") {
+            registerUndoSchedule(created)
+        }
+        selectedCalendarItemId.onNext("tb:\(created.id.uuidString)")
+        return created
+    }
+
+    func moveOrResize(item: WorkspaceCalendarItem, toStart startDate: Date, endDate: Date) {
+        let prevStart = item.startDate
+        let prevEnd = item.endDate
+        guard prevStart != startDate || prevEnd != endDate else { return }
+
+        switch item {
+        case .timeBlock(let block):
+            dataProvider.moveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate)
+            withUndoStep(named: "Adjust Time Block") {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.moveOrResize(item: .timeBlock(WorkspaceTimeBlockItem(
+                        id: block.id,
+                        taskId: block.taskId,
+                        listId: block.listId,
+                        title: block.title,
+                        startDate: startDate,
+                        endDate: endDate,
+                        isCompleted: block.isCompleted,
+                        notes: block.notes,
+                        alertOffset: block.alertOffset
+                    )), toStart: prevStart, endDate: prevEnd)
+                }
+            }
+
+        case .event(let event):
+            dataProvider.updateEvent(id: event.id, title: nil, listId: nil, startDate: startDate, endDate: endDate, notes: nil, alertOffset: nil)
+            withUndoStep(named: "Adjust Event") {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.moveOrResize(item: .event(WorkspaceCalendarEventItem(
+                        id: event.id,
+                        listId: event.listId,
+                        title: event.title,
+                        startDate: startDate,
+                        endDate: endDate,
+                        isAllDay: event.isAllDay,
+                        location: event.location,
+                        url: event.url,
+                        notes: event.notes,
+                        alertOffset: event.alertOffset
+                    )), toStart: prevStart, endDate: prevEnd)
+                }
+            }
+        }
+    }
+
+    func unscheduleTimeBlock(blockId: UUID) {
+        guard let existing = dataProvider.timeBlock(id: blockId) else { return }
+        dataProvider.deleteTimeBlock(id: blockId)
+        withUndoStep(named: "Unschedule Task") {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.restoreTimeBlockWithUndo(existing)
+            }
+        }
+    }
+
+    func createStandaloneEvent(
+        title: String,
+        listId: UUID?,
+        startDate: Date,
+        endDate: Date,
+        notes: String? = nil,
+        alertOffset: TimeInterval? = nil
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let created = dataProvider.createEvent(
+            title: trimmed,
+            listId: listId ?? (try? selectedListFilterId.value()),
+            startDate: startDate,
+            endDate: endDate,
+            isAllDay: false,
+            notes: notes,
+            alertOffset: alertOffset
+        )
+        withUndoStep(named: "Create Event") {
+            registerUndoCreateEvent(created)
+        }
+        selectedCalendarItemId.onNext("ev:\(created.id.uuidString)")
+    }
+
+    func deleteCalendarItem(_ item: WorkspaceCalendarItem) {
+        switch item {
+        case .timeBlock(let block):
+            unscheduleTimeBlock(blockId: block.id)
+        case .event(let event):
+            dataProvider.deleteEvent(id: event.id)
+            withUndoStep(named: "Delete Event") {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.restoreEventWithUndo(event)
+                }
+            }
+        }
+    }
+
+    private func withUndoStep(named name: String, _ work: () -> Void) {
+        let shouldGroup = !undoManager.isUndoing && !undoManager.isRedoing
+        if shouldGroup { undoManager.beginUndoGrouping() }
+        work()
+        undoManager.setActionName(name)
+        if shouldGroup { undoManager.endUndoGrouping() }
+    }
+
+    func toggleCalendarItemCompletion(_ item: WorkspaceCalendarItem) {
+        guard case .timeBlock(let block) = item else { return }
+        dataProvider.setTaskCompleted(id: block.taskId, isCompleted: !block.isCompleted)
+    }
+
+    func updateCalendarItemDetails(
+        _ item: WorkspaceCalendarItem,
+        title: String,
+        listId: UUID,
+        startDate: Date,
+        endDate: Date,
+        notes: String?,
+        alertOffset: TimeInterval? = nil
+    ) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        switch item {
+        case .timeBlock(let block):
+            dataProvider.updateTask(id: block.taskId, title: trimmed, notes: notes, listId: listId, dueDate: nil)
+            dataProvider.moveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate)
+            dataProvider.updateTimeBlockAlert(id: block.id, alertOffset: alertOffset)
+        case .event(let event):
+            dataProvider.updateEvent(
+                id: event.id,
+                title: trimmed,
+                listId: listId,
+                startDate: startDate,
+                endDate: endDate,
+                notes: notes,
+                alertOffset: .some(alertOffset)
+            )
+        }
+    }
+
+    private func registerUndoSchedule(_ block: WorkspaceTimeBlockItem) {
+        undoManager.registerUndo(withTarget: self) { target in
+            target.unscheduleTimeBlock(blockId: block.id)
+        }
+        undoManager.setActionName("Schedule Task")
+    }
+
+    private func restoreTimeBlockWithUndo(_ block: WorkspaceTimeBlockItem) {
+        dataProvider.restoreTimeBlock(block)
+        registerUndoSchedule(block)
+    }
+
+    private func registerUndoCreateEvent(_ event: WorkspaceCalendarEventItem) {
+        undoManager.registerUndo(withTarget: self) { target in
+            target.dataProvider.deleteEvent(id: event.id)
+            target.undoManager.registerUndo(withTarget: target) { inner in
+                inner.restoreEventWithUndo(event)
+            }
+        }
+        undoManager.setActionName("Create Event")
+    }
+
+    private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem) {
+        dataProvider.restoreEvent(event)
+        registerUndoCreateEvent(event)
+    }
+
+    // MARK: - Pure Date & Snap Helpers
+
+    static func computeVisibleDates(
+        focus: Date,
+        mode: WorkspaceCalendarMode,
+        includeWeekend: Bool,
+        calendar: Calendar
+    ) -> [Date] {
+        let dayStart = calendar.startOfDay(for: focus)
+        switch mode {
+        case .day:
+            return [dayStart]
+        case .week:
+            // Anchor Monday-start workweek (weekday 2 = Monday) when showing 5-day view like the mockup.
+            var monCal = calendar
+            if !includeWeekend {
+                monCal.firstWeekday = 2
+            }
+            guard let weekInterval = monCal.dateInterval(of: .weekOfYear, for: dayStart) else {
+                return [dayStart]
+            }
+            let count = includeWeekend ? 7 : 5
+            return (0..<count).compactMap { monCal.date(byAdding: .day, value: $0, to: weekInterval.start) }
+        case .month:
+            guard let monthInterval = calendar.dateInterval(of: .month, for: dayStart),
+                  let firstWeek = calendar.dateInterval(of: .weekOfYear, for: monthInterval.start),
+                  let lastDay = calendar.date(byAdding: .day, value: -1, to: monthInterval.end),
+                  let lastWeek = calendar.dateInterval(of: .weekOfYear, for: lastDay) else {
+                return [dayStart]
+            }
+            var dates: [Date] = []
+            var cursor = firstWeek.start
+            while cursor < lastWeek.end {
+                dates.append(cursor)
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                cursor = next
+            }
+            return dates
+        }
+    }
+
+    static func snapMinutes(_ minutes: Int, interval: WorkspaceSnapInterval) -> Int {
+        let step = interval.rawValue
+        let snapped = Int((Double(minutes) / Double(step)).rounded()) * step
+        return max(0, min(24 * 60 - step, snapped))
+    }
+
+    static func formattedTimeRange(start: Date, end: Date, calendar: Calendar) -> String {
+        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+        return "\(formatter.string(from: start)) - \(formatter.string(from: end))"
+    }
+
+    static func formattedDuration(_ duration: TimeInterval) -> String {
+        let totalMinutes = Int(round(duration / 60))
+        if totalMinutes < 60 {
+            return "\(totalMinutes)m"
+        }
+        let hours = totalMinutes / 60
+        let mins = totalMinutes % 60
+        return mins == 0 ? "\(hours)h" : "\(hours)h\(mins)m"
+    }
+}
+
+private extension ObservableType {
+    func firstValue() throws -> Element? {
+        var result: Element?
+        let disposable = take(1).subscribe(onNext: { result = $0 })
+        disposable.dispose()
+        return result
+    }
+}

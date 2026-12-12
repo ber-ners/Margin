@@ -10,9 +10,9 @@ This repo splits agent guidance by concern:
 ## Product positioning & repository boundaries
 
 - **Margin** is a native macOS screen-edge calendar, reminders, and quick-capture workbench (Edge Dock with `Peek`, `Rail`, and `Bubble` panels).
-- **Base project**: [`Calendr`](.) is the primary Margin codebase. Preserve upstream Calendr licensing, copyright notices, and existing menu bar workflows.
-- **Read-only reference**: `../references/token-monitor` is a **strictly read-only** UI and interaction reference. **Never modify** any file inside `../references/token-monitor`.
-- **Planning & audit docs**: See `../docs/feasibility-report.md`, `../docs/implementation-phases.md`, and `../docs/private-api-audit.md`.
+- **Base project**: [`Calendr`](Calendr) is the primary Margin codebase. Preserve upstream Calendr licensing, copyright notices, and existing menu bar workflows.
+- **Read-only reference**: `references/token-monitor` is a **strictly read-only** UI and interaction reference. **Never modify** any file inside `references/token-monitor`.
+- **Planning & audit docs**: See `docs/feasibility-report.md`, `docs/implementation-phases.md`, and `docs/private-api-audit.md`.
 
 ## Technology stack & architecture constraints
 
@@ -22,7 +22,7 @@ This repo splits agent guidance by concern:
 - **EventKit**: System calendar events and reminders are managed via EventKit (`CalendarServiceProvider`). Keep Quick Capture / local Inbox completely separate from EventKit and Apple Notes.
 - **Core Graphics & Core Animation on demand**: Use `CGPath` / `NSBezierPath`, `NSVisualEffectView.maskImage`, `CAShapeLayer`, and Core Animation / AppKit animation for custom concave-shoulder shapes, wide-neck bubbles, and damped spring transitions.
 - **Strictly prohibited stack**: **Never** introduce Electron, `WKWebView` / WebView UI, or external backend services.
-- **Public API boundary**: New Margin modules (`Calendr/EdgeDock/`, `Calendr/QuickCapture/`) must use **public macOS APIs only**. Do not introduce `SkyLight`, `ReminderKit` KVC, `_setPreventsActivation:`, `safeValue(forKey:)`, `dlopen`, `dlsym`, or private selectors. Existing Calendr private mechanisms are isolated per `../docs/private-api-audit.md` and must not spread.
+- **Public API boundary**: New Margin modules (`Calendr/EdgeDock/`, `Calendr/QuickCapture/`) must use **public macOS APIs only**. Do not introduce `SkyLight`, `ReminderKit` KVC, `_setPreventsActivation:`, `safeValue(forKey:)`, `dlopen`, `dlsym`, or private selectors. Existing Calendr private mechanisms are isolated per `docs/private-api-audit.md` and must not spread.
 - **Measured performance only**: Never fabricate or extrapolate CPU, memory, energy, or frame-rate metrics; record actual measurements via Instruments / Activity Monitor when evaluating performance.
 
 ## Development phases & scope boundaries
@@ -45,9 +45,10 @@ Do **not** implement business features ahead of their phase gate:
 
 ## Git workflow, Conventional Commits & Atomic Commits
 
+- **Branch-first development**: Do **not** develop or commit new tasks directly on `master`. Create a short-lived topic branch (`feat/<topic>`, `fix/<topic>`, `refactor/<topic>`, `ci/<topic>`, `docs/<topic>`) from `master` before committing.
 - **Protect Margin repository history**: Never re-initialize the Git repository, and never amend, squash, rebase, or rewrite established commits on `master` without explicit user authorization.
 - **No unauthorized large refactors or destructive Git operations**: Avoid sweeping unrequested rewrites across unrelated Calendr modules. Never run destructive Git commands (`git reset --hard`, `git clean -fdx`, `git push --force`, etc.) without explicit user authorization.
-- **Never push without authorization**: Never push commits or tags to any remote unless explicitly instructed by the user.
+- **Never push directly to `master` or push tags without authorization**: Pushing directly to `master` or pushing release tags (`margin-v*`) requires explicit user confirmation.
 - **Git hooks**: Install repository-managed hooks after cloning via:
   ```bash
   ./utils/install-git-hooks.sh
@@ -85,5 +86,10 @@ Each commit must represent one independent, logically complete, verifiable chang
 
 ## Git and pull requests
 
-- Never push commits or reply to threads before the user review all changes.
+- **Standard PR + CI/CD delivery**: When delivering a change through PR/CI (or when the user asks to submit/PR), follow:
+  1. Ensure changes are on a topic branch (not `master`) with atomic Conventional Commits.
+  2. Run local verification (`swift test --disable-xctest`, and `./assemble.sh env` if build settings changed).
+  3. Push the topic branch (`git push -u origin <branch>`) and open a PR targeting `master` via `gh pr create` (using `.github/pull_request_template.md`).
+  4. Wait for / verify `Margin CI` (`lint-and-automation` and `build-and-test`) passes before merging.
+- Never push commits directly to `master` or reply to review threads before the user reviews changes.
 - Never resolve review threads on pull requests. Reply if asked, but leave threads unresolved.

@@ -295,7 +295,9 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            titleLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            hintsLabel.textColor = EdgeDockTheme.mutedTextColor(isDark: isDark)
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             inputField.applyBubbleAppearance(isDark: isDark)
         }

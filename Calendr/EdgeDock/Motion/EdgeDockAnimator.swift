@@ -48,9 +48,11 @@ final class EdgeDockAnimator {
         if enabled { step() }
     }
 
-    func show(_ panel: EdgeDockPanel, at frame: CGRect, animated: Bool = true) {
-        if panel.frame != frame {
-            panel.setFrame(frame, display: false)
+    func show(_ panel: EdgeDockPanel, at frame: CGRect, animated: Bool = true, slideFromOffset: CGFloat = 0) {
+        let shouldSlide = animated && !reduceMotion && slideFromOffset != 0
+        let initialFrame = shouldSlide ? frame.offsetBy(dx: slideFromOffset, dy: 0) : frame
+        if panel.frame != initialFrame {
+            panel.setFrame(initialFrame, display: false)
         }
         let entering = visiblePanels.insert(ObjectIdentifier(panel)).inserted
         let wasVisible = panel.isVisible
@@ -60,17 +62,44 @@ final class EdgeDockAnimator {
         }
         if entering || !wasVisible || !animated {
             fadeIn(panel, duration: animated ? 0.15 : 0)
+            if shouldSlide {
+                start(Key(panel, .geometry)) { [weak panel] elapsed, reduceMotion in
+                    guard let panel else { return true }
+                    let progress = easedProgress(elapsed, duration: 0.15, reduceMotion: reduceMotion)
+                    let currentX = initialFrame.minX + (frame.minX - initialFrame.minX) * progress
+                    panel.setFrameOrigin(CGPoint(x: currentX, y: frame.minY))
+                    return progress == 1
+                }
+            }
         }
     }
 
-    func hide(_ panel: EdgeDockPanel) {
+    func hide(_ panel: EdgeDockPanel, animated: Bool = false) {
         cancelGeometry(panel)
         animations.removeValue(forKey: Key(panel, .fade))
-        stopTimerIfIdle()
         panel.setMousePassthrough(true)
-        guard visiblePanels.remove(ObjectIdentifier(panel)) != nil else { return }
-        panel.alphaValue = 0
-        parkOrOrderOut(panel)
+        guard visiblePanels.remove(ObjectIdentifier(panel)) != nil else {
+            stopTimerIfIdle()
+            return
+        }
+        if animated && !reduceMotion && panel.isVisible && panel.alphaValue > 0.01 {
+            let from = panel.alphaValue
+            let id = ObjectIdentifier(panel)
+            start(Key(panel, .fade)) { [weak self, weak panel] elapsed, reduceMotion in
+                guard let self, let panel else { return true }
+                if self.visiblePanels.contains(id) { return true }
+                let progress = easedProgress(elapsed, duration: 0.12, reduceMotion: reduceMotion)
+                panel.alphaValue = from * (1 - progress)
+                if progress == 1 {
+                    self.parkOrOrderOut(panel)
+                }
+                return progress == 1
+            }
+        } else {
+            stopTimerIfIdle()
+            panel.alphaValue = 0
+            parkOrOrderOut(panel)
+        }
     }
 
     func reset(_ panel: EdgeDockPanel) {

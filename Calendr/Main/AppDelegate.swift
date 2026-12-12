@@ -12,6 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var viewController: MainViewController?
     private var edgeDockController: EdgeDockController?
+    private var localNotificationScheduler: LocalNotificationScheduler?
 
     private let deeplink = BehaviorSubject<URL?>(value: nil)
 
@@ -48,12 +49,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let launchServices = LaunchServiceProvider()
         let autoLauncher = AutoLauncher(launchServices: launchServices, localStorage: localStorage)
         let dateProvider = DateProvider(notificationCenter: notificationCenter, localStorage: localStorage)
-        let calendarAppProvider = CalendarAppProvider(dateProvider: dateProvider, appleScriptRunner: AppleScriptRunner(), clock: .continuous)
         let captureStore = CaptureStore(dateProvider: dateProvider)
-        let workspace = Workspace(localStorage: localStorage, dateProvider: dateProvider, calendarAppProvider: calendarAppProvider)
+        let workspace = Workspace(localStorage: localStorage, dateProvider: dateProvider)
         let notificationProvider = LocalNotificationProvider()
         let sharedNetworkProvider = NetworkServiceProvider(session: .shared)
         let ephemeralNetworkProvider = NetworkServiceProvider(session: .init(configuration: .ephemeral))
+
+        let localWorkspaceStore: LocalWorkspaceStore
+        do {
+            let database = try LocalDatabase()
+            localWorkspaceStore = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
+            try? localWorkspaceStore.migrateCaptureInboxIfNeeded(from: captureStore.storageURL)
+        } catch {
+            fatalError("Failed to initialize local Margin workspace database: \(error)")
+        }
+
+        let calendarService = LocalCalendarServiceProvider(store: localWorkspaceStore, dateProvider: dateProvider)
+        let workspaceDataProvider = LocalWorkspaceDataAdapter(store: localWorkspaceStore)
+
+        let notificationScheduler = LocalNotificationScheduler(
+            notifications: notificationProvider,
+            store: localWorkspaceStore,
+            dateProvider: dateProvider
+        )
+        localNotificationScheduler = notificationScheduler
+        Task {
+            await notificationScheduler.start()
+        }
 
         let autoUpdater = AutoUpdater(
             launchServices: launchServices,
@@ -70,12 +92,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             autoLauncher: autoLauncher,
             autoUpdater: autoUpdater,
             workspace: workspace,
-            calendarService: CalendarServiceProvider(
-                dateProvider: dateProvider,
-                workspace: workspace,
-                localStorage: localStorage,
-                notificationCenter: notificationCenter
-            ),
+            calendarService: calendarService,
+            workspaceDataProvider: workspaceDataProvider,
             geocoder: GeocodeServiceProvider(),
             weatherService: WeatherServiceProvider(dateProvider: dateProvider),
             dateProvider: dateProvider,
@@ -122,7 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if let viewController, !hasVisibleWindows, !skipReopen.current {
-            viewController.openSettings()
+            viewController.openWorkspaceWindow()
         }
         skipReopen.onNext(false)
         return false

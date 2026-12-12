@@ -24,16 +24,14 @@ final class EdgeDockBubbleTextField: NSTextField {
     }
 
     func applyBubbleAppearance(isDark: Bool) {
-        textColor = .labelColor
-        backgroundColor = isDark
-            ? NSColor.white.withAlphaComponent(0.08)
-            : NSColor.black.withAlphaComponent(0.05)
+        textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
+        backgroundColor = EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.08 : 0.05)
 
         if let placeholder = placeholderString {
             placeholderAttributedString = NSAttributedString(
                 string: placeholder,
                 attributes: [
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: EdgeDockTheme.mutedTextColor(isDark: isDark),
                     .font: font ?? NSFont.systemFont(ofSize: 12)
                 ]
             )
@@ -60,9 +58,7 @@ enum EdgeDockBubbleUI {
     }
 
     static func applySeparatorColor(_ separator: NSView, isDark: Bool) {
-        separator.layer?.backgroundColor = NSColor.labelColor
-            .withAlphaComponent(isDark ? 0.14 : 0.10)
-            .cgColor
+        separator.layer?.backgroundColor = EdgeDockTheme.separatorColor(isDark: isDark).cgColor
     }
 
     static func makeSymbolButton(

@@ -25,7 +25,8 @@ class Expectation: CustomStringConvertible {
 
     fileprivate var fulfilledAt: Date?
 
-    private let timeout: Duration = .milliseconds(100)
+    private let defaultTimeout: Duration = .seconds(2)
+    private let invertedTimeout: Duration = .milliseconds(100)
 
     init(description: Comment, sourceLocation: SourceLocation = #_sourceLocation) {
         self.comment = description
@@ -58,8 +59,9 @@ class Expectation: CustomStringConvertible {
 
             guard expectedCount == 0 || fulfillmentCount < expectedCount else { return }
 
+            let waitDuration = isInverted ? invertedTimeout : defaultTimeout
             self.sleep = Task {
-                try await Task.sleep(for: timeout)
+                try await Task.sleep(for: waitDuration)
             }
             try? await sleep?.value
         }

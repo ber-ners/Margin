@@ -24,8 +24,8 @@ final class BubblePanel: EdgeDockPanel {
     init(contentRect: CGRect = .zero, allowsKeyFocus: Bool = true) {
         super.init(
             contentRect: contentRect,
-            material: .popover,
-            hasShadow: true,
+            material: .hudWindow,
+            hasShadow: false,
             allowsKeyFocus: allowsKeyFocus
         )
     }

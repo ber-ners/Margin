@@ -164,6 +164,51 @@ struct EdgeDockAccessibilityAndPerfTests {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
         ])
     }
+
+    @MainActor @Test func themeAndPanelsAlignWithTokenMonitorPalette() throws {
+        _ = NSApplication.shared
+
+        let darkGlass = try #require(EdgeDockTheme.glassFillColor(isDark: true).usingColorSpace(.sRGB))
+        #expect(abs(darkGlass.redComponent - 48.0 / 255.0) < 0.002)
+        #expect(abs(darkGlass.greenComponent - 52.0 / 255.0) < 0.002)
+        #expect(abs(darkGlass.blueComponent - 56.0 / 255.0) < 0.002)
+        #expect(EdgeDockTheme.panelMaterial(isDark: true) == .hudWindow)
+        #expect(EdgeDockTheme.panelMaterial(isDark: false) == .popover)
+
+        let rail = RailPanel(railView: RailView(modules: []))
+        let bubble = BubblePanel(allowsKeyFocus: false)
+        let peek = PeekPanel()
+        #expect(rail.railView.shoulderPadding == 32)
+        #expect(EdgeDockCellMetrics.standardRingSize == 42)
+        #expect(EdgeDockCellMetrics.compactRingSize == 34)
+        for panel in [rail, bubble, peek] as [EdgeDockPanel] {
+            #expect(panel.contentView === panel.visualEffectView)
+            #expect(!panel.hasShadow)
+
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.refreshAppearance()
+            #expect(panel.effectMaterial == .hudWindow)
+
+            panel.appearance = NSAppearance(named: .aqua)
+            panel.refreshAppearance()
+            #expect(panel.effectMaterial == .popover)
+        }
+
+        let host = EdgeDockBubbleHostView(frame: NSRect(x: 0, y: 0, width: 280, height: 400))
+        host.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        let fixture = DashboardPerformanceFixture()
+        fixture.subscribe()
+        let snapshot = try #require(fixture.latest)
+
+        host.configure(kind: .date, snapshot: snapshot)
+        let dateHeight = host.preferredContentHeight(maxHeight: 600)
+        host.configure(kind: .events, snapshot: snapshot)
+        let eventsHeight = host.preferredContentHeight(maxHeight: 600)
+        #expect(dateHeight > eventsHeight)
+        host.layoutSubtreeIfNeeded()
+        #expect(ceil(host.fittingSize.height) <= eventsHeight + 1)
+        host.refreshAppearance()
+    }
 }
 
 private struct PerformanceSettings: EdgeDockSettings {

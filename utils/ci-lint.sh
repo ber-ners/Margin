@@ -133,7 +133,7 @@ fi
 # 2. Guard the new Margin modules against private APIs and WebView/Electron stack.
 FORBIDDEN_PATTERN='safeValue\(forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|dlopen|dlsym|NSClassFromString'
 SCANNED=0
-for MARGIN_DIR in Calendr/EdgeDock Calendr/QuickCapture; do
+for MARGIN_DIR in Calendr/EdgeDock Calendr/QuickCapture Calendr/LocalStore Calendr/Workspace Calendr/Theme; do
     [[ -d "$MARGIN_DIR" ]] || continue
     while IFS= read -r -d '' source_file; do
         SCANNED=$((SCANNED + 1))

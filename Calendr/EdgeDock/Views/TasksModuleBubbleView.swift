@@ -25,19 +25,25 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private var referenceDate: Date = Date()
     private var calendar: Calendar = .current
     private var rowItems: [EventModel] = []
+    private var emptyLabel: NSTextField?
+    private var mutedSectionHeaders: [NSTextField] = []
+    private var rowTitleEntries: [(label: NSTextField, title: String, isCompleted: Bool)] = []
+    private var rowActionButtons: [NSButton] = []
 
     private let rootStack = NSStackView(.vertical)
-    private let titleLabel = NSTextField(labelWithString: "Tasks")
+    private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.title)
     private let progressBadge = EdgeDockBubbleUI.makeHeaderBadge(text: "0/0")
     private let progressTrack = EdgeDockFlippedView()
     private let progressFill = EdgeDockFlippedView()
     private var progressFillWidthConstraint: NSLayoutConstraint?
     private let separator = EdgeDockBubbleUI.makeSeparator()
 
+    /// Informational only: local tasks work without Reminders access, so this card
+    /// never blocks quick capture or the rest of the module.
     private lazy var permissionCard = EdgeDockBubbleUI.makePermissionCard(
         symbolName: "checklist",
-        message: Strings.AccessRequired.reminders,
-        buttonTitle: "Grant Reminders Access",
+        message: Strings.EdgeDock.Tasks.accessMessage,
+        buttonTitle: Strings.AccessRequired.openSettings,
         accentColor: .systemBlue,
         target: self,
         action: #selector(handleGrantAccess)
@@ -48,8 +54,10 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private lazy var scrollContainer = EdgeDockBubbleUI.makeScrollContainer(documentView: listDocumentView, maxHeight: 220)
     private let quickAddField = EdgeDockBubbleTextField()
 
+    /// Quick capture is local-first, so the input stays focusable even when system
+    /// Reminders access is unavailable.
     var textInputResponder: NSResponder? {
-        hasReminderAccess ? quickAddField : nil
+        quickAddField
     }
 
     override init(frame frameRect: NSRect) {
@@ -67,6 +75,10 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         applyAppearance()
     }
 
+    func refreshAppearance() {
+        applyAppearance()
+    }
+
     func preferredContentHeight(maxHeight: CGFloat) -> CGFloat {
         EdgeDockBubbleUI.preferredContentHeight(for: self, maxHeight: maxHeight)
     }
@@ -77,6 +89,11 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         referenceDate: Date = Date(),
         calendar: Calendar = .current
     ) {
+        if self.state == state && self.hasReminderAccess == hasReminderAccess && self.calendar == calendar {
+            self.referenceDate = referenceDate
+            applyAppearance()
+            return
+        }
         self.state = state
         self.hasReminderAccess = hasReminderAccess
         self.referenceDate = referenceDate
@@ -89,7 +106,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         permissionCard.isHidden = hasReminderAccess
         progressTrack.isHidden = !hasReminderAccess
         scrollContainer.scrollView.isHidden = !hasReminderAccess
-        quickAddField.isHidden = !hasReminderAccess
+        // Local capture remains available in all access states.
+        quickAddField.isHidden = false
 
         if hasReminderAccess {
             rebuildSections(for: state)
@@ -186,7 +204,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         quickAddField.font = .systemFont(ofSize: 12)
         quickAddField.focusRingType = .default
         quickAddField.drawsBackground = true
-        quickAddField.placeholderString = "Add reminder for today..."
+        quickAddField.placeholderString = Strings.EdgeDock.Tasks.addPlaceholder
         quickAddField.setAccessibilityLabel("Add reminder for today")
         quickAddField.setAccessibilityHelp("Type a reminder title and press Return to create")
         quickAddField.setAccessibilityIdentifier("edgeDock.tasks.quickAddField")
@@ -225,24 +243,28 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             $0.removeFromSuperview()
         }
         rowItems.removeAll()
+        emptyLabel = nil
+        mutedSectionHeaders.removeAll()
+        rowTitleEntries.removeAll()
+        rowActionButtons.removeAll()
 
         if !state.overdueReminders.isEmpty {
-            addSection(title: Strings.Reminder.Status.overdue, titleColor: .systemRed, items: state.overdueReminders)
+            addSection(title: Strings.Reminder.Status.overdue, titleColor: .systemRed, isOverdue: true, items: state.overdueReminders)
         }
         if !state.todayReminders.isEmpty {
-            addSection(title: Strings.Formatter.Date.today, titleColor: .secondaryLabelColor, items: state.todayReminders)
+            addSection(title: Strings.Formatter.Date.today, titleColor: .secondaryLabelColor, isOverdue: false, items: state.todayReminders)
         }
         if let undated = state.undatedReminders, !undated.isEmpty {
-            addSection(title: "Undated", titleColor: .secondaryLabelColor, items: undated)
+            addSection(title: Strings.EdgeDock.Tasks.undated, titleColor: .secondaryLabelColor, isOverdue: false, items: undated)
         }
 
         if rowItems.isEmpty {
-            let emptyLabel = NSTextField(labelWithString: "No reminders for today")
+            let emptyLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.noRemindersToday)
             emptyLabel.font = .systemFont(ofSize: 12)
-            emptyLabel.textColor = .tertiaryLabelColor
             emptyLabel.alignment = .center
             sectionsStack.addArrangedSubview(emptyLabel)
             emptyLabel.width(equalTo: sectionsStack.widthAnchor)
+            self.emptyLabel = emptyLabel
             scrollContainer.heightConstraint.constant = 32
         } else {
             sectionsStack.layoutSubtreeIfNeeded()
@@ -251,10 +273,13 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         }
     }
 
-    private func addSection(title: String, titleColor: NSColor, items: [EventModel]) {
+    private func addSection(title: String, titleColor: NSColor, isOverdue: Bool, items: [EventModel]) {
         let header = NSTextField(labelWithString: title.uppercased())
         header.font = .systemFont(ofSize: 10, weight: .semibold)
         header.textColor = titleColor
+        if !isOverdue {
+            mutedSectionHeaders.append(header)
+        }
         sectionsStack.addArrangedSubview(header)
 
         for item in items {
@@ -329,16 +354,48 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             .with(alignment: .centerY)
             .with(spacing: 6)
 
+        rowTitleEntries.append((label: title, title: item.title, isCompleted: isCompleted))
+        rowActionButtons.append(contentsOf: [rescheduleButton, editButton])
+        if !isCompleted {
+            rowActionButtons.append(checkbox)
+        }
         return row
     }
 
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
+            let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            let subtle = EdgeDockTheme.subtleTextColor(isDark: isDark)
+            titleLabel.textColor = primary
+            progressBadge.textColor = muted
+            emptyLabel?.textColor = muted
+            for header in mutedSectionHeaders {
+                header.textColor = muted
+            }
+            for entry in rowTitleEntries {
+                if entry.isCompleted {
+                    entry.label.attributedStringValue = NSAttributedString(
+                        string: entry.title,
+                        attributes: [
+                            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                            .foregroundColor: subtle,
+                            .font: NSFont.systemFont(ofSize: 12)
+                        ]
+                    )
+                } else {
+                    entry.label.textColor = primary
+                }
+            }
+            for button in rowActionButtons {
+                button.contentTintColor = muted
+            }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
-            progressTrack.layer?.backgroundColor = NSColor.labelColor
-                .withAlphaComponent(isDark ? 0.14 : 0.10)
-                .cgColor
+            progressTrack.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+                isDark: isDark,
+                alpha: isDark ? 0.14 : 0.10
+            ).cgColor
             progressFill.layer?.backgroundColor = NSColor.systemBlue.cgColor
             quickAddField.applyBubbleAppearance(isDark: isDark)
         }
@@ -372,7 +429,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         todayItem.tag = index
         menu.addItem(todayItem)
 
-        let tomorrowItem = NSMenuItem(title: "Tomorrow", action: #selector(handleRescheduleTomorrow(_:)), keyEquivalent: "")
+        let tomorrowItem = NSMenuItem(title: Strings.EdgeDock.Tasks.tomorrow, action: #selector(handleRescheduleTomorrow(_:)), keyEquivalent: "")
         tomorrowItem.target = self
         tomorrowItem.tag = index
         menu.addItem(tomorrowItem)

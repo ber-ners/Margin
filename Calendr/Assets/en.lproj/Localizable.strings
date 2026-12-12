@@ -40,6 +40,36 @@
 "settings.tab.edge_dock" = "Edge Dock";
 "settings.tab.about" = "About";
 "settings.edge_dock.no_writable_calendar" = "No calendar or reminder list is available for writing.";
+"settings.edge_dock.enable" = "Enable Edge Dock";
+"settings.edge_dock.behavior" = "Behavior";
+"settings.edge_dock.screen_edge" = "Screen Edge";
+"settings.edge_dock.dock_size" = "Dock Size";
+"settings.edge_dock.show_undated_reminders" = "Show Undated Reminders";
+"settings.edge_dock.modules" = "Modules";
+"settings.edge_dock.toggle_shortcut" = "Toggle Edge Dock";
+"settings.edge_dock.quick_add_shortcut" = "Edge Dock Quick Add";
+
+"edge_dock.date.title" = "Date";
+"edge_dock.date.open_calendar" = "Open Calendar";
+"edge_dock.date.prev_day" = "Previous Day";
+"edge_dock.date.next_day" = "Next Day";
+"edge_dock.tasks.title" = "Tasks";
+"edge_dock.tasks.clear" = "Clear";
+"edge_dock.tasks.all_done" = "All done";
+"edge_dock.tasks.overdue_count" = "%ld overdue";
+"edge_dock.tasks.left_count" = "%ld left";
+"edge_dock.tasks.undated" = "Undated";
+"edge_dock.tasks.no_reminders_today" = "No reminders for today";
+"edge_dock.tasks.add_placeholder" = "Add reminder for today...";
+"edge_dock.tasks.grant_access" = "Grant Reminders Access";
+"edge_dock.tasks.tomorrow" = "Tomorrow";
+"edge_dock.quick_add.title" = "Quick Add";
+"edge_dock.quick_add.short" = "Add";
+"edge_dock.quick_add.reminder" = "Reminder";
+"edge_dock.quick_add.event" = "Event";
+"edge_dock.quick_add.open_full_editor" = "Open Full Editor…";
+"edge_dock.quick_add.reminder_placeholder" = "New reminder title…";
+"edge_dock.quick_add.event_placeholder" = "New event title…";
 
 "inbox.title" = "Inbox";
 "inbox.empty" = "Empty";
@@ -281,3 +311,26 @@
 "tooltips.toolbar.open_menu" = "Open menu";
 
 "calendars.source.others" = "Others";
+
+// MARK: - Dock visibility
+"settings.general.dock_visibility" = "Dock Icon";
+"settings.general.dock_visibility.automatic" = "Automatic";
+"settings.general.dock_visibility.always_show" = "Always Show";
+"settings.general.dock_visibility.menu_bar_only" = "Menu Bar Only";
+
+// MARK: - Workspace
+"workspace.capture_placeholder" = "+ Capture thought or task...";
+"workspace.inbox" = "Inbox";
+"workspace.today" = "Today";
+"workspace.scheduled" = "Scheduled";
+"workspace.unscheduled" = "Unscheduled";
+"workspace.lists" = "Lists";
+"workspace.new_list" = "New List";
+"workspace.view.day" = "Day";
+"workspace.view.week" = "Week";
+"workspace.view.month" = "Month";
+"workspace.scheduled_hours" = "Scheduled hours";
+
+// MARK: - Edge Dock local-mode access notices
+"edge_dock.events.access_message" = "Local calendar is ready. Grant Calendar access to include system events.";
+"edge_dock.tasks.access_message" = "Local tasks are ready. Grant Reminders access to include system reminders.";

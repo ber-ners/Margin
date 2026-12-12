@@ -324,18 +324,15 @@ class EventOptionsViewModelTests {
         #expect(deletedEvent == nil)
     }
 
-    @Test func testOptions_withOpenTriggered() async {
-        let openExpectation = expectation(description: "Open")
-
+    @Test func testOptions_withOpenTriggered_doesNotLaunchExternalApp() {
         let viewModel = mock(event: .make(id: "12345", type: .event(.pending)), source: .calendar)
 
-        workspace.didOpenEvent = { event in
-            #expect(event.id == "12345")
-            openExpectation.fulfill()
-        }
+        var openedURLs: [URL] = []
+        workspace.didOpenURL = { openedURLs.append($0) }
 
         viewModel?.triggerAction(.open)
-        await fulfillment(of: [openExpectation])
+
+        #expect(openedURLs.isEmpty)
     }
 
     @Test func testEventLinkAction_isMeeting() {
