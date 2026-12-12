@@ -33,6 +33,15 @@ final class WorkspaceViewModel {
     let sidebarSchedules: Observable<[WorkspaceTaskSchedule]>
     let visibleDates: Observable<[Date]>
     let calendarHeaderTitle: Observable<String>
+    struct CalendarPresentation: Equatable {
+        let focus: Date
+        let mode: WorkspaceCalendarMode
+        let calendar: Calendar
+        let dates: [Date]
+        let items: [WorkspaceCalendarItem]
+    }
+
+    let calendarPresentation: Observable<CalendarPresentation>
     let calendarItems: Observable<[WorkspaceCalendarItem]>
 
     let dataProvider: WorkspaceDataProviding
@@ -145,17 +154,18 @@ final class WorkspaceViewModel {
             .observe(on: scheduler)
             .share(replay: 1)
 
-        calendarItems = Observable.combineLatest(
-            dataProvider.timeBlocks,
-            dataProvider.events,
-            visibleDates,
-            selectedListFilterId,
-            calendarObs
+        // Publish one coherent frame, including adjacent dates while a column closes.
+        calendarPresentation = Observable.combineLatest(
+            dataProvider.timeBlocks, dataProvider.events, focusDate, calendarMode,
+            showWeekend, selectedListFilterId, calendarObs
         )
-        .map { blocks, events, dates, listFilterId, cal in
-            guard let firstDay = dates.first, let lastDay = dates.last else { return [] }
-            let rangeStart = cal.startOfDay(for: firstDay)
-            let rangeEnd = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: lastDay))!
+        .map { blocks, events, focus, mode, weekend, listFilterId, cal -> CalendarPresentation in
+            let dates = Self.computeVisibleDates(focus: focus, mode: mode, includeWeekend: weekend, calendar: cal)
+            let padding = mode == .month ? 0 : 6
+            let first = dates.first ?? focus
+            let last = dates.last ?? focus
+            let rangeStart = cal.date(byAdding: .day, value: -padding, to: first) ?? first
+            let rangeEnd = cal.date(byAdding: .day, value: 1 + padding, to: last) ?? last
 
             let mappedBlocks: [WorkspaceCalendarItem] = blocks
                 .filter { block in
@@ -171,10 +181,20 @@ final class WorkspaceViewModel {
                 }
                 .map { .event($0) }
 
-            return (mappedBlocks + mappedEvents).sorted {
+            let items = (mappedBlocks + mappedEvents).sorted {
                 if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
                 return $0.endDate < $1.endDate
             }
+            return CalendarPresentation(focus: focus, mode: mode, calendar: cal, dates: dates, items: items)
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
+
+        calendarItems = calendarPresentation.map { state -> [WorkspaceCalendarItem] in
+            guard let start = state.dates.first, let last = state.dates.last,
+                  let end = state.calendar.date(byAdding: .day, value: 1, to: last) else { return [] }
+            return state.items.filter { $0.endDate > start && $0.startDate < end }
         }
         .distinctUntilChanged()
         .observe(on: scheduler)

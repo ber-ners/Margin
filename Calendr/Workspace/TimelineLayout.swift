@@ -42,6 +42,13 @@ enum TimelineLayout {
     static let totalHours: Int = 24
     static let totalHeight: CGFloat = CGFloat(totalHours) * defaultHourHeight
 
+    static func cardFrame(column: CGRect, index: Int, count: Int, y: CGFloat, height: CGFloat) -> CGRect {
+        let padding = min(4, column.width * 0.05)
+        let gap = min(3, column.width / CGFloat(count) * 0.08)
+        let width = (column.width - padding * 2 - gap * CGFloat(count - 1)) / CGFloat(count)
+        return CGRect(x: column.minX + padding + CGFloat(index) * (width + gap), y: y, width: width, height: height)
+    }
+
     static func dayColumnWidth(canvasWidth: CGFloat, dayCount: Int) -> CGFloat {
         guard dayCount > 0 else { return 0 }
         return dayColumnFrames(canvasWidth: canvasWidth, weights: Array(repeating: 1, count: dayCount))
@@ -116,7 +123,6 @@ enum TimelineLayout {
 
         for (dayIdx, day) in days.enumerated() {
             guard columnFrames.indices.contains(dayIdx) else { continue }
-            let columnWidth = columnFrames[dayIdx].width
             let dayStart = calendar.startOfDay(for: day)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
 
@@ -174,18 +180,13 @@ enum TimelineLayout {
                 }
 
                 let totalCols = max(1, columnEndDates.count)
-                let innerPadding = min(4, columnWidth * 0.05)
-                let gap = min(3, columnWidth / CGFloat(totalCols) * 0.08)
-                let usableWidth = columnWidth - innerPadding * 2 - gap * CGFloat(totalCols - 1)
-                let itemWidth = usableWidth / CGFloat(totalCols)
-
                 for entry in assigned {
                     let clippedStart = max(entry.item.startDate, dayStart)
                     let clippedEnd = min(entry.item.endDate, dayEnd)
                     let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight)
                     let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight))
-                    let x = columnFrames[dayIdx].minX + innerPadding + CGFloat(entry.col) * (itemWidth + gap)
-                    let frame = CGRect(x: x, y: topY + 1, width: itemWidth, height: max(20, bottomY - topY - 2))
+                    let frame = cardFrame(column: columnFrames[dayIdx], index: entry.col, count: totalCols,
+                                          y: topY + 1, height: max(20, bottomY - topY - 2))
                     results.append(TimelinePositionedItem(
                         item: entry.item,
                         dayIndex: dayIdx,

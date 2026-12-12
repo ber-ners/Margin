@@ -43,7 +43,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let modeSelectionPill = CALayer()
     private var headingFocus: Date?
     private var previousMode: WorkspaceCalendarMode = .week
-    private var previousShowWeekend = true
+    private var visibleDays: [Date] = []
     private var displayDays: [Date] = []
 
     // Sticky Day Column Header
@@ -225,7 +225,6 @@ final class WorkspaceCalendarViewController: NSViewController {
         // replacing it, leaving the canvas wider than the visible area (header/column
         // misalignment and events clipped at the right edge).
         timelineCanvas.translatesAutoresizingMaskIntoConstraints = false
-        timelineCanvas.calendar = viewModel.dateProvider.calendar
         timelineCanvas.nowProvider = { [weak self] in self?.viewModel.dateProvider.now ?? Date() }
 
         viewModel.sidebarTasks
@@ -262,6 +261,8 @@ final class WorkspaceCalendarViewController: NSViewController {
             }
         }
 
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelScroll),
+                                               name: NSScrollView.willStartLiveScrollNotification, object: timelineScrollView)
         timelineScrollView.documentView = timelineCanvas
         timelineScrollView.drawsBackground = false
         timelineScrollView.hasVerticalScroller = true
@@ -350,10 +351,6 @@ final class WorkspaceCalendarViewController: NSViewController {
                 guard let self else { return }
                 currentMode = mode
                 let isMonth = mode == .month
-                dayHeaderView.isHidden = isMonth
-                dayHeaderDivider.isHidden = isMonth
-                timelineScrollView.isHidden = isMonth
-                monthGridView.isHidden = !isMonth
                 schedulingButton.isHidden = isMonth
                 weekendToggleButton.isHidden = mode != .week
                 updateModeSelectionPill(animated: true)
@@ -382,73 +379,42 @@ final class WorkspaceCalendarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
-        Observable.combineLatest(viewModel.focusDate, viewModel.calendarMode, viewModel.showWeekend)
-            .bind { [weak self] focus, mode, weekend in
+        viewModel.calendarPresentation
+            .bind { [weak self] state in
                 guard let self else { return }
-                let cal = viewModel.dateProvider.calendar
-                let dates = WorkspaceViewModel.computeVisibleDates(
-                    focus: focus, mode: mode, includeWeekend: weekend, calendar: cal
-                )
-                let forward = focus >= (headingFocus ?? focus)
-                let animate = headingFocus != nil && headingFocus != focus
-                headingFocus = focus
-                let title = DateFormatter(format: "yyyy.MM", calendar: cal).string(from: focus)
-                monthTitle.display(title, forward: forward, animated: animate)
-                periodLabel.isHidden = mode == .month
-                let dayFormatter = DateFormatter(format: "MM.dd", calendar: cal)
-                let period: String
-                if mode == .week, let start = dates.first, let end = dates.last {
-                    let number = cal.component(.weekOfYear, from: start)
-                    period = "\(dayFormatter.string(from: start)) - \(dayFormatter.string(from: end)) · W\(number)"
-                } else {
-                    let weekday = DateFormatter(template: "EEE", calendar: cal).string(from: focus)
-                    period = "\(dayFormatter.string(from: focus)) · \(weekday)"
+                let focus = state.focus
+                let mode = state.mode
+                let dates = state.dates
+                let previousFocus = headingFocus
+                if previousFocus != focus || visibleDays != dates || previousMode != mode {
+                    updateHeading(state)
                 }
-                periodLabel.display(period, forward: forward, animated: animate)
+                present(state, previousFocus: previousFocus)
             }
             .disposed(by: disposeBag)
+    }
 
-        Observable.combineLatest(viewModel.visibleDates, viewModel.calendarItems, viewModel.focusDate)
-            .bind { [weak self] (dates: [Date], items: [WorkspaceCalendarItem], focus: Date) in
-                guard let self else { return }
-                let cal = viewModel.dateProvider.calendar
-                let now = viewModel.dateProvider.now
-                let resolvedDays = currentMode == .month ? dates : WorkspaceCalendarViewController.weekDays(containing: focus, calendar: cal)
-                displayDays = resolvedDays
-                dayHeaderView.configure(days: resolvedDays, today: now, calendar: cal)
-                timelineCanvas.calendar = cal
-                timelineCanvas.days = resolvedDays
-                timelineCanvas.items = items
-                monthGridView.configure(
-                    dates: dates,
-                    focusDate: focus,
-                    today: now,
-                    items: items,
-                    calendar: cal
-                )
-
-                let weekend = (try? viewModel.showWeekend.value()) ?? true
-                let modeChanged = currentMode != previousMode
-                let weekendChanged = weekend != previousShowWeekend
-                if (modeChanged || weekendChanged), currentMode != .month {
-                    setColumnWeights(
-                        weightsForDays: resolvedDays,
-                        focus: focus,
-                        weekend: weekend,
-                        timing: modeChanged ? MarginMotion.morph : MarginMotion.reflow
-                    )
-                } else if timelineCanvas.columnWeights.count != resolvedDays.count {
-                    setColumnWeights(
-                        weightsForDays: resolvedDays,
-                        focus: focus,
-                        weekend: weekend,
-                        timing: MarginMotion.reflow
-                    )
-                }
-                previousMode = currentMode
-                previousShowWeekend = weekend
-            }
-            .disposed(by: disposeBag)
+    private func updateHeading(_ state: WorkspaceViewModel.CalendarPresentation) {
+        let focus = state.focus
+        let mode = state.mode
+        let dates = state.dates
+        let cal = state.calendar
+        let forward = focus >= (headingFocus ?? focus)
+        let animate = headingFocus != nil && headingFocus != focus
+        headingFocus = focus
+        let title = DateFormatter(format: "yyyy.MM", calendar: cal).string(from: focus)
+        monthTitle.display(title, forward: forward, animated: animate)
+        periodLabel.isHidden = mode == .month
+        let dayFormatter = DateFormatter(format: "MM.dd", calendar: cal)
+        let period: String
+        if mode == .week, let start = dates.first, let end = dates.last {
+            let number = cal.component(.weekOfYear, from: start)
+            period = "\(dayFormatter.string(from: start)) - \(dayFormatter.string(from: end)) · W\(number)"
+        } else {
+            let weekday = DateFormatter(template: "EEE", calendar: cal).string(from: focus)
+            period = "\(dayFormatter.string(from: focus)) · \(weekday)"
+        }
+        periodLabel.display(period, forward: forward, animated: animate)
     }
 
     private func applyTheme(moveModePill: Bool = true) {
@@ -501,7 +467,8 @@ final class WorkspaceCalendarViewController: NSViewController {
     private func updateModeSelectionPill(animated: Bool) {
         let index = currentMode.rawValue
         let target = CGRect(x: 3 + CGFloat(index) * 50, y: 3, width: 48, height: 24)
-        let from = modeSelectionPill.frame
+        let from = modeSelectionPill.presentation()?.frame ?? modeSelectionPill.frame
+        modeSelectionPill.removeAnimation(forKey: "slide")
 
         guard animated, !MarginMotion.reduceMotionEnabled, from.width > 0, from.origin.x != target.origin.x else {
             CATransaction.begin()
@@ -591,62 +558,109 @@ final class WorkspaceCalendarViewController: NSViewController {
         timelineScrollView.reflectScrolledClipView(timelineScrollView.contentView)
     }
 
-    /// A stable seven-day week keeps column identity fixed while day/week and
-    /// 7D/5D transitions interpolate column weights instead of swapping data.
-    private static func weekDays(containing date: Date, calendar: Calendar) -> [Date] {
-        let start = calendar.dateInterval(of: .weekOfYear, for: date)?.start
-            ?? calendar.startOfDay(for: date)
-        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-    }
-
-    private func setColumnWeights(
-        weightsForDays days: [Date],
-        focus: Date,
-        weekend: Bool,
-        timing: MarginMotion.Timing
-    ) {
-        let cal = viewModel.dateProvider.calendar
-        var weights = [CGFloat](repeating: 1, count: days.count)
-        if currentMode == .day {
-            weights = [CGFloat](repeating: 0, count: days.count)
-            if let index = days.firstIndex(where: { cal.isDate($0, inSameDayAs: focus) }) {
-                weights[index] = 1
-            }
-        } else if currentMode == .week && !weekend {
-            for (index, day) in days.enumerated() where cal.isDateInWeekend(day) {
-                weights[index] = 0
-            }
+    private func present(_ state: WorkspaceViewModel.CalendarPresentation, previousFocus: Date?) {
+        let month = state.mode == .month
+        let switchingMonth = month != (previousMode == .month)
+        let modeChanged = state.mode != previousMode
+        let datesChanged = state.dates != visibleDays
+        let canAnimate = !visibleDays.isEmpty && view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+        let navigating = !modeChanged && datesChanged && (month || state.dates.count == visibleDays.count) &&
+            previousFocus != state.focus
+        if modeChanged || datesChanged {
+            motionRunner.cancel("scroll")
+            let direction: CGFloat = state.focus < (previousFocus ?? state.focus) ? -1 : 1
+            transitionCalendar(toMonth: month, switchingMonth: switchingMonth,
+                               direction: direction, animated: canAnimate && (switchingMonth || navigating))
         }
-
-        let target = weights
-        let from = timelineCanvas.columnWeights
-        guard from.count == target.count else {
-            dayHeaderView.columnWeights = target
-            timelineCanvas.columnWeights = target
+        defer {
+            previousMode = state.mode
+            visibleDays = state.dates
+        }
+        let now = viewModel.dateProvider.now
+        if month {
+            motionRunner.cancel("columns.weight")
+            monthGridView.configure(dates: state.dates, focusDate: state.focus, today: now,
+                                    items: state.items, calendar: state.calendar)
             return
         }
-        motionRunner.run("columns.weight", timing: timing, update: { [weak self] progress in
+
+        if !datesChanged && !modeChanged {
+            timelineCanvas.configure(days: displayDays, items: state.items, calendar: state.calendar,
+                                     weights: timelineCanvas.columnWeights)
+            dayHeaderView.configure(days: displayDays, today: now, calendar: state.calendar)
+            return
+        }
+
+        motionRunner.cancel("columns.weight")
+        let morph = canAnimate && !switchingMonth && !navigating
+        let old = Dictionary(uniqueKeysWithValues: zip(displayDays, timelineCanvas.columnWeights))
+        let dates = morph ? Set(displayDays.filter { old[$0, default: 0] > 0 } + state.dates).sorted() : state.dates
+        // Fractions sum to one at both endpoints, so a 1 → 7 transition
+        // does not spend most of its time squeezed into the first few frames.
+        let target: [CGFloat] = dates.map { state.dates.contains($0) ? 1 / CGFloat(state.dates.count) : 0 }
+        let from = morph ? dates.map { old[$0] ?? 0 } : target
+        displayDays = dates
+        dayHeaderView.configure(days: dates, today: now, calendar: state.calendar)
+        dayHeaderView.columnWeights = from
+        timelineCanvas.configure(days: dates, items: state.items, calendar: state.calendar, weights: from)
+        guard from != target else { return }
+        motionRunner.run("columns.weight", timing: modeChanged ? MarginMotion.morph : MarginMotion.reflow) { [weak self] t in
             guard let self else { return }
-            let interpolated = MarginMotion.lerp(from, target, progress)
-            dayHeaderView.columnWeights = interpolated
-            timelineCanvas.columnWeights = interpolated
-        })
+            let weights = MarginMotion.lerp(from, target, t)
+            dayHeaderView.columnWeights = weights
+            timelineCanvas.interpolateColumns(weights)
+        }
     }
 
-    private func startNavigationSlide(direction: Int) {
-        guard !MarginMotion.reduceMotionEnabled else { return }
-        let offset = CGFloat(direction) * 40
-        dayHeaderView.contentOffsetX = offset
-        dayHeaderView.contentAlpha = 0.4
-        timelineCanvas.contentOffsetX = offset
-        timelineCanvas.contentAlpha = 0.4
-        motionRunner.run("navigation.slide", timing: MarginMotion.navigation, update: { [weak self] progress in
+    private var outgoing: NSView?
+
+    private func transitionCalendar(toMonth month: Bool, switchingMonth: Bool, direction: CGFloat, animated: Bool) {
+        motionRunner.cancel("navigation.slide")
+        let timeline: [NSView] = [dayHeaderView, dayHeaderDivider, timelineScrollView]
+        let incoming: [NSView] = month ? [monthGridView] : timeline
+        let previous: [NSView] = previousMode == .month ? [monthGridView] : timeline
+        // Capture only the visible calendar body, including any unfinished fade.
+        var rect = previous.reduce(CGRect.null) { $0.union($1.frame) }
+        if !switchingMonth && !month {
+            rect.origin.x += TimelineLayout.rulerWidth
+            rect.size.width -= TimelineLayout.rulerWidth
+        }
+        let snapshot = animated ? CalendarSnapshot.capture(foregroundContainer, rect: rect) : nil
+        outgoing?.removeFromSuperview()
+        outgoing = snapshot
+        for child in timeline + [monthGridView] {
+            child.alphaValue = 1
+            child.isHidden = !incoming.contains(child)
+        }
+        let offset: CGFloat = switchingMonth ? 0 : direction * 40
+        let setProgress: (CGFloat) -> Void = { [weak self] t in
             guard let self else { return }
-            let remaining = 1 - progress
-            dayHeaderView.contentOffsetX = offset * remaining
-            dayHeaderView.contentAlpha = 0.4 + 0.6 * progress
-            timelineCanvas.contentOffsetX = offset * remaining
-            timelineCanvas.contentAlpha = 0.4 + 0.6 * progress
+            self.dayHeaderView.contentOffsetX = offset * (1 - t)
+            self.timelineCanvas.contentOffsetX = offset * (1 - t)
+            self.dayHeaderView.contentAlpha = t
+            self.timelineCanvas.contentAlpha = switchingMonth ? 1 : t
+            self.monthGridView.offsetX = offset * (1 - t)
+            self.monthGridView.alphaValue = month ? max(0.01, t) : 1
+            if switchingMonth {
+                self.timelineScrollView.alphaValue = max(0.01, t)
+                self.dayHeaderDivider.alphaValue = t
+            }
+        }
+        guard let snapshot else {
+            setProgress(1)
+            return
+        }
+        foregroundContainer.addSubview(snapshot)
+        setProgress(0)
+        motionRunner.run("navigation.slide", timing: MarginMotion.navigation, update: { [weak self] t in
+            guard self != nil else { return }
+            setProgress(t)
+            snapshot.alphaValue = 1 - t
+            snapshot.shift = -offset * t
+            snapshot.scale = switchingMonth ? 1 - 0.018 * t : 1
+        }, completion: { [weak self] in
+            snapshot.removeFromSuperview()
+            self?.outgoing = nil
         })
     }
 
@@ -719,17 +733,18 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     @objc private func handlePrev() {
         viewModel.previousPeriod()
-        startNavigationSlide(direction: -1)
     }
 
     @objc private func handleNext() {
         viewModel.nextPeriod()
-        startNavigationSlide(direction: 1)
     }
 
     @objc private func handleToday() {
         viewModel.goToToday()
-        timelineCanvas.flashCurrentTime()
+        guard currentMode != .month else { return }
+        let now = viewModel.dateProvider.now
+        let y = TimelineLayout.yOffset(for: now, dayStart: viewModel.dateProvider.calendar.startOfDay(for: now))
+        scrollSmoothly(to: y - timelineScrollView.contentView.bounds.height * 0.4, highlight: true)
     }
 
     func revealSession(_ block: WorkspaceTimeBlockItem) {
@@ -738,7 +753,24 @@ final class WorkspaceCalendarViewController: NSViewController {
         let calendar = viewModel.dateProvider.calendar
         let start = calendar.startOfDay(for: block.startDate)
         let hour = TimelineLayout.yOffset(for: block.startDate, dayStart: start) / TimelineLayout.defaultHourHeight
-        scrollToHour(max(0, hour - 1))
+        scrollSmoothly(to: (hour - 1) * TimelineLayout.defaultHourHeight, highlight: false)
+    }
+
+    @objc private func cancelScroll(_ notification: Notification) {
+        motionRunner.cancel("scroll")
+    }
+
+    private func scrollSmoothly(to y: CGFloat, highlight: Bool) {
+        let clip = timelineScrollView.contentView
+        let start = clip.bounds.minY
+        let target = max(0, min(y, timelineCanvas.bounds.height - clip.bounds.height))
+        motionRunner.run("scroll", timing: MarginMotion.reflow, update: { [weak self] t in
+            guard let self else { return }
+            clip.scroll(to: NSPoint(x: 0, y: MarginMotion.lerp(start, target, t)))
+            timelineScrollView.reflectScrolledClipView(clip)
+        }, completion: { [weak self] in
+            if highlight { self?.timelineCanvas.flashCurrentTime() }
+        })
     }
 
     private func updateSchedulingTooltip() {
@@ -860,6 +892,11 @@ private final class WorkspaceDayHeaderView: NSView {
             guard columnFrames.indices.contains(idx) else { continue }
             let column = columnFrames[idx]
             let colWidth = column.width
+            guard colWidth > 1 else { continue }
+            context?.saveGState()
+            defer { context?.restoreGState() }
+            context?.clip(to: CGRect(x: column.minX, y: 0, width: colWidth, height: bounds.height))
+            context?.setAlpha(contentAlpha * min(1, colWidth / 34))
             let x = column.minX
             let isToday = calendar.isDate(day, inSameDayAs: today)
 
@@ -895,7 +932,31 @@ private final class WorkspaceDayHeaderView: NSView {
 
 // MARK: - Month Grid View
 
+private final class CalendarSnapshot: NSImageView {
+    var shift: CGFloat = 0 { didSet { needsDisplay = true } }
+    var scale: CGFloat = 1 { didSet { needsDisplay = true } }
+
+    static func capture(_ view: NSView, rect: CGRect) -> CalendarSnapshot? {
+        guard !rect.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: rep)
+        let image = NSImage(size: rect.size)
+        image.addRepresentation(rep)
+        let snapshot = CalendarSnapshot(frame: rect)
+        snapshot.image = image
+        snapshot.clipsToBounds = true
+        return snapshot
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: bounds.width * (1 - scale) / 2, dy: bounds.height * (1 - scale) / 2)
+        image?.draw(in: rect.offsetBy(dx: shift, dy: 0))
+    }
+}
+
 private final class WorkspaceMonthGridView: NSView {
+    var offsetX: CGFloat = 0 { didSet { needsDisplay = true } }
 
     var onSelectDate: ((Date) -> Void)?
     var listColors: [UUID: NSColor] = [:]
@@ -921,6 +982,9 @@ private final class WorkspaceMonthGridView: NSView {
         let isDark = MarginTheme.isDark(effectiveAppearance)
 
         guard !dates.isEmpty else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current?.cgContext.translateBy(x: offsetX, y: 0)
         let cols = 7
         let rows = max(1, Int(ceil(Double(dates.count) / 7.0)))
         let headerHeight: CGFloat = 28
@@ -988,7 +1052,7 @@ private final class WorkspaceMonthGridView: NSView {
         let rows = max(1, Int(ceil(Double(dates.count) / 7.0)))
         let cellW = bounds.width / 7.0
         let cellH = (bounds.height - headerHeight) / CGFloat(rows)
-        let c = max(0, min(6, Int(pt.x / cellW)))
+        let c = max(0, min(6, Int((pt.x - offsetX) / cellW)))
         let r = max(0, min(rows - 1, Int((pt.y - headerHeight) / cellH)))
         let idx = r * 7 + c
         if idx < dates.count {
