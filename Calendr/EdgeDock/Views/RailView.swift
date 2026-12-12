@@ -8,8 +8,8 @@
 
 import AppKit
 
-/// Vertical stack view hosting `EdgeDockModuleCellView` items inside `RailPanel`,
-/// padded at top and bottom by `shoulderPadding` (`28pt`) with `cellGap` (`2pt`) spacing.
+/// Vertical stack view hosting `EdgeDockModuleCellView` items followed by the three focus stat
+/// cells inside `RailPanel`, padded at top and bottom by `shoulderPadding` with `cellGap` spacing.
 final class RailView: EdgeDockFlippedView {
 
     var modules: [EdgeDockMockModule] {
@@ -18,6 +18,17 @@ final class RailView: EdgeDockFlippedView {
                 rebuildCells()
             } else if modules != oldValue {
                 refreshCellStates()
+            }
+        }
+    }
+
+    /// Focus stat cells rendered after the module cells (Today / This Week / This Month).
+    private var statItems: [EdgeDockStatItem] = [] {
+        didSet {
+            if statItems.map(\.kind) != oldValue.map(\.kind) {
+                rebuildStatCells()
+            } else if statItems != oldValue {
+                refreshStatStates()
             }
         }
     }
@@ -38,6 +49,7 @@ final class RailView: EdgeDockFlippedView {
         didSet {
             if isCompact != oldValue {
                 refreshCellStates()
+                refreshStatStates()
             }
         }
     }
@@ -66,6 +78,7 @@ final class RailView: EdgeDockFlippedView {
     private let dragAffordanceView = EdgeDockFlippedView()
     private var affordanceTopConstraint: NSLayoutConstraint?
     private var cellViews: [EdgeDockModuleCellView] = []
+    private var statViews: [EdgeDockStatCellView] = []
 
     init(
         modules: [EdgeDockMockModule] = EdgeDockMockModule.phase1MockModules,
@@ -86,6 +99,7 @@ final class RailView: EdgeDockFlippedView {
         setupStackView()
         setupDragAffordance()
         rebuildCells()
+        rebuildStatCells()
         updateFloatingAppearance(animated: false)
 
         setAccessibilityElement(false)
@@ -107,6 +121,7 @@ final class RailView: EdgeDockFlippedView {
     func refreshAppearance() {
         updateFloatingAppearance(animated: false)
         cellViews.forEach { $0.refreshAppearance() }
+        statViews.forEach { $0.refreshAppearance() }
     }
 
     /// Updates modules, hover/selection state, and compact density together.
@@ -122,7 +137,7 @@ final class RailView: EdgeDockFlippedView {
         self.isCompact = isCompact
     }
 
-    /// Projects a live `EdgeDockDashboardSnapshot` onto the Rail cells.
+    /// Projects a live `EdgeDockDashboardSnapshot` onto the Rail cells and focus stat cells.
     func apply(
         snapshot: EdgeDockDashboardSnapshot,
         enabledModules: [EdgeDockModuleKind],
@@ -133,6 +148,7 @@ final class RailView: EdgeDockFlippedView {
             enabledModules: enabledModules,
             calendar: calendar
         )
+        statItems = EdgeDockMockModule.statItems(from: snapshot.focusStats)
         configure(
             modules: updated,
             hoveredIndex: hoveredIndex.flatMap { updated.indices.contains($0) ? $0 : nil },
@@ -214,6 +230,10 @@ final class RailView: EdgeDockFlippedView {
         }
         cellViews.removeAll()
 
+        // Module cells always precede stat cells in the stack. Detach and re-append existing stat
+        // views so a module rebuild cannot push them out of order.
+        statViews.forEach { stackView.removeArrangedSubview($0) }
+
         for (index, module) in modules.enumerated() {
             let cell = EdgeDockModuleCellView(module: module, isCompact: isCompact)
             cell.onSelect = { [weak self] in
@@ -233,7 +253,30 @@ final class RailView: EdgeDockFlippedView {
             cellViews.append(cell)
         }
 
+        statViews.forEach { stackView.addArrangedSubview($0) }
         refreshCellStates()
+        refreshStatStates()
+    }
+
+    private func rebuildStatCells() {
+        statViews.forEach {
+            stackView.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        statViews.removeAll()
+
+        for (index, item) in statItems.enumerated() {
+            let cell = EdgeDockStatCellView(
+                item: item,
+                isCompact: isCompact,
+                showsTopDivider: index == 0
+            )
+            stackView.addArrangedSubview(cell)
+            cell.width(equalTo: stackView.widthAnchor)
+            statViews.append(cell)
+        }
+
+        refreshStatStates()
     }
 
     private func refreshCellStates() {
@@ -243,6 +286,16 @@ final class RailView: EdgeDockFlippedView {
                 isHovered: hoveredIndex == index,
                 isSelected: selectedIndex == index,
                 isCompact: isCompact
+            )
+        }
+    }
+
+    private func refreshStatStates() {
+        for (index, cell) in statViews.enumerated() where index < statItems.count {
+            cell.apply(
+                item: statItems[index],
+                isCompact: isCompact,
+                showsTopDivider: index == 0
             )
         }
     }
