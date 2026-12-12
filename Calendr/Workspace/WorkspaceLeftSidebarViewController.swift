@@ -25,6 +25,11 @@ private enum SidebarRowMetrics {
     static let itemSpacing: CGFloat = 10
 }
 
+private enum ListRowMetrics {
+    static let height: CGFloat = 26
+    static let visibleCount = 3
+}
+
 final class WorkspaceLeftSidebarViewController: NSViewController {
 
     private let viewModel: WorkspaceViewModel
@@ -526,7 +531,19 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             filterRows[id] = nil
         }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        listHeight?.constant = CGFloat(min(4, currentLists.count)) * 26
+        let targetHeight = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
+        if listHeight?.constant != targetHeight {
+            let animated = view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+            if animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = MarginMotion.disclosure.duration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    listHeight?.animator().constant = targetHeight
+                }
+            } else {
+                listHeight?.constant = targetHeight
+            }
+        }
         for (index, list) in currentLists.enumerated() {
             let selected = currentListFilterId == list.id
             let count = listCounts[list.id, default: 0]
@@ -1471,7 +1488,7 @@ private final class ListFilterRow: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
-        height(equalTo: 26)
+        height(equalTo: ListRowMetrics.height)
 
         let accent = MarginTheme.readableAccent(list.color, isDark: isDark)
         dot.wantsLayer = true
