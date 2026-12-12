@@ -14,18 +14,15 @@ class MockWorkspaceServiceProvider: WorkspaceServiceProviding {
 
     let localStorage: LocalStorageProvider
     let dateProvider: DateProviding
-    let calendarAppProvider: CalendarAppProviding
     let notificationCenter: NotificationCenter
 
     init(
         localStorage: LocalStorageProvider? = nil,
         dateProvider: DateProviding? = nil,
-        calendarAppProvider: CalendarAppProviding? = nil,
         notificationCenter: NotificationCenter? = nil
     ) {
         self.localStorage = localStorage ?? MockLocalStorageProvider()
         self.dateProvider = dateProvider ?? MockDateProvider()
-        self.calendarAppProvider = calendarAppProvider ?? MockCalendarAppProvider()
         self.notificationCenter = notificationCenter ?? .init()
     }
 
@@ -36,8 +33,6 @@ class MockWorkspaceServiceProvider: WorkspaceServiceProviding {
     var m_urlsForApplicationsToOpenContentType: [URL] = []
 
     var didOpenURL: ((URL) -> Void)?
-    var didOpenEvent: ((EventModel) -> Void)?
-    var didOpenDate: ((Date, CalendarViewMode) -> Void)?
     var didOpenURLWithApplication: ((URL, _ applicationURL: URL?) -> Void)?
 
     func urlForApplication(toOpen url: URL) -> URL? { m_urlForApplicationToOpenURL }
@@ -55,14 +50,6 @@ class MockWorkspaceServiceProvider: WorkspaceServiceProviding {
 
     func open(_ url: URL, withApplicationAt applicationURL: URL) {
         didOpenURLWithApplication?(url, applicationURL)
-    }
-
-    func open(_ event: EventModel) {
-        didOpenEvent?(event)
-    }
-
-    func open(_ date: Date, mode: CalendarViewMode) {
-        didOpenDate?(date, mode)
     }
 }
 

@@ -45,7 +45,6 @@ class MockCalendarSettings: CalendarSettings {
     let eventDotsStyleObserver: AnyObserver<EventDotsStyle>
 
     let showMonthOutline: Observable<Bool>
-    let defaultCalendarApp: Observable<CalendarApp>
 
     let calendarScaling: Observable<Double>
     let calendarScalingObserver: AnyObserver<Double>
@@ -89,7 +88,6 @@ class MockCalendarSettings: CalendarSettings {
         (self.textScaling, textScalingObserver) = BehaviorSubject.pipe(value: textScaling)
 
         self.showMonthOutline = .just(showMonthOutline)
-        defaultCalendarApp = .just(.calendar)
     }
 }
 

@@ -235,18 +235,13 @@ class MainViewModelShortcutsTests {
 
     @Test func testLocalShortcut_openCalendarAtSelectedDate() {
 
-        let expectedDate = Date.make(year: 2021, month: 1, day: 10)
+        viewModel.selectDateObserver.onNext(.make(year: 2021, month: 1, day: 10))
 
-        viewModel.selectDateObserver.onNext(expectedDate)
-
-        var openedDate: Date?
-        workspace.didOpenDate = { date, _ in
-            openedDate = date
-        }
+        var openedURLs: [URL] = []
+        workspace.didOpenURL = { openedURLs.append($0) }
 
         #expect(viewModel.handleLocalShortcut(.enter))
-
-        #expect(openedDate == expectedDate)
+        #expect(openedURLs.isEmpty)
     }
 
     static let navigationKeys: [Keyboard.Key] = [

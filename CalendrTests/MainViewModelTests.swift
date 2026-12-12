@@ -253,44 +253,16 @@ class MainViewModelTests {
         #expect(lastModifiers == [])
     }
 
-    @Test func testOpenCalendarInDayView_opensDayViewInWorkspace() {
+    @Test func testOpenCalendarObservers_doNotLaunchExternalCalendarApp() {
 
-        let expectedDate = Date.make(year: 2021, month: 1, day: 10)
-        var date: Date?
-        var mode: CalendarViewMode?
+        var openedURLs: [URL] = []
+        workspace.didOpenURL = { openedURLs.append($0) }
 
-        workspace.didOpenDate = { openedDate, openedMode in
-            date = openedDate
-            mode = openedMode
-        }
+        viewModel.openCalendarDateObserver.onNext(.make(year: 2021, month: 1, day: 10))
+        viewModel.selectDateObserver.onNext(.make(year: 2021, month: 1, day: 11))
+        viewModel.openCalendarObserver.onNext(())
 
-        viewModel.openCalendarDateObserver.onNext(expectedDate)
-
-        #expect(date == expectedDate)
-        #expect(mode == .day)
-    }
-
-    @Test func testOpenCalendar_opensPreferredViewInWorkspace() {
-
-        let expectedDate = Date.make(year: 2021, month: 1, day: 10)
-        var date: Date?
-        var mode: CalendarViewMode?
-
-        for expectedMode in CalendarViewMode.allCases {
-
-            settings.calendarAppViewModeObserver.onNext(expectedMode)
-
-            workspace.didOpenDate = { openedDate, openedMode in
-                date = openedDate
-                mode = openedMode
-            }
-
-            viewModel.selectDateObserver.onNext(expectedDate)
-            viewModel.openCalendarObserver.onNext(())
-
-            #expect(date == expectedDate)
-            #expect(mode == expectedMode)
-        }
+        #expect(openedURLs.isEmpty)
     }
 
     @Test func testCreateMenuItems_includesQuickRemindersForToday() {

@@ -100,8 +100,6 @@ class MainViewModel {
     private let hideSearchInput: Observable<Void>
     private let acceptSearchInputSuggestion: Observable<Void>
     private let deeplink: Observable<URL>
-    private let openCalendarDate: Observable<Date>
-    private let openCalendar: Observable<Void>
     private let searchInputFocus: Observable<Bool>
     private let searchInputVisibleSubject = BehaviorSubject(value: false)
 
@@ -143,8 +141,8 @@ class MainViewModel {
         (hideSearchInput, hideSearchInputObserver) = PublishSubject.pipe()
         (acceptSearchInputSuggestion, acceptSearchInputSuggestionObserver) = PublishSubject.pipe()
         (deeplink, deeplinkObserver) = PublishSubject.pipe()
-        (openCalendarDate, openCalendarDateObserver) = PublishSubject.pipe()
-        (openCalendar, openCalendarObserver) = PublishSubject.pipe()
+        (_, openCalendarDateObserver) = PublishSubject.pipe()
+        (_, openCalendarObserver) = PublishSubject.pipe()
         (keyboardModifiers, keyboardModifiersObserver) = BehaviorSubject.pipe(value: [])
 
         selectedDateSubject = BehaviorSubject(value: dateProvider.now)
@@ -264,17 +262,6 @@ class MainViewModel {
             .share(replay: 1)
 
         showMainPopover = deeplinkDate.void()
-
-        Observable.merge(
-            openCalendarDate.map { ($0, CalendarViewMode.day) },
-            openCalendar.withLatestFrom(Observable
-                .combineLatest(selectedDate, settings.calendarAppViewMode)
-            )
-        )
-        .bind { date, mode in
-            workspace.open(date, mode: mode)
-        }
-        .disposed(by: disposeBag)
 
         updateError = autoUpdater.error
         updateAction = autoUpdater.notificationTap.map {

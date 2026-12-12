@@ -445,20 +445,6 @@ class SettingsViewModelTests {
         #expect(localStorageEventDotsStyle == EventDotsStyle.single_highlighted.rawValue)
     }
 
-    @Test func testCalendarAppViewModeOptions_pt() {
-
-        dateProvider.m_calendar.locale = Locale(identifier: "pt")
-
-        #expect(viewModel.calendarAppViewModeOptions.map(\.title) == ["mês", "semana", "dia"])
-    }
-
-    @Test func testCalendarAppViewModeOptions_de() {
-
-        dateProvider.m_calendar.locale = Locale(identifier: "de")
-
-        #expect(viewModel.calendarAppViewModeOptions.map(\.title) == ["Monat", "Woche", "Tag"])
-    }
-
     @Test func testDateStyleSelected() {
 
         localStorage.statusItemDateStyle = 1
