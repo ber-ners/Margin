@@ -27,7 +27,7 @@
 //"auto_update.failed.download" = "Failed to download update";
 //"auto_update.failed.install" = "Failed to install update";
 
-"attachments.open.message" = "Calendr heeft toestemming nodig om toegang te krijgen tot uw bijlagen";
+"attachments.open.message" = "Margin heeft toestemming nodig om toegang te krijgen tot uw bijlagen";
 "attachments.open.authorize" = "Toegang tot bijlagen toestaan";
 
 "settings.title" = "Voorkeuren";

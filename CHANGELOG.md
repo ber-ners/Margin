@@ -6,26 +6,15 @@ Margin follows [Semantic Versioning 2.0.0](https://semver.org/) and derives chan
 
 ## Versioning & Tagging Policy
 
-- **Baseline snapshot**: Initialized from the Calendr `1.26.4` source snapshot (`MARKETING_VERSION=1.26.4` in `Calendr.xcodeproj/project.pbxproj` and `assemble.env`) with a clean Margin Git history (upstream Calendr commit history and tags are not retained; upstream MIT License and copyright notices are preserved in `LICENSE`).
-- **Independent Margin version line**:
-  - `0.x.y` for pre-1.0 development milestones (`0.1.0` planned for Phase 3 daily-usable MVP, `0.2.0` for Phase 4 Quick Capture & Inbox).
-  - `1.0.0` planned for Phase 5 initial public release (`MAJOR.MINOR.PATCH[-PRERELEASE]`).
-  - `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, and bundle identifier remain on the Calendr baseline until Phase 5 branding and release packaging.
-- **Tag namespace**: Margin release tags use the `margin-vX.Y.Z` prefix (for example `margin-v0.1.0`, `margin-v1.0.0`) to keep release tags clearly scoped to Margin.
-- **Release identity & publication gate**: Public GitHub Releases are published only from Developer ID Application-signed, notarized and Gatekeeper-assessed builds; ad-hoc or dry-run builds produce workflow artifacts only. `utils/package-release.sh` injects the release version into the bundle via `MARGIN_VERSION_OVERRIDE`, verifies the packaged `CFBundleShortVersionString` matches the release, ships the canonical `LICENSE` and `THIRD_PARTY_NOTICES.md`, and writes archives as `Margin-<version>.zip`/`.dmg` into a clean `.build/artifacts/` directory.
-- **Changelog generation convention** (planned for future release automation):
-  - `feat` -> **Added**
-  - `fix` -> **Fixed**
-  - `perf`, `refactor`, `style` -> **Changed**
-  - `docs`, `test`, `build`, `ci`, `chore` -> **Engineering** (when user-relevant or milestone-worthy)
-  - `BREAKING CHANGE` / `!` -> **Breaking Changes**
-  - `revert` -> **Reverted**
-
-No Margin release tags have been created yet (Phases 1–5 and CI/SemVer/Release automation completed under `[Unreleased]`; ready for initial `margin-v0.1.0` or `margin-v1.0.0` release tagging).
-
----
+Margin uses independent `margin-vX.Y.Z` tags. The original Calendr snapshot was 1.26.4.
+See [the release guide](CONTRIBUTING.md#release) for version selection and signing.
 
 ## [Unreleased]
+
+- Ship Margin.app with its own sandbox, launcher, version and GitHub update channel.
+- Check incoming signatures and versions in a staging directory before installation.
+- Remove Docker development sandboxes and duplicate build and release tooling.
+- Build, test and archive exclusively through Calendr.xcodeproj. Package the signed Xcode product and regenerate the distribution ZIP after stapling.
 
 ### Added
 
@@ -50,5 +39,7 @@ No Margin release tags have been created yet (Phases 1–5 and CI/SemVer/Release
 - `chore(repo): initialize Margin from Calendr 1.26.4 baseline` — Establish clean Margin repository root from Calendr 1.26.4 source snapshot without upstream commit history.
 
 ### Fixed
+
+- Keep Edge Dock month formatting available in Release builds without Debug-only calendar helpers.
 
 - `test(settings): pin en_US locale in SettingsViewModelTests` — Inject explicit `en_US` locale into `MockDateProvider` so `DateComponentsFormatter` tests pass deterministically regardless of host system locale.

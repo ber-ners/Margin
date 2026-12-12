@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "Stažení aktualizace se nezdařilo";
 "auto_update.failed.install" = "Instalace aktualizace se nezdařila";
 
-"attachments.open.message" = "Calendr potřebuje oprávnění přístupu k vašim přílohám";
+"attachments.open.message" = "Margin potřebuje oprávnění přístupu k vašim přílohám";
 "attachments.open.authorize" = "Povolit přístup k přílohám";
 
 "settings.title" = "Předvolby";

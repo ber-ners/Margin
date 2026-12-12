@@ -8,7 +8,6 @@
 import AppKit
 import UserNotifications
 import RxSwift
-import ZIPFoundation
 import Sentry
 
 enum UpdateStatus: Equatable {
@@ -129,7 +128,7 @@ class AutoUpdater: AutoUpdating {
         let downloadURL: URL
     }
 
-    private enum AssembleEnv: String {
+    private enum ReleaseMetadata: String {
         case MARKETING_VERSION
         case MACOSX_DEPLOYMENT_TARGET
     }
@@ -277,7 +276,7 @@ class AutoUpdater: AutoUpdating {
 
     private func fetchRelease() async throws -> Release {
 
-        let url = "https://api.github.com/repos/ber-ners/Calendr/releases/latest"
+        let url = "https://api.github.com/repos/ber-ners/Margin/releases/latest"
         let data = try await networkProvider.data(from: URL(string: url)!)
 
         struct Response: Decodable {
@@ -293,14 +292,14 @@ class AutoUpdater: AutoUpdating {
         let release = try JSONDecoder().decode(Response.self, from: data)
         let tag = release.tag_name ?? release.name
 
-        guard let version = normalizedSemVer(from: tag) else {
+        guard let version = normalizedSemVer(from: tag),
+              tag == "margin-v\(version)",
+              version.range(of: #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"#, options: .regularExpression) != nil else {
             throw .unexpected("Invalid release version: \(tag)")
         }
 
         let expectedAsset = "Margin-\(version).zip"
         guard let asset = release.assets.first(where: { $0.name == expectedAsset })
-            ?? release.assets.first(where: { $0.name.hasPrefix("Margin-") && $0.name.hasSuffix(".zip") })
-            ?? release.assets.first(where: { $0.name == "Calendr.zip" })
         else {
             throw .unexpected("Missing release asset")
         }
@@ -308,13 +307,13 @@ class AutoUpdater: AutoUpdating {
         return Release(tag: tag, version: version, name: "v\(version)", downloadURL: asset.browser_download_url)
     }
 
-    private func fetchAssembleEnv(tag: String) async throws -> [AssembleEnv: String] {
+    private func fetchReleaseMetadata(tag: String) async throws -> [ReleaseMetadata: String] {
 
-        let url = "https://raw.githubusercontent.com/ber-ners/Calendr/refs/tags/\(tag)/assemble.env"
+        let url = "https://github.com/ber-ners/Margin/releases/download/\(tag)/update.txt"
         let data = try await networkProvider.data(from: try URL(parse: url))
 
         guard let contents = String(data: data, encoding: .utf8) else {
-            throw .unexpected("Could not decode assemble.env")
+            throw .unexpected("Could not decode update.txt")
         }
 
         return EnvParser.parse(text: contents)
@@ -337,7 +336,7 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
-        let env = try await fetchAssembleEnv(tag: release.tag)
+        let env = try await fetchReleaseMetadata(tag: release.tag)
 
         guard
             let marketingVersion = env[.MARKETING_VERSION],
@@ -408,7 +407,7 @@ class AutoUpdater: AutoUpdating {
 
         let installed = try await withSecurityScope(for: containerUrl) { secureUrl in
             let appUrl = secureUrl.withAppComponent()
-            try replaceApp(url: appUrl, archive: archiveUrl)
+            try fileProvider.installUpdate(at: appUrl, archive: archiveUrl, version: version)
         }
 
         // if there's no error, the user just cancelled
@@ -472,31 +471,6 @@ class AutoUpdater: AutoUpdating {
         return true
     }
 
-    private func replaceApp(url appUrl: URL, archive archiveURL: URL) throws {
-
-        guard appUrl.lastPathComponent == "Calendr.app" else {
-            throw .unexpected("This is not the app we want to replace: \(appUrl)")
-        }
-
-        try fileProvider.trashItem(at: appUrl)
-
-        let archive: Archive
-        do {
-            archive = try Archive(url: archiveURL, accessMode: .read)
-        } catch {
-            throw .unexpected("[Archive] \(error)")
-        }
-
-        do {
-            for entry in archive where entry.path.starts(with: "Calendr.app/") {
-                let entryURL = appUrl.deletingLastPathComponent().appendingPathComponent(entry.path)
-                _ = try archive.extract(entry, to: entryURL)
-            }
-        } catch {
-            throw .unexpected("[Extract] \(error)")
-        }
-    }
-
     private func cleanUpDownloads() {
         let tmp = fileProvider.temporaryDirectory
         guard
@@ -513,7 +487,7 @@ class AutoUpdater: AutoUpdating {
 private extension URL {
 
     func withAppComponent() -> URL {
-        appending(component: "Calendr.app", directoryHint: .isDirectory)
+        appending(component: "Margin.app", directoryHint: .isDirectory)
     }
 }
 

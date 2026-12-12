@@ -31,7 +31,7 @@
 "auto_update.failed.download" = "Не удалось загрузить обновление";
 "auto_update.failed.install" = "Не удалось установить обновление";
 
-"attachments.open.message" = "Приложению Calendr нужно разрешение на доступ к вложениям";
+"attachments.open.message" = "Приложению Margin нужно разрешение на доступ к вложениям";
 "attachments.open.authorize" = "Разрешить доступ к вложениям";
 
 "settings.title" = "Настройки";

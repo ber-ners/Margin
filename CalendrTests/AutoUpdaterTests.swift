@@ -154,9 +154,9 @@ class AutoUpdaterTests {
     @Test func testCheckRelease_latestVersion_resetsToInitial() async throws {
 
         let json = makeReleaseJSON(name: BuildConfig.appVersion)
-        let env = makeAssembleEnv(version: BuildConfig.shortVersion)
+        let env = makeReleaseMetadata(version: BuildConfig.shortVersion)
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         var statuses: [UpdateStatus] = []
 
@@ -180,9 +180,9 @@ class AutoUpdaterTests {
     @Test func testCheckRelease_latestVersion_inBackground_shouldNotReportError() async throws {
 
         let json = makeReleaseJSON(name: BuildConfig.appVersion)
-        let env = makeAssembleEnv(version: BuildConfig.shortVersion)
+        let env = makeReleaseMetadata(version: BuildConfig.shortVersion)
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         var error: UpdateError?
 
@@ -202,9 +202,9 @@ class AutoUpdaterTests {
         let newVersionExpectation = expectation(description: "New Version")
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         updater.status
             .enumerated()
@@ -232,9 +232,9 @@ class AutoUpdaterTests {
         let newVersionExpectation = expectation(description: "New Version")
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         updater.status
             .bind {
@@ -254,9 +254,9 @@ class AutoUpdaterTests {
     @Test func testCheckRelease_missingAsset_reportsError() async {
 
         let json = makeReleaseJSON(name: "v99.0.0", assetName: "Other.zip")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         var error: UpdateError?
 
@@ -374,9 +374,9 @@ class AutoUpdaterTests {
 
         // First set up a release via checkRelease
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         networkProvider.m_downloadHandler = { _ in
             throw UnexpectedError(message: "Download failed")
@@ -439,9 +439,9 @@ class AutoUpdaterTests {
 
         // First set up a release via checkRelease
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         networkProvider.m_downloadHandler = { $0 }
 
@@ -495,9 +495,9 @@ class AutoUpdaterTests {
         let backToNewVersionExpectation = expectation(description: "Back to New Version")
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
         networkProvider.m_downloadHandler = { $0 }
 
         saveModalFactory.response = .cancel
@@ -593,7 +593,7 @@ class AutoUpdaterTests {
         fileProvider.spyStopAccessing = { _ in stopAccessed = true }
 
         // fail inside the security scope to short-circuit the archive extraction
-        fileProvider.spyTrashItem = { _ in throw UnexpectedError(message: "trash failed") }
+        fileProvider.spyInstallUpdate = { _, _, _ in throw UnexpectedError(message: "replacement failed") }
 
         var error: UpdateError?
         let errorExpectation = expectation(description: "Error")
@@ -617,7 +617,7 @@ class AutoUpdaterTests {
             Issue.record("Expected .install error, got \(String(describing: error))")
             return
         }
-        #expect(error?.message == "trash failed")
+        #expect(error?.message == "replacement failed")
     }
 
     @Test func testInstall_replaceAppFails_savesBookmarkAndCleansUp() async {
@@ -633,17 +633,17 @@ class AutoUpdaterTests {
         let errorExpectation = expectation(description: "Error")
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
-        let archiveURL = makeTempDir().appendingPathComponent("Calendr.zip")
+        let archiveURL = makeTempDir().appendingPathComponent("Margin.zip")
         networkProvider.m_downloadHandler = { _ in archiveURL }
 
         saveModalFactory.response = .OK
 
         fileProvider.spyBookmarkData = { _ in Data([9, 9]) }
-        fileProvider.spyTrashItem = { _ in throw UnexpectedError(message: "trash failed") }
+        fileProvider.spyInstallUpdate = { _, _, _ in throw UnexpectedError(message: "replacement failed") }
 
         var removedItem: URL?
         fileProvider.spyRemoveItem = { removedItem = $0 }
@@ -690,6 +690,20 @@ class AutoUpdaterTests {
         #expect(relaunchURL == nil)
     }
 
+    @Test func invalidSignaturePreservesInstalledApp() throws {
+        let container = makeTempDir()
+        let app = container.appendingPathComponent("Margin.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let marker = app.appendingPathComponent("original")
+        try Data([42]).write(to: marker)
+        let archive = try makeAppZip(content: "unsigned")
+        #expect(throws: (any Error).self) {
+            try FileProvider().installUpdate(at: app, archive: archive, version: "v99.0.0")
+        }
+        #expect(try Data(contentsOf: marker) == Data([42]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: container.path) == ["Margin.app"])
+    }
+
     @Test func testInstall_success_relaunchesAndPersistsVersion() async throws {
 
         let containerURL = makeTempDir()
@@ -702,7 +716,14 @@ class AutoUpdaterTests {
 
         saveModalFactory.response = .OK
         fileProvider.spyBookmarkData = { _ in Data([5]) }
-        fileProvider.spyTrashItem = { _ in }
+        let installed = containerURL.appendingPathComponent("Margin.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        fileProvider.spyInstallUpdate = { destination, archive, version in
+            try FileProvider.stageUpdate(at: destination, archive: archive) { candidate in
+                let data = try Data(contentsOf: candidate.appendingPathComponent("Contents/Info.plist"))
+                #expect(String(decoding: data, as: UTF8.self) == version)
+            }
+        }
         fileProvider.spyRemoveItem = { _ in }
 
         var relaunchURL: URL?
@@ -716,7 +737,7 @@ class AutoUpdaterTests {
 
         await fulfillment(of: [relaunchExpectation])
 
-        let appURL = containerURL.appendingPathComponent("Calendr.app", isDirectory: true)
+        let appURL = containerURL.appendingPathComponent("Margin.app", isDirectory: true)
         #expect(relaunchURL == appURL)
         #expect(localStorage.updatedVersion == "v99.0.0")
         #expect(localStorage.installationBookmark == Data([5]))
@@ -912,9 +933,9 @@ class AutoUpdaterTests {
             .disposed(by: disposeBag)
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         await updater.checkRelease(userInitiated: true)
 
@@ -937,9 +958,9 @@ class AutoUpdaterTests {
             .disposed(by: disposeBag)
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0", targetOS: "99.0")
+        let env = makeReleaseMetadata(version: "99.0.0", targetOS: "99.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         await updater.checkRelease(userInitiated: true)
 
@@ -957,9 +978,9 @@ class AutoUpdaterTests {
             .disposed(by: disposeBag)
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "99.0.0", targetOS: "99.0")
+        let env = makeReleaseMetadata(version: "99.0.0", targetOS: "99.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         await updater.checkRelease(userInitiated: false)
 
@@ -981,9 +1002,9 @@ class AutoUpdaterTests {
             .disposed(by: disposeBag)
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeAssembleEnv(version: "88.0.0")
+        let env = makeReleaseMetadata(version: "88.0.0")
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         await updater.checkRelease(userInitiated: true)
 
@@ -996,12 +1017,12 @@ class AutoUpdaterTests {
 
         let newVersionExpectation = expectation(description: "New Version")
         let json = makeReleaseJSON(tagName: "margin-v99.0.0", name: "Margin 99.0.0", assetName: "Margin-99.0.0.zip")
-        let env = makeAssembleEnv(version: "99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
         var requestedURLs: [String] = []
 
         networkProvider.m_dataHandler = { url in
             requestedURLs.append(url.absoluteString)
-            return try await self.mockResponses(release: json, assembleEnv: env)(url)
+            return try await self.mockResponses(release: json, metadata: env)(url)
         }
 
         updater.status
@@ -1015,15 +1036,15 @@ class AutoUpdaterTests {
         await updater.checkRelease(userInitiated: false)
 
         await fulfillment(of: [newVersionExpectation])
-        #expect(requestedURLs.contains { $0.contains("api.github.com/repos/ber-ners/Calendr/releases/latest") })
-        #expect(requestedURLs.contains { $0.contains("raw.githubusercontent.com/ber-ners/Calendr/refs/tags/margin-v99.0.0/assemble.env") })
+        #expect(requestedURLs.contains { $0.contains("api.github.com/repos/ber-ners/Margin/releases/latest") })
+        #expect(requestedURLs.contains { $0.contains("github.com/ber-ners/Margin/releases/download/margin-v99.0.0/update.txt") })
     }
 
     @Test func testCheckRelease_downgradeOrEqualVersion_isIgnored() async throws {
 
         let json = makeReleaseJSON(tagName: "margin-v0.0.0", name: "Margin 0.0.0", assetName: "Margin-0.0.0.zip")
-        let env = makeAssembleEnv(version: "0.0.0")
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        let env = makeReleaseMetadata(version: "0.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         var error: UpdateError?
         updater.error.bind { error = $0 }.disposed(by: disposeBag)
@@ -1057,7 +1078,7 @@ class AutoUpdaterTests {
             networkProvider: networkProvider,
             fileProvider: fileProvider,
             bundleInfo: .init(
-                bundleURL: containerURL.appendingPathComponent("Calendr.app", isDirectory: true),
+                bundleURL: containerURL.appendingPathComponent("Margin.app", isDirectory: true),
                 bundleIdentifier: "com.test.calendr"
             ),
             saveModalFactory: saveModalFactory
@@ -1067,9 +1088,9 @@ class AutoUpdaterTests {
     private func primeRelease(_ updater: AutoUpdater, version: String) async {
 
         let json = makeReleaseJSON(name: "v\(version)")
-        let env = makeAssembleEnv(version: version)
+        let env = makeReleaseMetadata(version: version)
 
-        networkProvider.m_dataHandler = mockResponses(release: json, assembleEnv: env)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         let newVersionExpectation = expectation(description: "Primed New Version")
 
@@ -1082,7 +1103,7 @@ class AutoUpdaterTests {
         await fulfillment(of: [newVersionExpectation])
     }
 
-    private func mockResponses(release: Data, assembleEnv: Data) -> (URL) async throws -> Data {
+    private func mockResponses(release: Data, metadata: Data) -> (URL) async throws -> Data {
         {
             let url = $0.absoluteString
 
@@ -1090,24 +1111,24 @@ class AutoUpdaterTests {
                 return release
             }
 
-            if url.hasSuffix("assemble.env") {
-                return assembleEnv
+            if url.hasSuffix("update.txt") {
+                return metadata
             }
 
             throw .unexpected("Unexpected url: \(url)")
         }
     }
 
-    /// Builds a real zip containing a `Calendr.app` bundle so the install flow can extract it.
+    /// Builds a real zip containing a `Margin.app` bundle so the install flow can extract it.
     private func makeAppZip(content: String) throws -> URL {
 
         let work = makeTempDir()
-        let appURL = work.appendingPathComponent("Calendr.app", isDirectory: true)
+        let appURL = work.appendingPathComponent("Margin.app", isDirectory: true)
         let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contentsURL, withIntermediateDirectories: true)
         try Data(content.utf8).write(to: contentsURL.appendingPathComponent("Info.plist"))
 
-        let zipURL = makeTempDir().appendingPathComponent("Calendr.zip")
+        let zipURL = makeTempDir().appendingPathComponent("Margin.zip")
 
         var coordinatorError: NSError?
         var copyError: Error?
@@ -1126,8 +1147,9 @@ class AutoUpdaterTests {
         return zipURL
     }
 
-    private func makeReleaseJSON(tagName: String? = nil, name: String, assetName: String = "Calendr.zip") -> Data {
-        let tag = tagName ?? name
+    private func makeReleaseJSON(tagName: String? = nil, name: String, assetName: String? = nil) -> Data {
+        let tag = tagName ?? "margin-\(name)"
+        let assetName = assetName ?? "Margin-\(tag.dropFirst(8)).zip"
         assert(tag.hasPrefix("v") || tag.hasPrefix("margin-v"))
         return """
         {
@@ -1143,11 +1165,9 @@ class AutoUpdaterTests {
         """.data(using: .utf8)!
     }
 
-    private func makeAssembleEnv(version: String, targetOS: String = operatingSystemVersion) -> Data {
+    private func makeReleaseMetadata(version: String, targetOS: String = operatingSystemVersion) -> Data {
         assert(!version.hasPrefix("v"))
         return """
-        # Generated by assemble.sh
-        PRODUCT_BUNDLE_IDENTIFIER=br.paker.Calendr
         MARKETING_VERSION=\(version)
         CURRENT_PROJECT_VERSION=1
         MACOSX_DEPLOYMENT_TARGET=\(targetOS)

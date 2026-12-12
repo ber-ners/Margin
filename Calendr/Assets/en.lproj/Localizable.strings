@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "Failed to download update";
 "auto_update.failed.install" = "Failed to install update";
 
-"attachments.open.message" = "Calendr needs permission to access your attachments";
+"attachments.open.message" = "Margin needs permission to access your attachments";
 "attachments.open.authorize" = "Authorize access to attachments";
 
 "settings.title" = "Preferences";

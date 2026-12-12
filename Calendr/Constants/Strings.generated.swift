@@ -57,8 +57,8 @@ internal enum Strings {
     internal enum Open {
       /// Authorize access to attachments
       internal static let authorize = Strings.tr("Localizable", "attachments.open.authorize", fallback: "Authorize access to attachments")
-      /// Calendr needs permission to access your attachments
-      internal static let message = Strings.tr("Localizable", "attachments.open.message", fallback: "Calendr needs permission to access your attachments")
+      /// Margin needs permission to access your attachments
+      internal static let message = Strings.tr("Localizable", "attachments.open.message", fallback: "Margin needs permission to access your attachments")
     }
   }
   internal enum AutoUpdate {

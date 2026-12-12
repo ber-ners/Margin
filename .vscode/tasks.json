@@ -27,14 +27,17 @@
             "args": ["--config", "swiftgen.yml"]
         },
         {
-            "label": "Assemble Debug Calendr",
+            "label": "Build Debug Margin",
             "type": "shell",
-            "command": "./assemble.sh",
+            "command": "xcodebuild",
             "group": {
                 "kind": "build"
             },
-            "args": ["debug"],
-            "dependsOn": ["Sync Localizations", "Generate Strings"]
+            "args": [
+                "-project", "Calendr.xcodeproj", "-scheme", "Calendr",
+                "-configuration", "Debug", "-destination", "platform=macOS",
+                "-derivedDataPath", ".build/Xcode", "-xcconfig", "utils/AdHoc.xcconfig", "build"
+            ]
         }
     ]
 }

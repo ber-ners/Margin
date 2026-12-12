@@ -1,66 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Collect staged added/copied/modified/renamed files
-STAGED_FILES=()
-while IFS= read -r -d '' file; do
-    STAGED_FILES+=("$file")
+git diff --cached --check
+while IFS= read -r -d '' path; do
+    case "/$path" in
+        */.DS_Store|*/Config.local.xcconfig|*/sbxenv.local.yaml|*/.env|*/.env.*|*.p12|*.key|*.pem|*.cer|*.mobileprovision|*.provisionprofile|*.xcuserstate|*/xcuserdata/*|/.build/*|/.swiftpm/*|/dist/*)
+            echo "Keep local files out of Git: $path" >&2
+            exit 1 ;;
+    esac
 done < <(git diff --cached --name-only --diff-filter=ACMR -z)
-
-if [[ ${#STAGED_FILES[@]} -eq 0 ]]; then
-    exit 0
-fi
-
-# 1. Block forbidden local artifacts, build outputs, and secret/credential files
-for file in "${STAGED_FILES[@]}"; do
-    base=$(basename "$file")
-    case "$base" in
-        .DS_Store|Config.local.xcconfig|sbxenv.local.yaml)
-            echo "error: Forbidden local file staged for commit: $file" >&2
-            exit 1
-            ;;
-        *.p12|*.pem|*.key|*.mobileprovision|*.cer|*.xcuserstate)
-            echo "error: Sensitive or user-local file staged for commit: $file" >&2
-            exit 1
-            ;;
-        .env|.env.*)
-            echo "error: Environment secret file staged for commit: $file" >&2
-            exit 1
-            ;;
-    esac
-
-    case "$file" in
-        .build/*|.swiftpm/*|*/xcuserdata/*|xcuserdata/*)
-            echo "error: Build artifact or Xcode user state staged for commit: $file" >&2
-            exit 1
-            ;;
-    esac
-done
-
-# 2. Check staged diff for conflict markers and whitespace errors on changed lines
-if ! CHECK_OUTPUT=$(git diff --cached --check 2>&1); then
-    echo "error: Staged changes contain conflict markers or trailing whitespace errors:" >&2
-    printf '%s\n' "$CHECK_OUTPUT" >&2
-    exit 1
-fi
-
-# 3. Guard new Margin directories against forbidden private APIs or WebView/Electron stack
-MARGIN_FILES=()
-for file in "${STAGED_FILES[@]}"; do
-    case "$file" in
-        Calendr/EdgeDock/*|Calendr/QuickCapture/*)
-            MARGIN_FILES+=("$file")
-            ;;
-    esac
-done
-
-if [[ ${#MARGIN_FILES[@]} -gt 0 ]]; then
-    FORBIDDEN_PATTERN='safeValue\(forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation'
-    if git diff --cached -U0 -- "${MARGIN_FILES[@]}" | grep -E '^\+[^+]' | grep -Eq "$FORBIDDEN_PATTERN"; then
-        echo "error: Forbidden private API or WebView reference detected in Margin modules:" >&2
-        git diff --cached -U0 -- "${MARGIN_FILES[@]}" | grep -E '^\+[^+]' | grep -En "$FORBIDDEN_PATTERN" >&2 || true
-        exit 1
-    fi
-fi
-
-exit 0

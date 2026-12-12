@@ -11,12 +11,7 @@ enum Localizations {
     private final class PrefsBundleToken {}
 
     static var preferredLocalizations: [String] {
-        let bundle: Bundle
-        #if SWIFT_PACKAGE
-            bundle = Bundle.module
-        #else
-            bundle = Bundle(for: PrefsBundleToken.self)
-        #endif
+        let bundle = Bundle(for: PrefsBundleToken.self)
 
         return Bundle.preferredLocalizations(
             from: bundle.localizations,

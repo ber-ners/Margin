@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>br.paker.Calendr.launcher</string>
+    <string>io.github.ber-ners.Margin.launcher</string>
     <key>BundleProgram</key>
-    <string>Contents/MacOS/CalendrLauncher.app/Contents/MacOS/CalendrLauncher</string>
+    <string>Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher</string>
     <key>KeepAlive</key>
     <dict>
         <key>Crashed</key>

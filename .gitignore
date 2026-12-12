@@ -5,3 +5,9 @@ xcuserdata
 Config.local.xcconfig
 sbxenv.local.yaml
 references/
+/dist/
+*.p12
+*.provisionprofile
+*.mobileprovision
+*.xcarchive
+*.xcresult

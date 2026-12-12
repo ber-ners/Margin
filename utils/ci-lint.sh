@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Margin engineering lint: Conventional Commits, public-API boundary, tracked
-# artifacts, conflict markers, shell syntax and optional assemble.env drift.
+# artifacts, conflict markers, and shell syntax.
 # Native bash + Python 3 only; no Node.js/npm/Husky dependencies.
 set -uo pipefail
 
@@ -15,69 +15,16 @@ info() {
     printf 'ci-lint: %s\n' "$*"
 }
 
-usage() {
-    cat <<'EOF'
-Usage: utils/ci-lint.sh [options]
-
-Options:
-  --commit-range <range>  Git range whose commits are validated with .githooks/commit-msg.
-                          An empty value selects the automatic range below.
-  --push-before <sha>     Push event's 'before' SHA. All-zero, missing or unavailable
-                          (force-push) values fall back to commits not on any remote ref,
-                          then to full history. No fixed HEAD~5 window.
-  --check-env             When Xcode is available, verify ./assemble.sh env causes no diff
-  -h, --help              Show this help
-EOF
-}
-
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
-    printf 'ci-lint: error: not inside a Git repository\n' >&2
-    exit 1
-}
-cd "$REPO_ROOT"
-
+cd "$(git rev-parse --show-toplevel)"
 COMMIT_RANGE=""
 PUSH_BEFORE=""
-CHECK_ENV=false
+case "${1:-}" in
+    --commit-range) COMMIT_RANGE=$2 ;;
+    --push-before) PUSH_BEFORE=$2 ;;
+    '') ;;
+    *) error "expected --commit-range RANGE or --push-before SHA"; exit 1 ;;
+esac
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --commit-range)
-            shift
-            COMMIT_RANGE="${1:-}"
-            ;;
-        --commit-range=*)
-            COMMIT_RANGE="${1#*=}"
-            ;;
-        --push-before)
-            shift
-            PUSH_BEFORE="${1:-}"
-            ;;
-        --push-before=*)
-            PUSH_BEFORE="${1#*=}"
-            ;;
-        --check-env)
-            CHECK_ENV=true
-            ;;
-        -h|--help)
-            usage
-            exit 0
-            ;;
-        *)
-            printf 'ci-lint: error: unknown option: %s\n' "$1" >&2
-            usage >&2
-            exit 1
-            ;;
-    esac
-    shift
-done
-
-# 1. Resolve and validate commits with the repository commit-msg hook.
-# An explicit range always wins. Otherwise derive from the push before-SHA when
-# it is a real commit. All-zero, missing or force-pushed before SHAs (new branch
-# pushes) fall back to commits not reachable from another ref, and finally to
-# full history. This never fails on short histories and never silently limits
-# a long initial push to five commits.
 ZERO_SHA="0000000000000000000000000000000000000000"
 RANGE_LABEL=""
 COMMITS=""
@@ -132,75 +79,21 @@ fi
 
 # 2. Guard the new Margin modules against private APIs and WebView/Electron stack.
 FORBIDDEN_PATTERN='safeValue\(forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|dlopen|dlsym|NSClassFromString'
-SCANNED=0
-for MARGIN_DIR in Calendr/EdgeDock Calendr/QuickCapture Calendr/LocalStore Calendr/Workspace Calendr/Theme; do
-    [[ -d "$MARGIN_DIR" ]] || continue
-    while IFS= read -r -d '' source_file; do
-        SCANNED=$((SCANNED + 1))
-        if MATCHES=$(grep -nE "$FORBIDDEN_PATTERN" "$source_file" 2>/dev/null); then
-            error "forbidden private API or WebView reference in $source_file"
-            printf '%s\n' "$MATCHES" >&2
-        fi
-    done < <(find "$MARGIN_DIR" -type f -print0 2>/dev/null)
+for dir in Calendr/{EdgeDock,QuickCapture,LocalStore,Workspace,Theme}; do
+    if [[ -d "$dir" ]] && grep -rnE "$FORBIDDEN_PATTERN" "$dir"; then
+        error "forbidden private API or WebView reference in $dir"
+    fi
 done
-info "scanned $SCANNED Margin module file(s) for forbidden APIs"
-
-# 3. Reject tracked local/build artifacts and merge conflict markers.
-while IFS= read -r -d '' tracked_file; do
-    BASE_NAME=$(basename "$tracked_file")
-    case "$BASE_NAME" in
-        .DS_Store|Config.local.xcconfig|sbxenv.local.yaml)
-            error "forbidden local artifact is tracked: $tracked_file"
-            ;;
-    esac
-    case "$tracked_file" in
-        .build/*|.swiftpm/*|*/xcuserdata/*|xcuserdata/*)
-            error "build artifact or Xcode user state is tracked: $tracked_file"
-            ;;
-    esac
-done < <(git ls-files -z)
-
-if MATCHES=$(git grep -n -I -E '^(<<<<<<< |=======$|>>>>>>> )' 2>/dev/null); then
-    error "merge conflict markers found in tracked files"
-    printf '%s\n' "$MATCHES" >&2
+if git ls-files | grep -E '(^|/)(\.DS_Store|Config\.local\.xcconfig|sbxenv\.local\.yaml|\.env(\..*)?)$|\.(p12|key|pem|cer|mobileprovision|provisionprofile|xcuserstate)$|(^|/)xcuserdata/|^(\.build|\.swiftpm|dist)/'; then
+    error "forbidden local artifact"
 fi
-
-# 4. Bash syntax validation for all hooks and shell utilities.
-SYNTAX_CHECKED=0
+if git grep -n -I -E '^(<<<<<<< |=======$|>>>>>>> )'; then
+    error "merge conflict markers"
+fi
 for script in .githooks/* utils/*.sh; do
     [[ -f "$script" ]] || continue
-    SYNTAX_CHECKED=$((SYNTAX_CHECKED + 1))
-    if SYNTAX_OUTPUT=$(bash -n "$script" 2>&1); then
-        :
-    else
-        error "bash syntax error in $script"
-        printf '%s\n' "$SYNTAX_OUTPUT" >&2
-    fi
+    bash -n "$script" || error "bash syntax error in $script"
 done
-info "bash -n syntax check passed for $SYNTAX_CHECKED script(s)"
-
-# 5. Optional Xcode-backed assemble.env drift check.
-if [[ "$CHECK_ENV" == true ]]; then
-    if xcrun actool --version >/dev/null 2>&1; then
-        if [[ ! -f assemble.env ]]; then
-            error "assemble.env is missing"
-        else
-            BACKUP=$(mktemp)
-            cp assemble.env "$BACKUP"
-            if ! ./assemble.sh env >/dev/null 2>&1; then
-                error "assemble.sh env failed"
-            elif ! git diff --quiet -- assemble.env; then
-                error "assemble.env is out of sync with Calendr.xcodeproj"
-                git diff -- assemble.env >&2 || true
-            fi
-            cp "$BACKUP" assemble.env
-            rm -f "$BACKUP"
-        fi
-    else
-        info "Xcode unavailable; skipping assemble.env diff check"
-    fi
-fi
-
 if (( ERRORS > 0 )); then
     printf 'ci-lint: FAILED with %d error(s)\n' "$ERRORS" >&2
     exit 1

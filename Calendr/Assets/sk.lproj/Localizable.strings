@@ -29,7 +29,7 @@
 "auto_update.failed.download" = "Stiahnutie aktualizácie zlyhalo";
 "auto_update.failed.install" = "Inštalácia aktualizácie zlyhala";
 
-"attachments.open.message" = "Calendr potrebuje povolenie na prístup k tvojim prílohám";
+"attachments.open.message" = "Margin potrebuje povolenie na prístup k tvojim prílohám";
 "attachments.open.authorize" = "Povoliť prístup k prílohám";
 
 "settings.title" = "Nastavenia";

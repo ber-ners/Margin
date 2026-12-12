@@ -39,7 +39,7 @@ class LaunchServiceProvider: LaunchServiceProviding {
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
-        launchAgent: LaunchService = SMAppService.agent(plistName: "br.paker.Calendr.launcher.plist"),
+        launchAgent: LaunchService = SMAppService.agent(plistName: "io.github.ber-ners.Margin.launcher.plist"),
         terminator: @escaping () -> Void = { NSApp.terminate(nil) }
     ) {
         self.loginItem = loginItem

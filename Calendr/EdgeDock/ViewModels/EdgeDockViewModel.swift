@@ -501,7 +501,8 @@ private func eventOrder(_ first: EventModel, _ second: EventModel) -> Bool {
 
 private func dateState(for day: DockDay, selected: Date?, showLunar: Bool) -> EdgeDockDateState {
     let calendar = day.calendar
-    let posixCalendar = calendar.with(locale: Locale(identifier: "en_US_POSIX"))
+    var posixCalendar = calendar
+    posixCalendar.locale = Locale(identifier: "en_US_POSIX")
     return EdgeDockDateState(
         today: day.start,
         weekdayText: DateFormatter(template: "EEEE", calendar: calendar).string(from: day.start),
