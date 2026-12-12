@@ -183,9 +183,7 @@ class EventDetailsViewModel {
             return .event(event, .skip)
         }
 
-        openTapped = .init { _ in
-            workspace.open(event)
-        }
+        openTapped = .init { _ in }
 
         canShowMap = { [location] (showMap: Bool) in
             guard showMap, !location.isEmpty else { return false }

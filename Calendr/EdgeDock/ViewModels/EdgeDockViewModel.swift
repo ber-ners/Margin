@@ -239,9 +239,7 @@ final class EdgeDockViewModel {
         }
     }
 
-    func openEvent(_ event: EventModel) {
-        workspace.open(event)
-    }
+    func openEvent(_ event: EventModel) { }
 
     @discardableResult
     func addCapture(text: String) -> CaptureItem? {

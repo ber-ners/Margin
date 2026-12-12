@@ -87,7 +87,7 @@ class EventOptionsViewModel: BaseContextMenuViewModel<EventAction> {
 
         switch action {
         case .open:
-            workspace.open(event)
+            break
         case .link(let link, _):
             workspace.open(link)
         case .skip:

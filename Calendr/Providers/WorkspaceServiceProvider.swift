@@ -13,7 +13,6 @@ protocol WorkspaceServiceProviding {
 
     var localStorage: LocalStorageProvider { get }
     var dateProvider: DateProviding { get }
-    var calendarAppProvider: CalendarAppProviding { get }
     var notificationCenter: NotificationCenter { get }
 
     func urlForApplication(toOpen url: URL) -> URL?
@@ -27,26 +26,11 @@ protocol WorkspaceServiceProviding {
     @discardableResult func open(_ url: URL) -> Bool
 
     func open(_ url: URL, withApplicationAt applicationURL: URL)
-
-    func open(_ link: EventLink)
-
-    func open(_ event: EventModel)
-
-    func open(_ date: Date, mode: CalendarViewMode)
 }
 
 private let httpsSchemeURL = URL(string: "https:")!
-private let remindersSchemeURL = URL(string: "x-apple-reminderkit://")!
 
 extension WorkspaceServiceProviding {
-
-    private var calendarApp: CalendarApp {
-        CalendarApp(rawValue: localStorage.defaultCalendarApp) ?? .calendar
-    }
-
-    private var calendarAppViewMode: CalendarViewMode {
-        CalendarViewMode(rawValue: localStorage.calendarAppViewMode) ?? .month
-    }
 
     func supports(scheme: String) -> Bool {
         URL(string: scheme).flatMap(urlForApplication(toOpen:)) != nil
@@ -75,47 +59,10 @@ extension WorkspaceServiceProviding {
         open(link.url, withApplicationAt: browserUrl)
     }
 
-    func open(_ event: EventModel) {
-        calendarAppProvider.open(event, preferring: calendarApp, using: self)
-    }
-
-    func open(_ date: Date) {
-        open(date, mode: calendarAppViewMode)
-    }
-
-    func open(_ date: Date, mode: CalendarViewMode) {
-        calendarAppProvider.open(calendarApp, at: date, mode: mode, using: self)
-    }
-
     func open(_ attachment: Attachment) {
-
         guard let localURL = attachment.localURL else {
             if let url = attachment.url {
                 _ = open(url)
-            }
-            return
-        }
-
-        var isStale = true
-        var resolvedURL: URL?
-
-        if let bookmarkData = attachment.bookmarkData(using: localStorage) {
-            resolvedURL = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: .withSecurityScope,
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-        }
-
-        if let resolvedURL, !isStale, resolvedURL.startAccessingSecurityScopedResource() {
-            defer { resolvedURL.stopAccessingSecurityScopedResource() }
-            if let relativePath = localURL.relativePath(from: resolvedURL) {
-                let urlToOpen = resolvedURL.appendingPathComponent(relativePath)
-
-                if !open(urlToOpen) {
-                    attachment.setBookmarkData(nil, using: localStorage)
-                }
             }
             return
         }
@@ -129,36 +76,17 @@ extension WorkspaceServiceProviding {
         panel.message = Strings.Attachments.Open.message
         panel.prompt = Strings.Attachments.Open.authorize
 
-        panel.begin { [localStorage] (result) in
+        panel.begin { (result) in
             guard
                 result == .OK, let url = panel.url,
                 url.startAccessingSecurityScopedResource()
             else { return }
             defer { url.stopAccessingSecurityScopedResource() }
-
-            do {
-                guard open(localURL) else { return }
-
-                let bookmarkData = try url.bookmarkData(
-                    options: .withSecurityScope,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-
-                attachment.setBookmarkData(bookmarkData, using: localStorage)
-            } catch {
-                print("Failed to create bookmark: \(error)")
-            }
+            guard open(localURL) else { return }
         }
 
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func openReminders() {
-        if let appUrl = urlForApplication(toOpen: remindersSchemeURL) {
-            open(appUrl)
-        }
     }
 }
 
@@ -168,13 +96,11 @@ class Workspace: WorkspaceServiceProviding {
 
     let localStorage: LocalStorageProvider
     let dateProvider: DateProviding
-    let calendarAppProvider: CalendarAppProviding
     let notificationCenter: NotificationCenter
 
-    init(localStorage: LocalStorageProvider, dateProvider: DateProviding, calendarAppProvider: CalendarAppProviding) {
+    init(localStorage: LocalStorageProvider, dateProvider: DateProviding) {
         self.localStorage = localStorage
         self.dateProvider = dateProvider
-        self.calendarAppProvider = calendarAppProvider
         self.notificationCenter = workspace.notificationCenter
     }
 

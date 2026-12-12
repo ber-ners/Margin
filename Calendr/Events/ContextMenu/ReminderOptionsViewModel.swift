@@ -92,7 +92,6 @@ class ReminderOptionsViewModel: BaseContextMenuViewModel<ReminderAction> {
 
         switch action {
         case .open:
-            workspace.open(event)
             return .empty()
 
         case .complete:

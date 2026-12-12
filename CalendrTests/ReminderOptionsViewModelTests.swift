@@ -103,19 +103,15 @@ class ReminderOptionsViewModelTests {
         #expect(viewModel.items == [.action(.open)])
     }
 
-    @Test func testOptions_withOpenTriggered() async throws {
-        let openExpectation = expectation(description: "Open")
-
+    @Test func testOptions_withOpenTriggered_doesNotLaunchExternalApp() throws {
         let viewModel = try #require(mock(event: .make(id: "12345", type: .reminder(completed: false)), source: .calendar))
 
-        workspace.didOpenEvent = { event in
-            #expect(event.id == "12345")
-            openExpectation.fulfill()
-        }
+        var openedURLs: [URL] = []
+        workspace.didOpenURL = { openedURLs.append($0) }
 
         viewModel.triggerAction(.open)
 
-        await fulfillment(of: [openExpectation])
+        #expect(openedURLs.isEmpty)
     }
 
     @Test func testReminder_rescheduleBy1Hour() throws {
