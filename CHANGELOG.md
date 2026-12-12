@@ -37,6 +37,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Show up to three list-color dots under Edge Dock date-bubble days, mirroring the Workspace sidebar mini calendar.
+- Animate Edge Dock task and event progress lines with the shared rail-ring stroke motion, reveal events from a unified hoverable row in the Workspace week view, and use a text toggle for the Workspace weekend control.
 - Reveal Edge Dock events in Workspace with a highlighted timeline card and smooth scroll, and refresh the date bubble's sliding calendar selection.
 - Remove the Edge Dock task row's reschedule and delete icons and retire the Workspace toolbar's scheduling menu; the toolbar now shows a chart icon and uses a calendar icon in place of the 7D/5D label.
 - Show three lists in the Workspace sidebar by default; additional lists scroll vertically with the shared reveal timing.

@@ -18,7 +18,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
 
     private var state: EdgeDockDateState?
     private var calendar: Calendar = .current
-    private var dayCells: [(button: NSButton, date: Date, dayNumber: Int, isCurrentMonth: Bool, isToday: Bool, isSelected: Bool)] = []
+    private var dayCells: [(button: NSButton, date: Date, dayNumber: Int, isCurrentMonth: Bool, isToday: Bool, isSelected: Bool, dots: [NSView], markerHexes: [String])] = []
     private var weekdayHeaderLabels: [NSTextField] = []
     private let selectionLayer = CALayer()
     private var selectedMonth = Date()
@@ -277,6 +277,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 let isSelected = calendar.isDate(cellDate, inSameDayAs: state.selectedDate)
                 let dayNumber = calendar.component(.day, from: cellDate)
 
+                let cell = NSView()
+                cell.heightAnchor.constraint(equalToConstant: 28).isActive = true
                 let button = CursorButton(cursor: .pointingHand)
                 button.title = "\(dayNumber)"
                 button.isBordered = false
@@ -289,8 +291,12 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.tag = dayCells.count
                 button.target = self
                 button.action = #selector(handleDayCellTap(_:))
-                button.translatesAutoresizingMaskIntoConstraints = false
-                button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+                cell.addSubview(button)
+                // Circle is shrunk so up to three list-color dots fit right below it.
+                button.height(equalTo: cell.heightAnchor, constant: -7)
+                button.width(equalTo: button.heightAnchor)
+                button.topAnchor.constraint(equalTo: cell.topAnchor, constant: 0.5).isActive = true
+                button.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
 
                 let dateFormatter = DateFormatter()
                 dateFormatter.calendar = calendar
@@ -303,15 +309,33 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.setAccessibilitySelected(isSelected)
                 button.setAccessibilityIdentifier("edgeDock.date.day.\(dayNumber)")
 
+                let markerHexes = state.markers[calendar.startOfDay(for: cellDate)] ?? []
+                var dots: [NSView] = []
+                for _ in 0..<3 {
+                    let dot = NSView()
+                    dot.wantsLayer = true
+                    dot.layer?.cornerRadius = 2
+                    dot.size(equalTo: 4)
+                    dot.isHidden = true
+                    dots.append(dot)
+                }
+                let dotStack = NSStackView(views: dots).with(spacing: 2).with(alignment: .centerY)
+                dotStack.translatesAutoresizingMaskIntoConstraints = false
+                cell.addSubview(dotStack)
+                dotStack.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 1).isActive = true
+                dotStack.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
+
                 dayCells.append((
                     button: button,
                     date: cellDate,
                     dayNumber: dayNumber,
                     isCurrentMonth: isCurrentMonth,
                     isToday: isToday,
-                    isSelected: isSelected
+                    isSelected: isSelected,
+                    dots: dots,
+                    markerHexes: Array(markerHexes.prefix(3))
                 ))
-                weekRow.addArrangedSubview(button)
+                weekRow.addArrangedSubview(cell)
             }
 
             gridContainer.addArrangedSubview(weekRow)
@@ -378,6 +402,16 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 attributes: [.foregroundColor: color, .font: font]
             )
             cell.button.layer?.backgroundColor = NSColor.clear.cgColor
+            for (slot, dot) in cell.dots.enumerated() {
+                guard slot < cell.markerHexes.count,
+                      let hex = cell.markerHexes[safe: slot],
+                      let color = MarginTheme.color(fromHex: hex) else {
+                    dot.isHidden = true
+                    continue
+                }
+                dot.isHidden = false
+                dot.layer?.backgroundColor = MarginTheme.readableAccent(color, isDark: isDark).cgColor
+            }
         }
         MarginMotion.fill(selectionLayer, with: primary, timing: MarginMotion.hover)
         for label in weekdayHeaderLabels { label.textColor = secondary }

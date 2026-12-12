@@ -164,7 +164,9 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         case .tasks:
             return module.badgeText == "0/0"
         case .events:
-            return (Int(module.badgeText) ?? 0) == 0
+            // A non-numeric badge is the in-progress event's short name, so it is never muted.
+            guard let count = Int(module.badgeText) else { return false }
+            return count == 0
         case .pomodoro:
             return false
         case .inbox:
@@ -201,7 +203,8 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
                 let detail = module.subtitle.isEmpty ? "\(count) remaining" : "\(count) remaining, \(module.subtitle)"
                 label = "\(module.title), \(detail)"
             } else {
-                label = [module.title, module.subtitle]
+                let readout = Int(module.badgeText) == nil ? [module.badgeText] : []
+                label = ([module.title] + readout + [module.subtitle])
                     .filter { !$0.isEmpty }
                     .joined(separator: ", ")
             }
@@ -670,32 +673,7 @@ private final class EdgeDockRingIndicatorView: EdgeDockFlippedView {
         trackLayer.lineWidth = lineWidth
         progressLayer.lineWidth = lineWidth
 
-        let newStrokeEnd = CGFloat(clamped)
-        let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            && previousProgress != nil
-            && previousProgress != clamped
-        previousProgress = clamped
-
-        if shouldAnimate {
-            let animation = CABasicAnimation(keyPath: "strokeEnd")
-            animation.fromValue = progressLayer.presentation()?.strokeEnd ?? progressLayer.strokeEnd
-            animation.toValue = newStrokeEnd
-            animation.duration = 0.32
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            progressLayer.strokeEnd = newStrokeEnd
-            progressLayer.opacity = clamped > 0 ? 1 : 0
-            progressLayer.add(animation, forKey: "strokeEnd")
-            CATransaction.commit()
-        } else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            progressLayer.strokeEnd = newStrokeEnd
-            progressLayer.opacity = clamped > 0 ? 1 : 0
-            CATransaction.commit()
-        }
+        EdgeDockProgressMotion.setProgress(progressLayer, value: clamped, previous: &previousProgress)
 
         refreshAppearance()
     }
@@ -934,8 +912,9 @@ extension EdgeDockMockModule {
             let subtitle: String
             let progress: Double
             let accentColor: NSColor
-            if events.currentEvent != nil {
-                badgeText = "1"
+            if let current = events.currentEvent {
+                let title = current.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                badgeText = title.isEmpty ? "1" : String(title.prefix(2))
                 subtitle = events.currentEventRemainingText ?? ""
                 progress = events.currentEventProgress ?? 0
                 accentColor = .systemOrange

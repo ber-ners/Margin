@@ -41,8 +41,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.title)
     private let progressBadge = EdgeDockBubbleUI.makeHeaderBadge(text: "0/0")
     private let progressTrack = EdgeDockFlippedView()
-    private let progressFill = EdgeDockFlippedView()
-    private var progressFillWidthConstraint: NSLayoutConstraint?
+    private let progressFill = EdgeDockProgressLineView()
     private let separator = EdgeDockBubbleUI.makeSeparator()
 
     /// Informational only: local tasks work without Reminders access, so this card
@@ -243,21 +242,13 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
         progressTrack.wantsLayer = true
         progressTrack.layer?.cornerRadius = 2
+        progressTrack.layer?.masksToBounds = true
         progressTrack.translatesAutoresizingMaskIntoConstraints = false
         progressTrack.heightAnchor.constraint(equalToConstant: 4).isActive = true
 
-        progressFill.wantsLayer = true
-        progressFill.layer?.cornerRadius = 2
         progressFill.translatesAutoresizingMaskIntoConstraints = false
         progressTrack.addSubview(progressFill)
-        let widthConstraint = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: 0.001)
-        progressFillWidthConstraint = widthConstraint
-        NSLayoutConstraint.activate([
-            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
-            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
-            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
-            widthConstraint
-        ])
+        progressFill.edges(equalTo: progressTrack)
 
         _ = sectionsStack
             .with(alignment: .leading)
@@ -298,12 +289,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     private func updateProgressBar(_ progress: Double) {
-        let clamped = max(0.001, min(1, progress))
-        progressFillWidthConstraint?.isActive = false
-        let updated = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: CGFloat(clamped))
-        updated.isActive = true
-        progressFillWidthConstraint = updated
-        progressFill.isHidden = progress <= 0
+        progressFill.update(progress: progress, color: .systemBlue)
     }
 
     // MARK: - Sections
@@ -508,7 +494,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
                 isDark: isDark,
                 alpha: isDark ? 0.14 : 0.10
             ).cgColor
-            progressFill.layer?.backgroundColor = NSColor.systemBlue.cgColor
+            progressFill.refreshColor(.systemBlue)
             quickAddField.applyBubbleAppearance(isDark: isDark)
         }
     }

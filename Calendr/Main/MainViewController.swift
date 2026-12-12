@@ -338,7 +338,7 @@ class MainViewController: NSViewController {
         }
         controller.onRevealEvent = { [weak self] event in
             guard let self else { return }
-            self.workspaceWindowController.navigate(date: event.start, mode: .day, itemId: workspaceItemId(for: event))
+            self.workspaceWindowController.navigate(date: event.start, mode: .week, itemId: workspaceItemId(for: event))
         }
         controller.onEditItem = { [weak self] item in
             guard let self else { return }

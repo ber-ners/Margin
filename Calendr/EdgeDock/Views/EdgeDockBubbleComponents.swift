@@ -39,6 +39,84 @@ final class EdgeDockBubbleTextField: NSTextField {
     }
 }
 
+/// Progress motion shared by the rail ring and the bubble progress lines.
+/// Keeping the stroke animation in one place makes completion updates read as
+/// one system, whether they appear as a circle or a horizontal line.
+enum EdgeDockProgressMotion {
+
+    static let duration: TimeInterval = 0.32
+    static let timing = CAMediaTimingFunction(name: .easeOut)
+
+    static func setProgress(_ layer: CAShapeLayer, value: Double, previous: inout Double?) {
+        let clamped = min(max(value, 0), 1)
+        let shouldAnimate = previous != nil
+            && previous != clamped
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animation: CABasicAnimation? = shouldAnimate ? CABasicAnimation(keyPath: "strokeEnd") : nil
+        if let animation {
+            animation.fromValue = layer.presentation()?.strokeEnd ?? layer.strokeEnd
+            animation.toValue = CGFloat(clamped)
+            animation.duration = duration
+            animation.timingFunction = timing
+        }
+
+        previous = clamped
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.strokeEnd = CGFloat(clamped)
+        layer.opacity = clamped > 0 ? 1 : 0
+        if let animation {
+            layer.removeAnimation(forKey: "strokeEnd")
+            layer.add(animation, forKey: "strokeEnd")
+        }
+        CATransaction.commit()
+    }
+}
+
+/// Thin horizontal progress line for module bubbles. Uses the rail ring's
+/// `strokeEnd` motion so task/event progress animates with the same style.
+final class EdgeDockProgressLineView: EdgeDockFlippedView {
+
+    private let fillLayer = CAShapeLayer()
+    private var previousProgress: Double?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        fillLayer.fillColor = nil
+        fillLayer.lineCap = .butt
+        layer?.addSublayer(fillLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 0, y: bounds.midY))
+        path.addLine(to: CGPoint(x: bounds.width, y: bounds.midY))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillLayer.frame = bounds
+        fillLayer.path = path
+        fillLayer.lineWidth = max(1, bounds.height)
+        CATransaction.commit()
+    }
+
+    func update(progress: Double, color: NSColor) {
+        fillLayer.lineWidth = max(1, bounds.height)
+        fillLayer.strokeColor = color.cgColor
+        EdgeDockProgressMotion.setProgress(fillLayer, value: progress, previous: &previousProgress)
+    }
+
+    func refreshColor(_ color: NSColor) {
+        fillLayer.strokeColor = color.cgColor
+    }
+}
+
 /// Shared factory helpers for Phase 3 Edge Dock module bubble views.
 enum EdgeDockBubbleUI {
 

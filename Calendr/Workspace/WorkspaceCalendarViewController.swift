@@ -160,10 +160,11 @@ final class WorkspaceCalendarViewController: NSViewController {
             minutes: (5...1440).contains(minutes) ? minutes : 60
         )
 
-        weekendToggleButton.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: Strings.Workspace.weekendToggleTooltip)?
-            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
-        weekendToggleButton.imagePosition = .imageOnly
-        weekendToggleButton.imageScaling = .scaleProportionallyDown
+        weekendToggleButton.title = "/"
+        weekendToggleButton.font = .systemFont(ofSize: 16, weight: .medium)
+        weekendToggleButton.alignment = .center
+        weekendToggleButton.image = nil
+        weekendToggleButton.imagePosition = .noImage
         weekendToggleButton.isBordered = false
         weekendToggleButton.wantsLayer = true
         weekendToggleButton.layer?.cornerRadius = 16

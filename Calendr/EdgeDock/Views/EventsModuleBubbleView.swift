@@ -25,8 +25,8 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private var listEvents: [EventModel] = []
     private var emptyLabel: NSTextField?
     private var eventRowTimeLabels: [NSTextField] = []
-    private var eventRowTitleButtons: [(button: NSButton, title: String)] = []
-    private var eventRowRevealButtons: [(button: NSButton, color: NSColor)] = []
+    private var eventRowTitleLabels: [NSTextField] = []
+    private var eventRows: [EventRowView] = []
 
     private let rootStack = NSStackView(.vertical)
     private let titleLabel = NSTextField(labelWithString: Strings.Settings.events)
@@ -50,8 +50,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private let upNextTitle = NSTextField(wrappingLabelWithString: "")
     private let upNextTime = NSTextField(labelWithString: "")
     private let progressTrack = EdgeDockFlippedView()
-    private let progressFill = EdgeDockFlippedView()
-    private var progressFillWidthConstraint: NSLayoutConstraint?
+    private let progressFill = EdgeDockProgressLineView()
 
     private let listDocumentView = EdgeDockFlippedView()
     private let eventsStack = NSStackView(.vertical)
@@ -232,21 +231,13 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
 
         progressTrack.wantsLayer = true
         progressTrack.layer?.cornerRadius = 1.5
+        progressTrack.layer?.masksToBounds = true
         progressTrack.translatesAutoresizingMaskIntoConstraints = false
         progressTrack.heightAnchor.constraint(equalToConstant: 3).isActive = true
 
-        progressFill.wantsLayer = true
-        progressFill.layer?.cornerRadius = 1.5
         progressFill.translatesAutoresizingMaskIntoConstraints = false
         progressTrack.addSubview(progressFill)
-        let widthConstraint = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: 0.001)
-        progressFillWidthConstraint = widthConstraint
-        NSLayoutConstraint.activate([
-            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
-            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
-            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
-            widthConstraint
-        ])
+        progressFill.edges(equalTo: progressTrack)
 
         let cardStack = NSStackView(views: [topRow, progressTrack, upNextTitle, upNextTime])
             .with(orientation: .vertical)
@@ -267,12 +258,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     }
 
     private func updateProgress(_ progress: Double) {
-        let clamped = max(0.001, min(1, progress))
-        progressFillWidthConstraint?.isActive = false
-        let updated = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: CGFloat(clamped))
-        updated.isActive = true
-        progressFillWidthConstraint = updated
-        progressFill.isHidden = progress <= 0
+        progressFill.update(progress: progress, color: highlightedAccent)
     }
 
     private func rebuildEventList(_ events: [EventModel]) {
@@ -283,8 +269,8 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         listEvents = events
         emptyLabel = nil
         eventRowTimeLabels.removeAll()
-        eventRowTitleButtons.removeAll()
-        eventRowRevealButtons.removeAll()
+        eventRowTitleLabels.removeAll()
+        eventRows.removeAll()
 
         if events.isEmpty {
             let emptyLabel = NSTextField(labelWithString: Strings.Events.noEventsRemainingToday)
@@ -327,49 +313,24 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        let titleButton = CursorButton(cursor: .pointingHand)
-        titleButton.title = event.title
-        titleButton.isBordered = false
-        titleButton.bezelStyle = .regularSquare
-        titleButton.alignment = .left
-        titleButton.lineBreakMode = .byTruncatingTail
-        titleButton.font = .systemFont(ofSize: 12)
-        titleButton.refusesFirstResponder = false
-        titleButton.focusRingType = .default
-        titleButton.tag = index
-        titleButton.target = self
-        titleButton.action = #selector(handleOpenEvent(_:))
-        titleButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleButton.setAccessibilityLabel("\(event.title), \(formattedStartLabel(for: event))")
-        titleButton.setAccessibilityHelp(Strings.Events.opensEventDetails)
-        titleButton.setAccessibilityIdentifier("edgeDock.events.item.\(index)")
+        let titleLabel = NSTextField(labelWithString: event.title)
+        titleLabel.font = .systemFont(ofSize: 12)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let accent = event.calendar.color
-        let revealButton = EdgeDockBubbleUI.makeSymbolButton(
-            symbolName: "arrow.up.right",
-            accessibilityDescription: "Show in Workspace",
-            pointSize: 11.5,
-            tintColor: accent
-        )
-        revealButton.tag = index
-        revealButton.target = self
-        revealButton.action = #selector(handleRevealEvent(_:))
-        revealButton.setContentHuggingPriority(.required, for: .horizontal)
-        revealButton.size(equalTo: 22)
-        revealButton.wantsLayer = true
-        revealButton.layer?.cornerRadius = 7
-        revealButton.layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
-        revealButton.setAccessibilityLabel("Show \(event.title) in Workspace")
-        revealButton.setAccessibilityHelp("Opens the main window and highlights this card")
-        revealButton.setAccessibilityIdentifier("edgeDock.events.reveal.\(index)")
+        let row = EventRowView(frame: .zero)
+        [dot, timeLabel, titleLabel].forEach { row.addArrangedSubview($0) }
+        row.accentColor = event.calendar.color
+        row.onReveal = { [weak self] in self?.onRevealEvent?(event) }
+        row.setAccessibilityRole(.button)
+        row.setAccessibilityLabel("\(event.title), \(formattedStartLabel(for: event))")
+        row.setAccessibilityHelp("Opens the main window and highlights this card")
+        row.setAccessibilityIdentifier("edgeDock.events.item.\(index)")
 
-        let row = NSStackView(views: [dot, timeLabel, titleButton, NSView(), revealButton])
-            .with(alignment: .centerY)
-            .with(spacing: 6)
         eventRowTimeLabels.append(timeLabel)
-        eventRowTitleButtons.append((button: titleButton, title: event.title))
-        eventRowRevealButtons.append((button: revealButton, color: accent))
-        return (row, [titleButton, revealButton])
+        eventRowTitleLabels.append(titleLabel)
+        eventRows.append(row)
+        return (row, [row])
     }
 
     private func formattedStartLabel(for event: EventModel) -> String {
@@ -404,18 +365,17 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
             for label in eventRowTimeLabels {
                 label.textColor = muted
             }
-            for entry in eventRowTitleButtons {
-                entry.button.attributedTitle = NSAttributedString(
-                    string: entry.title,
+            for label in eventRowTitleLabels {
+                label.attributedStringValue = NSAttributedString(
+                    string: label.stringValue,
                     attributes: [
                         .foregroundColor: primary,
                         .font: NSFont.systemFont(ofSize: 12)
                     ]
                 )
             }
-            for entry in eventRowRevealButtons {
-                entry.button.contentTintColor = MarginTheme.readableAccent(entry.color, isDark: isDark)
-                entry.button.layer?.backgroundColor = entry.color.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
+            for row in eventRows {
+                row.applyAppearance(isDark: isDark)
             }
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             upNextBadge.textColor = highlightedAccent
@@ -425,7 +385,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
                 isDark: isDark,
                 alpha: isDark ? 0.14 : 0.10
             ).cgColor
-            progressFill.layer?.backgroundColor = highlightedAccent.cgColor
+            progressFill.refreshColor(highlightedAccent)
         }
     }
 
@@ -439,15 +399,91 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         guard let highlightedEvent else { return }
         onOpenEvent?(highlightedEvent)
     }
+}
 
-    @objc private func handleOpenEvent(_ sender: NSButton) {
-        guard listEvents.indices.contains(sender.tag) else { return }
-        onOpenEvent?(listEvents[sender.tag])
+private final class EventRowView: NSStackView {
+
+    var onReveal: (() -> Void)?
+    var accentColor: NSColor = .systemBlue
+
+    private var isDark = false
+    private var isHovering = false {
+        didSet { applyHighlight() }
     }
 
-    @objc private func handleRevealEvent(_ sender: NSButton) {
-        guard listEvents.indices.contains(sender.tag) else { return }
-        onRevealEvent?(listEvents[sender.tag])
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        orientation = .horizontal
+        alignment = .centerY
+        spacing = 6
+
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+
+        let click = NSClickGestureRecognizer(target: self, action: #selector(handleClick))
+        addGestureRecognizer(click)
+
+        let tracking = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(tracking)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func applyAppearance(isDark: Bool) {
+        self.isDark = isDark
+        applyHighlight()
+    }
+
+    private func applyHighlight() {
+        layer?.backgroundColor = isHovering
+            ? accentColor.withAlphaComponent(isDark ? 0.22 : 0.14).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        NSCursor.arrow.set()
+    }
+
+    @objc private func handleClick() {
+        onReveal?()
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76
+            || event.charactersIgnoringModifiers == " "
+            || event.charactersIgnoringModifiers == "\r" {
+            onReveal?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onReveal?()
+        return true
     }
 }
 

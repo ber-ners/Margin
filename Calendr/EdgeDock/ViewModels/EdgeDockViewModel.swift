@@ -52,6 +52,8 @@ struct EdgeDockDateState: Equatable {
     let lunarDate: ChineseLunarDate?
     let solarTerm: ChineseSolarTerm?
     let selectedDate: Date
+    /// List colors per day, mirroring the Workspace sidebar mini calendar.
+    var markers: [Date: [String]] = [:]
 }
 
 struct EdgeDockTasksState: Equatable {
@@ -210,13 +212,54 @@ final class EdgeDockViewModel {
             .map(Optional.some)
             .startWith(nil)
 
+        let markers: Observable<[Date: [String]]>
+        if let workspaceDataProvider {
+            markers = Observable.combineLatest(
+                workspaceDataProvider.timeBlocks,
+                workspaceDataProvider.events,
+                workspaceDataProvider.lists,
+                dateProvider.calendarUpdated.startWith(dateProvider.calendar)
+            )
+            .observe(on: scheduler)
+            .map { blocks, events, lists, cal -> [Date: [String]] in
+                let order = Dictionary(uniqueKeysWithValues: lists.enumerated().map { ($1.id, $0) })
+                let colors = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.colorHex) })
+                var perDay: [Date: Set<UUID>] = [:]
+                func add(listId: UUID, start: Date, end: Date) {
+                    var day = cal.startOfDay(for: start)
+                    var guardCount = 0
+                    while day < end, guardCount < 62 {
+                        perDay[day, default: []].insert(listId)
+                        guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+                        day = next
+                        guardCount += 1
+                    }
+                }
+                blocks.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
+                events.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
+                return perDay.mapValues { ids in
+                    ids.filter { colors[$0] != nil }
+                        .sorted { (order[$0] ?? .max) < (order[$1] ?? .max) }
+                        .prefix(3)
+                        .compactMap { colors[$0] }
+                }
+            }
+            .catch { _ in .just([:]) }
+            .share(replay: 1)
+        } else {
+            markers = .just([:])
+        }
+
         let dates = Observable.combineLatest(
             days,
             selectedDate.asObservable(),
-            settings.edgeDockShowLunar.distinctUntilChanged()
+            settings.edgeDockShowLunar.distinctUntilChanged(),
+            markers
         )
         .observe(on: scheduler)
-        .map { day, selection, showLunar in (day, dateState(for: day, selected: selection, showLunar: showLunar)) }
+        .map { day, selection, showLunar, markers in
+            (day, dateState(for: day, selected: selection, showLunar: showLunar, markers: markers))
+        }
 
         let inbox = Observable.combineLatest(captureStore?.items ?? .just([]), inboxSearchQuery.distinctUntilChanged())
             .observe(on: scheduler)
@@ -499,7 +542,12 @@ private func eventOrder(_ first: EventModel, _ second: EventModel) -> Bool {
     (first.start, first.id) < (second.start, second.id)
 }
 
-private func dateState(for day: DockDay, selected: Date?, showLunar: Bool) -> EdgeDockDateState {
+private func dateState(
+    for day: DockDay,
+    selected: Date?,
+    showLunar: Bool,
+    markers: [Date: [String]] = [:]
+) -> EdgeDockDateState {
     let calendar = day.calendar
     var posixCalendar = calendar
     posixCalendar.locale = Locale(identifier: "en_US_POSIX")
@@ -511,7 +559,8 @@ private func dateState(for day: DockDay, selected: Date?, showLunar: Bool) -> Ed
         shortWeekdayText: DateFormatter(template: "EEE", calendar: calendar).string(from: day.start),
         lunarDate: showLunar ? ChineseLunarDate(from: day.start, timeZone: calendar.timeZone) : nil,
         solarTerm: showLunar ? solarTerm(on: day) : nil,
-        selectedDate: selected.map(calendar.startOfDay(for:)) ?? day.start
+        selectedDate: selected.map(calendar.startOfDay(for:)) ?? day.start,
+        markers: markers
     )
 }
 
