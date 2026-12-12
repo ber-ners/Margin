@@ -233,7 +233,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
         timelineCanvas.onScheduleTasks = { [weak self] plan in
-            self?.viewModel.scheduleTasks(plan) ?? false
+            self?.viewModel.scheduleBlocks(plan) ?? []
         }
         timelineCanvas.onMoveOrResizeItem = { [weak self] item, newStart, newEnd in
             self?.viewModel.moveOrResize(item: item, toStart: newStart, endDate: newEnd)
@@ -385,7 +385,14 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         viewModel.linkedTaskID
             .distinctUntilChanged()
-            .bind { [weak self] id in self?.timelineCanvas.linkedTaskID = id }
+            .bind { [weak self] id in
+                guard let self else { return }
+                timelineCanvas.linkedTaskID = id
+                guard let id, currentMode != .month, (try? viewModel.selectedCalendarItemId.value()) == nil,
+                      let frame = timelineCanvas.nearestFrame(for: id),
+                      !frame.intersects(timelineCanvas.visibleRect) else { return }
+                scrollSmoothly(to: frame.minY - TimelineLayout.defaultHourHeight, highlight: false)
+            }
             .disposed(by: disposeBag)
 
         viewModel.selectedCalendarItemId
@@ -592,6 +599,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
 
         motionRunner.cancel("columns.weight")
+        timelineCanvas.isMorphing = false
         let morph = canAnimate && !switchingMonth && !navigating
         let old = Dictionary(uniqueKeysWithValues: zip(displayDays, timelineCanvas.columnWeights))
         let dates = morph ? Set(displayDays.filter { old[$0, default: 0] > 0 } + state.dates).sorted() : state.dates
@@ -604,12 +612,16 @@ final class WorkspaceCalendarViewController: NSViewController {
         dayHeaderView.columnWeights = from
         timelineCanvas.configure(days: dates, items: state.items, calendar: state.calendar, weights: from)
         guard from != target else { return }
-        motionRunner.run("columns.weight", timing: modeChanged ? MarginMotion.morph : MarginMotion.reflow) { [weak self] t in
+        timelineCanvas.isMorphing = true
+        let timing = modeChanged ? MarginMotion.morph : MarginMotion.reflow
+        motionRunner.run("columns.weight", timing: timing, update: { [weak self] t in
             guard let self else { return }
             let weights = MarginMotion.lerp(from, target, t)
             dayHeaderView.columnWeights = weights
             timelineCanvas.interpolateColumns(weights)
-        }
+        }, completion: { [weak self] in
+            self?.timelineCanvas.isMorphing = false
+        })
     }
 
     private var outgoing: NSView?
@@ -748,6 +760,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     }
 
     func revealSession(_ block: WorkspaceTimeBlockItem) {
+        viewModel.linkedTaskID.onNext(nil)
         viewModel.navigate(date: block.startDate, mode: currentMode == .month ? .day : nil,
                            itemId: WorkspaceCalendarItem.timeBlock(block).id)
         let calendar = viewModel.dateProvider.calendar

@@ -407,14 +407,18 @@ final class WorkspaceViewModel {
     }
 
     func scheduleTasks(_ plan: [WorkspaceTimeBlockItem]) -> Bool {
-        guard !plan.isEmpty else { return false }
+        !scheduleBlocks(plan).isEmpty
+    }
+
+    func scheduleBlocks(_ plan: [WorkspaceTimeBlockItem]) -> [WorkspaceTimeBlockItem] {
+        guard !plan.isEmpty else { return [] }
         var created: [WorkspaceTimeBlockItem] = []
         for slot in plan {
             guard let block = dataProvider.createTimeBlock(
                 taskId: slot.taskId, startDate: slot.startDate, endDate: slot.endDate, alertOffset: slot.alertOffset
             ) else {
                 for previous in created { dataProvider.deleteTimeBlock(id: previous.id) }
-                return false
+                return []
             }
             created.append(block)
         }
@@ -422,7 +426,7 @@ final class WorkspaceViewModel {
             for block in created { registerUndoSchedule(block) }
         }
         if let last = created.last { selectedCalendarItemId.onNext("tb:\(last.id.uuidString)") }
-        return true
+        return created
     }
 
     @discardableResult

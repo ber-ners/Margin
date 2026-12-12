@@ -21,7 +21,7 @@ final class TimelineCanvasView: NSView {
 
     var dropOptions = TaskDropOptions()
     var sidebarTasks: [UUID: WorkspaceTaskItem] = [:]
-    var onScheduleTasks: (([WorkspaceTimeBlockItem]) -> Bool)?
+    var onScheduleTasks: (([WorkspaceTimeBlockItem]) -> [WorkspaceTimeBlockItem])?
     private var dropPlan: [WorkspaceTimeBlockItem] = [] {
         didSet {
             if oldValue != dropPlan { relayout(immediate: !dropPlan.isEmpty) }
@@ -51,6 +51,7 @@ final class TimelineCanvasView: NSView {
     /// Per-day width weights. All 1s is an ordinary week; weekend entries go
     /// to 0 during the 7D → 5D reflow. The header uses the same weights.
     private(set) var columnWeights: [CGFloat] = []
+    var isMorphing = false
     private var placements: [(String, TimelinePositionedItem)] = []
 
     // Clustering depends on time, not width. During a morph only project the
@@ -73,17 +74,26 @@ final class TimelineCanvasView: NSView {
         }
     }
 
+    func nearestFrame(for taskID: UUID) -> CGRect? {
+        let center = visibleRect.midY
+        return placements.compactMap { key, entry -> CGRect? in
+            guard case .timeBlock(let block) = entry.item, block.taskId == taskID,
+                  let frame = destination[key], frame.width > 0 else { return nil }
+            return frame
+        }.min { abs($0.midY - center) < abs($1.midY - center) }
+    }
+
     var linkedTaskID: UUID? {
         didSet {
             guard oldValue != linkedTaskID else { return }
             let start = linkedStrength
             let target = linkedTaskID
-            motionRunner.run("task.selection", timing: MarginMotion.selection) { [weak self] t in
+            motionRunner.run("task.selection", timing: MarginMotion.selection, update: { [weak self] t in
                 guard let self else { return }
                 linkedStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
                 if let target { linkedStrength[target] = MarginMotion.lerp(start[target] ?? 0, 1, t) }
                 needsDisplay = true
-            }
+            })
         }
     }
     private var linkedStrength: [UUID: CGFloat] = [:]
@@ -93,14 +103,14 @@ final class TimelineCanvasView: NSView {
             guard selectedItemId != oldValue else { return }
             let start = selectionStrength
             let selected = selectedItemId
-            motionRunner.run("selection", timing: MarginMotion.selection) { [weak self] t in
+            motionRunner.run("selection", timing: MarginMotion.selection, update: { [weak self] t in
                 guard let self else { return }
                 selectionStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
                 if let selected {
                     selectionStrength[selected] = MarginMotion.lerp(start[selected] ?? 0, 1, t)
                 }
                 needsDisplay = true
-            }
+            })
         }
     }
 
@@ -165,6 +175,7 @@ final class TimelineCanvasView: NSView {
     private var lastCurrentTimeDay: Date?
 
     override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -195,6 +206,9 @@ final class TimelineCanvasView: NSView {
         currentTimeRefreshTimer?.invalidate()
         currentTimeRefreshTimer = nil
         motionRunner.cancelAll()
+        settling.removeAll()
+        selectionStrength = selectedItemId.map { [$0: 1] } ?? [:]
+        linkedStrength = linkedTaskID.map { [$0: 1] } ?? [:]
         timeLineHighlight = 0
         relayout(immediate: true)
     }
@@ -286,10 +300,10 @@ final class TimelineCanvasView: NSView {
         let currentItems = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.item) })
         let indices = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.dayIndex) })
         let order = entries.map { $0.0 }
-        let unchanged = destination == targets
+        let unchanged = destination == targets && (motionRunner.isAnimating(reflowKey) || displayedFrames == targets)
         destination = targets
 
-        if immediate || dragPreview != nil || !dropPlan.isEmpty || selectionPreview != nil ||
+        if immediate || isMorphing || dragPreview != nil || !dropPlan.isEmpty || selectionPreview != nil ||
             isHiddenOrHasHiddenAncestor || window?.isVisible != true || MarginMotion.reduceMotionEnabled {
             motionRunner.cancel(reflowKey)
             renderedItems = currentItems
@@ -310,6 +324,10 @@ final class TimelineCanvasView: NSView {
         renderOrder = order + exiting
         let moving = renderOrder.filter {
             targets[$0] != displayedFrames[$0] || displayedAlpha[$0] != 1
+        }
+        guard !moving.isEmpty else {
+            motionRunner.cancel(reflowKey)
+            return
         }
         let starts = displayedFrames
         let alphas = displayedAlpha
@@ -374,7 +392,7 @@ final class TimelineCanvasView: NSView {
         context?.translateBy(x: contentOffsetX, y: 0)
         context?.setAlpha(contentAlpha)
 
-        drawItems(isDark: isDark)
+        drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0))
         if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
             drawDragTime(preview, isDark: isDark)
         }
@@ -419,7 +437,7 @@ final class TimelineCanvasView: NSView {
 
     private func drawDayDividers(isDark: Bool, columnFrames: [CGRect]) {
         MarginTheme.gridLineColor(isDark: isDark, major: true).setStroke()
-        let boundaries = [TimelineLayout.rulerWidth] + columnFrames.map(\.maxX)
+        let boundaries = [TimelineLayout.rulerWidth] + columnFrames.filter { $0.width > 0 }.map(\.maxX)
         for x in boundaries {
             let path = NSBezierPath()
             path.lineWidth = 1
@@ -481,12 +499,12 @@ final class TimelineCanvasView: NSView {
         }, completion: { [weak self] in self?.settling.removeAll() })
     }
 
-    private func drawItems(isDark: Bool) {
+    private func drawItems(isDark: Bool, dirtyRect: CGRect) {
         let previews = Set(dropPlan.map(\.id))
         for id in renderOrder {
             guard let item = renderedItems[id], let rect = displayedFrames[id] else { continue }
             let alpha = (displayedAlpha[id] ?? 1) * contentAlpha * min(1, rect.width / 16)
-            guard alpha > 0.01, rect.intersects(visibleRect) else { continue }
+            guard alpha > 0.01, rect.insetBy(dx: -9, dy: -9).intersects(dirtyRect) else { continue }
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
             defer { NSGraphicsContext.current?.cgContext.restoreGState() }
@@ -720,6 +738,7 @@ final class TimelineCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
+        window?.makeFirstResponder(self)
 
         if let hit = hitTestItem(at: pt) {
             onSelectItem?(hit.item)
@@ -877,7 +896,7 @@ final class TimelineCanvasView: NSView {
         NSCursor.arrow.set()
 
         gesture = .none
-        dragPreview = nil
+        defer { dragPreview = nil }
         selectionPreview = nil
         needsDisplay = true
 
@@ -888,7 +907,8 @@ final class TimelineCanvasView: NSView {
                    event.modifierFlags.contains(.option) {
                     guard block.startDate != item.startDate,
                           dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
-                    if onScheduleTasks?([block]) != true { NSSound.beep() }
+                    dragPreview = nil
+                    if !commitDrop([block]) { NSSound.beep() }
                 } else {
                     settle([item.id])
                     onMoveOrResizeItem?(item, preview.startDate, preview.endDate)
@@ -943,13 +963,36 @@ final class TimelineCanvasView: NSView {
         let plan = taskDropPlan(for: sender)
         dropPlan = []
         guard !plan.isEmpty else { return false }
-        let before = Set(items.map(\.id))
-        guard onScheduleTasks?(plan) == true else { return false }
-        let created = Set(items.map(\.id)).subtracting(before)
-        if !created.isEmpty {
-            relayout(immediate: true)
-            settle(created)
+        return commitDrop(plan)
+    }
+
+    private func commitDrop(_ plan: [WorkspaceTimeBlockItem]) -> Bool {
+        guard let created = onScheduleTasks?(plan), created.count == plan.count else { return false }
+        // Match storage-assigned IDs to the exact preview lanes, even if the
+        // provider publishes its updates on a later run loop turn.
+        for (preview, block) in zip(plan, created) {
+            let source = WorkspaceCalendarItem.timeBlock(preview).id
+            let saved = WorkspaceCalendarItem.timeBlock(block)
+            for key in renderOrder where renderedItems[key]?.id == source {
+                guard let index = displayedDayIndex[key], days.indices.contains(index),
+                      let frame = displayedFrames[key] else { continue }
+                let destinationKey = "\(saved.id)@\(days[index].timeIntervalSinceReferenceDate)"
+                displayedFrames[destinationKey] = frame
+                displayedAlpha[destinationKey] = 1
+                displayedDayIndex[destinationKey] = index
+                renderedItems[destinationKey] = saved
+                displayedFrames[key] = nil
+                displayedAlpha[key] = nil
+                displayedDayIndex[key] = nil
+                renderedItems[key] = nil
+                if !renderOrder.contains(destinationKey) { renderOrder.append(destinationKey) }
+            }
         }
+        renderOrder.removeAll { renderedItems[$0] == nil }
+        motionRunner.cancel(reflowKey)
+        destination.removeAll()
+        relayout()
+        settle(Set(created.map { WorkspaceCalendarItem.timeBlock($0).id }))
         return true
     }
 
