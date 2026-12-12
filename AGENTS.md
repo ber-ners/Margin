@@ -45,9 +45,10 @@ Do **not** implement business features ahead of their phase gate:
 
 ## Git workflow, Conventional Commits & Atomic Commits
 
+- **Branch-first development**: Do **not** develop or commit new tasks directly on `master`. Create a short-lived topic branch (`feat/<topic>`, `fix/<topic>`, `refactor/<topic>`, `ci/<topic>`, `docs/<topic>`) from `master` before committing.
 - **Protect Margin repository history**: Never re-initialize the Git repository, and never amend, squash, rebase, or rewrite established commits on `master` without explicit user authorization.
 - **No unauthorized large refactors or destructive Git operations**: Avoid sweeping unrequested rewrites across unrelated Calendr modules. Never run destructive Git commands (`git reset --hard`, `git clean -fdx`, `git push --force`, etc.) without explicit user authorization.
-- **Never push without authorization**: Never push commits or tags to any remote unless explicitly instructed by the user.
+- **Never push directly to `master` or push tags without authorization**: Pushing directly to `master` or pushing release tags (`margin-v*`) requires explicit user confirmation.
 - **Git hooks**: Install repository-managed hooks after cloning via:
   ```bash
   ./utils/install-git-hooks.sh
@@ -85,5 +86,10 @@ Each commit must represent one independent, logically complete, verifiable chang
 
 ## Git and pull requests
 
-- Never push commits or reply to threads before the user review all changes.
+- **Standard PR + CI/CD delivery**: When delivering a change through PR/CI (or when the user asks to submit/PR), follow:
+  1. Ensure changes are on a topic branch (not `master`) with atomic Conventional Commits.
+  2. Run local verification (`swift test --disable-xctest`, and `./assemble.sh env` if build settings changed).
+  3. Push the topic branch (`git push -u origin <branch>`) and open a PR targeting `master` via `gh pr create` (using `.github/pull_request_template.md`).
+  4. Wait for / verify `Margin CI` (`lint-and-automation` and `build-and-test`) passes before merging.
+- Never push commits directly to `master` or reply to review threads before the user reviews changes.
 - Never resolve review threads on pull requests. Reply if asked, but leave threads unresolved.
