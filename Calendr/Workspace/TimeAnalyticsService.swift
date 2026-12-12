@@ -130,14 +130,21 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             (filterId == nil || $0.listId == filterId)
         }
 
-        let effective = relevant.reduce(0) { $0 + $1.duration }
+        // Core totals use the same range-clipped overlap as the trend buckets,
+        // so a single snapshot never reports a headline number that disagrees
+        // with the sum of its own buckets.
+        let effective = relevant.reduce(0) {
+            $0 + overlap($1.startDate, $1.endDate, range.start, range.end)
+        }
         let planned = plannedBlocks.reduce(0) { $0 + max(0, $1.endDate.timeIntervalSince($1.startDate)) }
         let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
         let average = effective / Double(dayCount)
 
         var distributionTotals: [UUID: TimeInterval] = [:]
         for session in relevant {
-            distributionTotals[category(of: session).id, default: 0] += session.duration
+            distributionTotals[category(of: session).id, default: 0] += overlap(
+                session.startDate, session.endDate, range.start, range.end
+            )
         }
         let distribution = categories.compactMap { category -> AnalyticsCategoryTotal? in
             guard let seconds = distributionTotals[category.id], seconds > 0 else { return nil }
