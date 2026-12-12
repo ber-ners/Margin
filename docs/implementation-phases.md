@@ -56,7 +56,7 @@ Phase 5 (品牌化 + 辅助功能 + Instruments 实测性能报告 + 签名发�
 ### 新增与修改文件规划
 - **工程入口**（最小并行接入，不影响原有菜单栏流程）：
   - `Calendr/Main/AppDelegate.swift`：装配并持有 `EdgeDockController`（支持并行运行或开关控制）。
-  - `Calendr/Package.swift` & `Calendr.xcodeproj/project.pbxproj`：纳入新增源文件。
+  - `Calendr.xcodeproj/project.pbxproj`：纳入新增源文件。
 - **纯函数几何与状态层**（`Calendr/EdgeDock/`，无 UI 依赖，可独立单测）：
   - `Geometry/EdgeDockMetrics.swift`：移植 `EDGE_DOCK_METRICS`（`railWidth = 64`、`shoulder = 28`、`railRadius = 20`、`padding = 4`、`cellHeight = 70`、`minCellHeight = 54`、`cellGap = 2`、`peekWidth = 10`、`peekLength = 88`、`handleWidth = 6`、`handleLength = 72`、`bubbleWidth = 280`、`bubbleTail = 12`、`bubbleNeck = 18`、`bubbleRadius = 18`、`bubbleGap = 4`、`screenMargin = 8`）与 `EDGE_DOCK_TIMING`（`140ms / 320ms / 70ms`）。
   - `Geometry/EdgeDockGeometry.swift`：纯函数布局计算（`cellLayout`、`railBounds`、`peekBounds`、`handleBounds`、`handleZones`、`triggerBounds`、`overshootBounds`、`cellAt`、`bubbleBounds`、`corridorBounds`）。
@@ -177,5 +177,5 @@ Phase 5 (品牌化 + 辅助功能 + Instruments 实测性能报告 + 签名发�
      6. 多显示器热插拔与高分辨率缩放下的表现
    - 针对实测热点消除隐藏态定时器、无效重绘或过度 `EKEventStore` 查询。
 4. **最终验证与打包发布**：
-   - 全量 `swift test` 与 Xcode Test Plan 通过。
-   - 验证 `assemble.sh` / Xcode Archive、Hardened Runtime 签名、公证（Notarization）与最终使用说明文档。
+   - 全量 Xcode UnitTests Test Plan 通过。
+   - 验证 Xcode Archive、Hardened Runtime 签名、公证（Notarization）与最终使用说明文档。

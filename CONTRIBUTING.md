@@ -1,28 +1,41 @@
-# Project made by humans
-AI is a tool to assist you, not to replace you.
+# Developing Margin
 
-## General rules
-- DO NOT ask AI to scan the project for issues. Only report things you found yourself while using the app.
-- DO NOT report things that are not a real use case or self-sabotage (e.g. explicitly typing weird stuff to break the app).
-> _"Here are several small feature requests / improvements"_
-- No, specially if you have just created your account. This is not how open-source works.
-> _"I have 2 suggestions and found 2 bugs"_
-- Please, open 4 separate issues, one for each task with detailed explanation, screenshots, drafts or how to reproduce the bug consistently.
-> _"This is just your opinion"_
-- Yes, this is my project. You can always fork it and do your own thing.
+Open `Calendr.xcodeproj` in Xcode, select the shared **Calendr** scheme and choose your development team for Margin and its launcher. Enable WeatherKit on the app ID for a full signed build. Xcode manages package dependencies and the workspace lockfile.
+
+Run once per clone to enable lightweight hooks.
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+Use a topic branch and a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Open a PR against master. Margin CI checks commits and release logic on Linux. The macOS job runs UnitTests in Debug and checks the Release archive and packages separately.
+
+For a credential-free local build, use the command below. Replace `build` with `-testPlan UnitTests test` when needed. Ad-hoc builds omit the WeatherKit entitlement.
+
+```sh
+xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
+  -destination platform=macOS -xcconfig utils/AdHoc.xcconfig build
+```
 
 ## Localization
-- Only add or fix languages that you speak natively.
-- DO NOT use translation apps or ask AI to do it.
 
-## Pull requests
-- Never commit code you didn't run on your machine and verified it works.
-- If you don't review your code I will close your PR and most likely block you.
-- DO NOT leave unnecessary comments around, good code should speak by itself.
-  - If you want to keep a comment: 1 or 2 lines is enough, 2 paragraphs is unacceptable.
-- DO NOT ask AI to automatically monitor the PR and fix issues.
-- DO NOT use AI to reply to comments, write it yourself as a capable human being.
-  - English is not my first language, I don't mind if you struggle, just do your best.
-- DO NOT take feedback personal, I'm not being a jerk, I'm just maintaining the project.
-- Avoid wasting time just to have your PR rejected. Open an Issue first to validate your idea
-- If I don't accept your idea, that's ok, I don't hate you, it just doesn't fit.
+Generated strings are checked in. Only when editing localizations, run the following from the repository root with SwiftGen installed. Review translations and MISSING_TRANSLATIONS.md before committing.
+
+```sh
+SRCROOT="$PWD" TARGET_NAME=Calendr swift Calendr/Tools/SyncLocalizations.swift
+PROJECT_DIR="$PWD" TARGET_NAME=Calendr swiftgen --config Calendr/Config/swiftgen.yml
+```
+
+## Release
+
+Run **Margin Release** on master with the default dry run first. Leave the version blank to compute it from reachable stable Margin tags and Conventional Commits. Breaking changes increment major, features increment minor, and fixes, performance changes and reverts increment patch. Use `python3 utils/release.py` to preview. An explicit stable X.Y.Z overrides calculation.
+
+For public builds, configure these GitHub Actions secrets.
+
+- `DEVELOPER_ID_APPLICATION_P12` (base64) and `DEVELOPER_ID_APPLICATION_P12_PASSWORD`
+- `MARGIN_DEVELOPER_ID_PROFILE_BASE64` for `io.github.ber-ners.Margin` with WeatherKit
+- `MARGIN_NOTARY_TEAM_ID`, `MARGIN_NOTARY_APPLE_ID` and `MARGIN_NOTARY_APP_PASSWORD`
+
+After CI passes and the dry-run archive has been reviewed, disable dry run to publish. An authorized push of a `margin-vX.Y.Z` tag also publishes. The workflow signs the Xcode archive, notarizes and staples the app and DMG, checks Gatekeeper and publishes the versioned ZIP, DMG, SHA-256 files and update.txt. Keep all assets together. The updater checks the exact version, minimum OS and current app's signing requirement.
+
+For upgrades from the old bundle ID, follow [workspace migration](README.md#moving-from-an-earlier-margin-build).
