@@ -113,6 +113,47 @@ struct EdgeDockCalendarEdgeCasesTests {
 
     // MARK: - Multi-day and recurring events
 
+    @Test func currentAndNextTimedEventsAdvanceAtStartAndEndBoundaries() throws {
+        let start: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let handoff: Date = .make(year: 2026, month: 12, day: 12, hour: 10)
+        let end: Date = .make(year: 2026, month: 12, day: 12, hour: 11)
+        let fixture = EdgeCaseDashboardFixture(now: start)
+        fixture.service.m_events = [
+            fixture.event(id: "next", start: handoff, end: end),
+            fixture.event(id: "current", start: start, end: handoff),
+            fixture.event(id: "all-day", start: .make(year: 2026, month: 12, day: 12),
+                          end: .make(year: 2026, month: 12, day: 13), isAllDay: true)
+        ]
+
+        fixture.subscribe()
+        let first = try #require(fixture.latest?.events)
+        #expect(first.todayEvents.map(\.id) == ["all-day", "current", "next"])
+        #expect(first.currentEvent?.id == "current")
+        #expect(first.currentEventProgress == 0)
+        #expect(first.currentEventRemainingText == "1h left")
+        #expect(first.nextEvent?.id == "next")
+        #expect(first.nextEventCountdownText == "1h")
+        #expect(first.nextEventStartTimeText == "10:00")
+
+        fixture.advance(to: .make(year: 2026, month: 12, day: 12, hour: 9, minute: 30))
+        #expect(fixture.latest?.events.currentEventProgress == 0.5)
+        #expect(fixture.latest?.events.currentEventRemainingText == "30m left")
+        #expect(fixture.latest?.events.nextEventCountdownText == "30m")
+
+        fixture.advance(to: handoff)
+        #expect(fixture.latest?.events.currentEvent?.id == "next")
+        #expect(fixture.latest?.events.currentEventProgress == 0)
+        #expect(fixture.latest?.events.nextEvent == nil)
+        #expect(fixture.latest?.events.nextEventCountdownText == nil)
+        #expect(fixture.latest?.events.nextEventStartTimeText == nil)
+
+        fixture.advance(to: end)
+        #expect(fixture.latest?.events.currentEvent == nil)
+        #expect(fixture.latest?.events.currentEventProgress == nil)
+        #expect(fixture.latest?.events.currentEventRemainingText == nil)
+        #expect(fixture.latest?.events.remainingTodayCount == 1)
+    }
+
     @Test func recurringAndMultiDayAllDayEventsRemainInTodayCounts() throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
         let fixture = EdgeCaseDashboardFixture(now: now)

@@ -315,7 +315,9 @@ class MainViewController: NSViewController {
             scheduler: scheduler,
             refreshScheduler: refreshScheduler,
             captureStore: captureStore,
-            captureConverter: captureConverter
+            captureConverter: captureConverter,
+            workspaceDataProvider: workspaceDataProvider,
+            alwaysIncludeUnscheduled: true
         )
         let controller = EdgeDockController(
             viewModel: viewModel,
