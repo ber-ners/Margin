@@ -1,0 +1,268 @@
+//
+//  HeatmapView.swift
+//  Calendr
+//
+//  Layer 3 — real focus shown only where it happened. Transparent background,
+//  no empty cells, no grid. Rows follow the calendar's firstWeekday. Color
+//  intensity uses a fixed scale so weeks stay comparable.
+//
+
+import AppKit
+
+final class HeatmapView: NSView {
+
+    /// Called with the clicked day and hour so the controller can switch to
+    /// the daily line, select that day and highlight the hour.
+    var onSelect: ((Date, Int) -> Void)?
+
+    private let runner = MotionRunner()
+    private let tooltip: AnalyticsTooltipView
+    private var palette: AnalyticsPalette
+
+    private var days: [Date] = []
+    private var lookup: [[AnalyticsHourCell?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
+    private var categories: [[AnalyticsCategory?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
+    private var targetIntensity: [[CGFloat]] = Array(repeating: Array(repeating: 0, count: 24), count: 7)
+    private var shownIntensity: [[CGFloat]] = Array(repeating: Array(repeating: 0, count: 24), count: 7)
+    private var hovered: (day: Int, hour: Int)?
+    private var selectedDate: Date = Date()
+    private var calendar: Calendar = .current
+
+    /// One hour of focus at full color; capped, so scale is period-independent.
+    private let fullScale: TimeInterval = 3600
+    private let leftPad: CGFloat = 34
+    private let bottomPad: CGFloat = 22
+    private let topPad: CGFloat = 6
+
+    init(palette: AnalyticsPalette) {
+        self.palette = palette
+        tooltip = AnalyticsTooltipView(palette: palette)
+        super.init(frame: .zero)
+        wantsLayer = true
+        tooltip.isHidden = true
+        addSubview(tooltip)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+
+    func updatePalette(_ palette: AnalyticsPalette) {
+        self.palette = palette
+        tooltip.updatePalette(palette)
+        needsDisplay = true
+    }
+
+    func configure(
+        cells: [AnalyticsHourCell],
+        selectedDate: Date,
+        filterCategoryId: UUID?,
+        palette: AnalyticsPalette,
+        calendar: Calendar,
+        animated: Bool
+    ) {
+        self.palette = palette
+        self.selectedDate = selectedDate
+        self.calendar = calendar
+        tooltip.updatePalette(palette)
+
+        let selDay = calendar.startOfDay(for: selectedDate)
+        let weekday = calendar.component(.weekday, from: selDay)
+        let back = (weekday - calendar.firstWeekday + 7) % 7
+        let start = calendar.date(byAdding: .day, value: -back, to: selDay) ?? selDay
+        let ordered = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        days = ordered
+
+        var byDay: [Date: [Int: AnalyticsHourCell]] = [:]
+        for cell in cells {
+            let d = calendar.startOfDay(for: cell.date)
+            byDay[d, default: [:]][cell.hour] = cell
+        }
+
+        var newLookup = Array(repeating: Array(repeating: AnalyticsHourCell?.none, count: 24), count: 7)
+        var newCats = Array(repeating: Array(repeating: AnalyticsCategory?.none, count: 24), count: 7)
+        var newTargets = Array(repeating: Array(repeating: CGFloat(0), count: 24), count: 7)
+
+        for (d, day) in ordered.enumerated() {
+            for h in 0..<24 {
+                guard let cell = byDay[day]?[h], cell.seconds > 0 else { continue }
+                newLookup[d][h] = cell
+                let chosen = filterCategoryId.flatMap { id in
+                    cell.categories.first(where: { $0.category.id == id })
+                } ?? cell.categories.max(by: { $0.seconds < $1.seconds })
+                newCats[d][h] = chosen?.category
+                let seconds = chosen?.seconds ?? cell.seconds
+                newTargets[d][h] = 0.22 + 0.78 * min(1, CGFloat(seconds / fullScale))
+            }
+        }
+
+        lookup = newLookup
+        categories = newCats
+        targetIntensity = newTargets
+
+        if animated, window?.isVisible == true {
+            let from = shownIntensity
+            runner.run("heatmap.colors", timing: MarginMotion.selection, update: { [weak self] t in
+                guard let self else { return }
+                for d in 0..<7 {
+                    for h in 0..<24 {
+                        let start = from[d][h]
+                        let end = newTargets[d][h]
+                        self.shownIntensity[d][h] = MarginMotion.lerp(start, end, t)
+                    }
+                }
+                self.needsDisplay = true
+            })
+        } else {
+            runner.cancel("heatmap.colors")
+            shownIntensity = newTargets
+        }
+        hovered = nil
+        tooltip.hide()
+        needsDisplay = true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        hovered = nil
+        tooltip.isHidden = true
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        runner.finishAll()
+    }
+
+    // MARK: - Geometry
+
+    private func plotRect() -> CGRect {
+        CGRect(x: leftPad, y: topPad,
+               width: max(0, bounds.width - leftPad - 10),
+               height: max(0, bounds.height - topPad - bottomPad))
+    }
+
+    private func cellRect(day: Int, hour: Int, in plot: CGRect) -> CGRect {
+        let colW = plot.width / 24
+        let rowH = plot.height / 7
+        let gap: CGFloat = min(2, colW * 0.14)
+        return CGRect(x: plot.minX + colW * CGFloat(hour) + gap / 2,
+                      y: plot.minY + rowH * CGFloat(day) + gap / 2,
+                      width: max(0, colW - gap),
+                      height: max(0, rowH - gap))
+    }
+
+    // MARK: - Interaction
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+    }
+
+    private func hitTest(_ p: NSPoint) -> (day: Int, hour: Int)? {
+        let plot = plotRect()
+        guard plot.contains(p) else { return nil }
+        let colW = plot.width / 24
+        let rowH = plot.height / 7
+        let hour = Int((p.x - plot.minX) / colW)
+        let day = Int((p.y - plot.minY) / rowH)
+        guard (0..<24).contains(hour), (0..<7).contains(day) else { return nil }
+        return lookup[day][hour] != nil ? (day, hour) : nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let hit = hitTest(p)
+        guard hit?.day != hovered?.day || hit?.hour != hovered?.hour else { return }
+        hovered = hit
+        needsDisplay = true
+        if let hit, let cell = lookup[hit.day][hit.hour] {
+            var lines: [NSAttributedString] = [
+                styled(dayLabel(day: hit.day, short: false),
+                       font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText),
+                styled("\(String(format: "%02d", cell.hour)):00 – \(String(format: "%02d", (cell.hour + 1) % 24)):00   \(AnalyticsFormat.duration(cell.seconds))",
+                       font: .systemFont(ofSize: 11, weight: .regular), color: palette.secondaryText)
+            ]
+            for title in cell.taskTitles.prefix(3) {
+                lines.append(styled(title, font: .systemFont(ofSize: 11, weight: .regular), color: palette.secondaryText))
+            }
+            for cat in cell.categories where cat.seconds > 0 {
+                lines.append(styled("● \(cat.category.name)  \(AnalyticsFormat.duration(cat.seconds))",
+                    font: .systemFont(ofSize: 11, weight: .regular), color: palette.categoryColor(cat.category.colorHex)))
+            }
+            tooltip.show(lines, anchor: p, in: bounds)
+        } else {
+            tooltip.hide()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = nil
+        tooltip.hide()
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let hit = hitTest(convert(event.locationInWindow, from: nil)),
+              days.indices.contains(hit.day) else { return }
+        onSelect?(days[hit.day], hit.hour)
+    }
+
+    private func styled(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let plot = plotRect()
+        guard !plot.isEmpty else { return }
+
+        // Weekday labels (left), with the selected day emphasized.
+        let rowH = plot.height / 7
+        for (d, day) in days.enumerated() {
+            let selected = calendar.isDate(day, inSameDayAs: selectedDate)
+            AnalyticsDrawing.drawText(dayLabel(day: d, short: true),
+                at: NSPoint(x: leftPad - 8, y: plot.minY + rowH * CGFloat(d) + rowH / 2),
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: selected ? .semibold : .regular),
+                    .foregroundColor: selected ? palette.primaryText : palette.subtleText
+                ], align: .right)
+        }
+
+        // Hour ticks — only the requested positions, no full grid.
+        for hour in [0, 3, 6, 9, 12, 15, 18, 21, 23] {
+            let x = plot.minX + plot.width * CGFloat(hour) / 24
+            AnalyticsDrawing.drawText("\(hour)",
+                at: NSPoint(x: x, y: bounds.height - bottomPad / 2),
+                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.subtleText],
+                align: .center)
+        }
+
+        // Real records only.
+        for d in 0..<7 {
+            for h in 0..<24 {
+                let intensity = shownIntensity[d][h]
+                guard intensity > 0.001, let cat = categories[d][h] else { continue }
+                let rect = cellRect(day: d, hour: h, in: plot)
+                let base = palette.categoryColor(cat.colorHex)
+                let emphasized = hovered?.day == d && hovered?.hour == h
+                let alpha = min(1, intensity + (emphasized ? 0.12 : 0))
+                base.withAlphaComponent(alpha).setFill()
+                NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect, radius: min(3, rect.height / 2))).fill()
+            }
+        }
+    }
+
+    private func dayLabel(day: Int, short: Bool) -> String {
+        guard days.indices.contains(day) else { return "" }
+        let wd = calendar.component(.weekday, from: days[day]) - 1
+        let symbols = short ? calendar.shortWeekdaySymbols : calendar.weekdaySymbols
+        let name = symbols[wd % symbols.count]
+        if short { return name }
+        let c = calendar.dateComponents([.month, .day], from: days[day])
+        return "\(c.month ?? 0)月\(c.day ?? 0)日 \(name)"
+    }
+}
