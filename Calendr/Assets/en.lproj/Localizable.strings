@@ -53,7 +53,7 @@
 "edge_dock.date.open_calendar" = "Open Calendar";
 "edge_dock.date.prev_day" = "Previous Day";
 "edge_dock.date.next_day" = "Next Day";
-"edge_dock.tasks.title" = "Tasks";
+"edge_dock.tasks.title" = "Tasks & Ideas";
 "edge_dock.tasks.clear" = "Clear";
 "edge_dock.tasks.all_done" = "All done";
 "edge_dock.tasks.overdue_count" = "%ld overdue";
@@ -70,6 +70,28 @@
 "edge_dock.quick_add.open_full_editor" = "Open Full Editor…";
 "edge_dock.quick_add.reminder_placeholder" = "New reminder title…";
 "edge_dock.quick_add.event_placeholder" = "New event title…";
+
+// MARK: - Edge Dock v2 (Tasks, Events & Pomodoro)
+"edge_dock.tasks.capture_placeholder" = "Add task or idea, press Return...";
+"edge_dock.tasks.today_section" = "Today";
+"edge_dock.tasks.unscheduled_section" = "Unscheduled";
+"edge_dock.tasks.unschedule" = "Move to Unscheduled";
+"edge_dock.tasks.delete" = "Delete";
+"edge_dock.tasks.empty_today" = "No tasks for today";
+"edge_dock.tasks.empty_unscheduled" = "No unscheduled items";
+"edge_dock.events.in_progress" = "IN PROGRESS";
+"edge_dock.events.remaining_short" = "%@ left";
+"edge_dock.pomodoro.title" = "Pomodoro";
+"edge_dock.pomodoro.focusing" = "Focusing";
+"edge_dock.pomodoro.paused" = "Paused";
+"edge_dock.pomodoro.focus_cycle" = "25 min Focus";
+"edge_dock.pomodoro.today_focus" = "Today";
+"edge_dock.pomodoro.week_focus" = "This Week";
+"edge_dock.pomodoro.month_focus" = "This Month";
+"edge_dock.pomodoro.preview_note" = "Mock timer & focus stats preview";
+"edge_dock.pomodoro.pause" = "Pause";
+"edge_dock.pomodoro.resume" = "Resume";
+"edge_dock.pomodoro.reset" = "Reset";
 
 "inbox.title" = "Inbox";
 "inbox.empty" = "Empty";
