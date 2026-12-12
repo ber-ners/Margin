@@ -31,10 +31,12 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     private let countBadge = EdgeDockBubbleUI.makeHeaderBadge(text: "0")
     private let separator = EdgeDockBubbleUI.makeSeparator()
 
+    /// Informational only: local data needs no system permission, so this card never
+    /// replaces or disables the module — it just offers to include system events.
     private lazy var permissionCard = EdgeDockBubbleUI.makePermissionCard(
         symbolName: "calendar.badge.exclamationmark",
-        message: Strings.AccessRequired.calendars,
-        buttonTitle: Strings.Events.grantCalendarAccess,
+        message: Strings.EdgeDock.Events.accessMessage,
+        buttonTitle: Strings.AccessRequired.openSettings,
         accentColor: .systemOrange,
         target: self,
         action: #selector(handleGrantAccess)

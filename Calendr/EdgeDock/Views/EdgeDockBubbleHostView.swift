@@ -22,6 +22,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onQuickCreateEvent: ((String, Date) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenEvent: ((EventModel) -> Void)?
+    /// Forwarded only when the user taps an optional permission card. It never gates
+    /// module switching or local-first quick capture.
     var onOpenPrivacySettings: ((CalendarEntityType) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
     var onInboxSearchQueryChange: ((String) -> Void)?
