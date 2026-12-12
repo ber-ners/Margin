@@ -26,7 +26,7 @@ final class MotionRunner {
 
     init() {
         reduceMotion = MarginMotion.reduceMotionEnabled
-        NotificationCenter.default.addObserver(
+        NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(accessibilityOptionsChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -35,7 +35,7 @@ final class MotionRunner {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         timer?.invalidate()
     }
 
@@ -89,7 +89,7 @@ final class MotionRunner {
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
             self?.step()
         }
-        timer.tolerance = 1 / 120
+        timer.tolerance = 0.001
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -114,7 +114,7 @@ final class MotionRunner {
             let raw = CGFloat((now - animation.start) / animation.timing.duration)
             let progress = min(1, max(0, raw))
             animation.update(animation.timing.easing(progress))
-            if progress >= 1 {
+            if progress >= 1, animations[key]?.id == animation.id {
                 animations[key] = nil
                 animation.completion?()
             }

@@ -13,253 +13,120 @@ import QuartzCore
 final class DigitFlipView: NSView {
 
     var font: NSFont = .systemFont(ofSize: 30, weight: .bold) {
-        didSet { rebuildCells(preserveGlyphs: true) }
-    }
-
-    var textColor: NSColor = .labelColor {
         didSet {
-            for cell in cells {
-                cell.color = textColor
-            }
+            for cell in cells { cell.font = font }
+            measure()
         }
     }
 
-    var stringValue: String = "" {
-        didSet { applyValue(stringValue) }
+    var textColor: NSColor = .labelColor {
+        didSet { for cell in cells { cell.color = textColor } }
     }
 
     private let runner = MotionRunner()
-    private let instanceID = UUID()
-    private var cells: [DigitCell] = []
+    private var cells: [GlyphView] = []
     private var cellWidths: [CGFloat] = []
 
     override var isFlipped: Bool { true }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.isGeometryFlipped = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        runner.cancelAll()
-    }
-
     override var intrinsicContentSize: NSSize {
-        NSSize(width: cellWidths.reduce(0, +), height: ceil(font.ascender + font.descender + 4))
+        NSSize(width: cellWidths.reduce(0, +), height: ceil(font.ascender - font.descender))
     }
 
     override func layout() {
         super.layout()
         var x: CGFloat = 0
-        for (index, cell) in cells.enumerated() {
-            let width = index < cellWidths.count ? cellWidths[index] : cell.bounds.width
+        for (cell, width) in zip(cells, cellWidths) {
             cell.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
             x += width
         }
     }
 
-    // MARK: - Value application
-
-    private func applyValue(_ newValue: String) {
-        let oldGlyphs = cells.map(\.glyph)
-        let oldValue = oldGlyphs.joined()
-
-        guard oldValue != newValue else { return }
-
-        // Different length, first layout, or Reduce Motion: rebuild in place
-        // with no animation. The visual result is byte-for-byte the same string.
-        if oldGlyphs.count != Array(newValue).count || MarginMotion.reduceMotionEnabled {
-            setGlyphs(Array(newValue).map(String.init))
-            return
-        }
-
-        let forward = numericValue(newValue) >= numericValue(oldValue)
-        for (index, character) in Array(newValue).enumerated() {
-            let glyph = String(character)
-            let cell = cells[index]
-            guard cell.glyph != glyph else { continue }
-            cell.flip(
-                to: glyph,
-                forward: forward,
-                runner: runner,
-                key: "\(instanceID.uuidString)-\(index)"
-            )
-        }
-    }
-
-    private func setGlyphs(_ glyphs: [String]) {
-        for cell in cells {
-            runner.cancel("\(instanceID.uuidString)-\(cells.firstIndex(where: { $0 === cell }) ?? 0)")
-            cell.removeFromSuperview()
-        }
-        cells = glyphs.map { glyph in
-            let cell = DigitCell(glyph: glyph, font: font, color: textColor)
-            addSubview(cell)
-            return cell
-        }
-        cellWidths = glyphs.map { width(for: $0) }
+    private func measure() {
+        cellWidths = cells.map { ($0.target as NSString).size(withAttributes: [.font: font]).width }
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
-    private func rebuildCells(preserveGlyphs: Bool) {
-        let glyphs = preserveGlyphs ? cells.map(\.glyph) : Array(stringValue).map(String.init)
-        setGlyphs(glyphs.isEmpty ? Array(stringValue).map(String.init) : glyphs)
-    }
-
-    private func width(for glyph: String) -> CGFloat {
-        (glyph as NSString).size(withAttributes: [.font: font]).width
-    }
-
-    /// Used only to choose flip direction; stable across formatting changes.
-    private func numericValue(_ text: String) -> Int64 {
-        let digits = text.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 }
-        guard !digits.isEmpty else { return 0 }
-        return digits.reduce(Int64(0)) { $0 * 10 + Int64($1.value - 48) }
-    }
-}
-
-// MARK: - One character cell
-
-private final class DigitCell: NSView {
-
-    var glyph: String {
-        get { front.glyph }
-        set {
-            front.glyph = newValue
-            flipView?.removeFromSuperview()
-            flipView = nil
+    // Keep the date prefix alive even when the weekday or week number changes length.
+    func display(_ text: String, forward: Bool, animated: Bool) {
+        let glyphs = text.map { String($0) }
+        while cells.count > glyphs.count {
+            cells.removeLast().removeFromSuperview()
+            runner.cancel(String(cells.count))
         }
-    }
-
-    var font: NSFont {
-        didSet {
-            front.font = font
-            flipView?.font = font
-        }
-    }
-
-    var color: NSColor {
-        didSet {
-            front.color = color
-            flipView?.color = color
-        }
-    }
-
-    private let front = GlyphView()
-    private var flipView: GlyphView?
-
-    override var isFlipped: Bool { true }
-
-    init(glyph: String, font: NSFont, color: NSColor) {
-        self.font = font
-        self.color = color
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.isGeometryFlipped = true
-        layer?.masksToBounds = true
-
-        // Perspective lives on the cell so it applies to its glyph sublayers.
-        var perspective = CATransform3DIdentity
-        perspective.m34 = CGFloat(-1.0 / 600.0)
-        layer?.sublayerTransform = perspective
-
-        front.glyph = glyph
-        front.font = font
-        front.color = color
-        addSubview(front)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layout() {
-        super.layout()
-        front.frame = bounds
-        flipView?.frame = bounds
-    }
-
-    func flip(
-        to newGlyph: String,
-        forward: Bool,
-        runner: MotionRunner,
-        key: String
-    ) {
-        guard newGlyph != glyph else { return }
-
-        // Retarget: remove a half-finished incoming glyph and continue from the
-        // angle at which the currently visible glyph was actually rendered.
-        flipView?.removeFromSuperview()
-        let incoming = GlyphView()
-        incoming.glyph = newGlyph
-        incoming.font = font
-        incoming.color = color
-        incoming.frame = bounds
-        addSubview(incoming)
-        flipView = incoming
-
-        let direction: CGFloat = forward ? 1 : -1
-        let startingAngle = Self.angle(of: front.layer?.presentation()?.transform)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        front.layer?.transform = Self.rotation(startingAngle)
-        front.layer?.opacity = 1
-        incoming.layer?.transform = Self.rotation(-direction * .pi / 2)
-        incoming.layer?.opacity = 0
-        CATransaction.commit()
-
-        runner.run(key, timing: MarginMotion.digitFlip, update: { [weak self] progress in
-            guard let self else { return }
-            let firstFraction = CGFloat(MarginMotion.digitFlipFirstPhase / MarginMotion.digitFlip.duration)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if progress <= firstFraction {
-                let q = MarginMotion.easeInCubic(min(1, progress / firstFraction))
-                front.layer?.transform = Self.rotation(startingAngle + (direction * .pi / 2) * q)
-                front.layer?.opacity = Float(1 - q)
-                incoming.layer?.opacity = 0
-            } else {
-                let q = MarginMotion.easeOutCubic(min(1, (progress - firstFraction) / (1 - firstFraction)))
-                incoming.layer?.transform = Self.rotation(-direction * .pi / 2 * (1 - q))
-                incoming.layer?.opacity = Float(q)
-                front.layer?.opacity = 0
+        for (index, glyph) in glyphs.enumerated() {
+            if index == cells.count {
+                let cell = GlyphView()
+                cell.font = font
+                cell.color = textColor
+                cells.append(cell)
+                addSubview(cell)
             }
-            CATransaction.commit()
-        }, completion: { [weak self] in
-            guard let self else { return }
-            incoming.removeFromSuperview()
-            if flipView === incoming { flipView = nil }
-            front.glyph = newGlyph
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            front.layer?.transform = CATransform3DIdentity
-            front.layer?.opacity = 1
-            CATransaction.commit()
-        })
-    }
-
-    private static func rotation(_ angle: CGFloat) -> CATransform3D {
-        CATransform3DRotate(CATransform3DIdentity, angle, 1, 0, 0)
-    }
-
-    private static func angle(of transform: CATransform3D?) -> CGFloat {
-        guard let transform else { return 0 }
-        let value = CGFloat(transform.m12)
-        return asin(min(1, max(-1, value)))
+            let cell = cells[index]
+            let key = String(index)
+            if !animated || window?.isVisible != true || isHiddenOrHasHiddenAncestor ||
+                glyph.first?.isNumber != true || cell.glyph.first?.isNumber != true {
+                runner.cancel(key)
+                cell.target = glyph
+                cell.render(glyph, angle: 0)
+            } else if glyph != cell.target {
+                cell.flip(to: glyph, forward: forward, runner: runner, key: key)
+            }
+        }
+        measure()
     }
 }
 
 // MARK: - Glyph drawing
 
 private final class GlyphView: NSView {
+
+    var target = ""
+    private var angle: CGFloat = 0
+
+    func render(_ value: String, angle: CGFloat) {
+        if glyph != value { glyph = value }
+        self.angle = angle
+        guard let layer else { return }
+        // AppKit owns the backing layer's anchor. Rotate about the glyph center.
+        let y = bounds.height * (0.5 - layer.anchorPoint.y)
+        var transform = CATransform3DIdentity
+        if angle != 0 {
+            transform = CATransform3DMakeTranslation(0, y, 0)
+            transform.m34 = -1 / max(160, bounds.height * 12)
+            transform = CATransform3DRotate(transform, angle, 1, 0, 0)
+            transform = CATransform3DTranslate(transform, 0, -y, 0)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = transform
+        CATransaction.commit()
+    }
+
+    func flip(to value: String, forward: Bool, runner: MotionRunner, key: String) {
+        target = value
+        let start = angle
+        let visible = glyph
+        let edge: CGFloat = forward ? .pi / 2 : -.pi / 2
+        // Reversing before the handoff only needs to unfold the visible face.
+        if visible == value {
+            runner.run(key, timing: MarginMotion.focus) { [weak self] t in
+                self?.render(value, angle: start * (1 - t))
+            }
+            return
+        }
+        let split = CGFloat(MarginMotion.digitFlipFirstPhase / MarginMotion.digitFlip.duration)
+        runner.run(key, timing: MarginMotion.digitFlip) { [weak self] t in
+            if t < split {
+                let q = MarginMotion.easeInQuad(t / split)
+                self?.render(visible, angle: MarginMotion.lerp(start, edge, q))
+            } else {
+                let q = MarginMotion.easeOutQuad((t - split) / (1 - split))
+                self?.render(value, angle: -edge * (1 - q))
+            }
+        }
+    }
 
     var glyph: String = "" {
         didSet { needsDisplay = true }

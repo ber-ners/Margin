@@ -41,7 +41,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private let motionRunner = MotionRunner()
     private let modeSelectionPill = CALayer()
-    private var previousVisibleDates: [Date] = []
+    private var headingFocus: Date?
     private var previousMode: WorkspaceCalendarMode = .week
     private var previousShowWeekend = true
     private var displayDays: [Date] = []
@@ -382,20 +382,29 @@ final class WorkspaceCalendarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
-        Observable.combineLatest(viewModel.visibleDates, viewModel.focusDate, viewModel.calendarMode)
-            .bind { [weak self] dates, focus, mode in
+        Observable.combineLatest(viewModel.focusDate, viewModel.calendarMode, viewModel.showWeekend)
+            .bind { [weak self] focus, mode, weekend in
                 guard let self else { return }
                 let cal = viewModel.dateProvider.calendar
-                monthTitle.stringValue = DateFormatter(format: "yyyy.MM", calendar: cal).string(from: focus)
+                let dates = WorkspaceViewModel.computeVisibleDates(
+                    focus: focus, mode: mode, includeWeekend: weekend, calendar: cal
+                )
+                let forward = focus >= (headingFocus ?? focus)
+                let animate = headingFocus != nil && headingFocus != focus
+                headingFocus = focus
+                let title = DateFormatter(format: "yyyy.MM", calendar: cal).string(from: focus)
+                monthTitle.display(title, forward: forward, animated: animate)
                 periodLabel.isHidden = mode == .month
                 let dayFormatter = DateFormatter(format: "MM.dd", calendar: cal)
+                let period: String
                 if mode == .week, let start = dates.first, let end = dates.last {
                     let number = cal.component(.weekOfYear, from: start)
-                    periodLabel.stringValue = "\(dayFormatter.string(from: start)) - \(dayFormatter.string(from: end)) · W\(number)"
+                    period = "\(dayFormatter.string(from: start)) - \(dayFormatter.string(from: end)) · W\(number)"
                 } else {
                     let weekday = DateFormatter(template: "EEE", calendar: cal).string(from: focus)
-                    periodLabel.stringValue = "\(dayFormatter.string(from: focus)) · \(weekday)"
+                    period = "\(dayFormatter.string(from: focus)) · \(weekday)"
                 }
+                periodLabel.display(period, forward: forward, animated: animate)
             }
             .disposed(by: disposeBag)
 
