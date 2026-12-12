@@ -160,7 +160,6 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         // Mock controls
         let leftSpacer = NSView()
         let rightSpacer = NSView()
-        leftSpacer.width(equalTo: rightSpacer.widthAnchor)
         pauseResumeButton.target = self
         pauseResumeButton.action = #selector(handlePauseResume)
         pauseResumeButton.setAccessibilityIdentifier("edgeDock.pomodoro.pauseResume")
@@ -170,6 +169,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         let controlRow = NSStackView(views: [leftSpacer, pauseResumeButton, resetButton, rightSpacer])
             .with(alignment: .centerY)
             .with(spacing: 8)
+        leftSpacer.width(equalTo: rightSpacer.widthAnchor)
 
         // Focus stats
         todayCaption.font = .systemFont(ofSize: 9.5, weight: .medium)
