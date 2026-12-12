@@ -208,14 +208,19 @@ private final class DigitCell: NSView {
 
         let direction: CGFloat = forward ? 1 : -1
         let startingAngle = Self.angle(of: front.layer?.presentation()?.transform)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         front.layer?.transform = Self.rotation(startingAngle)
         front.layer?.opacity = 1
         incoming.layer?.transform = Self.rotation(-direction * .pi / 2)
         incoming.layer?.opacity = 0
+        CATransaction.commit()
 
         runner.run(key, timing: MarginMotion.digitFlip, update: { [weak self] progress in
             guard let self else { return }
             let firstFraction = CGFloat(MarginMotion.digitFlipFirstPhase / MarginMotion.digitFlip.duration)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             if progress <= firstFraction {
                 let q = MarginMotion.easeInCubic(min(1, progress / firstFraction))
                 front.layer?.transform = Self.rotation(startingAngle + (direction * .pi / 2) * q)
@@ -227,13 +232,17 @@ private final class DigitCell: NSView {
                 incoming.layer?.opacity = Float(q)
                 front.layer?.opacity = 0
             }
+            CATransaction.commit()
         }, completion: { [weak self] in
             guard let self else { return }
             incoming.removeFromSuperview()
             if flipView === incoming { flipView = nil }
             front.glyph = newGlyph
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             front.layer?.transform = CATransform3DIdentity
             front.layer?.opacity = 1
+            CATransaction.commit()
         })
     }
 
