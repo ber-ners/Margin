@@ -118,7 +118,6 @@ struct WorkspaceFocusBlockItem: Equatable, Identifiable, Sendable {
     var endDate: Date
     var isActive: Bool
     var notes: String?
-    var trackedSessionId: UUID?
 }
 
 enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {

@@ -199,8 +199,7 @@ final class WorkspaceViewModel {
                     startDate: start,
                     endDate: max(start.addingTimeInterval(60), end),
                     isActive: true,
-                    notes: focusingNote,
-                    trackedSessionId: state.sessionId
+                    notes: focusingNote
                 )
             }
             .distinctUntilChanged()
@@ -819,10 +818,15 @@ final class WorkspaceViewModel {
         closedSessions: [FocusSession],
         liveFocus: WorkspaceFocusBlockItem?
     ) -> ([FocusSession], WorkspaceFocusBlockItem?) {
-        guard let liveFocus, let trackedId = liveFocus.trackedSessionId else {
-            return (closedSessions, liveFocus)
+        guard let liveFocus else { return (closedSessions, nil) }
+        // FocusRecording.start persists the initial segment at the exact same
+        // timestamp as the live preview. Match by that timestamp (and target)
+        // so the stored row never paints a second card beside the running one.
+        let deduped = closedSessions.filter { session in
+            guard session.listId == liveFocus.listId,
+                  session.taskId == liveFocus.taskId else { return true }
+            return session.startDate != liveFocus.startDate
         }
-        let deduped = closedSessions.filter { $0.id != trackedId }
         return (deduped, liveFocus)
     }
 

@@ -52,7 +52,6 @@ final class PomodoroTimer {
 
     let state: Observable<PomodoroSnapshot>
     var hasActiveSession: Bool { sessionId != nil }
-    var currentSessionId: UUID? { sessionId }
 
     private let recorder: FocusRecording
     private let now: () -> Date

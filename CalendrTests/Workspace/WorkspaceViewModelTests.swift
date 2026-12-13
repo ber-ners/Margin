@@ -589,10 +589,11 @@ struct WorkspaceViewModelTests {
         )
 
         timer.start()
+        #expect(try focusStore.allSessions().count == 1)
         var timelineItems: [WorkspaceCalendarItem] = []
         let loaded = expectation(description: "live focus published")
         let token = vm.calendarItems.subscribe(onNext: { items in
-            let focusCards = items.filter { $0.rawUUID == timer.currentSessionId || $0.isActiveFocus }
+            let focusCards = items.filter(\.isFocusSession)
             guard focusCards.count == 1, focusCards.first?.isActiveFocus == true else { return }
             timelineItems = items
             loaded.fulfill()
