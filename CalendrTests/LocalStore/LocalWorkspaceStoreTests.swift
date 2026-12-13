@@ -204,6 +204,108 @@ struct LocalWorkspaceStoreTests {
         #expect(try store.all(LocalEvent.self).isEmpty)
     }
 
+    @Test func databaseMigrationConstraintsAndTransactionIntegrity() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let legacyURL = folder.appendingPathComponent("v1.sqlite")
+        let legacy = try LocalDatabase(url: legacyURL)
+        let seeded = try LocalWorkspaceStore(database: legacy)
+        let preserved = try seeded.createTask(title: "Preserved")
+        try legacy.execute("DROP TABLE focus_sessions")
+        try legacy.execute("PRAGMA user_version = 1")
+        let migrated = try LocalDatabase(url: legacyURL)
+        #expect(try migrated.rows("PRAGMA user_version") == ["2"])
+        let reopened = try LocalWorkspaceStore(database: migrated)
+        #expect(try reopened.record(LocalTask.self, preserved.id).title == "Preserved")
+        #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='table' AND name='focus_sessions'").count == 1)
+        #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='index' AND name='focus_group'").count == 1)
+
+        try migrated.execute("PRAGMA user_version = 99")
+        #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: legacyURL) }
+        try migrated.execute("PRAGMA user_version = 2")
+        let store = try LocalWorkspaceStore(database: migrated, now: { self.date })
+        let task = try store.createTask(title: "Interval")
+        #expect(throws: LocalStoreError.database("")) {
+            try migrated.execute("INSERT INTO blocks(id,payload) VALUES ('bad','{\"id\":\"bad\",\"taskId\":\"\(task.id.uuidString)\",\"startDate\":100,\"endDate\":50}')")
+        }
+        #expect(try migrated.readTransaction { db in try db.rows("SELECT 1") } == ["1"])
+        let nested = try migrated.inTransaction { outer in
+            try outer.inTransaction { inner in try inner.rows("SELECT 2") }
+        }
+        #expect(nested == ["2"])
+        #expect(try migrated.rows("SELECT count(*) FROM tasks") == ["2"])
+    }
+
+    @Test func completionSyncsPerBlockAndCollectionsProtectLastKind() async throws {
+        let store = try store()
+        let provider = LocalCalendarServiceProvider(store: store, dateProvider: MockDateProvider(now: date))
+        let task = try store.createTask(title: "Segments")
+        let first = try store.createTimeBlock(taskId: task.id, startDate: date, endDate: date + 60)
+        let second = try store.createTimeBlock(taskId: task.id, startDate: date + 120, endDate: date + 180)
+        try await provider.completeReminder(id: task.id.uuidString, complete: true).value
+        #expect(try store.record(LocalTimeBlock.self, first.id).isCompleted == true)
+        #expect(try store.record(LocalTimeBlock.self, second.id).isCompleted == true)
+        try await provider.completeReminder(id: task.id.uuidString, complete: false).value
+        #expect(try store.record(LocalTimeBlock.self, first.id).isCompleted == false)
+        #expect(try store.record(LocalTimeBlock.self, second.id).isCompleted == false)
+
+        let lists = try store.collectionSnapshot().filter { $0.kind == .taskList }
+        for list in lists.dropLast() { try store.deleteCollection(id: list.id, reassignTo: lists.last!.id) }
+        let last = try #require(try store.collectionSnapshot().first { $0.kind == .taskList })
+        #expect(throws: LocalStoreError.invalidCollection) { try store.deleteCollection(id: last.id) }
+        let calendar = try #require(try store.collectionSnapshot().first { $0.kind == .calendar })
+        #expect(throws: LocalStoreError.invalidCollection) { try store.deleteCollection(id: calendar.id) }
+        let reassigned = try store.taskSnapshot()
+        #expect(Set(reassigned.map(\.sortOrder)).count == reassigned.count)
+    }
+
+    @Test func allDayRoundTripAndCrossDayDueVisibility() async throws {
+        var calendar = Calendar.gregorian
+        calendar.timeZone = .gmt
+        let start: Date = .make(year: 2026, month: 12, day: 15, timeZone: .gmt)
+        let providerDate = MockDateProvider(calendar: calendar, now: start)
+        let store = try store()
+        let provider = LocalCalendarServiceProvider(store: store, dateProvider: providerDate)
+        let cal = try #require(provider.defaultCalendar(forNew: .event))
+        try await provider.createEvent(title: "All day", calendar: cal.id, start: start, end: start.addingTimeInterval(72 * 3600),
+                                       isAllDay: true, location: nil, url: nil, notes: nil, alertOffset: nil, timeZone: .gmt).value
+        let event = try #require(try store.all(LocalEvent.self).first)
+        #expect(event.endDate == start.addingTimeInterval(72 * 3600))
+        for _ in 0..<3 {
+            try await provider.updateEvent(id: event.id.uuidString, eventIdentifier: nil, occurrenceDate: event.startDate,
+                                           originalStart: event.startDate, title: event.title, calendar: cal.id,
+                                           start: event.startDate, end: event.endDate, isAllDay: true, location: nil,
+                                           url: nil, notes: nil, alertOffset: nil, timeZone: .gmt, fields: [.end]).value
+        }
+        #expect(try store.record(LocalEvent.self, event.id).endDate == event.endDate)
+
+        let list = try #require(provider.defaultCalendar(forNew: .reminder))
+        let due = start.addingTimeInterval(3600)
+        let task = try store.createTask(title: "Due day", dueDate: due)
+        _ = try store.createTimeBlock(taskId: task.id, startDate: start.addingTimeInterval(25 * 3600), endDate: start.addingTimeInterval(26 * 3600))
+        let ids = [list.id]
+        let dueDay = try await provider.events(from: start, to: start.addingTimeInterval(24 * 3600), calendars: ids).value
+        #expect(dueDay.contains { $0.id == task.id.uuidString })
+        let blockDay = try await provider.dueAndOverdueReminders(on: start.addingTimeInterval(25 * 3600), calendars: ids).value
+        #expect(blockDay.contains { $0.id == task.id.uuidString })
+    }
+
+    @Test func completedBlocksAreExcludedFromAlerts() async throws {
+        let store = try store()
+        let task = try store.createTask(title: "Done")
+        let block = try store.createTimeBlock(taskId: task.id, startDate: date + 60, endDate: date + 120, alertOffset: 0)
+        #expect(try store.upcomingAlerts(after: date, through: date + 300).count == 1)
+        try store.setTaskCompleted(id: task.id, completed: true, at: date)
+        #expect(try store.upcomingAlerts(after: date, through: date + 300).isEmpty)
+        try store.setTaskCompleted(id: task.id, completed: false, at: date)
+        try store.mutate {
+            var completed = try store.record(LocalTimeBlock.self, block.id)
+            completed.isCompleted = true
+            try store.save(completed)
+        }
+        #expect(try store.upcomingAlerts(after: date, through: date + 300).isEmpty)
+    }
+
     @Test func schedulerFiltersByFireDateAndReconcilesOwnedRequests() async throws {
         let store = try store()
         let task = try store.createTask(title: "Segment")

@@ -3,11 +3,38 @@ import SQLite3
 
 enum LocalStoreError: Error, Equatable {
     case database(String), unsupportedSchema, missingRecord, invalidCollection, invalidOrder, invalidDateRange, unsupportedEdit
+
+    /// Callers distinguish failure categories; SQLite message text is diagnostic.
+    static func == (lhs: LocalStoreError, rhs: LocalStoreError) -> Bool {
+        switch (lhs, rhs) {
+        case (.database, .database): return true
+        case (.unsupportedSchema, .unsupportedSchema),
+             (.missingRecord, .missingRecord),
+             (.invalidCollection, .invalidCollection),
+             (.invalidOrder, .invalidOrder),
+             (.invalidDateRange, .invalidDateRange),
+             (.unsupportedEdit, .unsupportedEdit): return true
+        default: return false
+        }
+    }
+}
+
+enum LocalSQLValue {
+    case text(String)
+    case double(Double)
+    case int64(Int64)
+    case data(Data)
+    case null
+
+    static func date(_ date: Date) -> LocalSQLValue { .double(date.timeIntervalSinceReferenceDate) }
+    static func optionalDate(_ date: Date?) -> LocalSQLValue { date.map(Self.date) ?? .null }
 }
 
 final class LocalDatabase {
     private let handle: OpaquePointer
     private let lock = NSRecursiveLock()
+    private var transactionDepth = 0
+    private var transactionIsReadOnly = false
 
     convenience init() throws {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -50,20 +77,58 @@ final class LocalDatabase {
         }
     }
 
-    deinit { sqlite3_close(handle) }
+    deinit { sqlite3_close_v2(handle) }
 
-    func inTransaction<T>(_ work: (LocalDatabase) throws -> T) throws -> T {
+    /// Re-entrant under NSRecursiveLock: a nested write joins the outer
+    /// transaction, while a read nested in a write never issues its own BEGIN.
+    func inTransaction<T>(readOnly: Bool = false, _ work: (LocalDatabase) throws -> T) throws -> T {
         try lock.withLock {
-            try execute("BEGIN IMMEDIATE")
+            if transactionDepth > 0 {
+                guard !readOnly || transactionIsReadOnly else { return try work(self) }
+                transactionDepth += 1
+                do {
+                    let result = try work(self)
+                    transactionDepth -= 1
+                    return result
+                } catch {
+                    transactionDepth -= 1
+                    throw error
+                }
+            }
+            let savepoint = transactionDepth > 0
+            if savepoint {
+                try execute("SAVEPOINT margin_nested_\(transactionDepth + 1)")
+            } else {
+                try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
+                transactionIsReadOnly = readOnly
+            }
+            transactionDepth += 1
             do {
                 let result = try work(self)
-                try execute("COMMIT")
+                transactionDepth -= 1
+                if savepoint {
+                    try execute("RELEASE SAVEPOINT margin_nested_\(transactionDepth + 1)")
+                } else {
+                    transactionIsReadOnly = false
+                    try execute("COMMIT")
+                }
                 return result
             } catch {
-                _ = try? execute("ROLLBACK")
+                transactionDepth -= 1
+                if savepoint {
+                    _ = try? execute("ROLLBACK TO SAVEPOINT margin_nested_\(transactionDepth + 1)")
+                    _ = try? execute("RELEASE SAVEPOINT margin_nested_\(transactionDepth + 1)")
+                } else {
+                    transactionIsReadOnly = false
+                    _ = try? execute("ROLLBACK")
+                }
                 throw error
             }
         }
+    }
+
+    func readTransaction<T>(_ work: (LocalDatabase) throws -> T) throws -> T {
+        try inTransaction(readOnly: true, work)
     }
 
     // Each model is encoded once. Generated columns give SQLite ownership of
@@ -111,20 +176,20 @@ final class LocalDatabase {
     }
 
     @discardableResult
-    func execute(_ sql: String, _ values: [String] = []) throws -> Int {
+    func execute(_ sql: String, _ values: [LocalSQLValue] = []) throws -> Int {
         try lock.withLock {
             _ = try rows(sql, values)
             return Int(sqlite3_changes(handle))
         }
     }
 
-    func rows(_ sql: String, _ values: [String] = []) throws -> [String] {
+    func rows(_ sql: String, _ values: [LocalSQLValue] = []) throws -> [String] {
         try query(sql, values) { sqlite3_column_text($0, 0).map { String(cString: $0) } }
     }
 
     func noteFiles(task: Bool, id: UUID) throws -> [NoteFile] {
         let column = task ? "task_id" : "event_id"
-        let data: [Data] = try query("SELECT contents FROM note_files WHERE \(column)=?", [id.uuidString]) {
+        let data: [Data] = try query("SELECT contents FROM note_files WHERE \(column)=?", [.text(id.uuidString)]) {
             guard let bytes = sqlite3_column_blob($0, 0) else { throw LocalStoreError.unsupportedEdit }
             return Data(bytes: bytes, count: Int(sqlite3_column_bytes($0, 0)))
         }
@@ -136,15 +201,15 @@ final class LocalDatabase {
     func saveNoteFiles(_ files: [NoteFile], task: Bool, id: UUID) throws {
         let column = task ? "task_id" : "event_id"
         if files.isEmpty {
-            try execute("DELETE FROM note_files WHERE \(column)=?", [id.uuidString])
+            try execute("DELETE FROM note_files WHERE \(column)=?", [.text(id.uuidString)])
         } else {
             let data = try PropertyListEncoder().encode(files)
             let _: [String] = try query("INSERT OR REPLACE INTO note_files(\(column),contents) VALUES (?,?)",
-                                        [id.uuidString], blob: data) { _ in nil }
+                                        [.text(id.uuidString), .data(data)]) { _ in nil }
         }
     }
 
-    private func query<T>(_ sql: String, _ values: [String], blob: Data? = nil,
+    private func query<T>(_ sql: String, _ values: [LocalSQLValue],
                           read: (OpaquePointer) throws -> T?) throws -> [T] {
         try lock.withLock {
             var statement: OpaquePointer?
@@ -152,13 +217,23 @@ final class LocalDatabase {
             func failure() -> LocalStoreError { .database(String(cString: sqlite3_errmsg(handle))) }
             guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
             for (offset, value) in values.enumerated() {
+                let index = Int32(offset + 1)
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-                guard sqlite3_bind_text(statement, Int32(offset + 1), value, -1, transient) == SQLITE_OK else { throw failure() }
-            }
-            if let blob {
-                let status = blob.withUnsafeBytes {
-                    sqlite3_bind_blob(statement, Int32(values.count + 1), $0.baseAddress, Int32($0.count),
-                                      unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                let status: Int32
+                switch value {
+                case .text(let text):
+                    status = text.withCString { sqlite3_bind_text(statement, index, $0, -1, transient) }
+                case .double(let number):
+                    status = sqlite3_bind_double(statement, index, number)
+                case .int64(let number):
+                    status = sqlite3_bind_int64(statement, index, number)
+                case .data(let data):
+                    status = data.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress, raw.count <= Int32.max else { return SQLITE_TOOBIG }
+                        return sqlite3_bind_blob64(statement, index, base, sqlite3_uint64(raw.count), transient)
+                    }
+                case .null:
+                    status = sqlite3_bind_null(statement, index)
                 }
                 guard status == SQLITE_OK else { throw failure() }
             }

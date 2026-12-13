@@ -17,7 +17,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     @MainActor func requestAccess() {}
 
     private func read<T>(_ query: @escaping () throws -> T) -> Single<T> {
-        Single.deferred { .just(try self.store.database.inTransaction { _ in try query() }) }
+        Single.deferred { .just(try self.store.database.readTransaction { _ in try query() }) }
             .observe(on: scheduler)
     }
 
@@ -51,16 +51,31 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     func events(from start: Date, to end: Date, calendars: [String]) -> Single<[EventModel]> {
         read {
             let selected = try self.selected(calendars)
-            let scheduledIDs = try self.scheduledTaskIDs()
-            let reminders = try self.reminders(selected) { task in
-                guard !scheduledIDs.contains(task.id.uuidString),
+            let blocks = try self.blocksByTask(from: start, to: end)
+            let reminders = try self.reminders(selected, scheduledBlocks: blocks) { task in
+                guard !blocks.keys.contains(task.id),
                       let due = task.dueDate,
                       let anchor = task.isCompleted ? task.completedAt : due
                 else { return false }
+                // A task stays visible on its due day even when its block is
+                // scheduled on another day; the block still supplies geometry.
+                if let block = blocks[task.id] {
+                    return start <= due && due < end
+                        || start <= block.startDate && block.startDate < end
+                }
                 return start <= anchor && anchor < end
             }
             return try (self.scheduled(start, end, selected) + reminders).sorted(by: chronological)
         }
+    }
+
+    private func blocksByTask(from start: Date, to end: Date) throws -> [UUID: LocalTimeBlock] {
+        guard start < end else { return [:] }
+        var result: [UUID: LocalTimeBlock] = [:]
+        for block in try store.intersecting(LocalTimeBlock.self, start, end) {
+            if result[block.taskId] == nil { result[block.taskId] = block }
+        }
+        return result
     }
 
     private func scheduledTaskIDs() throws -> Set<String> {
@@ -119,7 +134,10 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             }
             let scheduledIDs = try self.scheduledTaskIDs()
             return try self.reminders(selected, scheduledBlocks: firstBlockByTask) { task in
-                guard !scheduledIDs.contains(task.id.uuidString), let due = task.dueDate else { return false }
+                guard let due = task.dueDate else { return false }
+                let block = firstBlockByTask[task.id]
+                if block != nil { return true }
+                guard !scheduledIDs.contains(task.id.uuidString) else { return false }
                 return due < day.end && (!task.isCompleted || due >= day.start)
             }
         }
@@ -138,6 +156,10 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
 
     private func dueDate(_ date: Date, allDay: Bool) -> Date {
         allDay ? dateProvider.calendar.startOfDay(for: date) : date
+    }
+
+    private func blocks(forTask id: UUID) throws -> [LocalTimeBlock] {
+        try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)])
     }
 
     func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
@@ -176,19 +198,34 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             task.notes = notes
             if updateDueDate {
                 task.dueDate = date.map { self.dueDate($0, allDay: isAllDay) }
-                task.isAllDayDue = isAllDay
+                task.isAllDayDue = task.dueDate != nil && isAllDay
             }
         }
     }
 
     func completeReminder(id: String, complete: Bool, allowLegacyRecovery: Bool) -> Completable {
-        write { try self.store.setTaskCompleted(id: uuid(id), completed: complete, at: self.dateProvider.now) }
+        write {
+            let key = try uuid(id)
+            try self.store.mutate {
+                let date = self.dateProvider.now
+                for var block in try self.blocks(forTask: key) {
+                    block.isCompleted = complete
+                    block.updatedAt = date
+                    try self.store.save(block)
+                }
+                var task = try self.store.record(LocalTask.self, key)
+                task.isCompleted = complete
+                task.completedAt = complete ? date : nil
+                task.updatedAt = date
+                try self.store.save(task)
+            }
+        }
     }
 
     func rescheduleReminder(id: String, to: Date, isAllDay: Bool, preserveCompletion: Bool, preserveAlarms: Bool) -> Completable {
         editTask(id) { task in
             task.dueDate = self.dueDate(to, allDay: isAllDay)
-            task.isAllDayDue = isAllDay
+            task.isAllDayDue = task.dueDate != nil && isAllDay
             if !preserveCompletion { task.isCompleted = false; task.completedAt = nil }
         }
     }
@@ -197,7 +234,9 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         editTask(id) { task in
             task.dueDate = nil
             task.isAllDayDue = false
-            try self.store.database.execute("DELETE FROM blocks WHERE task_id = ?", [task.id.uuidString])
+            for block in try self.blocks(forTask: task.id) {
+                try self.store.deleteTimeBlock(id: block.id)
+            }
         }
     }
 
@@ -209,7 +248,15 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         guard allDay else { return (start, end) }
         var calendar = dateProvider.calendar
         if let zone { calendar.timeZone = zone }
-        guard let lastDay = calendar.dateInterval(of: .day, for: end) else { throw LocalStoreError.invalidDateRange }
+        // EKCalendar treats an all-day end at midnight as exclusive: the
+        // displayed last day is the previous one. Keep that convention when
+        // round-tripping so repeated edits cannot grow the event.
+        let exclusive = calendar.component(.hour, from: end) == 0
+            && calendar.component(.minute, from: end) == 0
+            && calendar.component(.second, from: end) == 0
+            && end > start
+        let adjustedEnd = exclusive ? end.addingTimeInterval(-24 * 3600) : end
+        guard let lastDay = calendar.dateInterval(of: .day, for: adjustedEnd) else { throw LocalStoreError.invalidDateRange }
         return (calendar.startOfDay(for: start), lastDay.end)
     }
 
@@ -253,9 +300,15 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                     try self.store.validate(event.collectionId, kind: .calendar)
                 }
                 let zone = fields.contains(.timeZone) ? timeZone : event.timeZoneIdentifier.flatMap(TimeZone.init(identifier:))
-                let (start, end) = try self.eventDates(start, end, allDay: fields.contains(.isAllDay) ? isAllDay : event.isAllDay, zone: zone)
-                if fields.contains(.start) { event.startDate = start }
-                if fields.contains(.end) { event.endDate = end }
+                let wasAllDay = event.isAllDay
+                let wantsAllDay = fields.contains(.isAllDay) ? isAllDay : wasAllDay
+                var effectiveStart = start
+                var effectiveEnd = end
+                if wasAllDay, !fields.contains(.start) { effectiveStart = event.startDate }
+                if wasAllDay, !fields.contains(.end) { effectiveEnd = event.endDate }
+                let (normalizedStart, normalizedEnd) = try self.eventDates(effectiveStart, effectiveEnd, allDay: wantsAllDay, zone: zone)
+                if fields.contains(.start) || wasAllDay != wantsAllDay { event.startDate = normalizedStart }
+                if fields.contains(.end) || wasAllDay != wantsAllDay { event.endDate = normalizedEnd }
                 if fields.contains(.isAllDay) { event.isAllDay = isAllDay }
                 if fields.contains(.location) { event.location = location }
                 if fields.contains(.url) { event.url = url }
@@ -273,7 +326,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             if let block = try timeBlockId(id) { try self.store.deleteTimeBlock(id: block) }
             else {
                 let key = try uuid(id)
-                if try self.store.all(LocalTask.self, "WHERE id=?", [key.uuidString]).isEmpty {
+                if try self.store.all(LocalTask.self, "WHERE id=?", [.text(key.uuidString)]).isEmpty {
                     try self.store.deleteEvent(id: key)
                 } else { try self.store.deleteTask(id: key) }
             }

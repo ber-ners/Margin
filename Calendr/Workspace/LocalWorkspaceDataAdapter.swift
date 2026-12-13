@@ -79,7 +79,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         timeBlocks = store.changeObservable
             .startWith(())
             .map { [store] _ in
-                try store.database.inTransaction { _ in
+                try Self.read(store: store, empty: { [] }) { store in
                     let taskMap = Dictionary(uniqueKeysWithValues: try store.taskSnapshot().map { ($0.id, $0) })
                     return try store.all(LocalTimeBlock.self).compactMap { block in
                         guard let task = taskMap[block.taskId] else { return nil }
@@ -104,7 +104,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         events = store.changeObservable
             .startWith(())
             .map { [store] _ in
-                try store.all(LocalEvent.self).map {
+                try Self.read(store: store, empty: { [] }) { _ in try store.all(LocalEvent.self) }.map {
                     WorkspaceCalendarEventItem(
                         id: $0.id,
                         listId: $0.collectionId,
@@ -122,6 +122,17 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             .distinctUntilChanged()
             .observe(on: scheduler)
             .share(replay: 1)
+    }
+
+    /// Read-only streams never terminate on a transient SQLite failure: emit
+    /// an empty collection for the affected stream and keep the pipeline alive.
+    private static func read<T>(store: LocalWorkspaceStore, empty: @escaping () -> T,
+                                _ query: (LocalWorkspaceStore) throws -> T) throws -> T {
+        do { return try store.database.readTransaction { _ in try query(store) } }
+        catch {
+            NSLog("Margin workspace adapter read failed: %@", error.localizedDescription)
+            return empty()
+        }
     }
 
     @discardableResult
@@ -195,7 +206,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             let date = store.now()
             // Materialize every session's state first so none keeps following the old task state.
             var allDone = true
-            for var block in try store.all(LocalTimeBlock.self).filter({ $0.taskId == target.taskId }) {
+            for var block in try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(target.taskId.uuidString)]) {
                 block.isCompleted = block.id == id ? isCompleted : (block.isCompleted ?? task.isCompleted)
                 block.updatedAt = date
                 allDone = allDone && block.isCompleted == true
@@ -211,7 +222,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     func setTaskCompleted(id: UUID, isCompleted: Bool) {
         try? store.mutate {
             let date = store.now()
-            for var block in try store.all(LocalTimeBlock.self).filter({ $0.taskId == id }) {
+            for var block in try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
                 block.isCompleted = isCompleted
                 block.updatedAt = date
                 try store.save(block)
@@ -436,7 +447,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                 title: task.title,
                 startDate: block.startDate,
                 endDate: block.endDate,
-                isCompleted: task.isCompleted,
+                isCompleted: block.isCompleted ?? task.isCompleted,
                 notes: task.notes,
                 alertOffset: block.alertOffset
             )
