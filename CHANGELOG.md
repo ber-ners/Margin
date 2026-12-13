@@ -11,6 +11,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Page through five consecutive days in the workspace calendar without skipping weekends.
+
 - Use icon buttons to start, pause, resume or end focus early, reset a paused timer, or restore the default duration before starting.
 
 - Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.

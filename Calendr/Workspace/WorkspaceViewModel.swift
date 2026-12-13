@@ -12,6 +12,8 @@ import RxSwift
 
 final class WorkspaceViewModel {
 
+    private static let fiveDaySpan = 5
+
     // MARK: - Navigation & Filter State
 
     let selectedBucket = BehaviorSubject<WorkspaceBucket>(value: .inbox)
@@ -328,8 +330,9 @@ final class WorkspaceViewModel {
             component = .day
             value = direction
         case .week:
-            component = .weekOfYear
-            value = direction
+            let fullWeek = (try? showWeekend.value()) ?? true
+            component = fullWeek ? .weekOfYear : .day
+            value = fullWeek ? direction : direction * Self.fiveDaySpan
         case .month:
             component = .month
             value = direction
@@ -737,16 +740,11 @@ final class WorkspaceViewModel {
         case .day:
             return [dayStart]
         case .week:
-            // Anchor Monday-start workweek (weekday 2 = Monday) when showing 5-day view like the mockup.
-            var monCal = calendar
-            if !includeWeekend {
-                monCal.firstWeekday = 2
-            }
-            guard let weekInterval = monCal.dateInterval(of: .weekOfYear, for: dayStart) else {
-                return [dayStart]
-            }
-            let count = includeWeekend ? 7 : 5
-            return (0..<count).compactMap { monCal.date(byAdding: .day, value: $0, to: weekInterval.start) }
+            let start = includeWeekend
+                ? calendar.dateInterval(of: .weekOfYear, for: dayStart)?.start ?? dayStart
+                : dayStart
+            let count = includeWeekend ? 7 : fiveDaySpan
+            return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
         case .month:
             guard let monthInterval = calendar.dateInterval(of: .month, for: dayStart),
                   let firstWeek = calendar.dateInterval(of: .weekOfYear, for: monthInterval.start),

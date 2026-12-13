@@ -417,6 +417,38 @@ struct WorkspaceViewModelTests {
         #expect(reordered.map(\.id) == [t1.id, t3.id, t2.id])
     }
 
+    @Test @MainActor func fiveDayPagingIncludesWeekendsInBothDirections() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .utc
+        calendar.firstWeekday = 2
+        func december(_ day: Int) -> Date { .make(year: 2026, month: 12, day: day) }
+        let vm = WorkspaceViewModel(
+            dataProvider: InMemoryWorkspaceDataProvider(),
+            dateProvider: MockDateProvider(calendar: calendar, now: december(7))
+        )
+        var dates: [Date] = []
+        let subscription = vm.calendarPresentation.subscribe(onNext: { dates = $0.dates })
+        defer { subscription.dispose() }
+
+        vm.showWeekend.onNext(true)
+        vm.toggleWeekend()
+        #expect(dates == (7...11).map(december))
+        vm.nextPeriod()
+        #expect(dates == (12...16).map(december))
+        vm.nextPeriod()
+        #expect(dates == (17...21).map(december))
+        vm.previousPeriod()
+        #expect(dates == (12...16).map(december))
+        vm.previousPeriod()
+        #expect(dates == (7...11).map(december))
+        vm.previousPeriod()
+        #expect(dates == (2...6).map(december))
+
+        vm.toggleWeekend()
+        vm.nextPeriod()
+        #expect(dates == (7...13).map(december))
+    }
+
     @Test func weekDatesAndTimelineOverlapLayout() throws {
         let (_, dateProvider, _) = makeTestContext()
         let cal = dateProvider.calendar
@@ -427,7 +459,7 @@ struct WorkspaceViewModelTests {
             includeWeekend: false,
             calendar: cal
         )
-        #expect(fiveDays.count == 5) // Mon-Fri
+        #expect(fiveDays.count == 5)
 
         let sevenDays = WorkspaceViewModel.computeVisibleDates(
             focus: dateProvider.now,
