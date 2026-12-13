@@ -277,6 +277,57 @@ struct CaptureEdgeCasesTests {
         #expect(fixture.store.items.take(1).lastValue()?.first?.status == .archived)
         #expect(fixture.store.items.take(1).lastValue()?.first?.convertedKind == .reminder)
     }
+
+    @Test func corruptConversionReceiptIsBackedUpAndDoesNotBrickConversion() throws {
+        let fixture = InboxDashboardFixture()
+        let item = try #require(fixture.store.add(text: "Follow up with Alex"))
+        let receiptURL = fixture.inboxURL.deletingLastPathComponent().appending(path: "pending-conversions.json")
+        let directory = receiptURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{broken".utf8).write(to: receiptURL)
+
+        let converter = CaptureConverter(
+            calendarService: fixture.service, store: fixture.store, dateProvider: fixture.dateProvider
+        )
+        var completed = false
+        converter.convertToReminder(
+            id: item.id, calendarId: fixture.list.id, date: fixture.dateProvider.now, isAllDay: true
+        )
+        .subscribe(onCompleted: { completed = true })
+        .disposed(by: fixture.bag)
+
+        #expect(completed)
+        #expect(fixture.service.reminderArgs.count == 1)
+        let backups = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix("pending-conversions.json.corrupt-") }
+        #expect(backups.count == 1)
+        #expect(fixture.store.items.take(1).lastValue()?.first?.status == .archived)
+    }
+
+    @Test func staleUnsavedReceiptAllowsAFreshSave() throws {
+        let fixture = InboxDashboardFixture()
+        let item = try #require(fixture.store.add(text: "Retry after crash"))
+        let receiptURL = fixture.inboxURL.deletingLastPathComponent().appending(path: "pending-conversions.json")
+        let directory = receiptURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Legacy receipt without `startedAt` must be treated as abandoned.
+        let receipt = "{\"\(item.id.uuidString)\":{\"kind\":\"reminder\",\"archive\":true,\"saved\":false}}"
+        try Data(receipt.utf8).write(to: receiptURL)
+
+        let converter = CaptureConverter(
+            calendarService: fixture.service, store: fixture.store, dateProvider: fixture.dateProvider
+        )
+        var completed = false
+        converter.convertToReminder(
+            id: item.id, calendarId: fixture.list.id, date: fixture.dateProvider.now, isAllDay: false
+        )
+        .subscribe(onCompleted: { completed = true })
+        .disposed(by: fixture.bag)
+
+        #expect(completed)
+        #expect(fixture.service.reminderArgs.count == 1)
+        #expect(fixture.store.items.take(1).lastValue()?.first?.status == .archived)
+    }
 }
 
 private final class CaptureEdgeCaseFixture {

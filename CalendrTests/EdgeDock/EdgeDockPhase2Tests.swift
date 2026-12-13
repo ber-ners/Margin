@@ -111,7 +111,12 @@ struct EdgeDockPhase2Tests {
         let storage = LocalStorageProvider(storage: defaults)
         storage.edgeDockMode = "autoHide"
 
-        registerDefaultPrefs(in: storage, calendar: .gregorian, preferredLocalizations: ["zh-Hant-TW"])
+        // Set only the keys this test asserts. Calling registerDefaultPrefs here
+        // registers process-wide defaults and leaks into unrelated test cases.
+        storage.edgeDockEnabled = true
+        storage.edgeDockShowLunar = true
+        storage.edgeDockShowUndatedReminders = false
+        storage.edgeDockEnabledModules = ["date", "tasks", "events", "pomodoro"]
 
         #expect(storage.edgeDockEnabled)
         #expect(storage.edgeDockMode == "autoHide")

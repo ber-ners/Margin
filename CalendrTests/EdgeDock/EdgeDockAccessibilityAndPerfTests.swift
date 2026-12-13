@@ -532,6 +532,110 @@ struct EdgeDockAccessibilityAndPerfTests {
         host.configure(kind: .tasks, snapshot: snapshot)
         #expect(host.textInputResponder == nil)
     }
+
+    @MainActor @Test func pomodoroControlsExposeVoiceOverMetadataAndKeyLoop() throws {
+        _ = NSApplication.shared
+        let view = PomodoroModuleBubbleView()
+        let identifiers = [
+            "edgeDock.pomodoro.minusDuration",
+            "edgeDock.pomodoro.plusDuration",
+            "edgeDock.pomodoro.pauseResume",
+            "edgeDock.pomodoro.reset"
+        ]
+        var buttons: [NSButton] = []
+        for identifier in identifiers {
+            let button = try #require(findSubview(in: view, identifier: identifier) as? NSButton)
+            #expect(button.accessibilityRole() == .button)
+            let label = try #require(button.accessibilityLabel())
+            #expect(!label.isEmpty)
+            let toolTip = try #require(button.toolTip)
+            #expect(!toolTip.isEmpty)
+            #expect(!button.refusesFirstResponder)
+            buttons.append(button)
+        }
+        for index in 0..<(buttons.count - 1) {
+            #expect(buttons[index].nextKeyView === buttons[index + 1])
+        }
+        #expect(buttons.last?.nextKeyView === buttons.first)
+        let clock = try #require(findSubview(in: view, identifier: "edgeDock.pomodoro.countdown"))
+        #expect(clock.accessibilityValue() == "25:00")
+    }
+
+    @MainActor @Test func focusStatCellExposesVoiceOverButtonMetadata() {
+        let item = EdgeDockStatItem(id: "today", kind: .todayFocus, label: "Today", valueText: "0m")
+        let cell = EdgeDockStatCellView(item: item)
+        #expect(cell.accessibilityRole() == .button)
+        #expect(cell.accessibilityLabel() == "Today, 0m")
+        #expect(cell.accessibilityIdentifier() == "edgeDock.stat.todayFocus")
+        var presses = 0
+        cell.onSelect = { presses += 1 }
+        #expect(cell.accessibilityPerformPress())
+        #expect(presses == 1)
+    }
+
+    @MainActor @Test func focusManagerIgnoresHiddenPanelFocusRequests() {
+        let manager = FocusManager()
+        let panel = BubblePanel(allowsKeyFocus: true)
+        defer { panel.orderOut(nil) }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 20))
+        manager.requestBubbleFocus(panel: panel, responder: field)
+        #expect(!panel.isKeyWindow)
+        manager.resignBubbleFocus(panel: panel, restorePreviousApp: false)
+        manager.bubbleDidResignKey(panel: panel)
+    }
+
+    @MainActor @Test func railHitTestingUsesFullCellCountForFocusStats() {
+        let metrics = EdgeDockMetrics()
+        let workArea = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let kinds: [EdgeDockCellKind] = [.module, .module, .stat, .stat, .stat]
+        let rail = EdgeDockGeometry.railBounds(workArea: workArea, side: .right, cellKinds: kinds, metrics: metrics)
+        let statIndex = 2
+        let localY = rail.cells.tops[statIndex] + rail.cells.heights[statIndex] / 2
+        let point = CGPoint(x: rail.frame.midX, y: rail.frame.minY + localY)
+
+        #expect(EdgeDockGeometry.cellAt(
+            point: point, railBounds: rail, cellCount: kinds.count, metrics: metrics
+        ) == statIndex)
+        // The old module-only count dropped every stat click.
+        #expect(EdgeDockGeometry.cellAt(
+            point: point, railBounds: rail, cellCount: 2, metrics: metrics
+        ) == nil)
+        #expect(EdgeDockStatKind.at(railIndex: statIndex, moduleCount: 2) == .todayFocus)
+        #expect(EdgeDockStatKind.at(railIndex: 4, moduleCount: 2) == .monthFocus)
+        #expect(EdgeDockStatKind.at(railIndex: 1, moduleCount: 2) == nil)
+    }
+
+    @MainActor @Test func pointerTrackerRejectsPointsOutsidePanelBoundsBeforePathTests() {
+        let peek = PeekPanel()
+        let railPanel = RailPanel()
+        let bubblePanel = BubblePanel(allowsKeyFocus: false)
+        defer {
+            peek.orderOut(nil)
+            railPanel.orderOut(nil)
+            bubblePanel.orderOut(nil)
+        }
+        let tracker = PointerTracker(peekPanel: peek, railPanel: railPanel, bubblePanel: bubblePanel)
+        let metrics = EdgeDockMetrics()
+        let workArea = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let railBounds = EdgeDockGeometry.railBounds(
+            workArea: workArea, side: .right, cellKinds: [.module, .stat, .stat, .stat], metrics: metrics
+        )
+        let peekBounds = EdgeDockGeometry.peekBounds(
+            workArea: workArea, side: .right, railBounds: railBounds, metrics: metrics
+        )
+        let zones = EdgeDockGeometry.handleZones(side: .right, peekBounds: peekBounds, metrics: metrics)
+        let trigger = EdgeDockGeometry.triggerBounds(
+            workArea: workArea, side: .right, railBounds: railBounds, metrics: metrics
+        )
+        let layout = PointerTracker.Layout(
+            rail: railBounds, railPath: CGMutablePath(), peek: peekBounds, peekPath: CGMutablePath(),
+            wake: zones.wake, approach: zones.approach, trigger: trigger,
+            overshoot: EdgeDockGeometry.overshootBounds(side: .right, triggerBounds: trigger, metrics: metrics)
+        )
+        let far = tracker.updateHitTesting(at: CGPoint(x: 5000, y: 5000), layout: layout, bubble: nil, revealed: true)
+        #expect(!far.inPeek)
+        #expect(!far.inRail)
+    }
 }
 
 @MainActor

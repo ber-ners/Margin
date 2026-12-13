@@ -160,6 +160,20 @@ struct CaptureTests {
         #expect(fixture.service.reminderWrites == 1)
         #expect(fixture.store.items.take(1).lastValue()?.first?.status == .archived)
     }
+
+    @Test func detectedURLsAllowOnlySafeSchemes() {
+        #expect(CaptureLink.isSafe(URL(string: "https://example.com/path")!))
+        #expect(CaptureLink.isSafe(URL(string: "http://example.com")!))
+        #expect(CaptureLink.isSafe(URL(string: "mailto:someone@example.com")!))
+        #expect(!CaptureLink.isSafe(URL(string: "file:///etc/passwd")!))
+        #expect(!CaptureLink.isSafe(URL(string: "ftp://example.com/file")!))
+        #expect(!CaptureLink.isSafe(URL(string: "/relative/path")!))
+
+        let text = "Read https://example.com/path, not file:///etc/passwd"
+        let item = CaptureItem(text: text, createdAt: .make(year: 2026, month: 12, day: 12, hour: 9, timeZone: .utc))
+        #expect(CaptureItem.extractURLs(from: text) == [URL(string: "https://example.com/path")!])
+        #expect(item.detectedURLs == [URL(string: "https://example.com/path")!])
+    }
 }
 
 private final class CaptureFixture {

@@ -374,6 +374,38 @@ struct EdgeDockViewModelTests {
         #expect(args.preserveCompletion == true)
         #expect(args.preserveAlarms == true)
     }
+
+    @MainActor
+    @Test func focusStatsClipCrossMidnightSessionsAndIgnoreMisTaps() throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9, timeZone: .utc)
+        let workspaceStore = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
+        let focusStore = FocusStore(store: workspaceStore)
+        let timer = PomodoroTimer(recorder: focusStore, focusDuration: 25 * 60, now: { now })
+        let fixture = DashboardFixture(now: now, focusStore: focusStore, pomodoroTimer: timer)
+
+        // Crosses midnight: only the 30 minutes after 00:00 belong to today.
+        try focusStore.create(.make(
+            start: .make(year: 2026, month: 12, day: 11, hour: 23, minute: 30),
+            end: .make(year: 2026, month: 12, day: 12, minute: 30), now: now
+        ))
+        // A full hour earlier in the same Monday-first week.
+        try focusStore.create(.make(
+            start: .make(year: 2026, month: 12, day: 11, hour: 14),
+            end: .make(year: 2026, month: 12, day: 11, hour: 15), now: now
+        ))
+        // Sub-minute mis-tap must not appear in any total.
+        try focusStore.create(.make(
+            start: .make(year: 2026, month: 12, day: 12, hour: 10),
+            end: .make(year: 2026, month: 12, day: 12, hour: 10, second: 30), now: now
+        ))
+
+        fixture.subscribe()
+        let snapshot = try #require(fixture.latest)
+        #expect(snapshot.focusStats.todayText == "30m")
+        #expect(snapshot.focusStats.weekText == "1h 30m")
+        #expect(snapshot.focusStats.monthText == "1h 30m")
+        #expect(snapshot.pomodoro.hasSession == false)
+    }
 }
 
 private final class DashboardFixture {
@@ -396,7 +428,9 @@ private final class DashboardFixture {
         inboxURL: URL? = nil,
         locale: Locale = Locale(identifier: "en_US"),
         workspaceDataProvider: WorkspaceDataProviding? = nil,
-        alwaysIncludeUnscheduled: Bool = false
+        alwaysIncludeUnscheduled: Bool = false,
+        focusStore: FocusStoring? = nil,
+        pomodoroTimer: PomodoroTimer? = nil
     ) {
         let calendar = Calendar.gregorian.with(locale: locale).with(timeZone: timeZone)
         dateProvider = MockDateProvider(calendar: calendar, now: now)
@@ -424,7 +458,8 @@ private final class DashboardFixture {
             calendarService: service, dateProvider: dateProvider, settings: settings,
             enabledCalendarIDs: enabledCalendarIDs.asObservable(), workspace: workspace,
             scheduler: scheduler, refreshScheduler: refreshScheduler, captureStore: captureStore, captureConverter: captureConverter,
-            workspaceDataProvider: workspaceDataProvider, alwaysIncludeUnscheduled: alwaysIncludeUnscheduled
+            workspaceDataProvider: workspaceDataProvider, pomodoroTimer: pomodoroTimer,
+            focusStore: focusStore, alwaysIncludeUnscheduled: alwaysIncludeUnscheduled
         )
     }
 
