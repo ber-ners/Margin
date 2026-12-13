@@ -38,7 +38,6 @@ final class TimelineCanvasView: NSView {
     var days: [Date] = []
     private var items: [WorkspaceCalendarItem] = []
     var linkedTimer: WorkspaceFocusBlockItem?
-    var linkedTimers: [WorkspaceFocusBlockItem] = []
     // Invalidate both the old and new selection shadows on every reflow frame.
     static let drawingOutset: CGFloat = 14
 
@@ -383,16 +382,8 @@ final class TimelineCanvasView: NSView {
             projected.append(dragPreview)
         }
         projected.append(contentsOf: dropPlan.map(WorkspaceCalendarItem.timeBlock))
-        let timers = TimelineLayout.linkedTimers(in: projected)
-        linkedTimers = timers
-        linkedTimer = timers.first(where: \.isActive)
-        if !timers.isEmpty {
-            let linkedIds = Set(timers.map(\.id))
-            projected.removeAll { item in
-                guard case .focusSession(let focus) = item else { return false }
-                return linkedIds.contains(focus.id)
-            }
-        }
+        linkedTimer = TimelineLayout.linkedTimer(in: projected)
+        if linkedTimer != nil { projected.removeAll { $0.isActiveFocus } }
         let positionedItems = TimelineLayout.layout(
             items: projected,
             days: days,

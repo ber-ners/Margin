@@ -52,8 +52,8 @@ extension TimelineCanvasView {
         context?.setAlpha(contentAlpha)
 
         drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0))
-        for timer in linkedTimers {
-            drawTimerRail(timer, columns: columnFrames, highlighted: timer.id == linkedTimer?.id)
+        if let linkedTimer {
+            drawTimerRail(linkedTimer, columns: columnFrames)
         }
         if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
             drawDragTime(preview, isDark: isDark)
@@ -107,19 +107,15 @@ extension TimelineCanvasView {
     }
 
     // Keep the entire interval visible, including overtime past the task or midnight.
-    private func drawTimerRail(_ timer: WorkspaceFocusBlockItem, columns: [CGRect], highlighted: Bool) {
+    private func drawTimerRail(_ timer: WorkspaceFocusBlockItem, columns: [CGRect]) {
         for (index, date) in days.enumerated() where columns.indices.contains(index) {
             let column = columns[index]
             guard column.width >= 10, let day = calendar.dateInterval(of: .day, for: date),
                   timer.startDate < day.end, timer.endDate > day.start else { continue }
             let y = TimelineLayout.yOffset(for: max(timer.startDate, day.start), dayStart: day.start, calendar: calendar)
             let end = TimelineLayout.yOffset(for: min(timer.endDate, day.end), dayStart: day.start, calendar: calendar)
-            let rail = CGRect(x: column.maxX - 7, y: y, width: highlighted ? 5 : 3,
-                              height: max(3, end - y))
-            let color = highlighted
-                ? MarginTheme.pomodoroGreen
-                : MarginTheme.pomodoroGreen.withAlphaComponent(0.55)
-            color.setFill()
+            let rail = CGRect(x: column.maxX - 7, y: y, width: 5, height: max(3, end - y))
+            MarginTheme.pomodoroGreen.setFill()
             NSBezierPath(roundedRect: rail, xRadius: 2.5, yRadius: 2.5).fill()
         }
     }

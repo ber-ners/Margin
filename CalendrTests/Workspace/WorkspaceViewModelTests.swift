@@ -138,7 +138,7 @@ struct WorkspaceViewModelTests {
         let original = try width([item])
         #expect(try width([item, .focusSession(timer)]) == original)
         timer.isActive = false
-        #expect(try width([item, .focusSession(timer)]) == original)
+        #expect(try width([item, .focusSession(timer)]) < original)
         timer.isActive = true
         timer.taskId = UUID()
         #expect(try width([item, .focusSession(timer)]) < original)
