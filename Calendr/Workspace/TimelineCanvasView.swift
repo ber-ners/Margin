@@ -56,6 +56,17 @@ final class TimelineCanvasView: NSView {
     // Keep only display-sized images for the current days. Drawing and animated
     // column changes never fetch the original attachments from SQLite.
     private var noteImages: [NoteOwner: [NSImage]] = [:]
+    private var noteImageGenerations: [NoteOwner: Int] = [:]
+    private var thumbnailCache: [Int: NSImage] = [:]
+    private var noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
+
+    private static func thumbnailKey(_ file: NoteFile) -> Int {
+        var hasher = Hasher()
+        hasher.combine(file.name)
+        hasher.combine(file.data.count)
+        hasher.combine(file.data.prefix(64))
+        return hasher.finalize()
+    }
 
     func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
                            load: (WorkspaceCalendarItem) -> [NoteFile]) {
@@ -71,8 +82,27 @@ final class TimelineCanvasView: NSView {
 
     func updateNoteImages(_ files: [NoteFile], for item: WorkspaceCalendarItem) {
         guard let owner = NoteOwner(item) else { return }
-        noteImages[owner] = Array(files.lazy.compactMap { $0.preview(maxPixels: 360) }.prefix(3))
-        needsDisplay = true
+        let generation = (noteImageGenerations[owner] ?? 0) + 1
+        noteImageGenerations[owner] = generation
+        let cached = files.compactMap { thumbnailCache[Self.thumbnailKey($0)] }
+        if cached.count == files.count {
+            noteImages[owner] = Array(cached.prefix(3))
+            needsDisplay = true
+            return
+        }
+        noteImages[owner] = Array(cached.prefix(3))
+        noteImageQueue.async { [weak self] in
+            let resolved = files.prefix(3).compactMap { file -> (NoteFile, NSImage)? in
+                guard let image = file.preview(maxPixels: 360) else { return nil }
+                return (file, image)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.noteImageGenerations[owner] == generation else { return }
+                for (file, image) in resolved { self.thumbnailCache[Self.thumbnailKey(file)] = image }
+                self.noteImages[owner] = resolved.map(\.1)
+                self.needsDisplay = true
+            }
+        }
     }
 
     func configure(days: [Date], items: [WorkspaceCalendarItem], calendar: Calendar, weights: [CGFloat]) {
@@ -175,7 +205,24 @@ final class TimelineCanvasView: NSView {
     var workspaceAppearance: WorkspaceAppearance = .glass {
         didSet { needsDisplay = true }
     }
-    private var calendar: Calendar = .current
+    private var calendar: Calendar = .current {
+        didSet {
+            timeFormatter.calendar = calendar
+            timeFormatter.timeZone = calendar.timeZone
+            dateFormatter.calendar = calendar
+            dateFormatter.timeZone = calendar.timeZone
+        }
+    }
+    private let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+    private let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM.dd"
+        return formatter
+    }()
     var nowProvider: () -> Date = { Date() }
 
     private var destination: [String: CGRect] = [:]
@@ -290,7 +337,7 @@ final class TimelineCanvasView: NSView {
         }
         lastCurrentTimeDay = todayStart
         guard days.contains(where: { calendar.isDate($0, inSameDayAs: now) }) else { return }
-        let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight)
+        let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
         let band = NSRect(x: 0, y: max(0, nowY - 22), width: bounds.width, height: 44)
         setNeedsDisplay(band)
     }
@@ -431,7 +478,7 @@ final class TimelineCanvasView: NSView {
             NSRect(x: frame.minX, y: 0, width: frame.width, height: bounds.height).fill()
         }
 
-        let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight)
+        let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight, calendar: calendar)
         drawHourGrid(isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
         drawDayDividers(isDark: isDark, columnFrames: columnFrames)
         if let todayIndex, columnFrames.indices.contains(todayIndex) {
@@ -505,8 +552,8 @@ final class TimelineCanvasView: NSView {
             let column = columns[index]
             guard column.width >= 10, let day = calendar.dateInterval(of: .day, for: date),
                   timer.startDate < day.end, timer.endDate > day.start else { continue }
-            let y = TimelineLayout.yOffset(for: max(timer.startDate, day.start), dayStart: day.start)
-            let end = TimelineLayout.yOffset(for: min(timer.endDate, day.end), dayStart: day.start)
+            let y = TimelineLayout.yOffset(for: max(timer.startDate, day.start), dayStart: day.start, calendar: calendar)
+            let end = TimelineLayout.yOffset(for: min(timer.endDate, day.end), dayStart: day.start, calendar: calendar)
             let rail = CGRect(x: column.maxX - 7, y: y, width: 5, height: max(3, end - y))
             MarginTheme.pomodoroGreen.setFill()
             NSBezierPath(roundedRect: rail, xRadius: 2.5, yRadius: 2.5).fill()
@@ -519,7 +566,7 @@ final class TimelineCanvasView: NSView {
         NSRect(x: x, y: y - lineHeight / 2, width: colWidth, height: lineHeight).fill()
         NSBezierPath(ovalIn: NSRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7)).fill()
 
-        let time = DateFormatter(format: "HH:mm:ss", calendar: calendar).string(from: now)
+        let time = timeFormatter.string(from: now)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium),
             .foregroundColor: MarginTheme.currentTimeRed
@@ -536,7 +583,7 @@ final class TimelineCanvasView: NSView {
     private func drawDragTime(_ item: WorkspaceCalendarItem, isDark: Bool) {
         guard let key = renderOrder.first(where: { renderedItems[$0]?.id == item.id }),
               let frame = displayedFrames[key] else { return }
-        let date = DateFormatter(format: "MM.dd", calendar: calendar).string(from: item.startDate)
+        let date = dateFormatter.string(from: item.startDate)
         let range = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
         let duration = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
         let label = "\(date)   \(range) · \(duration)" as NSString
@@ -724,8 +771,8 @@ final class TimelineCanvasView: NSView {
         guard preview.dayIndex >= 0, preview.dayIndex < days.count,
               columnFrames.indices.contains(preview.dayIndex) else { return }
         let dayStart = calendar.startOfDay(for: days[preview.dayIndex])
-        let topY = TimelineLayout.yOffset(for: preview.startDate, dayStart: dayStart, hourHeight: hourHeight)
-        let bottomY = max(topY + 22, TimelineLayout.yOffset(for: preview.endDate, dayStart: dayStart, hourHeight: hourHeight))
+        let topY = TimelineLayout.yOffset(for: preview.startDate, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
+        let bottomY = max(topY + 22, TimelineLayout.yOffset(for: preview.endDate, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar))
         let column = columnFrames[preview.dayIndex]
         let x = column.minX + 4
         let rect = NSRect(x: x, y: topY + 1, width: max(24, column.width - 8), height: bottomY - topY - 2)
@@ -883,7 +930,7 @@ final class TimelineCanvasView: NSView {
             gesture = .move(
                 item: hit.item,
                 offsetMinutes: offsetMinutes,
-                duration: max(900, hit.item.endDate.timeIntervalSince(hit.item.startDate)),
+                duration: max(300, hit.item.endDate.timeIntervalSince(hit.item.startDate)),
                 startPoint: pt
             )
             return
@@ -940,7 +987,8 @@ final class TimelineCanvasView: NSView {
 
             guard let dayIdx = dayIndex(forX: pt.x) else { return }
             let rawStart = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval) - offsetMinutes
-            let snappedStart = max(0, min(24 * 60 - Int(duration / 60), WorkspaceViewModel.snapMinutes(rawStart, interval: snapInterval)))
+            let maxStartMinutes = max(0, 24 * 60 - Int(duration / 60))
+            let snappedStart = max(0, min(maxStartMinutes, WorkspaceViewModel.snapMinutes(rawStart, interval: snapInterval)))
             let startDate = TimelineLayout.date(day: days[dayIdx], minutes: snappedStart, calendar: calendar)
             let endDate = startDate.addingTimeInterval(duration)
             if case .timeBlock(let block) = item, event.modifierFlags.contains(.option) {
@@ -968,10 +1016,14 @@ final class TimelineCanvasView: NSView {
             previewChange(item, start: clampedStart, end: item.endDate)
 
         case .resizeBottom(let item):
-            let dayStart = calendar.startOfDay(for: item.startDate)
-            guard let dayIdx = days.firstIndex(where: { calendar.isDate($0, inSameDayAs: dayStart) }) else { return }
+            // Resolve the target column from the drag point so an overnight
+            // card can be resized on the day where its bottom edge appears.
+            guard let dayIdx = dayIndex(forX: pt.x) else { return }
             let newEndMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
-            let candidateEnd = TimelineLayout.date(day: days[dayIdx], minutes: max(snapInterval.minutes, newEndMinutes), calendar: calendar)
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: days[dayIdx])) ?? days[dayIdx].addingTimeInterval(86400)
+            let candidateEnd = newEndMinutes >= 24 * 60
+                ? dayEnd
+                : TimelineLayout.date(day: days[dayIdx], minutes: max(snapInterval.minutes, newEndMinutes), calendar: calendar)
             let clampedEnd = max(candidateEnd, item.startDate.addingTimeInterval(300))
             previewChange(item, start: item.startDate, end: clampedEnd)
 
@@ -1040,8 +1092,8 @@ final class TimelineCanvasView: NSView {
                 let column = frames.indices.contains(selection.dayIndex)
                     ? frames[selection.dayIndex]
                     : CGRect(x: TimelineLayout.rulerWidth, y: 0, width: 80, height: 0)
-                let topY = TimelineLayout.yOffset(for: selection.startDate, dayStart: dayStart)
-                let bottomY = TimelineLayout.yOffset(for: selection.endDate, dayStart: dayStart)
+                let topY = TimelineLayout.yOffset(for: selection.startDate, dayStart: dayStart, calendar: calendar)
+                let bottomY = TimelineLayout.yOffset(for: selection.endDate, dayStart: dayStart, calendar: calendar)
                 let anchorRect = NSRect(
                     x: column.minX + 4,
                     y: topY,
@@ -1150,11 +1202,13 @@ final class TimelineCanvasView: NSView {
         } else if direction != pendingEdgeDirection {
             pendingEdgeDirection = direction
             edgeTurnTimer?.invalidate()
-            edgeTurnTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
                 guard let self, pendingEdgeDirection != 0 else { return }
                 onCrossPeriodEdge?(pendingEdgeDirection)
                 pendingEdgeDirection = 0
             }
+            RunLoop.main.add(timer, forMode: .common)
+            edgeTurnTimer = timer
         }
     }
 

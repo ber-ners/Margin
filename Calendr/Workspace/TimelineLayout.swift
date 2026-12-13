@@ -107,9 +107,16 @@ enum TimelineLayout {
         return WorkspaceViewModel.snapMinutes(rawMinutes, interval: snap)
     }
 
-    static func yOffset(for date: Date, dayStart: Date, hourHeight: CGFloat = defaultHourHeight) -> CGFloat {
-        let minutes = max(0, min(24 * 60, date.timeIntervalSince(dayStart) / 60.0))
-        return (CGFloat(minutes) / 60.0) * hourHeight
+    static func yOffset(for date: Date, dayStart: Date, hourHeight: CGFloat = defaultHourHeight,
+                       calendar: Calendar = .current) -> CGFloat {
+        let startComponents = calendar.dateComponents([.hour, .minute, .second], from: dayStart)
+        let endComponents = calendar.dateComponents([.hour, .minute, .second], from: date)
+        let startSeconds = Double(startComponents.hour ?? 0) * 3600
+            + Double(startComponents.minute ?? 0) * 60 + Double(startComponents.second ?? 0)
+        let endSeconds = Double(endComponents.hour ?? 0) * 3600
+            + Double(endComponents.minute ?? 0) * 60 + Double(endComponents.second ?? 0)
+        let seconds = max(0, min(24 * 3600, endSeconds - startSeconds))
+        return CGFloat(seconds / 3600) * hourHeight
     }
 
     static func date(day: Date, minutes: Int, calendar: Calendar) -> Date {
@@ -194,8 +201,8 @@ enum TimelineLayout {
                 for entry in assigned {
                     let clippedStart = max(entry.item.startDate, dayStart)
                     let clippedEnd = min(entry.item.endDate, dayEnd)
-                    let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight)
-                    let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight))
+                    let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
+                    let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar))
                     let frame = cardFrame(column: columnFrames[dayIdx], index: entry.col, count: totalCols,
                                           y: topY + 1, height: max(20, bottomY - topY - 2))
                     results.append(TimelinePositionedItem(

@@ -10,34 +10,7 @@ import RxSwift
 
 final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
 
-    private enum ResultRow {
-        case task(WorkspaceTaskItem)
-        case calendarItem(WorkspaceCalendarItem)
-        case list(WorkspaceListItem)
-
-        var title: String {
-            switch self {
-            case .task(let task): return task.title
-            case .calendarItem(let item): return item.title
-            case .list(let list): return Strings.Workspace.commandList(list.title)
-            }
-        }
-
-        var subtitle: String {
-            switch self {
-            case .task(let task):
-                return task.isUnscheduled ? Strings.Workspace.commandTaskUnscheduled : Strings.Workspace.commandTaskScheduled(WorkspaceViewModel.formattedDuration(task.scheduledDuration))
-            case .calendarItem(let item):
-                if item.isTimeBlock { return Strings.Workspace.commandTimeBlock }
-                if item.isFocusSession {
-                    return Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "专注记录" : "Focus Session"
-                }
-                return Strings.Workspace.commandEvent
-            case .list:
-                return Strings.Workspace.commandFilterList
-            }
-        }
-    }
+    private typealias ResultRow = WorkspaceViewModel.SearchResult
 
     var onDismiss: (() -> Void)?
 
@@ -47,10 +20,6 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
 
-    private var allTasks: [WorkspaceTaskItem] = []
-    private var allBlocks: [WorkspaceTimeBlockItem] = []
-    private var allEvents: [WorkspaceCalendarEventItem] = []
-    private var allLists: [WorkspaceListItem] = []
     private var results: [ResultRow] = []
 
     init(viewModel: WorkspaceViewModel) {
@@ -120,21 +89,9 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
         scrollView.trailing(equalTo: view, constant: -8)
         scrollView.bottom(equalTo: view, constant: -8)
 
-        Observable.combineLatest(
-            viewModel.dataProvider.tasks,
-            viewModel.dataProvider.timeBlocks,
-            viewModel.dataProvider.events,
-            viewModel.dataProvider.lists
-        )
-        .bind { [weak self] tasks, blocks, events, lists in
-            guard let self else { return }
-            allTasks = tasks
-            allBlocks = blocks
-            allEvents = events
-            allLists = lists
-            rebuildResults()
-        }
-        .disposed(by: disposeBag)
+        viewModel.searchResults
+            .bind { [weak self] in self?.show(results: $0) }
+            .disposed(by: disposeBag)
     }
 
     override func viewDidAppear() {
@@ -142,24 +99,8 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
         view.window?.makeFirstResponder(searchField)
     }
 
-    private func rebuildResults() {
-        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var items: [ResultRow] = []
-
-        for task in allTasks where query.isEmpty || task.title.lowercased().contains(query) {
-            items.append(.task(task))
-        }
-        for block in allBlocks where query.isEmpty || block.title.lowercased().contains(query) {
-            items.append(.calendarItem(.timeBlock(block)))
-        }
-        for event in allEvents where query.isEmpty || event.title.lowercased().contains(query) {
-            items.append(.calendarItem(.event(event)))
-        }
-        for list in allLists where query.isEmpty || list.title.lowercased().contains(query) {
-            items.append(.list(list))
-        }
-
-        results = Array(items.prefix(30))
+    private func show(results: [ResultRow]) {
+        self.results = results
         tableView.reloadData()
         if !results.isEmpty {
             tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
@@ -167,12 +108,24 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        rebuildResults()
+        viewModel.searchQuery.onNext(searchField.stringValue)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             activateSelectedRow()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveUp(_:)),
+           tableView.selectedRow > 0 {
+            tableView.selectRowIndexes(IndexSet(integer: tableView.selectedRow - 1), byExtendingSelection: false)
+            tableView.scrollRowToVisible(tableView.selectedRow)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)),
+           tableView.selectedRow + 1 < results.count {
+            tableView.selectRowIndexes(IndexSet(integer: tableView.selectedRow + 1), byExtendingSelection: false)
+            tableView.scrollRowToVisible(tableView.selectedRow)
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
@@ -203,17 +156,38 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
         results.count
     }
 
+    private func subtitle(for entry: ResultRow) -> (String, String) {
+        switch entry {
+        case .task(let task):
+            return (task.title, task.isUnscheduled
+                ? Strings.Workspace.commandTaskUnscheduled
+                : Strings.Workspace.commandTaskScheduled(WorkspaceViewModel.formattedDuration(task.scheduledDuration)))
+        case .calendarItem(let item):
+            let subtitle: String
+            if item.isTimeBlock {
+                subtitle = Strings.Workspace.commandTimeBlock
+            } else if item.isFocusSession {
+                subtitle = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "专注记录" : "Focus Session"
+            } else {
+                subtitle = Strings.Workspace.commandEvent
+            }
+            return (item.title, subtitle)
+        case .list(let list):
+            return (Strings.Workspace.commandList(list.title), Strings.Workspace.commandFilterList)
+        }
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < results.count else { return nil }
-        let entry = results[row]
+        guard let entry = results[safe: row] else { return nil }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
         let cell = NSTableCellView()
-        let titleLabel = NSTextField(labelWithString: entry.title)
+        let title = subtitle(for: entry).0
+        let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
 
-        let subLabel = NSTextField(labelWithString: entry.subtitle)
+        let subLabel = NSTextField(labelWithString: subtitle(for: entry).1)
         subLabel.font = .systemFont(ofSize: 11)
         subLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
 

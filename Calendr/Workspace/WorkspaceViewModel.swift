@@ -13,6 +13,7 @@ import RxSwift
 final class WorkspaceViewModel {
 
     private static let fiveDaySpan = 5
+    private static let undoLevelLimit = 50
 
     // MARK: - Navigation & Filter State
 
@@ -49,6 +50,13 @@ final class WorkspaceViewModel {
     let calendarPresentation: Observable<CalendarPresentation>
     let calendarItems: Observable<[WorkspaceCalendarItem]>
 
+    enum SearchResult: Equatable {
+        case task(WorkspaceTaskItem)
+        case calendarItem(WorkspaceCalendarItem)
+        case list(WorkspaceListItem)
+    }
+    let searchResults: Observable<[SearchResult]>
+
     let dataProvider: WorkspaceDataProviding
     let dateProvider: DateProviding
     let undoManager: UndoManager
@@ -73,6 +81,7 @@ final class WorkspaceViewModel {
         self.workspaceAppearance = workspaceAppearance.share(replay: 1)
         self.workspaceGlassOpacity = workspaceGlassOpacity.share(replay: 1)
         self.undoManager.groupsByEvent = false
+        self.undoManager.levelsOfUndo = Self.undoLevelLimit
         self.focusDate = BehaviorSubject(value: dateProvider.calendar.startOfDay(for: dateProvider.now))
         self.showWeekend = BehaviorSubject(value: dateProvider.calendar.isDateInWeekend(dateProvider.now))
 
@@ -93,7 +102,9 @@ final class WorkspaceViewModel {
         )
         .map { [dateProvider] tasks, blocks, cal in
             let todayStart = cal.startOfDay(for: dateProvider.now)
-            let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart)!
+            guard let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart) else {
+                return WorkspaceBucketCounts(inbox: 0, today: 0, scheduled: 0, completed: 0)
+            }
             let activeTasks = tasks.filter { !$0.isCompleted }
 
             let inboxCount = activeTasks.count { $0.isUnscheduled }
@@ -268,6 +279,29 @@ final class WorkspaceViewModel {
         .distinctUntilChanged()
         .observe(on: scheduler)
         .share(replay: 1)
+
+        searchResults = Observable.combineLatest(
+            searchQuery.distinctUntilChanged(),
+            dataProvider.tasks,
+            dataProvider.timeBlocks,
+            dataProvider.events,
+            lists
+        )
+        .map { query, tasks, blocks, events, lists in
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            func matches(_ title: String) -> Bool {
+                needle.isEmpty || title.lowercased().contains(needle)
+            }
+            var results: [SearchResult] = []
+            results += tasks.filter { matches($0.title) }.map(SearchResult.task)
+            results += blocks.filter { matches($0.title) }.map { .calendarItem(.timeBlock($0)) }
+            results += events.filter { matches($0.title) }.map { .calendarItem(.event($0)) }
+            results += lists.filter { matches($0.title) }.map(SearchResult.list)
+            return Array(results.prefix(30))
+        }
+        .distinctUntilChanged()
+        .observe(on: scheduler)
+        .share(replay: 1)
     }
 
     // MARK: - Navigation
@@ -282,9 +316,6 @@ final class WorkspaceViewModel {
 
     func goToToday() {
         let today = dateProvider.calendar.startOfDay(for: dateProvider.now)
-        if dateProvider.calendar.isDateInWeekend(today) && ((try? showWeekend.value()) == false) {
-            showWeekend.onNext(true)
-        }
         focusDate.onNext(today)
     }
 
@@ -310,9 +341,6 @@ final class WorkspaceViewModel {
         if let bucket { selectedBucket.onNext(bucket) }
         if let date {
             let day = dateProvider.calendar.startOfDay(for: date)
-            if dateProvider.calendar.isDateInWeekend(day) && ((try? showWeekend.value()) == false) {
-                showWeekend.onNext(true)
-            }
             focusDate.onNext(day)
         }
         if let mode { calendarMode.onNext(mode) }
@@ -402,7 +430,7 @@ final class WorkspaceViewModel {
         calendar: Calendar
     ) -> [WorkspaceTaskItem] {
         let todayStart = calendar.startOfDay(for: now)
-        let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart)!
+        guard let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart) else { return [] }
         let scheduledTaskIds = Set(blocks.map(\.taskId))
         let todayBlockTaskIds = Set(
             blocks
@@ -637,6 +665,26 @@ final class WorkspaceViewModel {
         selectedCalendarItemId.onNext("ev:\(created.id.uuidString)")
     }
 
+    /// Resolves calendar item IDs including focus sessions, which the data
+    /// provider intentionally does not own.
+    func calendarItemForSelection(id: String) -> WorkspaceCalendarItem? {
+        if let item = dataProvider.calendarItem(id: id) { return item }
+        guard id.hasPrefix("fs:"),
+              let uuid = UUID(uuidString: String(id.dropFirst(3))),
+              let session = try? focusStore?.allSessions().first(where: { $0.id == uuid })
+        else { return nil }
+        return .focusSession(WorkspaceFocusBlockItem(
+            id: session.id,
+            listId: session.listId,
+            taskId: session.taskId,
+            title: session.taskTitle ?? "Pomodoro",
+            startDate: session.startDate,
+            endDate: session.endDate,
+            isActive: false,
+            notes: nil
+        ))
+    }
+
     func deleteCalendarItem(_ item: WorkspaceCalendarItem) {
         switch item {
         case .timeBlock(let block):
@@ -654,6 +702,12 @@ final class WorkspaceViewModel {
                 try? focusStore?.delete(id: focus.id)
             }
         }
+    }
+
+    deinit {
+        // Undo actions retain their target. Clear them so attachments and the
+        // data provider are not pinned after the view model is released.
+        undoManager.removeAllActions()
     }
 
     private func withUndoStep(named name: String, _ work: () -> Void) {

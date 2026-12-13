@@ -160,26 +160,30 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 splitViewController.sidebarViewController.focusQuickCapture()
                 return nil
             }
-            if flags == .command, chars == "z" {
+            let isEditingText = window.firstResponder is NSTextView
+            if flags == .command, chars == "z", !isEditingText {
                 if viewModel.undoManager.canUndo {
                     viewModel.undoManager.undo()
                     return nil
                 }
             }
-            if flags == [.command, .shift], chars == "z" {
+            if flags == [.command, .shift], chars == "z", !isEditingText {
                 if viewModel.undoManager.canRedo {
                     viewModel.undoManager.redo()
                     return nil
                 }
             }
             if flags.isEmpty, event.keyCode == 51 || event.keyCode == 117 { // Backspace/Delete when not editing text
-                if !(window.firstResponder is NSTextView),
-                   let selectedId = try? viewModel.selectedCalendarItemId.value(),
-                   let selected = viewModel.dataProvider.calendarItem(id: selectedId) {
-                    viewModel.deleteCalendarItem(selected)
-                    viewModel.selectedCalendarItemId.onNext(nil)
-                    return nil
+                guard !isEditingText,
+                      splitViewController.calendarViewController.view.alphaValue > 0.5,
+                      let selectedId = try? viewModel.selectedCalendarItemId.value(),
+                      let selected = viewModel.calendarItemForSelection(id: selectedId) else { return event }
+                if case .focusSession(let focus) = selected {
+                    guard !focus.isActive else { return event }
                 }
+                viewModel.deleteCalendarItem(selected)
+                viewModel.selectedCalendarItemId.onNext(nil)
+                return nil
             }
             return event
         }

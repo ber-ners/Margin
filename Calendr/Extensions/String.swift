@@ -66,7 +66,7 @@ extension StringProtocol {
     }
 
     var ucfirst: String {
-        guard !isEmpty else { return self }
+        guard !isEmpty else { return String(self) }
         return replacingCharacters(in: ...startIndex, with: prefix(1).uppercased())
     }
 

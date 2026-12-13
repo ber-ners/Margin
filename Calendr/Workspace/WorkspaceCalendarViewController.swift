@@ -101,11 +101,6 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        NSLog("DEBUG viewDidAppear header=\(dayHeaderView.bounds.width) clip=\(timelineScrollView.contentView.bounds.width) canvas=\(timelineCanvas.bounds.width) frame=\(timelineCanvas.frame)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self else { return }
-            NSLog("DEBUG delayed header=\(self.dayHeaderView.bounds.width) clip=\(self.timelineScrollView.contentView.bounds.width) canvas=\(self.timelineCanvas.bounds.width) frame=\(self.timelineCanvas.frame)")
-        }
         if !hasScrolledToInitialHour {
             hasScrolledToInitialHour = true
             if let itemId = try? viewModel.selectedCalendarItemId.value(),
@@ -439,7 +434,7 @@ final class WorkspaceCalendarViewController: NSViewController {
                 guard let itemId,
                       let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
                 if let frame = timelineCanvas.frame(forItemId: itemId),
-                   frame.intersects(timelineScrollView.contentView.visibleRect) { return }
+                   frame.intersects(timelineCanvas.visibleRect) { return }
                 let y = TimelineLayout.yOffset(
                     for: item.startDate,
                     dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)
@@ -684,7 +679,16 @@ final class WorkspaceCalendarViewController: NSViewController {
             dayHeaderView.columnWeights = weights
             timelineCanvas.interpolateColumns(weights)
         }, completion: { [weak self] in
-            self?.timelineCanvas.isMorphing = false
+            guard let self else { return }
+            self.timelineCanvas.isMorphing = false
+            // Drop columns that faded out during a 7D -> 5D reflow.
+            let surviving = Set(zip(dates, target).filter { $0.1 > 0 }.map(\.0))
+            guard surviving != Set(self.displayDays) else { return }
+            self.displayDays = self.displayDays.filter { surviving.contains($0) }
+            self.dayHeaderView.configure(days: self.displayDays, today: now, calendar: state.calendar)
+            let weights = Array(repeating: 1 / CGFloat(max(1, self.displayDays.count)), count: self.displayDays.count)
+            self.timelineCanvas.configure(days: self.displayDays, items: state.items,
+                                          calendar: state.calendar, weights: weights)
         })
     }
 
@@ -828,7 +832,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         viewModel.goToToday()
         guard currentMode != .month else { return }
         let now = viewModel.dateProvider.now
-        let y = TimelineLayout.yOffset(for: now, dayStart: viewModel.dateProvider.calendar.startOfDay(for: now))
+        let y = TimelineLayout.yOffset(for: now, dayStart: viewModel.dateProvider.calendar.startOfDay(for: now), calendar: viewModel.dateProvider.calendar)
         scrollSmoothly(to: y - timelineScrollView.contentView.bounds.height * 0.4, highlight: true)
     }
 
@@ -838,7 +842,7 @@ final class WorkspaceCalendarViewController: NSViewController {
                            itemId: WorkspaceCalendarItem.timeBlock(block).id)
         let calendar = viewModel.dateProvider.calendar
         let start = calendar.startOfDay(for: block.startDate)
-        let hour = TimelineLayout.yOffset(for: block.startDate, dayStart: start) / TimelineLayout.defaultHourHeight
+        let hour = TimelineLayout.yOffset(for: block.startDate, dayStart: start, calendar: viewModel.dateProvider.calendar) / TimelineLayout.defaultHourHeight
         scrollSmoothly(to: (hour - 1) * TimelineLayout.defaultHourHeight, highlight: false)
     }
 
@@ -1097,6 +1101,8 @@ private final class WorkspaceMonthGridView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         let headerHeight: CGFloat = 28
         guard pt.y >= headerHeight, !dates.isEmpty else { return }
+        guard bounds.width.isFinite, bounds.width > 0,
+              bounds.height.isFinite, bounds.height > headerHeight else { return }
         let rows = max(1, Int(ceil(Double(dates.count) / 7.0)))
         let cellW = bounds.width / 7.0
         let cellH = (bounds.height - headerHeight) / CGFloat(rows)
@@ -1140,6 +1146,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
 
     private let item: WorkspaceCalendarItem
     private let lists: [WorkspaceListItem]
+    private var listChoices: [UUID?] = []
     private let onSave: (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void
     private let onDelete: () -> Void
 
@@ -1187,14 +1194,22 @@ private final class CalendarItemInspectorViewController: NSViewController {
         titleField.stringValue = item.title
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
 
-        for list in lists {
-            listPopup.addItem(withTitle: list.title)
+        // Focus sessions can be uncategorized. Keep an explicit uncategorized
+        // choice so saving never silently reassigns them to the first list.
+        // Events use collections; time blocks and focus sessions use task lists.
+        let isEvent = !item.isTimeBlock && !item.isFocusSession
+        let availableLists = isEvent ? lists : lists.filter { $0.id == item.listId || !item.isTimeBlock }
+        var choices: [UUID?] = availableLists.map(\.id)
+        if item.isFocusSession {
+            choices.insert(nil, at: 0)
         }
-        if let idx = lists.firstIndex(where: { $0.id == item.listId }) {
-            listPopup.selectItem(at: idx)
+        listChoices = choices
+        for (index, choice) in choices.enumerated() {
+            listPopup.addItem(withTitle: choice.flatMap { id in availableLists.first { $0.id == id }?.title } ?? "—")
+            if choice == item.listId { listPopup.selectItem(at: index) }
         }
 
-        WorkspaceAlertPreset.populate(alertPopup, selectedOffset: item.alertOffset)
+        alertPopup.isHidden = item.isFocusSession
 
         notesField.isHidden = item.isFocusSession
 
@@ -1235,8 +1250,8 @@ private final class CalendarItemInspectorViewController: NSViewController {
     }
 
     @objc private func handleSave() {
-        let selectedIdx = max(0, listPopup.indexOfSelectedItem)
-        let listId = lists.indices.contains(selectedIdx) ? lists[selectedIdx].id : item.listId
+        let selectedId = listChoices[safe: listPopup.indexOfSelectedItem] ?? item.listId
+        let listId = selectedId ?? AnalyticsCategory.uncategorized.id
         let notes = notesField.plainNotes
         let alertOffset = WorkspaceAlertPreset.selectedOffset(in: alertPopup)
         guard !titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

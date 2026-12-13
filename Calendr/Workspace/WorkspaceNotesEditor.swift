@@ -48,6 +48,12 @@ extension NoteFile {
     }
 
     func show() throws {
+        try show(register: { _ in })
+    }
+
+    /// Writes the attachment into an isolated temporary folder and opens it.
+    /// `cleanup` receives the folder so owners can remove previews when they close.
+    func show(register: @escaping (URL) -> Void) throws {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
@@ -56,6 +62,7 @@ extension NoteFile {
                                                attributes: [.posixPermissions: 0o700])
         let url = folder.appendingPathComponent(name)
         try data.write(to: url, options: .atomic)
+        register(folder)
         // Open only documents supported by Preview. Never launch arbitrary pasted files.
         if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) || type == .pdf,
            let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
@@ -115,9 +122,19 @@ final class WorkspaceNotesTextView: NSTextView {
         }
     }
 
+    private var linkDetectionTimer: Timer?
+
+    deinit {
+        linkDetectionTimer?.invalidate()
+    }
+
     override func didChangeText() {
         super.didChangeText()
-        refreshLinks()
+        // Full-note NSDataDetector scans are expensive; coalesce keystrokes.
+        linkDetectionTimer?.invalidate()
+        linkDetectionTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+            self?.refreshLinks()
+        }
         onEdit?()
     }
 
@@ -173,6 +190,7 @@ final class WorkspaceNotesTextView: NSTextView {
 final class WorkspaceNotesEditor: NSStackView {
     let editor = WorkspaceNotesTextView(frame: NSRect(x: 0, y: 0, width: 272, height: 64))
     private let strip = NSScrollView()
+    private var temporaryPreviewURLs: [URL] = []
     private var files: [NoteFile] = []
     private let original: [NoteFile]
     private var editorHeight: NSLayoutConstraint?
@@ -231,17 +249,18 @@ final class WorkspaceNotesEditor: NSStackView {
         let text = notes ?? ""
         editor.string = text
         let length = text.utf16.count
-        var inserted = 0
-        for file in files {
+        // Insert from the end so legacy attachments without an offset (which
+        // belong at the end) cannot shift explicit offsets out of order.
+        let indexed = files.enumerated().sorted { lhs, rhs in
+            (lhs.element.textOffset ?? length, lhs.offset) > (rhs.element.textOffset ?? length, rhs.offset)
+        }
+        for (_, file) in indexed {
             guard let image = NoteImageAttachment.make(file) else {
                 self.files.append(file)
                 continue
             }
             let offset = max(0, min(length, file.textOffset ?? length))
-            let position = String.Index(utf16Offset: offset, in: text)
-            let valid = position.samePosition(in: text.unicodeScalars) != nil
-            editor.textStorage?.insert(image, at: (valid ? offset : length) + inserted)
-            inserted += 1
+            editor.textStorage?.insert(image, at: offset)
         }
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         editor.onEdit = { [weak self] in
@@ -288,6 +307,10 @@ final class WorkspaceNotesEditor: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        cleanupTemporaryFiles()
+    }
+
     private func resizeEditor() {
         let hasImages = editor.textStorage?.containsAttachments == true
         editorHeight?.constant = hasImages ? 184 : 66
@@ -308,7 +331,9 @@ final class WorkspaceNotesEditor: NSStackView {
             open.widthAnchor.constraint(equalToConstant: 42).isActive = true
             open.heightAnchor.constraint(equalToConstant: 42).isActive = true
             let remove = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill",
-                                                 accessibilityDescription: Strings.Inbox.delete)!,
+                                                 accessibilityDescription: Strings.Inbox.delete)
+                                  ?? NSImage(systemSymbolName: "xmark", accessibilityDescription: Strings.Inbox.delete)
+                                  ?? NSImage(),
                                   target: self, action: #selector(removeFile))
             remove.isBordered = false
             remove.tag = index
@@ -330,12 +355,24 @@ final class WorkspaceNotesEditor: NSStackView {
         if let last = row.arrangedSubviews.last { last.scrollToVisible(last.bounds) }
     }
 
+    private func cleanupTemporaryFiles() {
+        for url in temporaryPreviewURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        temporaryPreviewURLs.removeAll()
+    }
+
     @objc private func showFile(_ sender: NSButton) {
-        do { try files[sender.tag].show() }
+        guard let file = files[safe: sender.tag] else { return }
+        cleanupTemporaryFiles()
+        do {
+            try file.show(register: { [weak self] in self?.temporaryPreviewURLs.append($0) })
+        }
         catch { NSAlert(error: error).runModal() }
     }
 
     @objc private func removeFile(_ sender: NSButton) {
+        guard files.indices.contains(sender.tag) else { return }
         files.remove(at: sender.tag)
         renderFiles()
         onResize?()

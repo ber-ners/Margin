@@ -54,7 +54,7 @@ private final class QuickCaptureBox: NSView {
     }
 }
 
-final class WorkspaceLeftSidebarViewController: NSViewController {
+final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDelegate {
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
@@ -583,7 +583,13 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         let vc = WorkspaceSnapSliderViewController(viewModel: viewModel)
         popover.contentViewController = vc
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        popover.delegate = self
         snapPopover = popover
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        guard (notification.object as? NSPopover) === snapPopover else { return }
+        snapPopover = nil
     }
 
     @objc private func handleAddList(_ sender: NSButton) {
@@ -1507,7 +1513,7 @@ private final class SidebarListTable: NSTableView, NSTableViewDataSource, NSTabl
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        rows[row]
+        rows[safe: row]
     }
 
     @objc private func selectList() {
@@ -1520,8 +1526,9 @@ private final class SidebarListTable: NSTableView, NSTableViewDataSource, NSTabl
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard let list = rows[safe: row]?.list else { return nil }
         let item = NSPasteboardItem()
-        item.setString(rows[row].list.id.uuidString, forType: Self.listType)
+        item.setString(list.id.uuidString, forType: Self.listType)
         return item
     }
 
@@ -1665,6 +1672,7 @@ private final class ListFilterRow: NSView {
         alert.accessoryView = field
         alert.addButton(withTitle: Strings.Workspace.save)
         alert.addButton(withTitle: Strings.Workspace.cancel)
+        alert.window.initialFirstResponder = field
         if alert.runModal() == .alertFirstButtonReturn {
             let updated = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !updated.isEmpty { onRename?(updated) }
