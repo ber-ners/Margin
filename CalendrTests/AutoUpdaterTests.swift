@@ -129,26 +129,48 @@ class AutoUpdaterTests {
 
     // MARK: - checkRelease
 
-    @Test func testCheckRelease_authorizationDenied_shouldNotFetch() async {
+    @Test func testCheckRelease_userInitiated_authorizationDenied_shouldStillFetch() async throws {
 
-        let initialExpectation = expectation(description: "Initial")
-        let unexpected = expectation(description: "Unexpected")
-        unexpected.isInverted = true
+        let json = makeReleaseJSON(name: "v99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
-        notificationProvider.m_requestAuthorization = false
-
+        var statuses: [UpdateStatus] = []
         updater.status
-            .bind {
-                switch $0 {
-                    case .initial: initialExpectation.fulfill()
-                    default: unexpected.fulfill()
-                }
-            }
+            .bind { statuses.append($0) }
             .disposed(by: disposeBag)
+
+        var sentNotifications = 0
+        notificationProvider.m_requestAuthorization = false
+        notificationProvider.spySendNotification = { _, _ in
+            sentNotifications += 1
+            return true
+        }
 
         await updater.checkRelease(userInitiated: true)
 
-        await fulfillment(of: [initialExpectation, unexpected])
+        #expect(statuses == [.initial, .fetching, .newVersion("v99.0.0")])
+        #expect(sentNotifications == 0)
+        #expect(localStorage.lastCheckedVersion == "v99.0.0")
+    }
+
+    @Test func testCheckRelease_background_authorizationDenied_shouldNotSendNotification() async throws {
+
+        let json = makeReleaseJSON(name: "v99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
+
+        var sentNotifications = 0
+        notificationProvider.m_requestAuthorization = false
+        notificationProvider.spySendNotification = { _, _ in
+            sentNotifications += 1
+            return true
+        }
+
+        await updater.checkRelease(userInitiated: false)
+
+        #expect(sentNotifications == 0)
+        #expect(localStorage.lastCheckedVersion == nil)
     }
 
     @Test func testCheckRelease_latestVersion_resetsToInitial() async throws {
@@ -894,30 +916,36 @@ class AutoUpdaterTests {
     // MARK: - start / stop
 
     @Test func testStop_cancelsAutoCheck() async {
-
-        let expectation = expectation(description: "cancel")
+        let fetchStarted = expectation(description: "fetch started")
+        let fetchCancelled = expectation(description: "fetch cancelled")
+        let fetchFinished = expectation(description: "fetch finished")
+        let (waitForFetch, releaseGate) = AutoUpdaterTestGate.make()
 
         var statuses: [UpdateStatus] = []
-
         updater.status
             .bind { statuses.append($0) }
             .disposed(by: disposeBag)
 
         networkProvider.m_dataHandler = { _ in
+            fetchStarted.fulfill()
+            defer { fetchFinished.fulfill() }
+            await waitForFetch()
             do {
                 try await Task.sleep(for: .seconds(10))
             } catch {
-                expectation.fulfill()
+                if Task.isCancelled {
+                    fetchCancelled.fulfill()
+                }
                 throw error
             }
             return Data()
         }
 
         await updater.start()
-
+        await fulfillment(of: [fetchStarted])
         await updater.stop()
-
-        await fulfillment(of: [expectation])
+        await releaseGate()
+        await fulfillment(of: [fetchCancelled, fetchFinished])
 
         #expect(statuses == [.initial, .fetching, .initial])
     }
@@ -1058,6 +1086,9 @@ class AutoUpdaterTests {
         #expect(!isNewerVersion("0.0.9", than: "0.1.0"))
         #expect(!isNewerVersion("margin-v0.1.0", than: "0.1.0"))
         #expect(isNewerVersion("margin-v0.2.0", than: "0.1.0"))
+        #expect(isNewerVersion("1.2.3", than: "1.2.3-rc.1"))
+        #expect(!isNewerVersion("1.2.3-rc.1", than: "1.2.3"))
+        #expect(!isNewerVersion("1.2.3", than: "1.2.3"))
     }
 
     // MARK: - Helpers
@@ -1086,20 +1117,17 @@ class AutoUpdaterTests {
     }
 
     private func primeRelease(_ updater: AutoUpdater, version: String) async {
-
         let json = makeReleaseJSON(name: "v\(version)")
         let env = makeReleaseMetadata(version: version)
-
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         let newVersionExpectation = expectation(description: "Primed New Version")
-
-        _ = updater.status.subscribe(onNext: {
+        let subscription = updater.status.subscribe(onNext: {
             if case .newVersion = $0 { newVersionExpectation.fulfill() }
         })
+        defer { subscription.dispose() }
 
         await updater.checkRelease(userInitiated: true)
-
         await fulfillment(of: [newVersionExpectation])
     }
 
@@ -1172,6 +1200,29 @@ class AutoUpdaterTests {
         CURRENT_PROJECT_VERSION=1
         MACOSX_DEPLOYMENT_TARGET=\(targetOS)
         """.data(using: .utf8)!
+    }
+}
+
+private actor AutoUpdaterTestGate {
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    static func make() -> (wait: () async -> Void, `continue`: () async -> Void) {
+        let gate = AutoUpdaterTestGate()
+        return ({ await gate.wait() }, { await gate.continue() })
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func `continue`() {
+        let waiters = self.waiters
+        self.waiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 }
 

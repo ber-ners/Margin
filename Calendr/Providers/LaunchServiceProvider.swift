@@ -32,8 +32,11 @@ protocol AppKiller {
 }
 
 protocol ApplicationLaunching {
-    @discardableResult
-    func openApplication(at url: URL, configuration: NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication?
+    func openApplication(
+        at url: URL,
+        configuration: NSWorkspace.OpenConfiguration,
+        completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)?
+    )
 }
 
 class LaunchServiceProvider: LaunchServiceProviding {
@@ -43,7 +46,6 @@ class LaunchServiceProvider: LaunchServiceProviding {
 
     private let terminator: () -> Void
     private let workspace: ApplicationLaunching
-    private var agentUnregistration: Task<Void, Never>?
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
@@ -78,7 +80,11 @@ class LaunchServiceProvider: LaunchServiceProviding {
         if let url = relaunchUrl {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
-            _ = try? await workspace.openApplication(at: url, configuration: configuration)
+            await withCheckedContinuation { continuation in
+                workspace.openApplication(at: url, configuration: configuration) { _, _ in
+                    continuation.resume()
+                }
+            }
         }
 
         terminator()

@@ -10,7 +10,7 @@ import RxSwift
 
 class AppDelegate: NSObject, NSApplicationDelegate {
 
-    private var viewController: MainViewController?
+    var viewController: MainViewController?
     private var edgeDockController: EdgeDockController?
     private var localNotificationScheduler: LocalNotificationScheduler?
 
@@ -148,9 +148,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func unregisterLaunchAgentOnTermination() {
-        let launchServices = self.launchServices
-        Task {
-            await launchServices.unregisterLaunchAgentBeforeTermination()
+        Task { [weak self] in
+            guard let self, let viewController else { return }
+            await viewController.unregisterLaunchAgentBeforeTermination()
         }
     }
 

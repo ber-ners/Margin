@@ -82,6 +82,30 @@ private class AutoUpdaterSaveModalFactory: SaveModalFactory {
     }
 }
 
+private final class AutoUpdaterState: @unchecked Sendable {
+    enum Work {
+        case check
+        case install
+    }
+
+    private let lock = NSLock()
+    private var activeWork: Work?
+
+    func begin(_ work: Work) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard activeWork == nil else { return false }
+        activeWork = work
+        return true
+    }
+
+    func end() {
+        lock.lock()
+        activeWork = nil
+        lock.unlock()
+    }
+}
+
 class AutoUpdater: AutoUpdating {
 
     enum NotificationAction {
@@ -121,7 +145,7 @@ class AutoUpdater: AutoUpdating {
         )
     }
 
-    private struct Release {
+    private struct Release: Sendable {
         let tag: String
         let version: String
         let name: String
@@ -141,8 +165,6 @@ class AutoUpdater: AutoUpdating {
     private let errorObserver: AnyObserver<UpdateError>
     let error: Observable<UpdateError>
 
-    private var newRelease: Release?
-
     private let launchServices: LaunchServiceProviding
     private let localStorage: LocalStorageProvider
     private(set) var notificationProvider: LocalNotificationProviding
@@ -150,6 +172,44 @@ class AutoUpdater: AutoUpdating {
     private let fileProvider: FileProviding
     private let saveModalFactory: SaveModalFactory
     private let bundleInfo: BundleInfo
+
+    private let updateState: AutoUpdaterState
+    private let releaseState: ReleaseState
+    private let selectedFolderURL: SelectedFolderURL
+
+    private final class ReleaseState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var release: Release?
+
+        func set(_ release: Release) {
+            lock.lock()
+            self.release = release
+            lock.unlock()
+        }
+
+        func get() -> Release? {
+            lock.lock()
+            defer { lock.unlock() }
+            return release
+        }
+    }
+
+    private final class SelectedFolderURL: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL?
+
+        func set(_ url: URL?) {
+            lock.lock()
+            self.url = url
+            lock.unlock()
+        }
+
+        func get() -> URL? {
+            lock.lock()
+            defer { lock.unlock() }
+            return url
+        }
+    }
 
     init(
         launchServices: LaunchServiceProviding,
@@ -167,6 +227,9 @@ class AutoUpdater: AutoUpdating {
         self.fileProvider = fileProvider
         self.saveModalFactory = saveModalFactory
         self.bundleInfo = bundleInfo
+        self.updateState = AutoUpdaterState()
+        self.releaseState = ReleaseState()
+        self.selectedFolderURL = SelectedFolderURL()
 
         (status, statusObserver) = BehaviorSubject.pipe(value: .initial)
         (error, errorObserver) = PublishSubject.pipe()
@@ -180,30 +243,36 @@ class AutoUpdater: AutoUpdating {
 
     private var autoCheck: Task<Void, Error>?
 
+    @MainActor
     func start() {
         autoCheck?.cancel()
 
-        autoCheck = Task {
+        autoCheck = Task { [weak self] in
             while !Task.isCancelled {
+                guard let self else { return }
                 await self.checkRelease(userInitiated: false)
                 try await Task.sleep(for: .seconds(3 * 60 * 60))
             }
         }
     }
 
+    @MainActor
     func stop() {
         autoCheck?.cancel()
         autoCheck = nil
     }
 
+    @MainActor
     func checkRelease(userInitiated: Bool) {
-        Task {
-            await checkRelease(userInitiated: userInitiated)
+        Task { [weak self] in
+            await self?.checkRelease(userInitiated: userInitiated)
         }
     }
 
     func checkRelease(userInitiated: Bool) async {
-        guard await notificationProvider.requestAuthorization() else { return }
+        guard updateState.begin(.check) else { return }
+        defer { updateState.end() }
+
         do {
             try await checkReleaseImpl(userInitiated: userInitiated)
         } catch {
@@ -214,19 +283,20 @@ class AutoUpdater: AutoUpdating {
         }
     }
 
+    @MainActor
     func downloadAndInstall() {
-        Task {
-            do {
-                try await downloadAndInstallAsync()
-            } catch {
-                statusObserver.onNext(.initial)
-            }
+        Task { [weak self] in
+            await self?.downloadAndInstallAsync()
         }
     }
 
-    private func downloadAndInstallAsync() async throws {
-        guard let release = newRelease else {
-            throw .unexpected("Missing release")
+    private func downloadAndInstallAsync() async {
+        guard updateState.begin(.install) else { return }
+
+        guard let release = releaseState.get() else {
+            updateState.end()
+            errorObserver.onNext(.install("Missing release"))
+            return
         }
 
         statusObserver.onNext(.downloading(release.name))
@@ -235,8 +305,10 @@ class AutoUpdater: AutoUpdating {
         do {
             archiveURL = try await networkProvider.download(from: release.downloadURL)
         } catch {
+            updateState.end()
             errorObserver.onNext(.download(error.localizedDescription))
-            throw error
+            statusObserver.onNext(.initial)
+            return
         }
 
         do {
@@ -244,8 +316,9 @@ class AutoUpdater: AutoUpdating {
         } catch {
             SentrySDK.capture(error: error)
             errorObserver.onNext(.install(error.localizedDescription))
-            throw error
+            statusObserver.onNext(.initial)
         }
+        updateState.end()
     }
 
     private func setUpNotifications() {
@@ -299,7 +372,8 @@ class AutoUpdater: AutoUpdating {
         }
 
         let expectedAsset = "Margin-\(version).zip"
-        guard let asset = release.assets.first(where: { $0.name == expectedAsset })
+        guard let asset = release.assets.first(where: { $0.name == expectedAsset }),
+              asset.browser_download_url.scheme?.lowercased() == "https"
         else {
             throw .unexpected("Missing release asset")
         }
@@ -359,19 +433,18 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
-        newRelease = release
+        releaseState.set(release)
         statusObserver.onNext(.newVersion(release.name))
 
-        guard !userInitiated else {
-            localStorage.lastCheckedVersion = release.name
+        guard userInitiated else {
+            guard release.name != localStorage.lastCheckedVersion else {
+                return // only notify each version once
+            }
+            await sendNotification(version: release.name)
             return
         }
 
-        guard release.name != localStorage.lastCheckedVersion else {
-            return // only notify each version once
-        }
-
-        await sendNotification(version: release.name)
+        localStorage.lastCheckedVersion = release.name
     }
 
     private func sendNotification(version: String) async {
@@ -380,6 +453,8 @@ class AutoUpdater: AutoUpdating {
         content.title = Strings.AutoUpdate.newVersion(version)
         content.sound = .default
         content.categoryIdentifier = NotificationCategory.newVersion.identifier
+
+        guard await notificationProvider.requestAuthorization() else { return }
 
         if await notificationProvider.send(id: .uuid, content) {
             localStorage.lastCheckedVersion = version
@@ -437,19 +512,26 @@ class AutoUpdater: AutoUpdating {
             return true
         }
 
-        // if we can't access the secure bookmark, ask the user for permission
+        selectedFolderURL.set(nil)
         guard await requestPermission(for: appContainerUrl) else {
             return false
         }
 
+        let secureURL = selectedFolderURL.get() ?? appContainerUrl
         do {
-            localStorage.installationBookmark = try fileProvider.bookmarkData(for: appContainerUrl)
+            localStorage.installationBookmark = try fileProvider.bookmarkData(for: secureURL)
         } catch {
             SentrySDK.capture(error: error)
             print("Failed to create bookmark: \(error)")
         }
 
-        try await task(appContainerUrl)
+        let didStartAccess = fileProvider.startAccessingSecurityScopedResource(secureURL)
+        defer {
+            if didStartAccess {
+                fileProvider.stopAccessingSecurityScopedResource(secureURL)
+            }
+        }
+        try await task(secureURL)
         return true
     }
 
@@ -468,6 +550,7 @@ class AutoUpdater: AutoUpdating {
             return false
         }
 
+        selectedFolderURL.set(url)
         return true
     }
 
@@ -492,10 +575,27 @@ private extension URL {
 }
 
 func isNewerVersion(_ candidate: String, than current: String) -> Bool {
-    guard let lhs = parseSemVer(candidate), let rhs = parseSemVer(current) else {
+    guard
+        let lhs = parseSemVer(candidate),
+        let rhs = parseSemVer(current)
+    else {
         return false
     }
-    return lhs > rhs
+    if lhs != rhs { return lhs > rhs }
+    return semVerPrerelease(candidate) == nil && semVerPrerelease(current) != nil
+}
+
+private func semVerPrerelease(_ version: String) -> String? {
+    let stripped: String
+    if version.hasPrefix("margin-v") {
+        stripped = String(version.dropFirst("margin-v".count))
+    } else if version.hasPrefix("v") {
+        stripped = String(version.dropFirst())
+    } else {
+        stripped = version
+    }
+    let parts = stripped.split(separator: "-", maxSplits: 1)
+    return parts.count == 2 ? String(parts[1]) : nil
 }
 
 private func normalizedSemVer(from tag: String) -> String? {

@@ -11,12 +11,16 @@ import AppKit
 
 class MockSaveModal: SaveModal {
 
-    var url: URL?
+    private(set) var url: URL?
     private let onBegin: () async -> NSApplication.ModalResponse
 
     init(url: URL?, onBegin: @escaping () async -> NSApplication.ModalResponse) {
         self.url = url
         self.onBegin = onBegin
+    }
+
+    func setURL(_ url: URL?) {
+        self.url = url
     }
 
     func begin() async -> NSApplication.ModalResponse {

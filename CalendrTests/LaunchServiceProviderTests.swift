@@ -5,6 +5,7 @@
 //  Created by Paker on 16/06/2026.
 //
 
+import AppKit
 import Foundation
 import Testing
 @testable import Calendr
@@ -12,12 +13,13 @@ import Testing
 class LaunchServiceProviderTests {
 
     @Test func testTermination() async {
-        let (unregisterGate, continueUnregister) = makeGate()
+        let unregisterExpectation = expectation(description: "Unregister")
         let terminateExpectation = expectation(description: "Terminate")
 
         let launchAgent = MockLaunchService()
         launchAgent.spyUnregisterAsync = {
-            await unregisterGate.wait()
+            try await Task.sleep(for: .milliseconds(10))
+            unregisterExpectation.fulfill()
         }
 
         let launchServices = LaunchServiceProvider(
@@ -27,26 +29,26 @@ class LaunchServiceProviderTests {
 
         launchServices.terminate()
 
-        await continueUnregister()
-        await fulfillment(of: [terminateExpectation])
+        await fulfillment(of: [unregisterExpectation, terminateExpectation], enforceOrder: true)
     }
 
-    @Test func testRelaunchOpensNewApplicationInstanceBeforeTermination() async throws {
-        let (unregisterGate, continueUnregister) = makeGate()
-        let (openGate, continueOpen) = makeGate()
+    @Test @MainActor func testRelaunchOpensNewApplicationInstanceBeforeTermination() async throws {
+        let unregisterExpectation = expectation(description: "Unregister")
+        let openExpectation = expectation(description: "Open")
         let terminateExpectation = expectation(description: "Terminate")
 
         let expectedURL = URL(string: "file:///Applications/Margin.app")!
         let launchAgent = MockLaunchService()
         launchAgent.spyUnregisterAsync = {
-            await unregisterGate.wait()
+            try await Task.sleep(for: .milliseconds(10))
+            unregisterExpectation.fulfill()
         }
 
-        let workspace = MockApplicationLaunching { url, configuration in
+        let workspace = MockApplicationLaunching { url, configuration, completion in
             #expect(url == expectedURL)
             #expect(configuration.createsNewApplicationInstance)
-            await openGate.wait()
-            return nil
+            openExpectation.fulfill()
+            completion?(nil, nil)
         }
 
         let launchServices = LaunchServiceProvider(
@@ -55,53 +57,26 @@ class LaunchServiceProviderTests {
             workspace: workspace
         )
 
-        terminateExpectation.isInverted = true
+        try await launchServices.relaunch(at: expectedURL)
 
-        let relaunch = Task {
-            try await launchServices.relaunch(at: expectedURL)
-        }
-
-        await continueUnregister()
-        try await Task.yield()
-        #expect(workspace.openCount == 1)
-        await continueOpen()
-
-        try await relaunch.value
-        terminateExpectation.isInverted = false
-        await fulfillment(of: [terminateExpectation])
-    }
-}
-
-private func makeGate() -> (wait: () async -> Void, `continue`: () async -> Void) {
-    let gate = Gate()
-    return ({ await gate.wait() }, { await gate.continue() })
-}
-
-private actor Gate {
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-        }
-    }
-
-    func `continue`() {
-        continuation?.resume()
-        continuation = nil
+        await fulfillment(of: [unregisterExpectation, openExpectation, terminateExpectation], enforceOrder: true)
     }
 }
 
 private final class MockApplicationLaunching: ApplicationLaunching {
-    private let handler: (URL, NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication?
+    private let handler: (URL, NSWorkspace.OpenConfiguration, (@Sendable (NSRunningApplication?, (any Error)?) -> Void)?) -> Void
     private(set) var openCount = 0
 
-    init(handler: @escaping (URL, NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication?) {
+    init(handler: @escaping (URL, NSWorkspace.OpenConfiguration, (@Sendable (NSRunningApplication?, (any Error)?) -> Void)?) -> Void) {
         self.handler = handler
     }
 
-    func openApplication(at url: URL, configuration: NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication? {
+    func openApplication(
+        at url: URL,
+        configuration: NSWorkspace.OpenConfiguration,
+        completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)?
+    ) {
         openCount += 1
-        return try await handler(url, configuration)
+        handler(url, configuration, completionHandler)
     }
 }

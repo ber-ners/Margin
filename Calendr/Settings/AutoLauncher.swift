@@ -31,12 +31,11 @@ class AutoLauncher: NSObject, AutoLaunching {
 
         isLoginItemEnabled = loginItem.isEnabled
 
-        // we unregister the agent on a clean exit
-        // so we have to restore it on every launch
+        // We unregister the agent on a clean exit, so restore it on every launch.
         isLaunchAgentEnabled = localStorage.launchAgentEnabled
     }
 
-    // prevent side effects on toggle rollback
+    // Prevent side effects on toggle rollback.
     private var loginItemToggleLocked = false
 
     @objc dynamic lazy var isLoginItemEnabled: Bool = loginItem.isEnabled {
@@ -50,7 +49,7 @@ class AutoLauncher: NSObject, AutoLaunching {
         }
     }
 
-    // prevent side effects on toggle rollback
+    // Prevent side effects on toggle rollback.
     private var launchAgentToggleLocked = false
 
     @objc dynamic lazy var isLaunchAgentEnabled: Bool = launchAgent.isEnabled {
@@ -64,7 +63,7 @@ class AutoLauncher: NSObject, AutoLaunching {
             toggleRegistration(&isLaunchAgentEnabled, for: launchAgent)
 
             if newValue && !isLaunchAgentEnabled {
-                // if it fails to enable, keep the previous storage value
+                // If enabling fails, keep the previous storage value.
             } else {
                 localStorage.launchAgentEnabled = isLaunchAgentEnabled
             }
@@ -89,7 +88,15 @@ class AutoLauncher: NSObject, AutoLaunching {
     }
 
     func syncStatus() {
-        isLoginItemEnabled = loginItem.isEnabled
-        isLaunchAgentEnabled = launchAgent.isEnabled
+        let loginItemEnabled = loginItem.isEnabled
+        let launchAgentEnabled = launchAgent.isEnabled
+
+        loginItemToggleLocked = true
+        isLoginItemEnabled = loginItemEnabled
+        loginItemToggleLocked = false
+
+        launchAgentToggleLocked = true
+        isLaunchAgentEnabled = launchAgentEnabled
+        launchAgentToggleLocked = false
     }
 }
