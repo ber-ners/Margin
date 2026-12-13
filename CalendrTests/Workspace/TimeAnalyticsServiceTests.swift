@@ -77,4 +77,34 @@ struct TimeAnalyticsServiceTests {
         #expect(abs(hour9.plannedItems[0].seconds - 3600) < 0.001)
         #expect(hour9.plannedItems[0].colorHex == "#4285f4")
     }
+
+    @Test func subMinuteSessionsAreExcludedFromAnalytics() {
+        let ctx = makeContext()
+        var calendar = ctx.calendar
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        func session(_ title: String, _ listId: UUID?, _ seconds: TimeInterval) -> FocusSession {
+            let start = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: day)!
+            return FocusSession.make(
+                taskId: UUID(), listId: listId, taskTitle: title,
+                start: start, end: start.addingTimeInterval(seconds)
+            )
+        }
+        let studyId = ctx.lists[0].id
+        let sessions = [
+            session("误触", nil, 0.58),
+            session("有效", studyId, 90)
+        ]
+        let snapshot = TimeAnalyticsService.makeSnapshot(
+            period: .day, selected: ctx.now, filterId: nil,
+            sessions: sessions, blocks: [], lists: ctx.lists,
+            now: ctx.now, calendar: calendar
+        )
+
+        // Only the 90s session counts: the 0.58s mis-tap is dropped entirely,
+        // so it cannot produce a "未分类 0s" row in the distribution.
+        #expect(abs(snapshot.effectiveSeconds - 90) < 0.001)
+        #expect(snapshot.distribution.count == 1)
+        #expect(snapshot.distribution[0].category.id == studyId)
+        #expect(snapshot.heatmap.allSatisfy { $0.taskTitles != ["误触"] })
+    }
 }

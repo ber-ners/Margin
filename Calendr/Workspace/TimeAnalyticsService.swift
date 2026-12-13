@@ -12,6 +12,9 @@ import RxSwift
 
 final class TimeAnalyticsService: TimeAnalyticsProviding {
 
+    /// Segments shorter than a minute are timer mis-taps, not real focus.
+    static let minimumFocusSeconds: TimeInterval = 60
+
     let snapshot: Observable<AnalyticsSnapshot>
     let period: Observable<AnalyticsPeriod>
     let selectedDate: Observable<Date>
@@ -114,7 +117,11 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         now: Date,
         calendar: Calendar
     ) -> AnalyticsSnapshot {
-        let sessions = sessions + completedTaskSessions(blocks: blocks, sessions: sessions, now: now)
+        // Sub-minute segments are timer mis-taps, not real focus. Drop them at
+        // the single aggregation entry point so every chart and the headline
+        // agree; the original records stay intact in storage.
+        let sessions = (sessions + completedTaskSessions(blocks: blocks, sessions: sessions, now: now))
+            .filter { $0.duration >= Self.minimumFocusSeconds }
         let range = self.range(for: period, selected: selected, calendar: calendar)
         let categories = self.categories(from: lists)
         let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
