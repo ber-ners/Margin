@@ -13,16 +13,12 @@ import RxSwift
 final class FocusStore: FocusStoring, FocusRecording {
 
     private let store: LocalWorkspaceStore
-    private let disposeBag = DisposeBag()
-    private let sessionsSubject = BehaviorSubject<[FocusSession]>(value: [])
+
+    let sessions: Observable<[FocusSession]>
 
     init(store: LocalWorkspaceStore) {
         self.store = store
-        bindSessions()
-    }
-
-    private func bindSessions() {
-        store.focusSessions
+        self.sessions = store.focusSessions
             .map { $0.map(\.asFocusSession) }
             .distinctUntilChanged()
             .catch { error in
@@ -31,13 +27,7 @@ final class FocusStore: FocusStoring, FocusRecording {
             }
             .observe(on: MainScheduler.instance)
             .share(replay: 1)
-            .subscribe(onNext: { [weak self] in self?.sessionsSubject.onNext($0) })
-            .disposed(by: disposeBag)
     }
-
-    // MARK: - FocusStoring
-
-    var sessions: Observable<[FocusSession]> { sessionsSubject.asObservable() }
 
     func allSessions() throws -> [FocusSession] {
         try store.allFocusSessions().map(\.asFocusSession)

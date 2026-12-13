@@ -358,9 +358,12 @@ class EventListViewModelTests {
             }
             .disposed(by: disposeBag)
 
+        var summary: EventListSummary?
+        viewModel.summary.bind { summary = $0 }.disposed(by: disposeBag)
+
         #expect(sectionsFaded == [false, false])
 
-        #expect(viewModel.summary.lastValue() == EventListSummary(
+        #expect(summary == EventListSummary(
             overdue: .init(colors: [], count: 0),
             allday: .init(colors: [.red, .yellow], count: 2),
             today: .init(colors: [.blue, .yellow, .red, .clear], count: 5)
@@ -371,7 +374,7 @@ class EventListViewModelTests {
 
         #expect(sectionsFaded == [true, false])
 
-        #expect(viewModel.summary.lastValue() == EventListSummary(
+        #expect(summary == EventListSummary(
             overdue: .init(colors: [], count: 0),
             allday: .init(colors: [.red, .yellow], count: 2),
             today: .init(colors: [.clear], count: 1)
@@ -382,7 +385,7 @@ class EventListViewModelTests {
 
         #expect(sectionsFaded == [true, true])
 
-        #expect(viewModel.summary.lastValue() == EventListSummary(
+        #expect(summary == EventListSummary(
             overdue: .init(colors: [], count: 0),
             allday: .init(colors: [.red, .yellow], count: 2),
             today: .init(colors: [], count: 0)

@@ -20,8 +20,12 @@ class ContextMenuFactoryTests {
 
         for source: ContextMenuSource in [.calendar, .menubar, .details] {
             for status in [.accepted, .maybe, .pending, .declined] as [EventStatus] {
-                let viewModel = try #require(make(event: .make(type: .event(status)), source: source))
-                #expect(viewModel is EventOptionsViewModel)
+                if source == .details, status == .accepted {
+                    #expect(make(event: .make(type: .event(status)), source: source) == nil)
+                } else {
+                    let viewModel = try #require(make(event: .make(type: .event(status)), source: source))
+                    #expect(viewModel is EventOptionsViewModel)
+                }
             }
         }
     }
@@ -51,10 +55,9 @@ class ContextMenuFactoryTests {
         }
     }
 
-    @Test func testFactory_isReminder_isCompleted_fromList_shouldMakeViewModel() throws {
+    @Test func testFactory_isReminder_isCompleted_fromList_shouldNotMakeViewModel() {
 
-        let viewModel = try #require(make(event: .make(type: .reminder(completed: true)), source: .calendar))
-        #expect(viewModel is ReminderOptionsViewModel)
+        #expect(make(event: .make(type: .reminder(completed: true)), source: .calendar) == nil)
     }
 
     @Test func testFactory_isReminder_isCompleted_fromMenuBar_shouldNotMakeViewModel() throws {
@@ -67,10 +70,9 @@ class ContextMenuFactoryTests {
         #expect(make(event: .make(type: .reminder(completed: true)), source: .details) == nil)
     }
 
-    @Test func testFactory_isBirthday_fromList_shouldMakeViewModel() throws {
+    @Test func testFactory_isBirthday_fromList_shouldNotMakeViewModel() {
 
-        let viewModel = try #require(make(event: .make(type: .birthday), source: .calendar))
-        #expect(viewModel is EventOptionsViewModel)
+        #expect(make(event: .make(type: .birthday), source: .calendar) == nil)
     }
 
     @Test func testFactory_isBirthday_fromMenuBar_shouldMakeViewModel() throws {
