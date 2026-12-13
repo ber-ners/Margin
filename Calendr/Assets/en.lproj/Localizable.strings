@@ -364,6 +364,8 @@
 "workspace.capture_placeholder" = "+ Capture thought or task...";
 "workspace.inbox" = "Inbox";
 "workspace.today" = "Today";
+"workspace.completed" = "Completed";
+"workspace.completed_empty" = "No completed tasks";
 "workspace.scheduled" = "Scheduled";
 "workspace.unscheduled" = "Unscheduled";
 "workspace.lists" = "Lists";

@@ -27,7 +27,7 @@ private enum SidebarRowMetrics {
 
 private enum ListRowMetrics {
     static let height: CGFloat = 26
-    static let visibleCount = 3
+    static let visibleCount = 5
 }
 
 private final class QuickCaptureField: NSTextField {
@@ -62,7 +62,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
     private let backgroundView = NSVisualEffectView()
     private let tintOverlay = NSView()
-    private let calendarDivider = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var workspaceGlassOpacity: Int = 35
     private struct ThemeKey: Equatable {
@@ -71,15 +70,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         let glassOpacity: Int
     }
     private var lastThemeKey: ThemeKey?
-    private let miniCalendar = SidebarMonthView()
-    private let calendarViewport = NSView()
     private let listsScroll = NSScrollView()
     private let bucketSelectionPill = CALayer()
     private var bucketsStack: NSStackView!
     private var listHeight: NSLayoutConstraint?
-    private var calendarRestTop: NSLayoutConstraint?
     private var captureFocused = false
-    private var requestedListHeight: CGFloat = 0
     private var listCounts: [UUID: Int] = [:]
 
     // Quick Capture
@@ -91,6 +86,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.Workspace.unscheduled)
     private let todayRow = SidebarBucketRow(iconName: "smallcircle.filled.circle", title: Strings.Workspace.today)
     private let scheduledRow = SidebarBucketRow(iconName: "calendar", title: Strings.Workspace.scheduled)
+
+    private let completedRow = SidebarBucketRow(iconName: "checkmark.circle", title: Strings.Workspace.completed)
 
     // Tasks in the selected bucket
     private let sectionHeaderLabel = NSTextField(labelWithString: Strings.Workspace.unscheduled.uppercased())
@@ -207,7 +204,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         captureBox.height(equalTo: SidebarRowMetrics.rowHeight)
 
         // Buckets
-        bucketsStack = NSStackView(views: [inboxRow, todayRow, scheduledRow])
+        bucketsStack = NSStackView(views: [inboxRow, todayRow, scheduledRow, completedRow])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 2)
@@ -217,6 +214,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
         inboxRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.inbox) }
         todayRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.today) }
+        completedRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.completed) }
         scheduledRow.onClick = { [weak self] in self?.viewModel.selectedBucket.onNext(.scheduled) }
 
         // Section Header (UNSCHEDULED)
@@ -300,11 +298,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
 
         let topContent = NSStackView(views: [captureBox, bucketsStack, sectionHeader])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 10)
-        calendarDivider.wantsLayer = true
-        calendarDivider.height(equalTo: 1)
-        let footerContent = NSStackView(views: [listsHeader, listsScroll, calendarDivider])
+        let footerContent = NSStackView(views: [listsHeader, listsScroll])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 6)
-        miniCalendar.onSelect = { [weak self] date in self?.viewModel.navigate(date: date) }
 
         for child in [topContent, listContainer, footerContent] {
             view.addSubview(child)
@@ -316,33 +311,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         footerContent.top(equalTo: listContainer.bottomAnchor, constant: 8)
         // Keep at least one task visible when the window is short and the sidebar is wide.
         listContainer.height(greaterThanOrEqualTo: 44)
-        // Clip the translated month at the sidebar edge, keeping its day cells full size.
-        calendarViewport.clipsToBounds = true
-        view.addSubview(calendarViewport)
-        calendarViewport.leading(equalTo: footerContent)
-        calendarViewport.trailing(equalTo: footerContent)
-        calendarViewport.top(equalTo: calendarDivider.bottomAnchor)
-        calendarViewport.bottom(equalTo: view, constant: -18)
-        calendarViewport.height(greaterThanOrEqualTo: 0)
-        calendarViewport.addSubview(miniCalendar)
-        footerContent.bottomAnchor.constraint(equalTo: miniCalendar.contentTopAnchor, constant: -6).isActive = true
-        miniCalendar.center(in: footerContent, orientation: .horizontal)
-        miniCalendar.height(equalTo: miniCalendar.widthAnchor)
-        miniCalendar.width(lessThanOrEqualTo: footerContent.widthAnchor)
-        miniCalendar.width(equalTo: footerContent.widthAnchor, priority: .defaultHigh)
-
-        // Mirror the actual scroll viewport height from its compact baseline.
-        // Each extra point moves the month down one point, leaving the list header fixed.
-        let travel = NSLayoutGuide()
-        view.addLayoutGuide(travel)
-        calendarRestTop = travel.topAnchor.constraint(equalTo: calendarViewport.bottomAnchor)
-        calendarRestTop?.isActive = true
-        NSLayoutConstraint.activate([
-            travel.leadingAnchor.constraint(equalTo: calendarViewport.leadingAnchor),
-            travel.widthAnchor.constraint(equalToConstant: 0),
-            travel.heightAnchor.constraint(equalTo: listsScroll.heightAnchor),
-            travel.bottomAnchor.constraint(equalTo: miniCalendar.bottomAnchor)
-        ])
+        footerContent.bottom(equalTo: view, constant: -18)
     }
 
     private func setUpBindings() {
@@ -363,54 +332,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
-        Observable.combineLatest(
-            viewModel.focusDate,
-            viewModel.dateProvider.calendarUpdated.startWith(viewModel.dateProvider.calendar)
-        )
-        .observe(on: MainScheduler.instance)
-        .bind { [weak self] focus, calendar in
-            guard let self else { return }
-            miniCalendar.configure(focus: focus, today: viewModel.dateProvider.now, calendar: calendar)
-        }
-        .disposed(by: disposeBag)
-
-        Observable.combineLatest(
-            viewModel.dataProvider.timeBlocks,
-            viewModel.dataProvider.events,
-            viewModel.lists,
-            viewModel.dateProvider.calendarUpdated.startWith(viewModel.dateProvider.calendar)
-        )
-        .map { blocks, events, lists, cal -> [Date: [NSColor]] in
-            let order = Dictionary(uniqueKeysWithValues: lists.enumerated().map { ($1.id, $0) })
-            let colors = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.color) })
-            var perDay: [Date: Set<UUID>] = [:]
-            func add(listId: UUID, start: Date, end: Date) {
-                var day = cal.startOfDay(for: start)
-                var guardCount = 0
-                while day < end, guardCount < 62 {
-                    perDay[day, default: []].insert(listId)
-                    guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
-                    day = next
-                    guardCount += 1
-                }
-            }
-            blocks.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
-            events.forEach { add(listId: $0.listId, start: $0.startDate, end: $0.endDate) }
-            return perDay.mapValues { ids in
-                ids.filter { colors[$0] != nil }
-                    .sorted { (order[$0] ?? .max) < (order[$1] ?? .max) }
-                    .prefix(3)
-                    .compactMap { colors[$0] }
-            }
-        }
-        .observe(on: MainScheduler.instance)
-        .bind { [weak self] markers in self?.miniCalendar.setMarkers(markers) }
-        .disposed(by: disposeBag)
-
-        viewModel.dataProvider.tasks
-            .map { tasks in
+        Observable.combineLatest(viewModel.dataProvider.tasks, viewModel.selectedBucket)
+            .map { tasks, bucket in
                 tasks.reduce(into: [UUID: Int]()) { counts, task in
-                    if !task.isCompleted { counts[task.listId, default: 0] += 1 }
+                    if task.isCompleted == (bucket == .completed) { counts[task.listId, default: 0] += 1 }
                 }
             }
             .distinctUntilChanged()
@@ -425,6 +350,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             .bind { [weak self] counts in
                 self?.inboxRow.setCount(counts.inbox)
                 self?.todayRow.setCount(counts.today)
+                self?.completedRow.setCount(counts.completed)
                 self?.scheduledRow.setCount(counts.scheduled)
             }
             .disposed(by: disposeBag)
@@ -435,7 +361,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 inboxRow.isSelected = bucket == .inbox
                 todayRow.isSelected = bucket == .today
                 scheduledRow.isSelected = bucket == .scheduled
+                completedRow.isSelected = bucket == .completed
+                emptyHintLabel.stringValue = bucket == .completed ? Strings.Workspace.completedEmpty : Strings.Workspace.emptyHint
                 switch bucket {
+                case .completed: sectionHeaderLabel.stringValue = Strings.Workspace.completed.uppercased()
                 case .inbox: sectionHeaderLabel.stringValue = Strings.Workspace.unscheduled.uppercased()
                 case .today: sectionHeaderLabel.stringValue = Strings.Workspace.today.uppercased()
                 case .scheduled: sectionHeaderLabel.stringValue = Strings.Workspace.scheduled.uppercased()
@@ -543,8 +472,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         tintOverlay.layer?.backgroundColor = tint.cgColor
         tintOverlay.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         CATransaction.commit()
-        calendarDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
-        miniCalendar.refresh()
 
         captureBox.layer?.backgroundColor = MarginTheme.inputBackground(isDark: isDark).cgColor
         captureBox.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
@@ -565,7 +492,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         addListButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
 
         bucketSelectionPill.backgroundColor = MarginTheme.selectedBackground(isDark: isDark).cgColor
-        [inboxRow, todayRow, scheduledRow].forEach { $0.applyTheme(isDark: isDark) }
+        [inboxRow, todayRow, scheduledRow, completedRow].forEach { $0.applyTheme(isDark: isDark) }
         rebuildListRows()
         refreshVisibleTasks()
     }
@@ -586,6 +513,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         case .inbox: row = inboxRow
         case .today: row = todayRow
         case .scheduled: row = scheduledRow
+        case .completed: row = completedRow
         }
         let target = row.convert(row.bounds, to: bucketsStack)
         guard !target.isEmpty, target != bucketSelectionPill.frame else { return }
@@ -593,42 +521,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
 
     private func updateListHeight() {
-        guard let listHeight, let calendarRestTop else { return }
-        let compact = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
-        let target = captureFocused ? CGFloat(currentLists.count) * ListRowMetrics.height : compact
-        guard requestedListHeight != target else { return }
-        requestedListHeight = target
-
-        let startHeight = listsScroll.frame.height
-        let visibleTarget = min(target, max(compact, startHeight + calendarViewport.frame.height))
-        let startTop = calendarRestTop.constant
-        let update: (CGFloat) -> Void = { progress in
-            // Keep the full preferred height after motion so resizing can reveal more rows.
-            listHeight.constant = progress >= 1 ? target : startHeight + (visibleTarget - startHeight) * progress
-            calendarRestTop.constant = startTop + (-compact - startTop) * progress
-        }
-        guard view.window?.isVisible == true, !MarginMotion.reduceMotionEnabled else {
-            motionRunner.cancel("capture.lists")
-            update(1)
-            restoreListScroller()
-            return
-        }
-
-        // Intermediate clip sizes can briefly reveal the overlay thumb.
-        // Leave space-reserving system scrollbars alone to avoid a width change.
-        if listsScroll.scrollerStyle == .overlay {
-            listsScroll.hasVerticalScroller = false
-        }
-        motionRunner.run("capture.lists", timing: MarginMotion.disclosure, update: update) { [weak self] in
-            self?.restoreListScroller()
-        }
-    }
-
-    private func restoreListScroller() {
-        guard !listsScroll.hasVerticalScroller else { return }
-        view.layoutSubtreeIfNeeded()
-        listsScroll.hasVerticalScroller = true
-        listsScroll.verticalScroller?.refusesFirstResponder = true
+        listHeight?.constant = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
     }
 
     private func rebuildListRows() {
@@ -714,7 +607,6 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
     private func animateCaptureFocus(_ focused: Bool) {
         guard captureFocused != focused else { return }
         captureFocused = focused
-        updateListHeight()
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         let background = focused
             ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.08).cgColor
@@ -1893,6 +1785,10 @@ private final class WorkspaceSnapSliderViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
+        viewModel.selectedBucket.map { $0 != .completed }
+            .bind(to: toggleButton.rx.isEnabled)
+            .disposed(by: disposeBag)
+
         viewModel.showCompletedTasks
             .observe(on: MainScheduler.instance)
             .bind { [weak self] show in
@@ -1912,277 +1808,5 @@ private final class WorkspaceSnapSliderViewController: NSViewController {
     @objc private func toggleCompleted() {
         let current = (try? viewModel.showCompletedTasks.value()) ?? false
         viewModel.showCompletedTasks.onNext(!current)
-    }
-}
-
-private final class SidebarMonthView: NSView {
-    var onSelect: ((Date) -> Void)?
-
-    private let title = NSTextField(labelWithString: "")
-    private var weekdays: [NSTextField] = []
-    private var buttons: [NSButton] = []
-    private var dotViews: [[NSView]] = []
-    private var markers: [Date: [NSColor]] = [:]
-    private static let maxDots = 3
-    private static let dotSize: CGFloat = 4
-    private let contentGuide = NSLayoutGuide()
-    /// Top edge of the visible calendar content (below any empty trailing week).
-    var contentTopAnchor: NSLayoutYAxisAnchor { contentGuide.topAnchor }
-    private var swipeDelta: CGFloat = 0
-    private var swipeHandled = false
-    private var headerTop: NSLayoutConstraint?
-    private var gridBottom: NSLayoutConstraint?
-    private var dates: [Date] = []
-    private var calendar = Calendar.current
-    private var focus = Date()
-    private var month = Date()
-    private var gridView: NSStackView!
-    private let selectionLayer = CALayer()
-    private var lastSelectedDay: Date?
-    private var today = Date()
-    private weak var selectedDayButton: NSButton?
-    private var hasConfigured = false
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        let grid = NSStackView(.vertical).with(spacing: 0).with(distribution: .fillEqually)
-        grid.wantsLayer = true
-        gridView = grid
-        grid.layer?.insertSublayer(selectionLayer, at: 0)
-        addSubview(grid)
-        addLayoutGuide(contentGuide)
-        contentGuide.topAnchor.constraint(equalTo: grid.topAnchor).isActive = true
-        headerTop = grid.top(equalTo: self)
-        grid.leading(equalTo: self)
-        grid.trailing(equalTo: self)
-        gridBottom = grid.bottom(equalTo: self)
-        let pan = NSPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        // A pan recognizer delays primary mouse events by default, which makes day buttons need a second click.
-        pan.delaysPrimaryMouseButtonEvents = false
-        addGestureRecognizer(pan)
-        for r in 0...6 {
-            let row = NSStackView(.horizontal).with(spacing: 0).with(distribution: .fillEqually)
-            row.alignment = .centerY
-            grid.addArrangedSubview(row)
-            row.width(equalTo: grid.widthAnchor)
-            for _ in 0..<7 {
-                if r == 0 {
-                    let label = NSTextField(labelWithString: "")
-                    label.alignment = .center
-                    label.font = .systemFont(ofSize: 11, weight: .medium)
-                    weekdays.append(label)
-                    row.addArrangedSubview(label)
-                } else {
-                    let cell = NSView()
-                    row.addArrangedSubview(cell)
-                    cell.height(equalTo: row.heightAnchor)
-                    let button = CursorButton(cursor: .pointingHand)
-                    button.tag = buttons.count
-                    button.target = self
-                    button.action = #selector(selectDay(_:))
-                    button.isBordered = false
-                    button.wantsLayer = true
-                    cell.addSubview(button)
-                    // Circle is shrunk so up to 3 list-color dots fit right below it.
-                    button.height(equalTo: cell.heightAnchor, constant: -7)
-                    button.width(equalTo: button.heightAnchor)
-                    button.topAnchor.constraint(equalTo: cell.topAnchor, constant: 0.5).isActive = true
-                    button.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
-                    buttons.append(button)
-
-                    var dots: [NSView] = []
-                    for _ in 0..<Self.maxDots {
-                        let dot = NSView()
-                        dot.wantsLayer = true
-                        dot.layer?.cornerRadius = Self.dotSize / 2
-                        dot.size(equalTo: Self.dotSize)
-                        dot.isHidden = true
-                        dots.append(dot)
-                    }
-                    let dotStack = NSStackView(views: dots).with(spacing: 2).with(alignment: .centerY)
-                    dotStack.translatesAutoresizingMaskIntoConstraints = false
-                    cell.addSubview(dotStack)
-                    dotStack.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 1).isActive = true
-                    dotStack.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
-                    dotViews.append(dots)
-                }
-            }
-        }
-    }
-
-    override func layout() {
-        super.layout()
-        for button in buttons {
-            button.layer?.cornerRadius = button.bounds.height / 2
-        }
-        if let button = selectedDayButton {
-            moveSelection(to: button, animated: false)
-        }
-        // A month with five weeks leaves an empty row at the bottom: shift the calendar down into it.
-        let hiddenWeeks = (0..<6).filter { rowIsHidden($0 * 7) }.count
-        let rowHeight = max(0, bounds.height) / 7
-        let offset = CGFloat(hiddenWeeks) * rowHeight
-        if headerTop?.constant != offset {
-            headerTop?.constant = offset
-            gridBottom?.constant = offset
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    /// Per-day (start of day) list colors, already de-duplicated and ordered.
-    func setMarkers(_ markers: [Date: [NSColor]]) {
-        self.markers = markers
-        refresh()
-    }
-
-    func configure(focus: Date, today: Date, calendar: Calendar) {
-        self.today = today
-        self.calendar = calendar
-        self.focus = focus
-        let nextMonth = calendar.dateInterval(of: .month, for: focus)?.start ?? focus
-        let monthChanged = hasConfigured && !calendar.isDate(nextMonth, equalTo: month, toGranularity: .month)
-        let direction: CGFloat = nextMonth > month ? 1 : -1
-        month = nextMonth
-        hasConfigured = true
-        refresh()
-        if monthChanged { animateMonthSlide(direction) }
-    }
-
-    private func animateMonthSlide(_ direction: CGFloat) {
-        guard !MarginMotion.reduceMotionEnabled, let layer = gridView.layer else { return }
-        let animation = CABasicAnimation(keyPath: "transform.translation.x")
-        animation.fromValue = (layer.presentation()?.transform.m41 ?? 0) + 32 * direction
-        animation.toValue = 0
-        animation.duration = MarginMotion.disclosure.duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(animation, forKey: "monthSlide")
-    }
-
-    private func moveSelection(to button: NSButton, animated: Bool) {
-        let rect = button.convert(button.bounds, to: gridView)
-        selectionLayer.cornerRadius = rect.height / 2
-        MarginMotion.move(selectionLayer, to: rect, animated: animated)
-    }
-
-    func refresh() {
-        let dark = MarginTheme.isDark(effectiveAppearance)
-        let primary = MarginTheme.primaryText(isDark: dark)
-        title.stringValue = DateFormatter(template: "yMMMM", calendar: calendar).string(from: month)
-        title.textColor = primary
-        for (i, label) in weekdays.enumerated() {
-            label.stringValue = calendar.veryShortWeekdaySymbols[(calendar.firstWeekday - 1 + i) % 7]
-            label.textColor = MarginTheme.secondaryText(isDark: dark)
-        }
-        guard let start = calendar.dateInterval(of: .weekOfYear, for: month)?.start else { return }
-        dates = buttons.indices.compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-        let fullDate = DateFormatter(template: "yMMMMdEEEE", calendar: calendar)
-        let monthEnd = calendar.dateInterval(of: .month, for: month)?.end ?? month
-        var selectedButton: NSButton?
-        for (index, (button, date)) in zip(buttons, dates).enumerated() {
-            // Hide a trailing week row that belongs entirely to the next month.
-            let rowStart = dates[index - index % 7]
-            let hideRow = rowStart >= monthEnd
-            button.isHidden = hideRow
-            let selected = calendar.isDate(date, inSameDayAs: focus)
-            let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
-            let isToday = calendar.isDate(date, inSameDayAs: today)
-            let color = selected ? MarginTheme.canvasBackground(isDark: dark)
-                : (isToday ? MarginTheme.currentTimeRed : (inMonth ? primary : MarginTheme.subtleText(isDark: dark)))
-            if let lastSelectedDay, lastSelectedDay != focus,
-               calendar.isDate(lastSelectedDay, equalTo: focus, toGranularity: .month),
-               selected || calendar.isDate(date, inSameDayAs: lastSelectedDay),
-               !MarginMotion.reduceMotionEnabled {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = MarginMotion.selection.duration
-                button.layer?.add(fade, forKey: "day.title")
-            }
-            button.layer?.backgroundColor = NSColor.clear.cgColor
-            button.attributedTitle = NSAttributedString(
-                string: String(calendar.component(.day, from: date)),
-                attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: color]
-            )
-            button.setAccessibilityLabel(fullDate.string(from: date))
-            if selected, !hideRow { selectedButton = button }
-        }
-
-        selectedDayButton = nil
-        layoutSubtreeIfNeeded()
-        selectedDayButton = selectedButton
-        if let selectedButton {
-            let sameMonth = lastSelectedDay.map { calendar.isDate($0, equalTo: focus, toGranularity: .month) } ?? false
-            selectionLayer.backgroundColor = primary.cgColor
-            moveSelection(to: selectedButton, animated: sameMonth && lastSelectedDay != focus)
-        } else {
-            MarginMotion.move(selectionLayer, to: .zero, animated: false)
-        }
-        lastSelectedDay = focus
-        for (index, date) in dates.enumerated() where dotViews.indices.contains(index) {
-            let colors = rowIsHidden(index) ? [] : (markers[calendar.startOfDay(for: date)] ?? [])
-            for (slot, dot) in dotViews[index].enumerated() {
-                let visible = slot < colors.count
-                if visible {
-                    MarginMotion.fill(dot.layer, with: MarginTheme.readableAccent(colors[slot], isDark: dark),
-                                      timing: MarginMotion.hover)
-                }
-                let target: CGFloat = visible ? 1 : 0
-                guard visible || !dot.isHidden, dot.alphaValue != target || dot.isHidden else { continue }
-                if dot.isHidden { dot.alphaValue = 0 }
-                dot.isHidden = false
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = MarginMotion.reduceMotionEnabled ? 0 : MarginMotion.hover.duration
-                    dot.animator().alphaValue = target
-                }, completionHandler: {
-                    if dot.alphaValue == 0 { dot.isHidden = true }
-                })
-            }
-        }
-    }
-
-    private func rowIsHidden(_ index: Int) -> Bool {
-        guard buttons.indices.contains(index) else { return false }
-        return buttons[index].isHidden
-    }
-
-    private func shiftMonth(by step: Int) {
-        guard let next = calendar.date(byAdding: .month, value: step, to: month) else { return }
-        month = next
-        refresh()
-        animateMonthSlide(step > 0 ? 1 : -1)
-    }
-
-    /// Drag left for the next month, right for the previous one.
-    @objc private func handlePan(_ recognizer: NSPanGestureRecognizer) {
-        guard recognizer.state == .ended else { return }
-        let dx = recognizer.translation(in: self).x
-        guard abs(dx) > 40 else { return }
-        shiftMonth(by: dx < 0 ? 1 : -1)
-    }
-
-    /// Trackpad two-finger horizontal swipe.
-    override func scrollWheel(with event: NSEvent) {
-        guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
-            return super.scrollWheel(with: event)
-        }
-        switch event.phase {
-        case .began:
-            swipeDelta = 0
-            swipeHandled = false
-        case .changed:
-            swipeDelta += event.scrollingDeltaX
-            if !swipeHandled, abs(swipeDelta) > 40 {
-                swipeHandled = true
-                shiftMonth(by: swipeDelta < 0 ? 1 : -1)
-            }
-        default: break
-        }
-    }
-
-    @objc private func selectDay(_ sender: NSButton) {
-        guard dates.indices.contains(sender.tag) else { return }
-        onSelect?(dates[sender.tag])
     }
 }

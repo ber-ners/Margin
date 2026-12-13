@@ -892,6 +892,10 @@ internal enum Strings {
     internal static let inbox = Strings.tr("Localizable", "workspace.inbox", fallback: "Inbox")
     /// Today
     internal static let today = Strings.tr("Localizable", "workspace.today", fallback: "Today")
+    /// Completed
+    internal static let completed = Strings.tr("Localizable", "workspace.completed", fallback: "Completed")
+    /// No completed tasks
+    internal static let completedEmpty = Strings.tr("Localizable", "workspace.completed_empty", fallback: "No completed tasks")
     /// Scheduled
     internal static let scheduled = Strings.tr("Localizable", "workspace.scheduled", fallback: "Scheduled")
     /// Unscheduled

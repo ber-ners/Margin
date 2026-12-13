@@ -63,6 +63,34 @@ struct WorkspaceViewModelTests {
         #expect(MarginTheme.glowColor(accent: study).alphaComponent == 0.55)
     }
 
+    @Test @MainActor func completedBucketRetainsSessionsAndSupportsReopening() throws {
+        let (_, dates, vm) = makeTestContext()
+        let bag = DisposeBag()
+        var rows: [WorkspaceTaskSchedule] = []
+        var counts: WorkspaceBucketCounts?
+        vm.sidebarSchedules.subscribe(onNext: { rows = $0 }).disposed(by: bag)
+        vm.bucketCounts.subscribe(onNext: { counts = $0 }).disposed(by: bag)
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now, duration: 3600))
+        vm.selectedBucket.onNext(.scheduled)
+        #expect(rows.map { $0.task.id } == [task.id])
+        vm.toggleSessionCompleted(block)
+        #expect(rows.isEmpty)
+        #expect(counts?.completed == 1)
+        #expect(counts?.scheduled == 0)
+        vm.selectedBucket.onNext(.completed)
+        #expect(rows.first?.sessions.first?.id == block.id)
+        #expect(rows.first?.task.isCompleted == true)
+        vm.selectedListFilterId.onNext(UUID())
+        #expect(rows.isEmpty)
+        vm.selectedListFilterId.onNext(nil)
+        vm.toggleTaskCompleted(id: task.id, isCompleted: false)
+        #expect(rows.isEmpty)
+        #expect(counts?.completed == 0)
+        vm.selectedBucket.onNext(.scheduled)
+        #expect(rows.first?.sessions.first?.id == block.id)
+    }
+
     @Test func quickCaptureAndMultipleTimeBlocksPerTask() throws {
         let (provider, dateProvider, vm) = makeTestContext()
 

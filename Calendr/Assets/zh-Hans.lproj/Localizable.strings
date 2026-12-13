@@ -364,6 +364,8 @@
 "workspace.capture_placeholder" = "+ 记录想法或待办...";
 "workspace.inbox" = "收件箱";
 "workspace.today" = "今天";
+"workspace.completed" = "已完成";
+"workspace.completed_empty" = "暂无已完成的任务";
 "workspace.scheduled" = "已安排";
 "workspace.unscheduled" = "待安排";
 "workspace.lists" = "列表";

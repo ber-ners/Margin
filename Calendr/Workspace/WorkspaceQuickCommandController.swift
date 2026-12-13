@@ -190,7 +190,7 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
         }
         switch results[row] {
         case .task(let task):
-            viewModel.navigate(bucket: task.isUnscheduled ? .inbox : .scheduled)
+            viewModel.navigate(bucket: task.isCompleted ? .completed : (task.isUnscheduled ? .inbox : .scheduled))
         case .calendarItem(let item):
             viewModel.navigate(date: item.startDate, itemId: item.id)
         case .list(let list):

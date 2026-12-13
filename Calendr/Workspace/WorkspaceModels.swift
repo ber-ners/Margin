@@ -14,6 +14,7 @@ enum WorkspaceBucket: String, CaseIterable, Equatable, Sendable {
     case inbox
     case today
     case scheduled
+    case completed
 }
 
 enum WorkspaceCalendarMode: Int, CaseIterable, Equatable, Sendable {
@@ -221,6 +222,7 @@ struct WorkspaceBucketCounts: Equatable, Sendable {
     let inbox: Int
     let today: Int
     let scheduled: Int
+    let completed: Int
 }
 
 protocol WorkspaceDataProviding: AnyObject {

@@ -111,7 +111,8 @@ final class WorkspaceViewModel {
             let scheduledCount = activeTasks.count { task in
                 task.dueDate != nil || scheduledTaskIds.contains(task.id)
             }
-            return WorkspaceBucketCounts(inbox: inboxCount, today: todayCount, scheduled: scheduledCount)
+            return WorkspaceBucketCounts(inbox: inboxCount, today: todayCount, scheduled: scheduledCount,
+                                         completed: tasks.count - activeTasks.count)
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
@@ -135,7 +136,7 @@ final class WorkspaceViewModel {
                 now: dateProvider.now,
                 calendar: cal
             )
-            return WorkspaceTaskSchedule.group(tasks: visible, blocks: bucket == .scheduled ? blocks : [])
+            return WorkspaceTaskSchedule.group(tasks: visible, blocks: bucket == .scheduled || bucket == .completed ? blocks : [])
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
@@ -406,10 +407,12 @@ final class WorkspaceViewModel {
 
         return tasks
             .filter { task in
-                if !showCompleted && task.isCompleted { return false }
                 if let listFilterId, task.listId != listFilterId { return false }
 
+                if bucket != .completed && !showCompleted && task.isCompleted { return false }
                 switch bucket {
+                case .completed:
+                    return task.isCompleted
                 case .inbox:
                     return task.isUnscheduled
                 case .today:
