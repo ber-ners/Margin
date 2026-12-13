@@ -274,9 +274,16 @@ final class TrendChartView: NSView {
         if let hit, data.dates.indices.contains(hit) {
             let actual = data.values[hit]
             let plan = data.planned[hit]
-            let titleText = (period == .week)
-                ? weekAxisLabel(for: data.dates[hit], fallback: data.labels[hit])
-                : data.labels[hit]
+            let titleText: String
+            switch period {
+            case .day:
+                let hour = calendar.component(.hour, from: data.dates[hit])
+                titleText = "\(AnalyticsFormat.clock(hour))–\(AnalyticsFormat.clock((hour + 1) % 24))"
+            case .week:
+                titleText = weekAxisLabel(for: data.dates[hit], fallback: data.labels[hit])
+            case .month:
+                titleText = data.labels[hit]
+            }
             var lines: [NSAttributedString] = [
                 styled(titleText, font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText)
             ]
