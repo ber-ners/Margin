@@ -3,8 +3,9 @@
 //  Calendr
 //
 //  Physical split-flap flip-clock widget for the Edge Dock Pomodoro bubble.
-//  Displays MM and SS in two rounded cards with a center hinge and supports
-//  5-minute scroll adjustment on the minutes card while idle.
+//  Displays MM and SS in two rounded cards without a resting seam and uses
+//  hardware-composited Core Animation 3D flips, supporting 5-minute scroll
+//  adjustment on the minutes card while idle.
 //
 
 import AppKit
@@ -22,7 +23,7 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
     private let minutesCard = FlipCardView()
     private let secondsCard = FlipCardView()
 
-    private let cardSize = NSSize(width: 78, height: 70)
+    private let cardSize = NSSize(width: 74, height: 68)
     private let cardSpacing: CGFloat = 10
 
     private var lastMinutes: Int?
@@ -32,6 +33,7 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.masksToBounds = false
         addSubview(minutesCard)
         addSubview(secondsCard)
         minutesCard.setAccessibilityIdentifier("edgeDock.pomodoro.minutesCard")
@@ -49,8 +51,10 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
 
     override func layout() {
         super.layout()
-        minutesCard.frame = NSRect(x: 0, y: 0, width: cardSize.width, height: cardSize.height)
-        secondsCard.frame = NSRect(x: cardSize.width + cardSpacing, y: 0, width: cardSize.width, height: cardSize.height)
+        let cardW = max(1, floor((bounds.width - cardSpacing) / 2))
+        let cardH = max(1, floor(bounds.height))
+        minutesCard.frame = NSRect(x: 0, y: 0, width: cardW, height: cardH)
+        secondsCard.frame = NSRect(x: cardW + cardSpacing, y: 0, width: cardW, height: cardH)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -69,12 +73,13 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
 
         let minuteForward: Bool
         if let prev = lastMinutes {
-            // Countdown ticks down (forward flip); duration step-up flips forward, step-down reverses.
-            minuteForward = clampedMinutes < prev || (clampedMinutes - prev) >= 5
+            // Countdown ticks down by 1 (forward flip); duration step-up flips forward, step-down reverses.
+            let delta = clampedMinutes - prev
+            minuteForward = (delta == -1) ? true : (delta > 0)
         } else {
             minuteForward = true
         }
-        let secondForward = lastSeconds.map { clampedSeconds <= $0 || (clampedSeconds == 59 && $0 == 0) } ?? true
+        let secondForward = lastSeconds.map { clampedSeconds < $0 || (clampedSeconds == 59 && $0 == 0) } ?? true
 
         minutesCard.display(String(format: "%02d", clampedMinutes), forward: minuteForward, animated: animated)
         secondsCard.display(String(format: "%02d", clampedSeconds), forward: secondForward, animated: animated)
@@ -115,42 +120,88 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
     }
 }
 
-// MARK: - Split-Flap Card
+// MARK: - GPU Split-Flap Card
 
-private final class FlipCardView: EdgeDockFlippedView {
+private final class FlipCardView: NSView {
 
-    private let runner = MotionRunner()
-    private let animKey = "flip.card"
+    private struct RenderKey: Hashable {
+        let value: String
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let scale: CGFloat
+        let isDark: Bool
+    }
 
-    private let staticTop = HalfDigitView(isTop: true)
-    private let staticBottom = HalfDigitView(isTop: false)
-    private let foldingFlap = HalfDigitView(isTop: true)
-    private let unfoldingFlap = HalfDigitView(isTop: false)
-    private let hingeLine = EdgeDockFlippedView()
+    private struct GeometryKey: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let scale: CGFloat
+        let isDark: Bool
+    }
 
+    private struct CardImages {
+        let full: CGImage
+        let top: CGImage
+        let bottom: CGImage
+    }
+
+    private let stageLayer = CALayer()
+    private let restLayer = CALayer()
+    private let topStaticLayer = CALayer()
+    private let bottomStaticLayer = CALayer()
+    private let foldingFlapLayer = CALayer()
+    private let foldingShadeLayer = CAShapeLayer()
+    private let unfoldingFlapLayer = CALayer()
+    private let unfoldingShadeLayer = CAShapeLayer()
+
+    private let cornerRadius: CGFloat = 11
     private var currentValue = "25"
     private var targetValue = "25"
-    private let cornerRadius: CGFloat = 11
+    private var isAnimating = false
+    private var animationGeneration: UInt64 = 0
+    private var lastGeometry: GeometryKey?
+    private var lastRenderedKey: RenderKey?
+    private var imageCache: [RenderKey: CardImages] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = cornerRadius
-        layer?.borderWidth = 1
+        layer?.masksToBounds = false
 
-        foldingFlap.isHidden = true
-        unfoldingFlap.isHidden = true
-        hingeLine.wantsLayer = true
+        stageLayer.masksToBounds = false
+        var perspective = CATransform3DIdentity
+        perspective.m34 = -1.0 / 320.0
+        stageLayer.sublayerTransform = perspective
 
-        addSubview(staticTop)
-        addSubview(staticBottom)
-        addSubview(foldingFlap)
-        addSubview(unfoldingFlap)
-        addSubview(hingeLine)
+        topStaticLayer.isHidden = true
+        topStaticLayer.zPosition = 0
+        bottomStaticLayer.isHidden = true
+        bottomStaticLayer.zPosition = 0
 
-        staticTop.value = currentValue
-        staticBottom.value = currentValue
-        refreshAppearance()
+        foldingFlapLayer.isHidden = true
+        foldingFlapLayer.isDoubleSided = false
+        foldingFlapLayer.zPosition = 1
+        foldingShadeLayer.fillColor = NSColor.black.cgColor
+        foldingShadeLayer.opacity = 0
+        foldingFlapLayer.addSublayer(foldingShadeLayer)
+
+        unfoldingFlapLayer.isHidden = true
+        unfoldingFlapLayer.isDoubleSided = false
+        unfoldingFlapLayer.zPosition = 1
+        unfoldingShadeLayer.fillColor = NSColor.black.cgColor
+        unfoldingShadeLayer.opacity = 0
+        unfoldingFlapLayer.addSublayer(unfoldingShadeLayer)
+
+        [stageLayer, restLayer, topStaticLayer, bottomStaticLayer,
+         foldingFlapLayer, foldingShadeLayer, unfoldingFlapLayer, unfoldingShadeLayer]
+            .forEach(Self.disableImplicitActions(on:))
+
+        stageLayer.addSublayer(restLayer)
+        stageLayer.addSublayer(topStaticLayer)
+        stageLayer.addSublayer(bottomStaticLayer)
+        stageLayer.addSublayer(foldingFlapLayer)
+        stageLayer.addSublayer(unfoldingFlapLayer)
+        layer?.addSublayer(stageLayer)
     }
 
     @available(*, unavailable)
@@ -158,209 +209,441 @@ private final class FlipCardView: EdgeDockFlippedView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func viewDidHide() {
-        super.viewDidHide()
-        runner.finishAll()
-    }
-
     override func layout() {
         super.layout()
-        let w = bounds.width
-        let halfH = bounds.height / 2
-        let topRect = NSRect(x: 0, y: 0, width: w, height: halfH)
-        let bottomRect = NSRect(x: 0, y: halfH, width: w, height: halfH)
+        syncGeometryAndAppearance()
+    }
 
-        staticTop.frame = topRect
-        staticBottom.frame = bottomRect
-        if foldingFlap.isHidden { foldingFlap.frame = topRect }
-        if unfoldingFlap.isHidden { unfoldingFlap.frame = bottomRect }
-        hingeLine.frame = NSRect(x: 0, y: halfH - 0.6, width: w, height: 1.2)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncGeometryAndAppearance()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        syncGeometryAndAppearance()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        syncGeometryAndAppearance()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        settle(targetValue)
     }
 
     func refreshAppearance() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
-            layer?.borderColor = EdgeDockTheme.strokeColor(isDark: isDark, floatBoost: 0.2).cgColor
-            hingeLine.layer?.backgroundColor = (isDark
-                ? NSColor.black.withAlphaComponent(0.45)
-                : EdgeDockTheme.separatorColor(isDark: isDark)).cgColor
-            [staticTop, staticBottom, foldingFlap, unfoldingFlap].forEach { $0.refreshAppearance() }
-        }
+        syncGeometryAndAppearance()
     }
 
     func display(_ value: String, forward: Bool, animated: Bool) {
         guard value != targetValue else { return }
-        let previousVisible = currentValue
+        let previousValue = targetValue
         targetValue = value
 
         guard animated,
               !bounds.isEmpty,
               window?.isVisible == true,
               !isHiddenOrHasHiddenAncestor,
-              !MarginMotion.reduceMotionEnabled else {
-            runner.cancel(animKey)
+              !MarginMotion.reduceMotionEnabled,
+              let oldImages = renderCardImages(for: previousValue),
+              let newImages = renderCardImages(for: value) else {
             settle(value)
             return
         }
 
-        let w = bounds.width
-        let halfH = bounds.height / 2
-        let topRect = NSRect(x: 0, y: 0, width: w, height: halfH)
-        let bottomRect = NSRect(x: 0, y: halfH, width: w, height: halfH)
-        let split = CGFloat(MarginMotion.digitFlipFirstPhase / MarginMotion.digitFlip.duration)
+        animationGeneration &+= 1
+        let generation = animationGeneration
+        isAnimating = true
 
-        if forward {
-            staticTop.value = value
-            staticBottom.value = previousVisible
-            foldingFlap.configure(isTop: true, value: previousVisible, frame: topRect)
-            unfoldingFlap.configure(isTop: false, value: value, frame: bottomRect)
-        } else {
-            staticTop.value = previousVisible
-            staticBottom.value = value
-            foldingFlap.configure(isTop: false, value: previousVisible, frame: bottomRect)
-            unfoldingFlap.configure(isTop: true, value: value, frame: topRect)
+        removeFlipAnimations()
+
+        let w = bounds.width
+        let h = bounds.height
+        let halfH = floor(h / 2)
+        let topH = h - halfH
+        let topBounds = CGRect(x: 0, y: 0, width: w, height: topH)
+        let bottomBounds = CGRect(x: 0, y: 0, width: w, height: halfH)
+        let topShadePath = Self.halfRoundedPath(rect: topBounds, radius: cornerRadius, roundTop: true)
+        let bottomShadePath = Self.halfRoundedPath(rect: bottomBounds, radius: cornerRadius, roundTop: false)
+        let scale = resolvedScale()
+        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+
+        let foldEndAngle: CGFloat = forward ? (.pi / 2) : -(.pi / 2)
+        let unfoldStartAngle: CGFloat = forward ? -(.pi / 2) : (.pi / 2)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        restLayer.isHidden = true
+        topStaticLayer.isHidden = false
+        bottomStaticLayer.isHidden = false
+        foldingFlapLayer.isHidden = false
+        unfoldingFlapLayer.isHidden = false
+
+        topStaticLayer.frame = CGRect(x: 0, y: halfH, width: w, height: topH)
+        bottomStaticLayer.frame = CGRect(x: 0, y: 0, width: w, height: halfH)
+
+        [topStaticLayer, bottomStaticLayer, foldingFlapLayer, unfoldingFlapLayer].forEach {
+            $0.contentsScale = scale
         }
 
-        foldingFlap.isHidden = false
-        unfoldingFlap.isHidden = true
-        applyTransform(to: foldingFlap, angle: 0, isTopPivot: !forward)
+        if forward {
+            topStaticLayer.contents = newImages.top
+            bottomStaticLayer.contents = oldImages.bottom
 
-        runner.run(animKey, timing: MarginMotion.digitFlip, update: { [weak self] t in
-            guard let self else { return }
-            if t < split {
-                let q = MarginMotion.easeInQuad(t / split)
-                self.foldingFlap.isHidden = false
-                self.unfoldingFlap.isHidden = true
-                let angle: CGFloat = forward ? -(.pi / 2) * q : (.pi / 2) * q
-                self.applyTransform(to: self.foldingFlap, angle: angle, isTopPivot: !forward)
-                self.foldingFlap.shadeAlpha = 0.24 * q
-            } else {
-                let q = MarginMotion.easeOutQuad((t - split) / (1 - split))
-                self.foldingFlap.isHidden = true
-                self.unfoldingFlap.isHidden = false
-                let angle: CGFloat = forward ? (.pi / 2) * (1 - q) : -(.pi / 2) * (1 - q)
-                self.applyTransform(to: self.unfoldingFlap, angle: angle, isTopPivot: forward)
-                self.unfoldingFlap.shadeAlpha = 0.22 * (1 - q)
+            foldingFlapLayer.contents = oldImages.top
+            foldingFlapLayer.bounds = topBounds
+            foldingFlapLayer.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+            foldingFlapLayer.position = CGPoint(x: w / 2, y: halfH)
+            foldingShadeLayer.frame = topBounds
+            foldingShadeLayer.path = topShadePath
+
+            unfoldingFlapLayer.contents = newImages.bottom
+            unfoldingFlapLayer.bounds = bottomBounds
+            unfoldingFlapLayer.anchorPoint = CGPoint(x: 0.5, y: 1.0)
+            unfoldingFlapLayer.position = CGPoint(x: w / 2, y: halfH)
+            unfoldingShadeLayer.frame = bottomBounds
+            unfoldingShadeLayer.path = bottomShadePath
+        } else {
+            topStaticLayer.contents = oldImages.top
+            bottomStaticLayer.contents = newImages.bottom
+
+            foldingFlapLayer.contents = oldImages.bottom
+            foldingFlapLayer.bounds = bottomBounds
+            foldingFlapLayer.anchorPoint = CGPoint(x: 0.5, y: 1.0)
+            foldingFlapLayer.position = CGPoint(x: w / 2, y: halfH)
+            foldingShadeLayer.frame = bottomBounds
+            foldingShadeLayer.path = bottomShadePath
+
+            unfoldingFlapLayer.contents = newImages.top
+            unfoldingFlapLayer.bounds = topBounds
+            unfoldingFlapLayer.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+            unfoldingFlapLayer.position = CGPoint(x: w / 2, y: halfH)
+            unfoldingShadeLayer.frame = topBounds
+            unfoldingShadeLayer.path = topShadePath
+        }
+
+        // Model state matches the post-flip state so completion removal is seamless.
+        foldingFlapLayer.transform = CATransform3DMakeRotation(foldEndAngle, 1, 0, 0)
+        foldingFlapLayer.opacity = 0
+        foldingShadeLayer.opacity = 0
+
+        unfoldingFlapLayer.transform = CATransform3DIdentity
+        unfoldingFlapLayer.opacity = 1
+        unfoldingShadeLayer.opacity = 0
+
+        CATransaction.commit()
+
+        let d1: CFTimeInterval = 0.14
+        let d2: CFTimeInterval = 0.20
+        let now = stageLayer.convertTime(CACurrentMediaTime(), from: nil)
+        let foldTiming = CAMediaTimingFunction(controlPoints: 0.40, 0.0, 1.0, 0.65)
+        let unfoldTiming = CAMediaTimingFunction(controlPoints: 0.18, 0.72, 0.28, 1.0)
+        let peakShade: Float = isDark ? 0.28 : 0.16
+        let unfoldShade: Float = isDark ? 0.22 : 0.12
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.animationGeneration == generation else { return }
+                self.settle(value)
             }
-        }, completion: { [weak self] in
-            self?.settle(value)
-        })
+        }
+
+        let foldRotate = CABasicAnimation(keyPath: "transform.rotation.x")
+        foldRotate.fromValue = 0.0
+        foldRotate.toValue = Double(foldEndAngle)
+        foldRotate.beginTime = now
+        foldRotate.duration = d1
+        foldRotate.timingFunction = foldTiming
+        foldRotate.fillMode = .backwards
+        foldRotate.isRemovedOnCompletion = true
+        foldingFlapLayer.add(foldRotate, forKey: "flip.fold.rotate")
+
+        let foldHoldOpacity = CABasicAnimation(keyPath: "opacity")
+        foldHoldOpacity.fromValue = Float(1)
+        foldHoldOpacity.toValue = Float(1)
+        foldHoldOpacity.beginTime = now
+        foldHoldOpacity.duration = d1
+        foldHoldOpacity.fillMode = .backwards
+        foldHoldOpacity.isRemovedOnCompletion = true
+        foldingFlapLayer.add(foldHoldOpacity, forKey: "flip.fold.opacity")
+
+        let foldShadeAnim = CABasicAnimation(keyPath: "opacity")
+        foldShadeAnim.fromValue = Float(0)
+        foldShadeAnim.toValue = peakShade
+        foldShadeAnim.beginTime = now
+        foldShadeAnim.duration = d1
+        foldShadeAnim.timingFunction = foldTiming
+        foldShadeAnim.fillMode = .backwards
+        foldShadeAnim.isRemovedOnCompletion = true
+        foldingShadeLayer.add(foldShadeAnim, forKey: "flip.fold.shade")
+
+        let unfoldHidePhase1 = CABasicAnimation(keyPath: "opacity")
+        unfoldHidePhase1.fromValue = Float(0)
+        unfoldHidePhase1.toValue = Float(0)
+        unfoldHidePhase1.beginTime = now
+        unfoldHidePhase1.duration = d1
+        unfoldHidePhase1.fillMode = .backwards
+        unfoldingFlapLayer.add(unfoldHidePhase1, forKey: "flip.unfold.hide")
+
+        let unfoldRotate = CABasicAnimation(keyPath: "transform.rotation.x")
+        unfoldRotate.fromValue = Double(unfoldStartAngle)
+        unfoldRotate.toValue = 0.0
+        unfoldRotate.beginTime = now + d1
+        unfoldRotate.duration = d2
+        unfoldRotate.timingFunction = unfoldTiming
+        unfoldRotate.fillMode = .backwards
+        unfoldRotate.isRemovedOnCompletion = true
+        unfoldingFlapLayer.add(unfoldRotate, forKey: "flip.unfold.rotate")
+
+        let unfoldShadeAnim = CABasicAnimation(keyPath: "opacity")
+        unfoldShadeAnim.fromValue = unfoldShade
+        unfoldShadeAnim.toValue = Float(0)
+        unfoldShadeAnim.beginTime = now + d1
+        unfoldShadeAnim.duration = d2
+        unfoldShadeAnim.timingFunction = unfoldTiming
+        unfoldShadeAnim.fillMode = .backwards
+        unfoldShadeAnim.isRemovedOnCompletion = true
+        unfoldingShadeLayer.add(unfoldShadeAnim, forKey: "flip.unfold.shade")
+
+        CATransaction.commit()
+    }
+
+    private func syncGeometryAndAppearance() {
+        let w = bounds.width
+        let h = bounds.height
+        let halfH = floor(h / 2)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stageLayer.frame = bounds
+        restLayer.frame = bounds
+        topStaticLayer.frame = CGRect(x: 0, y: halfH, width: w, height: h - halfH)
+        bottomStaticLayer.frame = CGRect(x: 0, y: 0, width: w, height: halfH)
+        CATransaction.commit()
+
+        guard !bounds.isEmpty else { return }
+
+        let scale = resolvedScale()
+        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+        let currentGeo = GeometryKey(width: w, height: h, scale: scale, isDark: isDark)
+
+        if lastGeometry != currentGeo {
+            lastGeometry = currentGeo
+            imageCache.removeAll()
+            settle(targetValue)
+        } else if !isAnimating && (restLayer.contents == nil || lastRenderedKey?.value != targetValue) {
+            settle(targetValue)
+        }
     }
 
     private func settle(_ value: String) {
+        animationGeneration &+= 1
+        isAnimating = false
         currentValue = value
         targetValue = value
-        staticTop.value = value
-        staticBottom.value = value
-        foldingFlap.isHidden = true
-        unfoldingFlap.isHidden = true
-        foldingFlap.shadeAlpha = 0
-        unfoldingFlap.shadeAlpha = 0
-        resetTransform(on: foldingFlap)
-        resetTransform(on: unfoldingFlap)
-    }
 
-    private func applyTransform(to view: HalfDigitView, angle: CGFloat, isTopPivot: Bool) {
-        guard let layer = view.layer else { return }
-        let dx = view.bounds.width * (0.5 - layer.anchorPoint.x)
-        let pivotYFactor: CGFloat = isTopPivot ? 0.0 : 1.0
-        let dy = view.bounds.height * (pivotYFactor - layer.anchorPoint.y)
+        removeFlipAnimations()
 
-        var perspective = CATransform3DIdentity
-        perspective.m34 = -1 / max(180, bounds.height * 4)
-        var transform = CATransform3DTranslate(CATransform3DIdentity, dx, dy, 0)
-        transform = CATransform3DConcat(perspective, transform)
-        transform = CATransform3DRotate(transform, angle, 1, 0, 0)
-        transform = CATransform3DTranslate(transform, -dx, -dy, 0)
+        let scale = resolvedScale()
+        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+        let rendered = renderCardImages(for: value)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.transform = transform
+
+        topStaticLayer.isHidden = true
+        bottomStaticLayer.isHidden = true
+        foldingFlapLayer.isHidden = true
+        unfoldingFlapLayer.isHidden = true
+
+        foldingFlapLayer.transform = CATransform3DIdentity
+        unfoldingFlapLayer.transform = CATransform3DIdentity
+        foldingFlapLayer.opacity = 1
+        unfoldingFlapLayer.opacity = 1
+        foldingShadeLayer.opacity = 0
+        unfoldingShadeLayer.opacity = 0
+
+        restLayer.isHidden = false
+        if let rendered {
+            restLayer.contents = rendered.full
+            restLayer.contentsScale = scale
+            lastRenderedKey = RenderKey(
+                value: value,
+                pixelWidth: rendered.full.width,
+                pixelHeight: rendered.full.height,
+                scale: scale,
+                isDark: isDark
+            )
+        } else {
+            restLayer.contents = nil
+            lastRenderedKey = nil
+        }
+
         CATransaction.commit()
     }
 
-    private func resetTransform(on view: NSView) {
-        guard let layer = view.layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
-    }
-}
-
-// MARK: - Half-Card Digit Surface
-
-private final class HalfDigitView: EdgeDockFlippedView {
-
-    var isTop: Bool
-    var value: String = "25" { didSet { if oldValue != value { needsDisplay = true } } }
-    var shadeAlpha: CGFloat = 0 { didSet { if oldValue != shadeAlpha { needsDisplay = true } } }
-
-    private let cornerRadius: CGFloat = 11
-
-    init(isTop: Bool) {
-        self.isTop = isTop
-        super.init(frame: .zero)
-        wantsLayer = true
-        clipsToBounds = true
+    private func removeFlipAnimations() {
+        foldingFlapLayer.removeAllAnimations()
+        unfoldingFlapLayer.removeAllAnimations()
+        foldingShadeLayer.removeAllAnimations()
+        unfoldingShadeLayer.removeAllAnimations()
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    private func resolvedScale() -> CGFloat {
+        max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
     }
 
-    func configure(isTop: Bool, value: String, frame: NSRect) {
-        self.isTop = isTop
-        self.value = value
-        self.shadeAlpha = 0
-        self.frame = frame
-        needsDisplay = true
-    }
+    private func renderCardImages(for value: String) -> CardImages? {
+        guard !bounds.isEmpty else { return nil }
+        let scale = resolvedScale()
+        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+        let pw = Int(round(bounds.width * scale))
+        let ph = Int(round(bounds.height * scale))
+        guard pw > 0, ph > 1 else { return nil }
 
-    func refreshAppearance() {
-        needsDisplay = true
-    }
+        let key = RenderKey(value: value, pixelWidth: pw, pixelHeight: ph, scale: scale, isDark: isDark)
+        if let cached = imageCache[key] {
+            return cached
+        }
 
-    override func draw(_ dirtyRect: NSRect) {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: pw,
+            height: ph,
+            bitsPerComponent: 8,
+            bytesPerRow: pw * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.translateBy(x: 0, y: CGFloat(ph))
+        ctx.scaleBy(x: scale, y: -scale)
+
+        let rect = CGRect(origin: .zero, size: bounds.size)
+        let cardPath = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
-            let path = isTop
-                ? AnalyticsDrawing.topRoundedRect(bounds, radius: cornerRadius)
-                : AnalyticsDrawing.bottomRoundedRect(bounds, radius: cornerRadius)
+            ctx.saveGState()
+            ctx.addPath(cardPath)
+            ctx.clip()
 
-            let bg: NSColor
+            let topColor: NSColor
+            let bottomColor: NSColor
             if isDark {
-                bg = EdgeDockTheme.elevatedOverlayColor(isDark: true, alpha: isTop ? 0.11 : 0.08)
+                topColor = NSColor(srgbRed: 68 / 255, green: 72 / 255, blue: 78 / 255, alpha: 1)
+                bottomColor = NSColor(srgbRed: 56 / 255, green: 60 / 255, blue: 66 / 255, alpha: 1)
             } else {
-                bg = EdgeDockTheme.elevatedOverlayColor(isDark: false, alpha: isTop ? 0.06 : 0.09)
+                topColor = NSColor(srgbRed: 252 / 255, green: 253 / 255, blue: 255 / 255, alpha: 1)
+                bottomColor = NSColor(srgbRed: 240 / 255, green: 242 / 255, blue: 246 / 255, alpha: 1)
             }
-            bg.setFill()
-            NSBezierPath(cgPath: path).fill()
 
-            let digitFont = Self.flipFont()
+            if let gradient = CGGradient(
+                colorsSpace: colorSpace,
+                colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
+                locations: [0, 1]
+            ) {
+                ctx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: rect.minY),
+                    end: CGPoint(x: 0, y: rect.maxY),
+                    options: []
+                )
+            }
+
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = nsCtx
+
+            let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 40, weight: .bold)
             let textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: digitFont,
                 .foregroundColor: textColor,
-                .kern: -1.0
+                .kern: -0.8
             ]
-            AnalyticsDrawing.drawText(
-                value,
-                at: NSPoint(x: bounds.midX, y: isTop ? bounds.height : 0),
-                attributes: attrs,
-                align: .center
+            let str = value as NSString
+            let textSize = str.size(withAttributes: attrs)
+            let drawPoint = NSPoint(
+                x: (rect.width - textSize.width) / 2,
+                y: (rect.height - textSize.height) / 2
             )
+            str.draw(at: drawPoint, withAttributes: attrs)
 
-            if shadeAlpha > 0.001 {
-                NSColor.black.withAlphaComponent(shadeAlpha).setFill()
-                NSBezierPath(cgPath: path).fill()
-            }
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.restoreGState()
+
+            let strokeRect = rect.insetBy(dx: 0.5, dy: 0.5)
+            let strokeRadius = max(0, cornerRadius - 0.5)
+            let strokePath = CGPath(roundedRect: strokeRect, cornerWidth: strokeRadius, cornerHeight: strokeRadius, transform: nil)
+            ctx.addPath(strokePath)
+            ctx.setStrokeColor(EdgeDockTheme.strokeColor(isDark: isDark, floatBoost: 0.25).cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokePath()
         }
+
+        guard let full = ctx.makeImage() else { return nil }
+        let halfH = floor(bounds.height / 2)
+        let bottomPixelH = max(1, min(ph - 1, Int(round(halfH * scale))))
+        let topPixelH = ph - bottomPixelH
+
+        guard let top = full.cropping(to: CGRect(x: 0, y: 0, width: pw, height: topPixelH)),
+              let bottom = full.cropping(to: CGRect(x: 0, y: topPixelH, width: pw, height: bottomPixelH)) else {
+            return nil
+        }
+
+        let images = CardImages(full: full, top: top, bottom: bottom)
+        if imageCache.count >= 6 {
+            imageCache.removeAll()
+        }
+        imageCache[key] = images
+        return images
     }
 
-    private static func flipFont() -> NSFont {
-        let base = NSFont.monospacedDigitSystemFont(ofSize: 42, weight: .bold)
-        return base
+    private static func halfRoundedPath(rect: CGRect, radius: CGFloat, roundTop: Bool) -> CGPath {
+        let r = max(0, min(radius, rect.width / 2, rect.height))
+        let path = CGMutablePath()
+        if roundTop {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+                        tangent2End: CGPoint(x: rect.maxX - r, y: rect.maxY), radius: r)
+            path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+            path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
+                        tangent2End: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
+        } else {
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+            path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+                        tangent2End: CGPoint(x: rect.minX + r, y: rect.minY), radius: r)
+            path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                        tangent2End: CGPoint(x: rect.maxX, y: rect.minY + r), radius: r)
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func disableImplicitActions(on layer: CALayer) {
+        let null = NSNull()
+        layer.actions = [
+            "bounds": null,
+            "position": null,
+            "contents": null,
+            "hidden": null,
+            "opacity": null,
+            "transform": null,
+            "path": null,
+            "sublayerTransform": null
+        ]
     }
 }

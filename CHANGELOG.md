@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.
 - Soften hourly grid lines and use lighter day dividers in the timeline.
 - Choose from 12 list colors, pin lists and drag to reorder them. The list area grows with the window and scrolls below its fixed header.
 - Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.

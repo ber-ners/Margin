@@ -21,6 +21,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     var onReset: (() -> Void)?
     var onStepDuration: ((Int) -> Void)?
 
+    private var hasConfigured = false
     private var remainingSeconds: Int = 25 * 60
     private var durationMinutes: Int = 25
     private var progress: Double = 0
@@ -99,6 +100,11 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         monthFocusText: String = "0s"
     ) {
         let shouldAnimate = window?.isVisible == true && !isHiddenOrHasHiddenAncestor
+        let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing || self.hasSession != hasSession
+        let oldHasTask = !(self.taskTitle?.isEmpty ?? true)
+        let newHasTask = !(taskTitle?.isEmpty ?? true)
+        let layoutChanged = !hasConfigured || oldHasTask != newHasTask
+
         self.remainingSeconds = max(0, remainingSeconds)
         self.durationMinutes = durationMinutes
         self.progress = progress
@@ -111,8 +117,13 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         self.monthFocusText = monthFocusText
 
         applyState(animated: shouldAnimate)
-        applyAppearance()
-        invalidateIntrinsicContentSize()
+        if appearanceStateChanged {
+            applyAppearance()
+        }
+        if layoutChanged {
+            invalidateIntrinsicContentSize()
+        }
+        hasConfigured = true
     }
 
     // MARK: - Setup
@@ -174,16 +185,20 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         plusButton.setAccessibilityIdentifier("edgeDock.pomodoro.plusDuration")
 
         flipClock.setAccessibilityIdentifier("edgeDock.pomodoro.countdown")
+        flipClock.setContentHuggingPriority(.required, for: .horizontal)
+        flipClock.setContentCompressionResistancePriority(.required, for: .horizontal)
         flipClock.onStepMinutes = { [weak self] delta in
             self?.onStepDuration?(delta)
         }
 
-        let clockLeftSpacer = NSView()
-        let clockRightSpacer = NSView()
-        let clockRow = NSStackView(views: [clockLeftSpacer, minusButton, flipClock, plusButton, clockRightSpacer])
+        let clockGroup = NSStackView(views: [minusButton, flipClock, plusButton])
             .with(alignment: .centerY)
             .with(spacing: 10)
-        clockLeftSpacer.width(equalTo: clockRightSpacer.widthAnchor)
+        let clockRow = EdgeDockFlippedView()
+        clockRow.addSubview(clockGroup)
+        clockGroup.center(in: clockRow, orientation: .horizontal)
+        clockGroup.top(equalTo: clockRow)
+        clockGroup.bottom(equalTo: clockRow)
 
         phaseLabel.font = .systemFont(ofSize: 11, weight: .medium)
         phaseLabel.alignment = .center
@@ -268,6 +283,10 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         button.action = action
         button.toolTip = accessibility
         button.setAccessibilityLabel(accessibility)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .vertical)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .vertical)
         button.size(equalTo: 26)
     }
 
@@ -313,8 +332,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         todayValue.stringValue = todayFocusText
         weekValue.stringValue = weekFocusText
         monthValue.stringValue = monthFocusText
-        progressTrack.progress = progress
-        progressTrack.isFocusing = isFocusing
+        progressTrack.setProgress(progress, animated: animated)
     }
 
     private func applyAppearance() {
@@ -359,7 +377,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
             EdgeDockBubbleUI.applySeparatorColor(topSeparator, isDark: isDark)
             EdgeDockBubbleUI.applySeparatorColor(bottomSeparator, isDark: isDark)
-            progressTrack.needsDisplay = true
+            progressTrack.applyAppearance(isDark: isDark, isFocusing: isFocusing)
         }
     }
 
@@ -382,31 +400,122 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     }
 }
 
-/// 4pt rounded track with a teal/mint fill, drawn from the current mock progress.
+/// 4pt rounded track with a GPU-animated teal/mint fill layer.
 private final class PomodoroProgressTrackView: EdgeDockFlippedView {
 
-    var progress: Double = 0.75 {
-        didSet { needsDisplay = true }
+    private let fillLayer = CALayer()
+    private var progress: Double = 0
+    private var previousProgress: Double?
+    private var isFocusing = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 2
+        layer?.masksToBounds = true
+
+        let null = NSNull()
+        layer?.actions = ["backgroundColor": null]
+        fillLayer.actions = [
+            "bounds": null,
+            "position": null,
+            "backgroundColor": null,
+            "opacity": null
+        ]
+        fillLayer.cornerRadius = 2
+        fillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        fillLayer.opacity = 0
+        layer?.addSublayer(fillLayer)
     }
 
-    var isFocusing: Bool = true {
-        didSet { needsDisplay = true }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
-        EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.12 : 0.10).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2).fill()
+    override func layout() {
+        super.layout()
+        let targetWidth = bounds.width * CGFloat(progress)
+        let animatingWidth = fillLayer.animation(forKey: "progressWidth") != nil
+        if fillLayer.bounds.height != bounds.height
+            || fillLayer.position.y != bounds.midY
+            || (!animatingWidth && fillLayer.bounds.width != targetWidth) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fillLayer.position = CGPoint(x: 0, y: bounds.midY)
+            if !animatingWidth {
+                fillLayer.bounds = CGRect(x: 0, y: 0, width: targetWidth, height: bounds.height)
+            } else {
+                fillLayer.bounds = CGRect(x: 0, y: 0, width: fillLayer.bounds.width, height: bounds.height)
+            }
+            CATransaction.commit()
+        }
+    }
 
-        let clamped = min(max(progress, 0), 1)
-        guard clamped > 0 else { return }
-        let fillRect = NSRect(
-            x: bounds.minX,
-            y: bounds.minY,
-            width: bounds.width * clamped,
-            height: bounds.height
-        )
-        pomodoroMintColor.withAlphaComponent(isFocusing ? 1 : 0.55).setFill()
-        NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2).fill()
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+            applyAppearance(isDark: isDark, isFocusing: isFocusing)
+        }
+    }
+
+    func setProgress(_ value: Double, animated: Bool) {
+        let clamped = min(max(value, 0), 1)
+        let shouldAnimate = animated
+            && previousProgress != nil
+            && previousProgress != clamped
+            && !MarginMotion.reduceMotionEnabled
+            && bounds.width > 0
+        previousProgress = clamped
+        progress = clamped
+
+        let targetWidth = bounds.width * CGFloat(clamped)
+        let fromWidth = fillLayer.presentation()?.bounds.width ?? fillLayer.bounds.width
+        let fromOpacity = fillLayer.presentation()?.opacity ?? fillLayer.opacity
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillLayer.position = CGPoint(x: 0, y: bounds.midY)
+        fillLayer.bounds = CGRect(x: 0, y: 0, width: targetWidth, height: bounds.height)
+        fillLayer.opacity = clamped > 0 ? 1 : 0
+        CATransaction.commit()
+
+        if shouldAnimate {
+            let widthAnim = CABasicAnimation(keyPath: "bounds.size.width")
+            widthAnim.fromValue = fromWidth
+            widthAnim.toValue = targetWidth
+            widthAnim.duration = EdgeDockProgressMotion.duration
+            widthAnim.timingFunction = EdgeDockProgressMotion.timing
+            fillLayer.removeAnimation(forKey: "progressWidth")
+            fillLayer.add(widthAnim, forKey: "progressWidth")
+
+            if clamped == 0, fromOpacity > 0 {
+                let opacityAnim = CABasicAnimation(keyPath: "opacity")
+                opacityAnim.fromValue = fromOpacity
+                opacityAnim.toValue = Float(0)
+                opacityAnim.duration = EdgeDockProgressMotion.duration
+                opacityAnim.timingFunction = EdgeDockProgressMotion.timing
+                fillLayer.removeAnimation(forKey: "progressOpacity")
+                fillLayer.add(opacityAnim, forKey: "progressOpacity")
+            } else {
+                fillLayer.removeAnimation(forKey: "progressOpacity")
+            }
+        } else {
+            fillLayer.removeAnimation(forKey: "progressWidth")
+            fillLayer.removeAnimation(forKey: "progressOpacity")
+        }
+    }
+
+    func applyAppearance(isDark: Bool, isFocusing: Bool) {
+        self.isFocusing = isFocusing
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+            isDark: isDark,
+            alpha: isDark ? 0.12 : 0.10
+        ).cgColor
+        fillLayer.backgroundColor = pomodoroMintColor.withAlphaComponent(isFocusing ? 1 : 0.55).cgColor
+        CATransaction.commit()
     }
 }
