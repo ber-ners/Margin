@@ -236,7 +236,7 @@ final class WorkspaceViewModel {
                 .map { .event($0) }
 
             let (closedSessions, liveFocus) = focusPair
-            var mappedFocus: [WorkspaceCalendarItem] = closedSessions
+            let focusOrder = closedSessions
                 .filter { session in
                     guard session.endDate.timeIntervalSince(session.startDate) >= TimeAnalyticsService.minimumFocusSeconds else {
                         return false
@@ -244,12 +244,15 @@ final class WorkspaceViewModel {
                     if let listFilterId, session.listId != listFilterId { return false }
                     return session.endDate > rangeStart && session.startDate < rangeEnd
                 }
-                .map { session in
+                .sorted { $0.startDate != $1.startDate ? $0.startDate < $1.startDate : $0.endDate < $1.endDate }
+            var mappedFocus: [WorkspaceCalendarItem] = focusOrder
+                .enumerated()
+                .map { index, session in
                     .focusSession(WorkspaceFocusBlockItem(
                         id: session.id,
                         listId: session.listId,
                         taskId: session.taskId,
-                        title: session.taskTitle ?? defaultFocusTitle,
+                        title: session.taskTitle ?? "\(index + 1)",
                         startDate: session.startDate,
                         endDate: session.endDate,
                         isActive: false,
