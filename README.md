@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="resources/app-icon.png" alt="Margin app icon" width="88" />
+</p>
+
+<p align="center">
   <img src="resources/banner.svg" alt="Margin — native macOS calendar, dashboard and local workspace" width="900" />
 </p>
 
@@ -33,15 +37,6 @@ Margin builds on [Calendr](https://github.com/pakerwreah/Calendr). See [LICENSE]
 
 All shortcuts, Edge Dock behavior, appearance and window background can be configured in Settings.
 
-## Screenshots
-
-<table>
-<tr>
-  <td><img width="500" src="resources/screenshot.png" alt="Margin menu bar calendar" /></td>
-  <td><img width="500" src="resources/app-icon.png" alt="Margin app icon" /></td>
-</tr>
-</table>
-
 ## Natural-language event entry
 
 Create events faster by typing the title together with optional date, time, duration, all-day and calendar instructions. Margin highlights recognized instructions as you type, updates the event fields immediately, and removes the instructions from the saved title.
@@ -57,12 +52,6 @@ Example:
 - **Calendars:** add `/` plus part of a calendar name (e.g. `/sport`) to fuzzy-match and select it
 
 English and Czech instructions are supported. The parser follows Margin's preferred localization automatically; unsupported localizations can opt in to the English parser. The feature can be toggled in Settings (enabled by default for English and Czech). Numeric dates follow the active locale's date order, and the first word is always preserved as event title text.
-
-<table>
-<tr>
-  <td><img width="500" src="resources/smart-event-entry.png" alt="Natural-language event entry with highlighted instructions" /></td>
-</tr>
-</table>
 
 <details>
 <summary><b>Hidden features</b></summary>

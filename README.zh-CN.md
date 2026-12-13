@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="resources/app-icon.png" alt="Margin 应用图标" width="88" />
+</p>
+
+<p align="center">
   <img src="resources/banner.svg" alt="Margin — 原生 macOS 日历、仪表盘与本地工作区" width="900" />
 </p>
 
@@ -33,15 +37,6 @@ Margin 基于 [Calendr](https://github.com/pakerwreah/Calendr) 构建。署名�
 
 所有快捷键、Edge Dock 行为、外观和窗口背景均可在「设置」中配置。
 
-## 截图
-
-<table>
-<tr>
-  <td><img width="500" src="resources/screenshot.png" alt="Margin 菜单栏日历" /></td>
-  <td><img width="500" src="resources/app-icon.png" alt="Margin 应用图标" /></td>
-</tr>
-</table>
-
 ## 自然语言日程输入
 
 只需输入标题，并附上可选的日期、时间、时长、全天和日历指令，即可更快创建日程。Margin 会在你输入时高亮已识别的指令、立即更新日程字段，并从保存的标题中移除这些指令。
@@ -57,12 +52,6 @@ Margin 基于 [Calendr](https://github.com/pakerwreah/Calendr) 构建。署名�
 - **日历：** 在 `/` 后加上日历名称的一部分（如 `/sport`）即可模糊匹配并选中
 
 支持英语与捷克语指令。解析器会自动跟随 Margin 的首选语言；其他语言也可手动启用英语解析器。该功能可在「设置」中开关（英语和捷克语默认开启）。数字日期遵循当前语言的日期顺序，首个单词始终保留为日程标题文本。
-
-<table>
-<tr>
-  <td><img width="500" src="resources/smart-event-entry.png" alt="自然语言日程输入，高亮显示已识别的指令" /></td>
-</tr>
-</table>
 
 <details>
 <summary><b>隐藏功能</b></summary>
