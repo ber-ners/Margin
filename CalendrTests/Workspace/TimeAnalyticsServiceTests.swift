@@ -7,7 +7,9 @@
 //  up to the authoritative `plannedSeconds` behind the headline number.
 //
 
+import AppKit
 import Foundation
+import RxSwift
 import Testing
 @testable import Calendr
 
@@ -57,6 +59,8 @@ struct TimeAnalyticsServiceTests {
         // Headline is the merged union, so overlapping blocks are not double counted.
         #expect(abs(snapshot.plannedSeconds - 5400) < 0.001)
 
+        #expect(snapshot.plannedDistribution.count == 2)
+        #expect(snapshot.plannedDistribution.reduce(0) { $0 + $1.seconds } == 5400)
         let bucketSum = snapshot.trend.reduce(0) { $0 + $1.plannedSeconds }
         let coloredSum = snapshot.trend.reduce(0) {
             $0 + $1.plannedByCategory.reduce(0) { $0 + $1.seconds }
@@ -72,6 +76,13 @@ struct TimeAnalyticsServiceTests {
         #expect(abs(hour9Colored - hour9.plannedSeconds) < 0.001)
         #expect(hour9Colored > 0)
 
+        let week = TimeAnalyticsService.makeSnapshot(
+            period: .week, selected: ctx.now, filterId: nil,
+            sessions: [], blocks: ctx.blocks, lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
+        )
+        #expect(snapshot.plannedDistribution == week.plannedDistribution)
+        #expect(snapshot.plannedDistribution.map(\.seconds) == [2700, 2700])
+
         // The tooltip gets the real, ordered task names of the scheduled blocks.
         #expect(hour9.plannedItems.map(\.title) == ["复习遗传学", "写论文"])
         #expect(abs(hour9.plannedItems[0].seconds - 3600) < 0.001)
@@ -80,7 +91,7 @@ struct TimeAnalyticsServiceTests {
 
     @Test func subMinuteSessionsAreExcludedFromAnalytics() {
         let ctx = makeContext()
-        var calendar = ctx.calendar
+        let calendar = ctx.calendar
         let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
         func session(_ title: String, _ listId: UUID?, _ seconds: TimeInterval) -> FocusSession {
             let start = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: day)!
@@ -106,5 +117,137 @@ struct TimeAnalyticsServiceTests {
         #expect(snapshot.distribution.count == 1)
         #expect(snapshot.distribution[0].category.id == studyId)
         #expect(snapshot.heatmap.allSatisfy { $0.taskTitles != ["误触"] })
+    }
+
+    @Test func uncategorizedIncludesMissingAndDeletedListsAcrossMidnight() {
+        let ctx = makeContext()
+        let midnight = Date.make(year: 2026, month: 12, day: 15)
+        let sessions = [
+            FocusSession.make(start: .make(year: 2026, month: 12, day: 14, hour: 23, minute: 45),
+                              end: .make(year: 2026, month: 12, day: 15, minute: 15)),
+            FocusSession.make(listId: UUID(), start: .make(year: 2026, month: 12, day: 15, hour: 1),
+                              end: .make(year: 2026, month: 12, day: 15, hour: 2)),
+            FocusSession.make(listId: ctx.lists[0].id, start: midnight, end: ctx.now)
+        ]
+        let snapshot = TimeAnalyticsService.makeSnapshot(
+            period: .day, selected: midnight, filterId: AnalyticsCategory.uncategorized.id,
+            sessions: sessions, blocks: ctx.blocks, lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
+        )
+        #expect(snapshot.plannedSeconds == 0)
+        #expect(snapshot.effectiveSeconds == 4500)
+        #expect(snapshot.daily.totalSeconds == 4500)
+        #expect(snapshot.heatmap.reduce(0) { $0 + $1.seconds } == 5400)
+        #expect(snapshot.distribution.map(\.id) == [AnalyticsCategory.uncategorized.id])
+        #expect(snapshot.trend.reduce(0) { $0 + $1.effectiveSeconds } == 4500)
+    }
+
+    @Test func hourlyChartsAgreeAcrossClockChanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let start = Date.make(year: 2026, month: month, day: day, timeZone: calendar.timeZone)
+            let end = Date.make(year: 2026, month: month, day: day + 1, timeZone: calendar.timeZone)
+            let result = TimeAnalyticsService.makeSnapshot(
+                period: .day, selected: start, filterId: nil, sessions: [.make(start: start, end: end)],
+                blocks: [], lists: [], now: end, calendar: calendar
+            )
+            #expect(Set(result.trend.map(\.id)).count == hours)
+            #expect(result.heatmap.count == 168)
+            #expect(result.daily.points.count == 24)
+            #expect(result.daily.totalSeconds == Double(hours * 3600))
+            #expect(result.daily.points[1].seconds == (hours == 25 ? 7200 : 3600))
+            #expect(result.daily.points[2].seconds == (hours == 23 ? 0 : 3600))
+        }
+    }
+
+    @Test @MainActor func sqliteChangesAndChartActionsShareOneSnapshot() async throws {
+        let ctx = makeContext()
+        let dates = MockDateProvider(calendar: ctx.calendar, now: ctx.now)
+        let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { dates.now })
+        let scheduler = ConcurrentMainScheduler.instance
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: scheduler)
+        let focus = FocusStore(store: store)
+        let service = TimeAnalyticsService(focusStore: focus, dataProvider: adapter, dateProvider: dates, scheduler: scheduler)
+        var latest: AnalyticsSnapshot?
+        let subscription = service.snapshot.subscribe(onNext: { latest = $0 })
+        defer { subscription.dispose() }
+        let controller = AnalyticsWorkspaceViewController(provider: service, dateProvider: dates, appearance: .just(.glass))
+        let root = controller.view
+        root.frame = NSRect(x: 0, y: 0, width: 870, height: 668)
+        root.layoutSubtreeIfNeeded()
+        let header = try #require(root.subviews.compactMap { $0 as? StatsHeaderView }.first)
+        let charts = root.subviews.flatMap(\.subviews)
+        let trend = try #require(charts.compactMap { $0 as? TrendChartView }.first)
+        let distribution = try #require(charts.compactMap { $0 as? DistributionView }.first)
+        let bottom = try #require(root.subviews.compactMap { $0 as? BottomSwitcherView }.first)
+
+        func mutate<T>(until predicate: ((AnalyticsSnapshot) -> Bool)? = nil, _ work: () throws -> T) async throws -> T {
+            let changed = expectation(description: "Workspace published the SQLite mutation")
+            let updates = predicate.map { condition in
+                service.snapshot.filter(condition).map { _ in () }
+            } ?? store.changeObservable
+            let token = updates.take(1).subscribe(onNext: { changed.fulfill() })
+            defer { token.dispose() }
+            let result = try work()
+            await fulfillment(of: [changed])
+            return result
+        }
+
+        let task = try await mutate { adapter.createTask(title: "Study", listId: nil, dueDate: nil) }
+        let start = Date.make(year: 2026, month: 12, day: 15, hour: 9)
+        let end = Date.make(year: 2026, month: 12, day: 15, hour: 10)
+        let block = try await mutate(until: { $0.plannedSeconds == 3600 }) {
+            try #require(adapter.createTimeBlock(taskId: task.id, startDate: start, endDate: end))
+        }
+        #expect(latest?.plannedSeconds == 3600)
+        #expect(latest?.effectiveSeconds == 0)
+        #expect(latest?.plannedDistribution.first?.id == task.listId)
+        #expect(distribution.showingPlan)
+        try await mutate(until: { $0.effectiveSeconds == 3600 }) {
+            adapter.setTimeBlockCompleted(id: block.id, isCompleted: true)
+        }
+        #expect(latest?.effectiveSeconds == 3600)
+        let tap = try await mutate { try focus.create(.make(taskId: task.id, start: start, end: start.addingTimeInterval(5))) }
+        #expect(latest?.effectiveSeconds == 3600)
+        try await mutate { try focus.delete(id: tap.id) }
+        let session = try await mutate(until: { $0.effectiveSeconds == 1800 }) {
+            try focus.create(.make(taskId: task.id, listId: task.listId, taskTitle: task.title,
+                                   start: start, end: start.addingTimeInterval(1800)))
+        }
+        #expect(latest?.effectiveSeconds == 1800)
+        #expect(latest?.daily.points[9].seconds == 1800)
+        #expect(latest?.heatmap.last(where: { $0.hour == 9 })?.seconds == 1800)
+        #expect(!distribution.showingPlan)
+        bottom.heatmapView.onSelect?(start, 9)
+        #expect(!bottom.dailyLineView.isHidden)
+        bottom.onModeChange?(.heatmap)
+        #expect(!bottom.heatmapView.isHidden)
+        distribution.onSelectCategory?(task.listId)
+        #expect(latest?.filterCategoryId == task.listId)
+        distribution.onSelectCategory?(nil)
+        #expect(latest?.filterCategoryId == nil)
+        header.onPeriod?(.month)
+        #expect(latest?.trend.count == 31)
+        trend.onSelectDate?(.make(year: 2026, month: 12, day: 14))
+        #expect(latest?.daily.totalSeconds == 0)
+        header.onToday?()
+        header.onPeriod?(.day)
+        trend.onSelectDate?(start)
+        #expect(!bottom.dailyLineView.isHidden)
+        #expect(latest?.daily.totalSeconds == 1800)
+        #expect(latest?.daily.points[13].isFuture == true)
+        dates.add(1, .hour)
+        service.refreshTime()
+        #expect(latest?.daily.points[13].isFuture == false)
+        header.onStep?(-1)
+        #expect(latest?.plannedSeconds == 0)
+        header.onStep?(1)
+        #expect(latest?.plannedSeconds == 3600)
+        try await mutate { adapter.setTimeBlockCompleted(id: block.id, isCompleted: false) }
+        try await mutate(until: { $0.effectiveSeconds == 0 }) { try focus.delete(id: session.id) }
+        #expect(latest?.effectiveSeconds == 0)
+        try await mutate(until: { $0.plannedSeconds == 0 }) { adapter.deleteTimeBlock(id: block.id) }
+        #expect(latest?.plannedSeconds == 0)
+        #expect(!distribution.showingPlan)
     }
 }

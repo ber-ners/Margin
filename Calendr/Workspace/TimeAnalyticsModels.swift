@@ -182,6 +182,17 @@ struct AnalyticsSnapshot: Equatable, Sendable {
     /// and are NOT drawn by the heatmap.
     let heatmap: [AnalyticsHourCell]
     let daily: AnalyticsDailyDetail
+
+    // Use the same normalized plan segments as the trend, including overlaps.
+    var plannedDistribution: [AnalyticsCategoryTotal] {
+        guard plannedSeconds > 0 else { return [] }
+        let groups = Dictionary(grouping: trend.flatMap(\.plannedByCategory), by: \.id)
+        return groups.values.compactMap { parts -> AnalyticsCategoryTotal? in
+            guard let category = parts.first?.category else { return nil }
+            let seconds = parts.reduce(0) { $0 + $1.seconds }
+            return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: seconds / plannedSeconds)
+        }.sorted { $0.seconds == $1.seconds ? $0.category.name < $1.category.name : $0.seconds > $1.seconds }
+    }
 }
 
 // MARK: - Provider contract
@@ -195,6 +206,7 @@ protocol TimeAnalyticsProviding: AnyObject {
     var filterCategoryId: Observable<UUID?> { get }
     var bottomMode: Observable<AnalyticsBottomMode> { get }
 
+    func refreshTime()
     func setPeriod(_ period: AnalyticsPeriod)
     func selectDate(_ date: Date)
     func stepDay(_ delta: Int)

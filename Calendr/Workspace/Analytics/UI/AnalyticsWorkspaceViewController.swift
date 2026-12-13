@@ -111,8 +111,14 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         }
 
         trend.onSelectDate = { [weak self] in
-            self?.highlightHour = nil
-            self?.provider.selectDate($0)
+            guard let self, $0 <= dateProvider.now else { return }
+            if currentPeriod == .day {
+                highlightHour = dateProvider.calendar.component(.hour, from: $0)
+                provider.setBottomMode(.dailyLine)
+            } else {
+                highlightHour = nil
+                provider.selectDate($0)
+            }
         }
         distribution.onSelectCategory = { [weak self] in self?.provider.selectCategory($0) }
 
@@ -163,7 +169,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         bottom.frame = NSRect(x: inset, y: bottomY, width: contentW, height: bottomH)
 
         let gap: CGFloat = 24
-        let split = (contentW - gap) * 0.62
+        let split = max(0, (contentW - gap) * 0.62).rounded()
         trend.frame = NSRect(x: 0, y: 0, width: split, height: midH)
         midDivider.frame = NSRect(x: split + gap / 2, y: 4, width: 1, height: max(0, midH - 8))
         distribution.frame = NSRect(x: split + gap, y: 0, width: max(0, contentW - split - gap), height: midH)
@@ -208,10 +214,18 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
         // Keep the current-time marker fresh without replaying any data animation.
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            guard let self, self.currentMode == .dailyLine else { return }
-            self.bottom.dailyLineView.updateNow(self.dateProvider.now)
+            guard let self, !self.view.isHiddenOrHasHiddenAncestor, self.view.window?.isVisible == true else { return }
+            self.provider.refreshTime()
+            if self.currentMode == .dailyLine {
+                self.bottom.dailyLineView.updateNow(self.dateProvider.now)
+            }
         }
         RunLoop.main.add(timer!, forMode: .common)
+    }
+
+    func refreshTime() {
+        provider.refreshTime()
+        render(animated: false)
     }
 
     // MARK: - Rendering
@@ -248,7 +262,8 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         divider1.layer?.backgroundColor = dividerColor
         midDivider.layer?.backgroundColor = dividerColor
         divider2.layer?.backgroundColor = dividerColor
-        let calendar = dateProvider.calendar
+        var calendar = dateProvider.calendar
+        if calendar.locale == nil { calendar.locale = .current }
         let isToday = dateProvider.isDateInToday(currentSelectedDate)
         let todayStart = calendar.startOfDay(for: dateProvider.now)
         let canStepForward: Bool = {
@@ -263,7 +278,9 @@ final class AnalyticsWorkspaceViewController: NSViewController {
                               canStepForward: canStepForward, forward: forward, animated: animated)
         trend.configure(points: s.trend, period: currentPeriod, selectedDate: currentSelectedDate,
                         palette: palette, calendar: calendar, animated: animated)
-        distribution.configure(distribution: s.distribution, filterCategoryId: currentFilter,
+        let showPlan = s.distribution.isEmpty && s.plannedSeconds > 0
+        distribution.configure(distribution: showPlan ? s.plannedDistribution : s.distribution,
+                               showingPlan: showPlan, filterCategoryId: currentFilter,
                                palette: palette, animated: animated)
         bottom.updatePalette(palette)
 

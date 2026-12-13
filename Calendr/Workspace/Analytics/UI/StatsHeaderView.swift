@@ -33,7 +33,7 @@ final class StatsHeaderView: NSView {
         self.palette = palette
         periodSelector = AnalyticsPeriodSelector(selected: .day, palette: palette)
         prevButton = AnalyticsTextButton(title: "‹", palette: palette)
-        todayButton = AnalyticsTextButton(title: "今天", palette: palette)
+        todayButton = AnalyticsTextButton(title: Strings.Workspace.today, palette: palette)
         nextButton = AnalyticsTextButton(title: "›", palette: palette)
         numberView = StatNumberView(palette: palette)
         super.init(frame: .zero)
@@ -164,26 +164,28 @@ final class StatsHeaderView: NSView {
             .foregroundColor: palette.subtleText
         ]
         let valueAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 18, weight: .semibold),
             .foregroundColor: palette.primaryText
         ]
 
         AnalyticsDrawing.drawText("有效专注", at: NSPoint(x: 0, y: bounds.height - 46), attributes: labelAttrs)
 
-        let planTitle = "计划时长"
+        let planTitle = Strings.Workspace.scheduledHours
         let avgTitle = "日均专注"
         let avgLabelW = (avgTitle as NSString).size(withAttributes: labelAttrs).width
         let avgValW = (averageValue as NSString).size(withAttributes: valueAttrs).width
-        let avgColW = max(avgLabelW, avgValW, 60)
+        let avgColW = max(avgLabelW, avgValW, 82)
 
         let planLabelW = (planTitle as NSString).size(withAttributes: labelAttrs).width
         let planValW = (plannedValue as NSString).size(withAttributes: valueAttrs).width
-        let planColW = max(planLabelW, planValW, 60)
+        let planColW = max(planLabelW, planValW, 82)
 
         let avgX = bounds.width - avgColW
         let planX = avgX - 28 - planColW
-        let labelY = bounds.height - 34
-        let valY = bounds.height - 13
+        let labelY = bounds.height - 40
+        let valY = bounds.height - 15
+        palette.hairline.setFill()
+        NSRect(x: avgX - 14, y: labelY - 4, width: 1, height: 38).fill()
         AnalyticsDrawing.drawText(planTitle, at: NSPoint(x: planX, y: labelY), attributes: labelAttrs)
         AnalyticsDrawing.drawText(plannedValue, at: NSPoint(x: planX, y: valY), attributes: valueAttrs)
 

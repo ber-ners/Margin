@@ -2,10 +2,8 @@
 //  TrendChartView.swift
 //  Calendr
 //
-//  Layer 2 (left) — focused-time trend as a stacked bar chart. A muted "planned"
-//  column sits behind a narrower, category-stacked actual column; actual bars
-//  are never clipped to the plan. Hover shows a compact tooltip, click selects
-//  the bucket through the provider.
+//  List-colored plan stacks and green focus bars share a time axis.
+//  Hover and selection always use the final snapshot, even during a transition.
 //
 
 import AppKit
@@ -156,7 +154,8 @@ final class TrendChartView: NSView {
             displayedWidth = newWidth
         }
 
-        if let h = hoveredIndex, h >= points.count { hoveredIndex = nil }
+        hoveredIndex = nil
+        tooltip.hide()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
@@ -216,7 +215,7 @@ final class TrendChartView: NSView {
                          max: max, steps: b.steps, unit: b.unit)
     }
 
-    private func currentData() -> ChartData { interpolated(fromData, toData, progress) }
+    private func currentData() -> ChartData { progress == 1 ? toData : interpolated(fromData, toData, progress) }
 
     // MARK: - Geometry
 
@@ -230,21 +229,6 @@ final class TrendChartView: NSView {
         guard count > 0 else { return [] }
         let slot = plot.width / CGFloat(count)
         return (0..<count).map { CGRect(x: plot.minX + slot * CGFloat($0), y: plot.minY, width: slot, height: plot.height) }
-    }
-
-    private func isSelected(_ date: Date) -> Bool {
-        switch period {
-        case .day:
-            return calendar.isDate(date, inSameDayAs: selectedDate)
-        case .week:
-            var mondayFirst = calendar
-            mondayFirst.firstWeekday = 2
-            return mondayFirst.component(.yearForWeekOfYear, from: date) == mondayFirst.component(.yearForWeekOfYear, from: selectedDate)
-                && mondayFirst.component(.weekOfYear, from: date) == mondayFirst.component(.weekOfYear, from: selectedDate)
-        case .month:
-            return calendar.component(.year, from: date) == calendar.component(.year, from: selectedDate)
-                && calendar.component(.month, from: date) == calendar.component(.month, from: selectedDate)
-        }
     }
 
     // MARK: - Hover / click
@@ -264,7 +248,7 @@ final class TrendChartView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let data = currentData()
+        let data = toData
         let slots = slotFrames(data.values.count, in: plotRect())
         var hit: Int?
         for (i, frame) in slots.enumerated() where frame.contains(p) { hit = i }
@@ -287,23 +271,16 @@ final class TrendChartView: NSView {
             var lines: [NSAttributedString] = [
                 styled(titleText, font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText)
             ]
-            // Name the real scheduled task(s) instead of a generic "计划" label,
-            // each with its own overlap duration and list color.
             let items = data.plannedItems.indices.contains(hit) ? data.plannedItems[hit] : []
-            if items.isEmpty {
-                lines.append(styled("计划 \(AnalyticsFormat.duration(TimeInterval(plan)))",
-                                    font: .systemFont(ofSize: 11, weight: .regular),
-                                    color: palette.secondaryText))
-            } else {
-                for item in items {
-                    lines.append(styled("● \(item.title)  \(AnalyticsFormat.duration(item.seconds))",
-                                        font: .systemFont(ofSize: 11, weight: .regular),
-                                        color: palette.categoryColor(item.colorHex)))
-                }
-            }
+            lines.append(styled("计划 \(AnalyticsFormat.duration(TimeInterval(plan)))",
+                                font: .systemFont(ofSize: 11), color: palette.secondaryText))
             if actual > 0 {
                 lines.append(styled("实际 \(AnalyticsFormat.duration(TimeInterval(actual)))",
-                                    font: .systemFont(ofSize: 11, weight: .regular), color: palette.focusGreen))
+                                    font: .systemFont(ofSize: 11), color: palette.readable(palette.focusGreen)))
+            }
+            for item in items.prefix(3) {
+                lines.append(styled("● \(item.title)  \(AnalyticsFormat.duration(item.seconds))",
+                                    font: .systemFont(ofSize: 11), color: palette.readable(palette.categoryColor(item.colorHex))))
             }
             for (j, cat) in data.categories.enumerated() where data.matrix[hit][j] > 0 {
                 lines.append(styled("● \(cat.name)  \(AnalyticsFormat.duration(TimeInterval(data.matrix[hit][j])))",
@@ -323,7 +300,7 @@ final class TrendChartView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let data = currentData()
+        let data = toData
         for (i, frame) in slotFrames(data.values.count, in: plotRect()).enumerated()
             where frame.contains(p) && data.dates.indices.contains(i) {
             onSelectDate?(data.dates[i])
@@ -375,16 +352,19 @@ final class TrendChartView: NSView {
         }
 
         let slots = slotFrames(data.values.count, in: plot)
-        let barW = displayedWidth
-        let actualW = barW
-        let topRadius = min(4, actualW / 2)
+        let paired = toData.values.contains { $0 > 0 } && toData.planned.contains { $0 > 0 }
+        let slotWidth = slots.first?.width ?? 0
+        let gap = min(3, slotWidth * 0.09)
+        let barW = min(displayedWidth, slotWidth * (paired ? 0.33 : 0.68))
+        let offset = paired ? (barW + gap) / 2 : 0
+        let topRadius = min(4, barW / 2)
 
         for (i, slot) in slots.enumerated() {
             let centerX = slot.midX
-            let selectedSlot = period != .day && isSelected(data.dates.indices.contains(i) ? data.dates[i] : selectedDate)
-            if hoveredIndex == i {
+            let selectedSlot = period != .day && calendar.isDate(data.dates[i], inSameDayAs: selectedDate)
+            if hoveredIndex == i || selectedSlot {
                 let band = CGRect(x: slot.minX + 1, y: plot.minY, width: max(0, slot.width - 2), height: plot.height)
-                palette.nestedOverlay.setFill()
+                (hoveredIndex == i ? palette.selectedBackground : palette.nestedOverlay).setFill()
                 NSBezierPath(roundedRect: band, xRadius: 5, yRadius: 5).fill()
             }
             let dimmed: CGFloat = (hoveredIndex == nil || hoveredIndex == i) ? 1 : 0.55
@@ -400,7 +380,7 @@ final class TrendChartView: NSView {
             for (idx, seg) in planSegments.enumerated() {
                 let h = plot.height * (seg.value / data.max)
                 planY -= h
-                let rect = CGRect(x: centerX - barW / 2, y: planY, width: barW, height: h)
+                let rect = CGRect(x: centerX - offset - barW / 2, y: planY, width: barW, height: h)
                 palette.categoryColor(seg.cat.colorHex).withAlphaComponent(0.85 * dimmed).setFill()
                 let path: CGPath = idx == planSegments.count - 1
                     ? AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)
@@ -412,15 +392,16 @@ final class TrendChartView: NSView {
             // detail remains in the hover tooltip via `matrix`.
             let actualH = plot.height * min(1, data.values[i] / data.max)
             if actualH > 0.5 {
-                let rect = CGRect(x: centerX - actualW / 2, y: plot.maxY - actualH,
-                                  width: actualW, height: actualH)
+                let rect = CGRect(x: centerX + offset - barW / 2, y: plot.maxY - actualH,
+                                  width: barW, height: actualH)
                 palette.focusGreen.withAlphaComponent(dimmed).setFill()
                 NSBezierPath(cgPath: AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)).fill()
             }
 
             // X labels; sample when crowded.
-            let stride = data.values.count > 16 ? 3 : (data.values.count > 9 ? 2 : 1)
-            if i % stride == 0 && data.labels.indices.contains(i) {
+            let stride = max(1, Int(ceil(24 / slot.width)))
+            let nearSelection = period == .month && abs(i + 1 - calendar.component(.day, from: selectedDate)) < stride
+            if selectedSlot || (i % stride == 0 && !nearSelection) {
                 let labelText = (period == .week && data.dates.indices.contains(i))
                     ? weekAxisLabel(for: data.dates[i], fallback: data.labels[i])
                     : data.labels[i]
@@ -428,7 +409,7 @@ final class TrendChartView: NSView {
                     at: NSPoint(x: centerX, y: bounds.height - bottomPad / 2 - 1),
                     attributes: [
                         .font: NSFont.systemFont(ofSize: 10.5, weight: selectedSlot ? .semibold : .regular),
-                        .foregroundColor: selectedSlot ? palette.primaryText : palette.subtleText
+                        .foregroundColor: selectedSlot ? palette.readable(palette.focusGreen) : palette.secondaryText
                     ],
                     align: .center)
             }

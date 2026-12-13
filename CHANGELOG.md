@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Compare scheduled time and focus side by side, see planned shares when focus is empty, and select an hour to inspect its daily detail. Keep list totals consistent across periods and include uncategorized sessions in filters.
 - Page through five consecutive days in the workspace calendar without skipping weekends.
 
 - Use icon buttons to start, pause, resume or end focus early, reset a paused timer, or restore the default duration before starting.

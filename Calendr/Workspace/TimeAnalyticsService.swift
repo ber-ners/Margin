@@ -26,6 +26,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     private let filterSubject = BehaviorSubject<UUID?>(value: nil)
     private let bottomModeSubject = BehaviorSubject<AnalyticsBottomMode>(value: .heatmap)
 
+    private let refreshSubject = PublishSubject<Void>()
     private let focusStore: FocusStoring
     private let dataProvider: WorkspaceDataProviding
     private let dateProvider: DateProviding
@@ -49,7 +50,8 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         bottomMode = bottomModeSubject.asObservable()
 
         let state = Observable.combineLatest(
-            periodSubject, selectedDateSubject, filterSubject, bottomModeSubject
+            periodSubject.distinctUntilChanged(), selectedDateSubject.distinctUntilChanged(),
+            filterSubject.distinctUntilChanged(), refreshSubject.startWith(())
         )
         let calendar = dateProvider.calendarUpdated.startWith(dateProvider.calendar)
 
@@ -81,12 +83,16 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
 
     func setPeriod(_ period: AnalyticsPeriod) { periodSubject.onNext(period) }
 
-    func selectDate(_ date: Date) { selectedDateSubject.onNext(date) }
+    func refreshTime() { refreshSubject.onNext(()) }
+
+    func selectDate(_ date: Date) {
+        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: min(date, dateProvider.now)))
+    }
 
     func stepDay(_ delta: Int) {
         let current = (try? selectedDateSubject.value()) ?? dateProvider.now
         guard let next = dateProvider.calendar.date(byAdding: .day, value: delta, to: current) else { return }
-        selectedDateSubject.onNext(next)
+        selectDate(next)
     }
 
     func goToday() {
@@ -117,14 +123,31 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         now: Date,
         calendar: Calendar
     ) -> AnalyticsSnapshot {
-        // Sub-minute segments are timer mis-taps, not real focus. Drop them at
-        // the single aggregation entry point so every chart and the headline
-        // agree; the original records stay intact in storage.
-        let sessions = (sessions + completedTaskSessions(blocks: blocks, sessions: sessions, now: now))
-            .filter { $0.duration >= Self.minimumFocusSeconds }
         let range = self.range(for: period, selected: selected, calendar: calendar)
+        let selectedDay = calendar.startOfDay(for: selected)
+        let heatEnd = calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay
+        let heatStart = calendar.date(byAdding: .day, value: -6, to: selectedDay) ?? selectedDay
+        let start = min(range.start, heatStart)
+        let end = max(range.end, heatEnd)
+        let blocks = blocks.filter { $0.endDate > start && $0.startDate < end }
+        // Discard mis-taps before matching real sessions to completed work.
+        // Include the entire span of a completed block crossing the window edge
+        // when checking whether it has already been recorded.
+        let completedBlocks = blocks.filter(\.isCompleted)
+        let matchStart = min(start, completedBlocks.map(\.startDate).min() ?? start)
+        let matchEnd = max(end, completedBlocks.map(\.endDate).max() ?? end)
+        let recorded = sessions.filter {
+            $0.endDate > matchStart && $0.startDate < matchEnd && $0.duration >= minimumFocusSeconds
+        }
+        let completed = completedTaskSessions(blocks: completedBlocks, sessions: recorded, now: now)
+        let sessions = recorded + completed.filter { $0.duration >= minimumFocusSeconds }
         let categories = self.categories(from: lists)
         let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
+
+        func matches(_ listId: UUID?) -> Bool {
+            guard let filterId else { return true }
+            return (listId.flatMap { byId[$0] } ?? .uncategorized).id == filterId
+        }
 
         func category(of session: FocusSession) -> AnalyticsCategory {
             guard let id = session.listId, let match = byId[id] else { return .uncategorized }
@@ -132,10 +155,10 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         }
 
         let inRange = sessions.filter { $0.endDate > range.start && $0.startDate < range.end }
-        let relevant = filterId == nil ? inRange : inRange.filter { $0.listId == filterId }
+        let relevant = inRange.filter { matches($0.listId) }
         let plannedBlocks = blocks.filter {
             $0.endDate > range.start && $0.startDate < range.end &&
-            (filterId == nil || $0.listId == filterId)
+            matches($0.listId)
         }
 
         // Core totals use the same range-clipped overlap as the trend buckets,
@@ -143,26 +166,6 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         // with the sum of its own buckets.
         let effective = relevant.reduce(0) {
             $0 + overlap($1.startDate, $1.endDate, range.start, range.end)
-        }
-        // Calendar occupied time is the union of scheduled intervals: overlapping
-        // blocks are merged first so they are never counted twice. Both the
-        // headline and each trend bucket read from this same merged set.
-        let plannedIntervals = Self.mergedIntervals(
-            plannedBlocks.map { (start: $0.startDate, end: $0.endDate) }
-        )
-        let planned = plannedIntervals.reduce(0) {
-            $0 + overlap($1.start, $1.end, range.start, range.end)
-        }
-        // Planned time per list, merged within each list so overlapping blocks
-        // of the same list are never counted twice. This is only used to color
-        // the plan bars; `plannedIntervals` above stays the authoritative total.
-        var plannedByList: [UUID: [WorkspaceTimeBlockItem]] = [:]
-        for block in plannedBlocks {
-            let id = byId[block.listId]?.id ?? AnalyticsCategory.uncategorized.id
-            plannedByList[id, default: []].append(block)
-        }
-        let plannedIntervalsByList = plannedByList.mapValues {
-            Self.mergedIntervals($0.map { (start: $0.startDate, end: $0.endDate) })
         }
         let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
         let average = effective / Double(dayCount)
@@ -191,51 +194,30 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                     session.startDate, session.endDate, bucket.start, bucket.end
                 )
             }
-            let bucketPlanned = plannedIntervals.reduce(0) {
-                $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
-            }
-            var rawPlanned: [UUID: TimeInterval] = [:]
-            for (id, intervals) in plannedIntervalsByList {
-                let seconds = intervals.reduce(0) {
-                    $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
-                }
-                if seconds > 0 { rawPlanned[id] = seconds }
-            }
-            // The per-list unions may overlap each other, so their sum can exceed
-            // the global union. Scale back to the authoritative bucket total so
-            // the stacked colors add up to exactly `plannedSeconds`.
-            let rawTotal = rawPlanned.values.reduce(0, +)
-            let scale = rawTotal > 0 ? bucketPlanned / rawTotal : 0
-
-            // Real scheduled blocks in this bucket, longest first, each with
-            // its own overlap duration and list color for the tooltip.
-            var seenTitles: Set<String> = []
-            let plannedItems = plannedBlocks
-                .filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
-                .sorted {
-                    $0.endDate.timeIntervalSince($0.startDate) > $1.endDate.timeIntervalSince($1.startDate)
-                }
+            let scheduled = plannedBlocks.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
+            let plan = plannedTime(in: bucket, blocks: scheduled, categories: byId)
+            let plannedItems = scheduled
                 .compactMap { block -> AnalyticsPlannedItem? in
                     let title = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !title.isEmpty, seenTitles.insert(title).inserted else { return nil }
+                    guard !title.isEmpty else { return nil }
                     let seconds = overlap(block.startDate, block.endDate, bucket.start, bucket.end)
                     guard seconds > 0 else { return nil }
                     let cat = byId[block.listId] ?? .uncategorized
                     return AnalyticsPlannedItem(title: title, seconds: seconds, colorHex: cat.colorHex)
                 }
+                .sorted { $0.seconds > $1.seconds }
 
             return AnalyticsTrendPoint(
                 id: bucket.id,
                 label: bucket.label,
                 date: bucket.date,
-                plannedSeconds: bucketPlanned,
+                plannedSeconds: plan.total,
                 plannedByCategory: categories.compactMap { category in
-                    guard let seconds = rawPlanned[category.id], seconds > 0 else { return nil }
-                    let scaled = seconds * scale
+                    guard let seconds = plan.seconds[category.id], seconds > 0 else { return nil }
                     return AnalyticsCategoryTotal(
                         category: category,
-                        seconds: scaled,
-                        ratio: bucketPlanned > 0 ? scaled / bucketPlanned : 0
+                        seconds: seconds,
+                        ratio: seconds / plan.total
                     )
                 },
                 plannedItems: plannedItems,
@@ -246,63 +228,50 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             )
         }
 
-        let selectedDay = calendar.startOfDay(for: selected)
-        let heatEnd = calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay
-        let heatStart = calendar.date(byAdding: .day, value: -6, to: selectedDay) ?? selectedDay
-        // The heatmap always covers the 7 days ending on the selected day,
-        // independent of the trend period. Draw its sessions from that window
-        // rather than the period-scoped `relevant` set, otherwise days outside
-        // a day/week period would render blank despite having focus records.
-        let heatSessions = sessions.filter { $0.endDate > heatStart && $0.startDate < heatEnd }
-        let heatRelevant = filterId == nil ? heatSessions : heatSessions.filter { $0.listId == filterId }
-        var heatmap: [AnalyticsHourCell] = []
-        var day = heatStart
-        while day < heatEnd {
-            for hour in 0..<24 {
-                guard let hourStart = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day),
-                      let hourEnd = calendar.date(byAdding: .hour, value: 1, to: hourStart)
-                else { continue }
-                let cells = heatRelevant.filter { $0.endDate > hourStart && $0.startDate < hourEnd }
-                var perCategory: [UUID: TimeInterval] = [:]
-                for session in cells {
-                    perCategory[category(of: session).id, default: 0] += overlap(
-                        session.startDate, session.endDate, hourStart, hourEnd
-                    )
+        // Walk actual hours only where a session overlaps the rolling window.
+        // Repeated wall hours share a cell and a skipped hour stays empty.
+        var totals = Array(repeating: [UUID: TimeInterval](), count: 7 * 24)
+        var titles = Array(repeating: [String](), count: 7 * 24)
+        for session in sessions where matches(session.listId) {
+            var cursor = max(heatStart, session.startDate)
+            let limit = min(heatEnd, session.endDate)
+            let id = category(of: session).id
+            while cursor < limit {
+                guard let interval = calendar.dateInterval(of: .hour, for: cursor),
+                      interval.end > cursor else { break }
+                let day = calendar.startOfDay(for: cursor)
+                let offset = calendar.dateComponents([.day], from: heatStart, to: day).day ?? -1
+                let index = offset * 24 + calendar.component(.hour, from: cursor)
+                guard totals.indices.contains(index) else { break }
+                let next = min(limit, interval.end)
+                totals[index][id, default: 0] += next.timeIntervalSince(cursor)
+                if let title = session.taskTitle, !titles[index].contains(title) {
+                    titles[index].append(title)
                 }
-                let seconds = perCategory.values.reduce(0, +)
+                cursor = next
+            }
+        }
+        var heatmap: [AnalyticsHourCell] = []
+        heatmap.reserveCapacity(168)
+        var points: [AnalyticsLinePoint] = []
+        for offset in 0..<7 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: heatStart) else { continue }
+            for hour in 0..<24 {
+                let index = offset * 24 + hour
+                let values = totals[index]
+                let seconds = values.values.reduce(0, +)
+                let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
                 heatmap.append(AnalyticsHourCell(
-                    date: hourStart,
-                    hour: hour,
-                    seconds: seconds,
-                    taskTitles: cells.compactMap(\.taskTitle),
-                    categories: categories.compactMap { category in
-                        guard let value = perCategory[category.id], value > 0 else { return nil }
-                        return AnalyticsCategoryTotal(
-                            category: category,
-                            seconds: value,
-                            ratio: seconds > 0 ? value / seconds : 0
-                        )
+                    date: date, hour: hour, seconds: seconds, taskTitles: titles[index],
+                    categories: seconds == 0 ? [] : categories.compactMap { category in
+                        guard let value = values[category.id] else { return nil }
+                        return AnalyticsCategoryTotal(category: category, seconds: value, ratio: value / seconds)
                     }
                 ))
+                if offset == 6 {
+                    points.append(AnalyticsLinePoint(hour: hour, seconds: seconds, isFuture: date > now))
+                }
             }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
-            day = next
-        }
-
-        let isToday = calendar.isDate(selected, inSameDayAs: now)
-        var points: [AnalyticsLinePoint] = []
-        for hour in 0..<24 {
-            guard let hourStart = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: selectedDay),
-                  let hourEnd = calendar.date(byAdding: .hour, value: 1, to: hourStart)
-            else { continue }
-            let seconds = relevant.reduce(0) {
-                $0 + overlap($1.startDate, $1.endDate, hourStart, hourEnd)
-            }
-            points.append(AnalyticsLinePoint(
-                hour: hour,
-                seconds: seconds,
-                isFuture: isToday && hourStart > now
-            ))
         }
         let peak = points.max { $0.seconds < $1.seconds }
         let daily = AnalyticsDailyDetail(
@@ -319,7 +288,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             selectedDate: selected,
             filterCategoryId: filterId,
             effectiveSeconds: effective,
-            plannedSeconds: planned,
+            plannedSeconds: trend.reduce(0) { $0 + $1.plannedSeconds },
             dailyAverageSeconds: average,
             trend: trend,
             distribution: distribution,
@@ -335,12 +304,13 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     private static func completedTaskSessions(
         blocks: [WorkspaceTimeBlockItem], sessions: [FocusSession], now: Date
     ) -> [FocusSession] {
-        blocks.compactMap { block in
-            guard block.isCompleted else { return nil }
+        guard !blocks.isEmpty else { return [] }
+        let byTask = Dictionary(grouping: sessions, by: \.taskId)
+        return blocks.compactMap { block in
             let end = min(block.endDate, now)
             guard end > block.startDate else { return nil }
-            let covered = sessions.contains {
-                $0.taskId == block.taskId && $0.endDate > block.startDate && $0.startDate < end
+            let covered = byTask[block.taskId, default: []].contains {
+                $0.endDate > block.startDate && $0.startDate < end
             }
             guard !covered else { return nil }
             return FocusSession(
@@ -357,25 +327,36 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         max(0, min(endA, endB).timeIntervalSince(max(startA, startB)))
     }
 
-    /// Non-overlapping union of scheduled intervals, sorted by start. Touching
-    /// intervals are merged too, so adjacent blocks are not double counted.
-    private static func mergedIntervals(
-        _ intervals: [(start: Date, end: Date)]
-    ) -> [(start: Date, end: Date)] {
-        let sorted = intervals.sorted {
-            $0.start != $1.start ? $0.start < $1.start : $0.end < $1.end
+    /// Count occupied time once. Split only simultaneous minutes equally among
+    /// active lists so changing chart granularity never changes their shares.
+    private static func plannedTime(
+        in bucket: Bucket, blocks: [WorkspaceTimeBlockItem], categories: [UUID: AnalyticsCategory]
+    ) -> (total: TimeInterval, seconds: [UUID: TimeInterval]) {
+        var edges: [(date: Date, id: UUID, delta: Int)] = []
+        for block in blocks {
+            let start = max(block.startDate, bucket.start)
+            let end = min(block.endDate, bucket.end)
+            guard end > start else { continue }
+            let id = categories[block.listId]?.id ?? AnalyticsCategory.uncategorized.id
+            edges.append((start, id, 1))
+            edges.append((end, id, -1))
         }
-        var result: [(start: Date, end: Date)] = []
-        for interval in sorted {
-            guard let last = result.last, interval.start <= last.end else {
-                result.append(interval)
-                continue
+        var active: [UUID: Int] = [:]
+        var seconds: [UUID: TimeInterval] = [:]
+        var total: TimeInterval = 0
+        var previous = bucket.start
+        for edge in edges.sorted(by: { $0.date < $1.date }) {
+            if edge.date > previous, !active.isEmpty {
+                let duration = edge.date.timeIntervalSince(previous)
+                total += duration
+                let share = duration / Double(active.count)
+                for id in active.keys { seconds[id, default: 0] += share }
             }
-            if interval.end > last.end {
-                result[result.count - 1] = (start: last.start, end: interval.end)
-            }
+            active[edge.id, default: 0] += edge.delta
+            if active[edge.id] == 0 { active[edge.id] = nil }
+            previous = edge.date
         }
-        return result
+        return (total, seconds)
     }
 
     private static func categories(from lists: [WorkspaceListItem]) -> [AnalyticsCategory] {
@@ -418,7 +399,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
                 let hour = calendar.component(.hour, from: cursor)
                 result.append(Bucket(
-                    id: "\(dayId(range.start, calendar: calendar))-\(hour)",
+                    id: "\(dayId(range.start, calendar: calendar))-\(hour)-\(calendar.timeZone.secondsFromGMT(for: cursor))",
                     label: String(format: "%02d", hour),
                     date: cursor,
                     start: cursor,
@@ -430,7 +411,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         case .week:
             var result: [Bucket] = []
             var cursor = range.start
-            var formatter = DateFormatter(format: "EEE", calendar: calendar)
+            let formatter = DateFormatter(format: "EEE", calendar: calendar)
             formatter.locale = Locale(identifier: "en_US_POSIX")
             while cursor < range.end {
                 guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
@@ -463,8 +444,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     }
 
     private static func dayId(_ date: Date, calendar: Calendar) -> String {
-        var formatter = DateFormatter(format: "yyyy-MM-dd", calendar: calendar)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter.string(from: date)
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }

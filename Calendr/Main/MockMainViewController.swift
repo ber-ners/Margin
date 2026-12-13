@@ -129,6 +129,7 @@ private final class MockTimeAnalyticsService: TimeAnalyticsProviding {
         bottomMode = bottomModeSubject.asObservable()
     }
 
+    func refreshTime() {}
     func setPeriod(_ period: AnalyticsPeriod) { periodSubject.onNext(period) }
     func selectDate(_ date: Date) { selectedDateSubject.onNext(date) }
     func stepDay(_ delta: Int) {}

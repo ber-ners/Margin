@@ -3,7 +3,7 @@
 //  Calendr
 //
 //  Layer 3 — real focus shown only where it happened. Transparent background,
-//  no empty cells, no grid. Rows cover the 7 days ending on the selected date.
+//  subtle hour tracks. Rows cover the 7 days ending on the selected date.
 //  Color intensity uses a fixed scale so weeks stay comparable.
 //
 
@@ -89,7 +89,7 @@ final class HeatmapView: NSView {
                     cell.categories.first(where: { $0.category.id == id })
                 } ?? cell.categories.max(by: { $0.seconds < $1.seconds })
                 newCats[d][h] = chosen?.category
-                let seconds = chosen?.seconds ?? cell.seconds
+                let seconds = cell.seconds
                 newTargets[d][h] = 0.22 + 0.78 * min(1, CGFloat(seconds / fullScale))
             }
         }
@@ -257,7 +257,15 @@ final class HeatmapView: NSView {
                 align: .center)
         }
 
-        // Real records only.
+        // Neutral tracks show the hour grid without suggesting recorded focus.
+        AnalyticsDrawing.scalingAlpha(of: palette.nestedOverlay, by: 0.78).setFill()
+        for d in 0..<7 {
+            for h in 0..<24 where lookup[d][h] == nil {
+                let rect = cellRect(day: d, hour: h, in: plot)
+                NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect, radius: 3)).fill()
+            }
+        }
+
         var hasRecord = false
         var hasVisibleCell = false
         for d in 0..<7 {
@@ -283,9 +291,12 @@ final class HeatmapView: NSView {
         }
 
         if !hasRecord && !hasVisibleCell {
+            let badge = NSRect(x: plot.midX - 78, y: plot.midY - 14, width: 156, height: 28)
+            palette.segmentedBackground.setFill()
+            NSBezierPath(roundedRect: badge, xRadius: 14, yRadius: 14).fill()
             AnalyticsDrawing.drawText("近 7 天暂无专注记录",
                 at: NSPoint(x: plot.midX, y: plot.midY),
-                attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.subtleText],
+                attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.secondaryText],
                 align: .center)
         }
     }

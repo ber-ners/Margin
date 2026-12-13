@@ -87,6 +87,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
         calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
 
         // Resume from the last displayed frame, including when a click reverses the fade.
+        if !calendarVisible { analyticsViewController.refreshTime() }
         let analytics = analyticsViewController.view
         let start = analytics.alphaValue
         let end: CGFloat = calendarVisible ? 0 : 1

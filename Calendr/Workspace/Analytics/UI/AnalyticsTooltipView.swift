@@ -45,11 +45,13 @@ final class AnalyticsTooltipView: NSView {
     /// `lines` are already styled rows; `anchor` is in the parent view's
     /// coordinates. The tooltip is placed inside `bounds` of the parent.
     func show(_ lines: [NSAttributedString], anchor: NSPoint, in parentBounds: CGRect) {
-        self.lines = lines
+        let capacity = Int((parentBounds.height - padding.top - padding.bottom - 8) / 18)
+        guard capacity > 0, parentBounds.width > 36 else { hide(); return }
+        self.lines = Array(lines.prefix(capacity))
         self.anchor = anchor
 
-        let width = min(260, max(150, lines.reduce(0) { max($0, $1.size().width) } + padding.left + padding.right))
-        let height = CGFloat(lines.count) * 18 + padding.top + padding.bottom
+        let width = min(parentBounds.width - 8, 260, max(150, self.lines.reduce(0) { max($0, $1.size().width) } + padding.left + padding.right))
+        let height = CGFloat(self.lines.count) * 18 + padding.top + padding.bottom
         var origin = NSPoint(x: anchor.x + 12, y: anchor.y - height - 10)
         if origin.x + width > parentBounds.maxX - 4 { origin.x = anchor.x - width - 12 }
         if origin.x < parentBounds.minX + 4 { origin.x = parentBounds.minX + 4 }
@@ -83,6 +85,7 @@ final class AnalyticsTooltipView: NSView {
     }
 
     func hide() {
+        guard !isHidden else { return }
         runner.cancel("tooltip.move")
         let from = reveal
         runner.run("tooltip.reveal", timing: MarginMotion.hover, update: { [weak self] t in
@@ -116,7 +119,8 @@ final class AnalyticsTooltipView: NSView {
 
         var y = padding.top
         for line in lines {
-            line.draw(at: NSPoint(x: padding.left, y: y))
+            let rect = CGRect(x: padding.left, y: y, width: bounds.width - padding.left - padding.right, height: 17)
+            line.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             y += 18
         }
     }
