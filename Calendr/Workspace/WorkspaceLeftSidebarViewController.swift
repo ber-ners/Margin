@@ -27,6 +27,7 @@ private enum SidebarRowMetrics {
 
 private enum ListRowMetrics {
     static let height: CGFloat = 26
+    static let maxVisibleRows = 4
 }
 
 private final class QuickCaptureField: NSTextField {
@@ -290,9 +291,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         listsScroll.scrollerStyle = .overlay
         listsScroll.verticalScroller?.refusesFirstResponder = true
         listsScroll.documentView = listRows
-        listsScroll.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.35).isActive = true
-        // Let overflow scroll before compressing the header or the task area.
-        listHeight = listsScroll.height(equalTo: 0, priority: .init(740))
+        listHeight = listsScroll.height(equalTo: 0)
 
         let topContent = NSStackView(views: [captureBox, bucketsStack, sectionHeader])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 10)
@@ -538,7 +537,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         let ids = Set(currentLists.map(\.id))
         filterRows = filterRows.filter { ids.contains($0.key) }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        listHeight?.constant = CGFloat(currentLists.count) * ListRowMetrics.height
+        listHeight?.constant = CGFloat(min(currentLists.count, ListRowMetrics.maxVisibleRows)) * ListRowMetrics.height
         for list in currentLists {
             let selected = currentListFilterId == list.id
             let count = listCounts[list.id, default: 0]
