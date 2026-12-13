@@ -59,6 +59,10 @@ struct TimeAnalyticsServiceTests {
         // Headline is the merged union, so overlapping blocks are not double counted.
         #expect(abs(snapshot.plannedSeconds - 5400) < 0.001)
 
+        #expect(snapshot.plannedDaily.totalSeconds == snapshot.plannedSeconds)
+        #expect(snapshot.plannedDaily.points[9].seconds == 3600)
+        #expect(snapshot.plannedDaily.points[10].seconds == 1800)
+        #expect(snapshot.plannedHeatmap.last(where: { $0.hour == 9 })?.taskTitles.count == 2)
         #expect(snapshot.plannedDistribution.count == 2)
         #expect(snapshot.plannedDistribution.reduce(0) { $0 + $1.seconds } == 5400)
         let bucketSum = snapshot.trend.reduce(0) { $0 + $1.plannedSeconds }
@@ -141,17 +145,46 @@ struct TimeAnalyticsServiceTests {
         #expect(snapshot.trend.reduce(0) { $0 + $1.effectiveSeconds } == 4500)
     }
 
+    @Test func scheduledHoursRespectListFilterAndRollingWindow() {
+        let ctx = makeContext()
+        let study = ctx.lists[0].id
+        let night = WorkspaceTimeBlockItem(
+            id: UUID(), taskId: ctx.blocks[0].taskId, listId: study, title: "Review",
+            startDate: .make(year: 2026, month: 12, day: 14, hour: 23, minute: 30),
+            endDate: .make(year: 2026, month: 12, day: 15, minute: 15),
+            isCompleted: false, notes: nil
+        )
+        let result = TimeAnalyticsService.makeSnapshot(
+            period: .day, selected: ctx.now, filterId: study,
+            sessions: [], blocks: ctx.blocks + [night], lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
+        )
+        #expect(result.plannedTaskCount == 1)
+        #expect(result.plannedSeconds == 4500)
+        #expect(result.plannedAverageSeconds == 4500)
+        #expect(result.plannedDaily.totalSeconds == 4500)
+        #expect(result.plannedDaily.points[0].seconds == 900)
+        #expect(result.plannedHeatmap.reduce(0) { $0 + $1.seconds } == 6300)
+        #expect(result.plannedHeatmap.flatMap(\.categories).allSatisfy { $0.id == study })
+        #expect(result.daily.totalSeconds == 0)
+        #expect(result.effectiveSeconds == 0)
+    }
+
     @Test func hourlyChartsAgreeAcrossClockChanges() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
         for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {
             let start = Date.make(year: 2026, month: month, day: day, timeZone: calendar.timeZone)
             let end = Date.make(year: 2026, month: month, day: day + 1, timeZone: calendar.timeZone)
+            let block = WorkspaceTimeBlockItem(
+                id: UUID(), taskId: UUID(), listId: UUID(), title: "Shift", startDate: start,
+                endDate: end, isCompleted: false, notes: nil
+            )
             let result = TimeAnalyticsService.makeSnapshot(
                 period: .day, selected: start, filterId: nil, sessions: [.make(start: start, end: end)],
-                blocks: [], lists: [], now: end, calendar: calendar
+                blocks: [block], lists: [], now: end, calendar: calendar
             )
             #expect(Set(result.trend.map(\.id)).count == hours)
+            #expect(result.plannedDaily == result.daily)
             #expect(result.heatmap.count == 168)
             #expect(result.daily.points.count == 24)
             #expect(result.daily.totalSeconds == Double(hours * 3600))
@@ -217,7 +250,14 @@ struct TimeAnalyticsServiceTests {
         #expect(latest?.effectiveSeconds == 1800)
         #expect(latest?.daily.points[9].seconds == 1800)
         #expect(latest?.heatmap.last(where: { $0.hour == 9 })?.seconds == 1800)
+        #expect(distribution.showingPlan)
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 3600)
+        bottom.heatmapView.onSelect?(start, 9)
+        #expect(!bottom.dailyLineView.isHidden)
+        header.onMetric?(.focus)
         #expect(!distribution.showingPlan)
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 1800)
+        bottom.onModeChange?(.heatmap)
         bottom.heatmapView.onSelect?(start, 9)
         #expect(!bottom.dailyLineView.isHidden)
         bottom.onModeChange?(.heatmap)
@@ -246,8 +286,25 @@ struct TimeAnalyticsServiceTests {
         try await mutate { adapter.setTimeBlockCompleted(id: block.id, isCompleted: false) }
         try await mutate(until: { $0.effectiveSeconds == 0 }) { try focus.delete(id: session.id) }
         #expect(latest?.effectiveSeconds == 0)
+        header.onMetric?(.plan)
+        header.onStep?(1)
+        #expect(latest?.selectedDate == Date.make(year: 2026, month: 12, day: 16))
+        header.onToday?()
+        let evening = Date.make(year: 2026, month: 12, day: 15, hour: 18)
+        try await mutate(until: { $0.plannedDaily.points[18].seconds == 2700 }) {
+            adapter.moveOrResizeTimeBlock(id: block.id, startDate: evening, endDate: evening.addingTimeInterval(2700))
+        }
+        #expect(bottom.dailyLineView.detail?.points[9].seconds == 0)
+        #expect(bottom.dailyLineView.detail?.points[18].isFuture == false)
+        bottom.onModeChange?(.heatmap)
+        trend.onSelectDate?(evening)
+        #expect(!bottom.dailyLineView.isHidden)
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 2700)
+        header.onMetric?(.focus)
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 0)
         try await mutate(until: { $0.plannedSeconds == 0 }) { adapter.deleteTimeBlock(id: block.id) }
         #expect(latest?.plannedSeconds == 0)
         #expect(!distribution.showingPlan)
+        #expect(latest?.plannedHeatmap.allSatisfy { $0.seconds == 0 } == true)
     }
 }

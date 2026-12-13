@@ -2,7 +2,7 @@
 //  HeatmapView.swift
 //  Calendr
 //
-//  Layer 3 — real focus shown only where it happened. Transparent background,
+//  Layer 3 — scheduled or focused time, drawn on a transparent background with
 //  subtle hour tracks. Rows cover the 7 days ending on the selected date.
 //  Color intensity uses a fixed scale so weeks stay comparable.
 //
@@ -19,6 +19,7 @@ final class HeatmapView: NSView {
     private let tooltip: AnalyticsTooltipView
     private var palette: AnalyticsPalette
 
+    private var metric: AnalyticsMetric = .plan
     private var days: [Date] = []
     private var lookup: [[AnalyticsHourCell?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
     private var categories: [[AnalyticsCategory?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
@@ -55,7 +56,7 @@ final class HeatmapView: NSView {
     }
 
     func configure(
-        cells: [AnalyticsHourCell],
+        cells: [AnalyticsHourCell], metric: AnalyticsMetric,
         selectedDate: Date,
         filterCategoryId: UUID?,
         palette: AnalyticsPalette,
@@ -63,6 +64,7 @@ final class HeatmapView: NSView {
         animated: Bool
     ) {
         self.palette = palette
+        self.metric = metric
         self.selectedDate = selectedDate
         self.calendar = calendar
         tooltip.updatePalette(palette)
@@ -294,7 +296,7 @@ final class HeatmapView: NSView {
             let badge = NSRect(x: plot.midX - 78, y: plot.midY - 14, width: 156, height: 28)
             palette.segmentedBackground.setFill()
             NSBezierPath(roundedRect: badge, xRadius: 14, yRadius: 14).fill()
-            AnalyticsDrawing.drawText("近 7 天暂无专注记录",
+            AnalyticsDrawing.drawText(metric.emptyMessage,
                 at: NSPoint(x: plot.midX, y: plot.midY),
                 attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.secondaryText],
                 align: .center)

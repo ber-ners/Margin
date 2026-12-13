@@ -119,7 +119,11 @@ private final class MockTimeAnalyticsService: TimeAnalyticsProviding {
             trend: [],
             distribution: [],
             heatmap: [],
-            daily: AnalyticsDailyDetail(date: today, points: [], totalSeconds: 0, peakHour: nil, peakSeconds: 0)
+            daily: AnalyticsDailyDetail(date: today, points: [], totalSeconds: 0, peakHour: nil, peakSeconds: 0),
+            plannedHeatmap: [],
+            plannedDaily: AnalyticsDailyDetail(date: today, points: [], totalSeconds: 0, peakHour: nil, peakSeconds: 0),
+            plannedAverageSeconds: 0,
+            plannedTaskCount: 0
         ))
 
         snapshot = snapshotSubject.asObservable()

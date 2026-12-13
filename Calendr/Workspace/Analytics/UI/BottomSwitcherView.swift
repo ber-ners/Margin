@@ -144,6 +144,7 @@ final class BottomSwitcherView: NSView {
     let dailyLineView: DailyLineView
     let dailyLineHeaderView: DailyLineHeaderView
 
+    var metric: AnalyticsMetric = .plan
     var onModeChange: ((AnalyticsBottomMode) -> Void)?
 
     private let runner = MotionRunner()
@@ -239,7 +240,7 @@ final class BottomSwitcherView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let titleAlpha = 1 - position
         if titleAlpha > 0.01 {
-            AnalyticsDrawing.drawText("专注热力 · 近 7 天",
+            AnalyticsDrawing.drawText(metric == .plan ? Strings.Workspace.Analytics.planHeat : Strings.Workspace.Analytics.focusHeat,
                 at: NSPoint(x: 2 - 12 * position, y: headerHeight / 2),
                 attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                              .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.secondaryText, by: titleAlpha)])

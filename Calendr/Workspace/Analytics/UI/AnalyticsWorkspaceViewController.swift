@@ -34,6 +34,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     private var currentPeriod: AnalyticsPeriod = .day
     private var currentSelectedDate: Date = Date()
     private var currentFilter: UUID?
+    private var metric: AnalyticsMetric = .plan
     private var currentMode: AnalyticsBottomMode = .heatmap
     private var highlightHour: Int?
     private var lastDateForDirection: Date?
@@ -92,6 +93,16 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         middle.addSubview(midDivider)
         middle.addSubview(distribution)
 
+        statsHeader.onMetric = { [weak self] metric in
+            guard let self, self.metric != metric else { return }
+            self.metric = metric
+            highlightHour = nil
+            if metric == .focus && currentSelectedDate > dateProvider.now {
+                provider.goToday()
+            } else {
+                render(animated: true)
+            }
+        }
         statsHeader.onPeriod = { [weak self] in
             self?.highlightHour = nil
             self?.provider.setPeriod($0)
@@ -111,7 +122,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         }
 
         trend.onSelectDate = { [weak self] in
-            guard let self, $0 <= dateProvider.now else { return }
+            guard let self, metric == .plan || $0 <= dateProvider.now else { return }
             if currentPeriod == .day {
                 highlightHour = dateProvider.calendar.component(.hour, from: $0)
                 provider.setBottomMode(.dailyLine)
@@ -181,6 +192,9 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         provider.snapshot
             .subscribe(onNext: { [weak self] s in
                 guard let self else { return }
+                if self.snapshot == nil && s.plannedSeconds == 0 && s.effectiveSeconds > 0 {
+                    self.metric = .focus
+                }
                 self.snapshot = s
                 self.currentPeriod = s.period
                 self.updateDirection(for: s.selectedDate)
@@ -243,7 +257,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         }
         guard let next = target else { return }
         let todayStart = calendar.startOfDay(for: dateProvider.now)
-        let clamped = delta > 0 && next > todayStart ? todayStart : next
+        let clamped = metric == .focus && delta > 0 && next > todayStart ? todayStart : next
         provider.selectDate(clamped)
     }
 
@@ -267,6 +281,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         let isToday = dateProvider.isDateInToday(currentSelectedDate)
         let todayStart = calendar.startOfDay(for: dateProvider.now)
         let canStepForward: Bool = {
+            if metric == .plan { return true }
             switch s.period {
             case .day: return !isToday
             case .week, .month: return s.range.end <= todayStart
@@ -274,24 +289,26 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         }()
 
         statsHeader.updatePalette(palette)
-        statsHeader.configure(snapshot: s, calendar: calendar, isToday: isToday,
+        statsHeader.configure(snapshot: s, metric: metric, calendar: calendar, isToday: isToday,
                               canStepForward: canStepForward, forward: forward, animated: animated)
         trend.configure(points: s.trend, period: currentPeriod, selectedDate: currentSelectedDate,
                         palette: palette, calendar: calendar, animated: animated)
-        let showPlan = s.distribution.isEmpty && s.plannedSeconds > 0
+        let showPlan = metric == .plan
+        let daily = showPlan ? s.plannedDaily : s.daily
         distribution.configure(distribution: showPlan ? s.plannedDistribution : s.distribution,
                                showingPlan: showPlan, filterCategoryId: currentFilter,
                                palette: palette, animated: animated)
+        bottom.metric = metric
         bottom.updatePalette(palette)
 
-        bottom.heatmapView.configure(cells: s.heatmap, selectedDate: currentSelectedDate,
+        bottom.heatmapView.configure(cells: showPlan ? s.plannedHeatmap : s.heatmap, metric: metric, selectedDate: currentSelectedDate,
                                      filterCategoryId: currentFilter, palette: palette,
                                      calendar: calendar, animated: animated)
-        bottom.dailyLineView.configure(detail: s.daily, selectedDate: currentSelectedDate,
+        bottom.dailyLineView.configure(detail: daily, metric: metric, selectedDate: currentSelectedDate,
                                        calendar: calendar, now: dateProvider.now,
                                        highlightHour: highlightHour, palette: palette,
                                        animated: animated)
-        bottom.dailyLineHeaderView.configure(detail: s.daily, calendar: calendar,
+        bottom.dailyLineHeaderView.configure(detail: daily, metric: metric, calendar: calendar,
                                              isToday: isToday, palette: palette)
     }
 }

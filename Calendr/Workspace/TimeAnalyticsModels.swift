@@ -76,6 +76,18 @@ enum AnalyticsPeriod: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum AnalyticsMetric: CaseIterable {
+    case plan, focus
+
+    var title: String {
+        self == .plan ? Strings.Workspace.Analytics.plan : Strings.Workspace.Analytics.focus
+    }
+
+    var emptyMessage: String {
+        self == .plan ? Strings.Workspace.Analytics.noPlan : Strings.Workspace.Analytics.noFocus
+    }
+}
+
 enum AnalyticsBottomMode: String, CaseIterable, Identifiable, Sendable {
     case heatmap
     case dailyLine
@@ -178,10 +190,13 @@ struct AnalyticsSnapshot: Equatable, Sendable {
 
     let trend: [AnalyticsTrendPoint]
     let distribution: [AnalyticsCategoryTotal]
-    /// 7 days x 24 hours worth of real buckets; empty cells have `seconds == 0`
-    /// and are NOT drawn by the heatmap.
+    /// Focus and schedule share the same rolling seven-day window.
     let heatmap: [AnalyticsHourCell]
     let daily: AnalyticsDailyDetail
+    let plannedHeatmap: [AnalyticsHourCell]
+    let plannedDaily: AnalyticsDailyDetail
+    let plannedAverageSeconds: TimeInterval
+    let plannedTaskCount: Int
 
     // Use the same normalized plan segments as the trend, including overlaps.
     var plannedDistribution: [AnalyticsCategoryTotal] {

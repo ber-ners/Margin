@@ -320,7 +320,7 @@ final class TrendChartView: NSView {
         guard !plot.isEmpty else { return }
 
         // Section title & right-aligned legend.
-        AnalyticsDrawing.drawText("专注趋势",
+        AnalyticsDrawing.drawText(Strings.Workspace.Analytics.trend,
             at: NSPoint(x: 0, y: 12),
             attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                          .foregroundColor: palette.secondaryText])
@@ -437,7 +437,7 @@ final class TrendChartView: NSView {
         }
 
         // Rightmost: green swatch + 专注.
-        let focusLabel = "专注"
+        let focusLabel = Strings.Workspace.Analytics.focus
         let focusW = textWidth(focusLabel)
         AnalyticsDrawing.drawText(focusLabel, at: NSPoint(x: rightEdge, y: centerY),
                                   attributes: attrs, align: .right)
@@ -446,7 +446,7 @@ final class TrendChartView: NSView {
         NSBezierPath(roundedRect: focusSwatch, xRadius: 2, yRadius: 2).fill()
 
         // To its left: two-tone list swatch + 计划 (plan bars use list colors).
-        let planLabel = "计划"
+        let planLabel = Strings.Workspace.Analytics.plan
         let planW = textWidth(planLabel)
         let planTextRight = focusSwatch.minX - 12
         AnalyticsDrawing.drawText(planLabel, at: NSPoint(x: planTextRight, y: centerY),

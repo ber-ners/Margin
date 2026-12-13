@@ -11,11 +11,14 @@ import AppKit
 
 final class StatsHeaderView: NSView {
 
+    var onMetric: ((AnalyticsMetric) -> Void)?
     var onPeriod: ((AnalyticsPeriod) -> Void)?
     var onStep: ((Int) -> Void)?
     var onToday: (() -> Void)?
 
-    private let periodSelector: AnalyticsPeriodSelector
+    private let periodSelector: AnalyticsSelector<AnalyticsPeriod>
+    private let metricSelector: AnalyticsSelector<AnalyticsMetric>
+    private var metric: AnalyticsMetric = .plan
     private let dateFlip = DigitFlipView()
     private let navContainer = NSView()
     private let prevButton: AnalyticsTextButton
@@ -25,13 +28,15 @@ final class StatsHeaderView: NSView {
 
     private var palette: AnalyticsPalette
     private var subtitleText = ""
-    private var plannedValue = "0m"
-    private var averageValue = "0m"
+    private var comparisonValue = "0m"
+    private var summaryTitle = ""
+    private var summaryValue = ""
     private var isToday = false
 
     init(palette: AnalyticsPalette) {
         self.palette = palette
-        periodSelector = AnalyticsPeriodSelector(selected: .day, palette: palette)
+        metricSelector = AnalyticsSelector(selected: .plan, palette: palette)
+        periodSelector = AnalyticsSelector(selected: .day, palette: palette)
         prevButton = AnalyticsTextButton(title: "‹", palette: palette)
         todayButton = AnalyticsTextButton(title: Strings.Workspace.today, palette: palette)
         nextButton = AnalyticsTextButton(title: "›", palette: palette)
@@ -56,10 +61,12 @@ final class StatsHeaderView: NSView {
         todayButton.font = .systemFont(ofSize: 11.5, weight: .medium)
 
         addSubview(dateFlip)
+        addSubview(metricSelector)
         addSubview(periodSelector)
         addSubview(navContainer)
         addSubview(numberView)
 
+        metricSelector.onSelect = { [weak self] in self?.onMetric?($0) }
         periodSelector.onSelect = { [weak self] in self?.onPeriod?($0) }
         prevButton.onTap = { [weak self] in self?.onStep?(-1) }
         nextButton.onTap = { [weak self] in self?.onStep?(1) }
@@ -73,6 +80,7 @@ final class StatsHeaderView: NSView {
 
     func updatePalette(_ palette: AnalyticsPalette) {
         self.palette = palette
+        metricSelector.palette = palette
         periodSelector.palette = palette
         prevButton.palette = palette
         todayButton.palette = palette
@@ -85,22 +93,30 @@ final class StatsHeaderView: NSView {
     }
 
     func configure(
-        snapshot: AnalyticsSnapshot,
+        snapshot: AnalyticsSnapshot, metric: AnalyticsMetric,
         calendar: Calendar,
         isToday: Bool,
         canStepForward: Bool,
         forward: Bool,
         animated: Bool
     ) {
+        self.metric = metric
+        metricSelector.select(metric, animated: animated)
         self.isToday = isToday
         periodSelector.select(snapshot.period, animated: animated)
         dateFlip.display(dateTitle(snapshot: snapshot, calendar: calendar),
                          forward: forward, animated: animated)
         subtitleText = dateSubtitle(snapshot: snapshot, calendar: calendar, isToday: isToday)
         needsLayout = true
-        numberView.setSeconds(snapshot.effectiveSeconds, animated: animated)
-        plannedValue = AnalyticsFormat.compactDuration(snapshot.plannedSeconds)
-        averageValue = AnalyticsFormat.compactDuration(snapshot.dailyAverageSeconds)
+        numberView.setSeconds(metric == .plan ? snapshot.plannedSeconds : snapshot.effectiveSeconds, animated: animated)
+        comparisonValue = AnalyticsFormat.compactDuration(metric == .plan ? snapshot.effectiveSeconds : snapshot.plannedSeconds)
+        if metric == .plan && snapshot.period == .day {
+            summaryTitle = Strings.Workspace.Analytics.taskCount
+            summaryValue = String(snapshot.plannedTaskCount)
+        } else {
+            summaryTitle = metric == .plan ? Strings.Workspace.Analytics.planAverage : Strings.Workspace.Analytics.focusAverage
+            summaryValue = AnalyticsFormat.compactDuration(metric == .plan ? snapshot.plannedAverageSeconds : snapshot.dailyAverageSeconds)
+        }
         nextButton.isEnabled = canStepForward
         todayButton.isEnabled = !isToday
         needsDisplay = true
@@ -145,6 +161,8 @@ final class StatsHeaderView: NSView {
         let selW: CGFloat = 156
         periodSelector.frame = CGRect(x: navContainer.frame.minX - selW - 10, y: 4, width: selW, height: 28)
 
+        metricSelector.frame = CGRect(x: periodSelector.frame.minX - 134, y: 4, width: 124, height: 28)
+
         let dw = dateFlip.intrinsicContentSize.width
         let dh = dateFlip.intrinsicContentSize.height
         dateFlip.frame = CGRect(x: 0, y: 0, width: dw, height: dh)
@@ -168,16 +186,16 @@ final class StatsHeaderView: NSView {
             .foregroundColor: palette.primaryText
         ]
 
-        AnalyticsDrawing.drawText("有效专注", at: NSPoint(x: 0, y: bounds.height - 46), attributes: labelAttrs)
+        let primaryTitle = metric == .plan ? Strings.Workspace.scheduledHours : Strings.Workspace.Analytics.focusTime
+        AnalyticsDrawing.drawText(primaryTitle, at: NSPoint(x: 0, y: bounds.height - 46), attributes: labelAttrs)
 
-        let planTitle = Strings.Workspace.scheduledHours
-        let avgTitle = "日均专注"
-        let avgLabelW = (avgTitle as NSString).size(withAttributes: labelAttrs).width
-        let avgValW = (averageValue as NSString).size(withAttributes: valueAttrs).width
+        let planTitle = metric == .plan ? Strings.Workspace.Analytics.focusTime : Strings.Workspace.scheduledHours
+        let avgLabelW = (summaryTitle as NSString).size(withAttributes: labelAttrs).width
+        let avgValW = (summaryValue as NSString).size(withAttributes: valueAttrs).width
         let avgColW = max(avgLabelW, avgValW, 82)
 
         let planLabelW = (planTitle as NSString).size(withAttributes: labelAttrs).width
-        let planValW = (plannedValue as NSString).size(withAttributes: valueAttrs).width
+        let planValW = (comparisonValue as NSString).size(withAttributes: valueAttrs).width
         let planColW = max(planLabelW, planValW, 82)
 
         let avgX = bounds.width - avgColW
@@ -187,9 +205,9 @@ final class StatsHeaderView: NSView {
         palette.hairline.setFill()
         NSRect(x: avgX - 14, y: labelY - 4, width: 1, height: 38).fill()
         AnalyticsDrawing.drawText(planTitle, at: NSPoint(x: planX, y: labelY), attributes: labelAttrs)
-        AnalyticsDrawing.drawText(plannedValue, at: NSPoint(x: planX, y: valY), attributes: valueAttrs)
+        AnalyticsDrawing.drawText(comparisonValue, at: NSPoint(x: planX, y: valY), attributes: valueAttrs)
 
-        AnalyticsDrawing.drawText(avgTitle, at: NSPoint(x: avgX, y: labelY), attributes: labelAttrs)
-        AnalyticsDrawing.drawText(averageValue, at: NSPoint(x: avgX, y: valY), attributes: valueAttrs)
+        AnalyticsDrawing.drawText(summaryTitle, at: NSPoint(x: avgX, y: labelY), attributes: labelAttrs)
+        AnalyticsDrawing.drawText(summaryValue, at: NSPoint(x: avgX, y: valY), attributes: valueAttrs)
     }
 }

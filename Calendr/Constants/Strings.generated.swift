@@ -1002,6 +1002,34 @@ internal enum Strings {
     internal static let defaultListDev = Strings.tr("Localizable", "workspace.default_list_dev", fallback: "Software")
     /// Calendar
     internal static let defaultListCalendar = Strings.tr("Localizable", "workspace.default_list_calendar", fallback: "Calendar")
+    internal enum Analytics {
+      /// Focus
+      internal static let focus = Strings.tr("Localizable", "workspace.analytics.focus", fallback: "Focus")
+      /// Daily focus
+      internal static let focusAverage = Strings.tr("Localizable", "workspace.analytics.focus_average", fallback: "Daily focus")
+      /// Focus by list
+      internal static let focusDistribution = Strings.tr("Localizable", "workspace.analytics.focus_distribution", fallback: "Focus by list")
+      /// Focus · Last 7 days
+      internal static let focusHeat = Strings.tr("Localizable", "workspace.analytics.focus_heat", fallback: "Focus · Last 7 days")
+      /// Focus time
+      internal static let focusTime = Strings.tr("Localizable", "workspace.analytics.focus_time", fallback: "Focus time")
+      /// No focus records
+      internal static let noFocus = Strings.tr("Localizable", "workspace.analytics.no_focus", fallback: "No focus records")
+      /// No scheduled tasks
+      internal static let noPlan = Strings.tr("Localizable", "workspace.analytics.no_plan", fallback: "No scheduled tasks")
+      /// Plan
+      internal static let plan = Strings.tr("Localizable", "workspace.analytics.plan", fallback: "Plan")
+      /// Daily plan
+      internal static let planAverage = Strings.tr("Localizable", "workspace.analytics.plan_average", fallback: "Daily plan")
+      /// Plan by list
+      internal static let planDistribution = Strings.tr("Localizable", "workspace.analytics.plan_distribution", fallback: "Plan by list")
+      /// Schedule · Last 7 days
+      internal static let planHeat = Strings.tr("Localizable", "workspace.analytics.plan_heat", fallback: "Schedule · Last 7 days")
+      /// Planned tasks
+      internal static let taskCount = Strings.tr("Localizable", "workspace.analytics.task_count", fallback: "Planned tasks")
+      /// Time trend
+      internal static let trend = Strings.tr("Localizable", "workspace.analytics.trend", fallback: "Time trend")
+    }
     internal enum View {
       /// Day
       internal static let day = Strings.tr("Localizable", "workspace.view.day", fallback: "Day")

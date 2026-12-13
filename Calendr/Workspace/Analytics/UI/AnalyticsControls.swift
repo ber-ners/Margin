@@ -10,9 +10,16 @@ import AppKit
 
 // MARK: - Period selector with sliding indicator
 
-final class AnalyticsPeriodSelector: NSView {
+protocol AnalyticsSegment: CaseIterable, Equatable {
+    var title: String { get }
+}
 
-    var onSelect: ((AnalyticsPeriod) -> Void)?
+extension AnalyticsPeriod: AnalyticsSegment {}
+extension AnalyticsMetric: AnalyticsSegment {}
+
+final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
+
+    var onSelect: ((Option) -> Void)?
     var palette: AnalyticsPalette {
         didSet {
             indicator.layer?.backgroundColor = palette.activeSegment.cgColor
@@ -20,12 +27,13 @@ final class AnalyticsPeriodSelector: NSView {
         }
     }
 
-    private let segments = AnalyticsPeriod.allCases
-    private var selected: AnalyticsPeriod
-    private let indicator = NSView()
-    private var hovered: AnalyticsPeriod?
+    private let segments = Array(Option.allCases)
 
-    init(selected: AnalyticsPeriod, palette: AnalyticsPalette) {
+    private var selected: Option
+    private let indicator = NSView()
+    private var hovered: Option?
+
+    init(selected: Option, palette: AnalyticsPalette) {
         self.selected = selected
         self.palette = palette
         super.init(frame: .zero)
@@ -46,9 +54,9 @@ final class AnalyticsPeriodSelector: NSView {
         updateIndicator(animated: false)
     }
 
-    func select(_ period: AnalyticsPeriod, animated: Bool) {
-        guard selected != period else { return }
-        selected = period
+    func select(_ option: Option, animated: Bool) {
+        guard selected != option else { return }
+        selected = option
         hovered = nil
         updateIndicator(animated: animated)
         needsDisplay = true
@@ -98,7 +106,7 @@ final class AnalyticsPeriodSelector: NSView {
         onSelect?(p)
     }
 
-    private func segment(at point: NSPoint) -> AnalyticsPeriod? {
+    private func segment(at point: NSPoint) -> Option? {
         guard bounds.contains(point) else { return nil }
         let w = bounds.width / CGFloat(segments.count)
         return segments[min(segments.count - 1, max(0, Int(point.x / w)))]

@@ -65,16 +65,16 @@ final class DailyLineHeaderView: NSView {
         needsDisplay = true
     }
 
-    func configure(detail: AnalyticsDailyDetail, calendar: Calendar, isToday: Bool, palette: AnalyticsPalette) {
+    func configure(detail: AnalyticsDailyDetail, metric: AnalyticsMetric, calendar: Calendar, isToday: Bool, palette: AnalyticsPalette) {
         self.isToday = isToday
         updatePalette(palette)
         let c = calendar.dateComponents([.month, .day], from: detail.date)
-        var summary = "\(c.month ?? 0)月\(c.day ?? 0)日 · 累计 \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
+        var summary = "\(c.month ?? 0)月\(c.day ?? 0)日 · \(metric.title) \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
         if let peak = detail.peakHour, detail.peakSeconds > 0 {
             summary += " · 峰值 \(String(format: "%02d:00", peak))"
         }
         summaryText = summary
-        next.isEnabled = !isToday
+        next.isEnabled = metric == .plan || !isToday
         today.isEnabled = !isToday
         needsDisplay = true
     }
@@ -106,7 +106,8 @@ final class DailyLineView: NSView {
 
     private let runner = MotionRunner()
     private let tooltip: AnalyticsTooltipView
-    private var detail: AnalyticsDailyDetail?
+    private(set) var detail: AnalyticsDailyDetail?
+    private var metric: AnalyticsMetric = .plan
     private var selectedDate: Date = Date()
     private var calendar: Calendar = .current
     private var now: Date = Date()
@@ -122,7 +123,8 @@ final class DailyLineView: NSView {
     private let bottomPad: CGFloat = 22
 
     private var accent: NSColor {
-        MarginTheme.color(fromHex: MarginTheme.presetPaletteHexes[0].hex) ?? palette.primaryText
+        if metric == .focus { return palette.focusGreen }
+        return MarginTheme.color(fromHex: MarginTheme.presetPaletteHexes[0].hex) ?? palette.primaryText
     }
 
     init(palette: AnalyticsPalette) {
@@ -145,7 +147,7 @@ final class DailyLineView: NSView {
     }
 
     func configure(
-        detail: AnalyticsDailyDetail,
+        detail: AnalyticsDailyDetail, metric: AnalyticsMetric,
         selectedDate: Date,
         calendar: Calendar,
         now: Date,
@@ -153,6 +155,7 @@ final class DailyLineView: NSView {
         palette: AnalyticsPalette,
         animated: Bool
     ) {
+        self.metric = metric
         self.detail = detail
         self.selectedDate = selectedDate
         self.calendar = calendar
@@ -265,7 +268,7 @@ final class DailyLineView: NSView {
             tooltip.show([
                 NSAttributedString(string: String(format: "%02d:00 – %02d:00", hour, (hour + 1) % 24),
                     attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: palette.primaryText]),
-                NSAttributedString(string: "专注 \(AnalyticsFormat.duration(value.seconds))",
+                NSAttributedString(string: "\(metric.title) \(AnalyticsFormat.duration(value.seconds))",
                     attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: palette.secondaryText])
             ], anchor: p, in: bounds)
         } else {
@@ -413,7 +416,7 @@ final class DailyLineView: NSView {
         }
 
         // Current-time line (today only, during the elapsed part of the day).
-        if calendar.isDateInToday(selectedDate) {
+        if calendar.isDate(selectedDate, inSameDayAs: now) {
             let comps = calendar.dateComponents([.hour, .minute], from: now)
             let fraction = (CGFloat(comps.hour ?? 0) + CGFloat(comps.minute ?? 0) / 60) / 23
             let x = plot.minX + plot.width * min(1, max(0, fraction))
@@ -445,8 +448,8 @@ final class DailyLineView: NSView {
                 align: nearRight ? .right : .left)
         }
 
-        if sampled.isEmpty {
-            AnalyticsDrawing.drawText("暂无专注记录",
+        if detail?.totalSeconds == 0 {
+            AnalyticsDrawing.drawText(metric.emptyMessage,
                 at: NSPoint(x: plot.midX, y: plot.midY),
                 attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: palette.subtleText],
                 align: .center)

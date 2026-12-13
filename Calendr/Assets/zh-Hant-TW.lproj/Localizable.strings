@@ -281,3 +281,17 @@
 "tooltips.toolbar.open_menu" = "打開選單";
 
 "calendars.source.others" = "其他";
+
+"workspace.analytics.plan" = "計畫";
+"workspace.analytics.focus" = "專注";
+"workspace.analytics.focus_time" = "有效專注";
+"workspace.analytics.task_count" = "已安排任務數";
+"workspace.analytics.plan_average" = "日均計畫";
+"workspace.analytics.focus_average" = "日均專注";
+"workspace.analytics.trend" = "時間趨勢";
+"workspace.analytics.plan_distribution" = "計畫分布";
+"workspace.analytics.focus_distribution" = "專注分布";
+"workspace.analytics.plan_heat" = "任務安排 · 近 7 天";
+"workspace.analytics.focus_heat" = "專注熱力 · 近 7 天";
+"workspace.analytics.no_plan" = "暫無已安排任務";
+"workspace.analytics.no_focus" = "暫無專注記錄";

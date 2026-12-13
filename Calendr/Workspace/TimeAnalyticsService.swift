@@ -86,7 +86,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     func refreshTime() { refreshSubject.onNext(()) }
 
     func selectDate(_ date: Date) {
-        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: min(date, dateProvider.now)))
+        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: date))
     }
 
     func stepDay(_ delta: Int) {
@@ -156,10 +156,8 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
 
         let inRange = sessions.filter { $0.endDate > range.start && $0.startDate < range.end }
         let relevant = inRange.filter { matches($0.listId) }
-        let plannedBlocks = blocks.filter {
-            $0.endDate > range.start && $0.startDate < range.end &&
-            matches($0.listId)
-        }
+        let filteredBlocks = blocks.filter { matches($0.listId) }
+        let plannedBlocks = filteredBlocks.filter { $0.endDate > range.start && $0.startDate < range.end }
 
         // Core totals use the same range-clipped overlap as the trend buckets,
         // so a single snapshot never reports a headline number that disagrees
@@ -195,7 +193,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 )
             }
             let scheduled = plannedBlocks.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
-            let plan = plannedTime(in: bucket, blocks: scheduled, categories: byId)
+            let plan = plannedTime(from: bucket.start, to: bucket.end, blocks: scheduled, categories: byId)
             let plannedItems = scheduled
                 .compactMap { block -> AnalyticsPlannedItem? in
                     let title = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,73 +226,103 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             )
         }
 
-        // Walk actual hours only where a session overlaps the rolling window.
-        // Repeated wall hours share a cell and a skipped hour stays empty.
-        var totals = Array(repeating: [UUID: TimeInterval](), count: 7 * 24)
-        var titles = Array(repeating: [String](), count: 7 * 24)
-        for session in sessions where matches(session.listId) {
-            var cursor = max(heatStart, session.startDate)
-            let limit = min(heatEnd, session.endDate)
-            let id = category(of: session).id
+        // Index by actual hour before folding repeated wall hours into one cell.
+        // This keeps the schedule union identical to the trend across DST changes.
+        var focusHours = HourlyTotals()
+        var scheduledHours = HourlyTotals()
+        var blocksByHour: [DateInterval: (index: Int, blocks: [WorkspaceTimeBlockItem])] = [:]
+        func visitHours(from start: Date, to end: Date, _ visit: (DateInterval, Int) -> Void) {
+            var cursor = max(heatStart, start)
+            let limit = min(heatEnd, end)
             while cursor < limit {
                 guard let interval = calendar.dateInterval(of: .hour, for: cursor),
                       interval.end > cursor else { break }
                 let day = calendar.startOfDay(for: cursor)
                 let offset = calendar.dateComponents([.day], from: heatStart, to: day).day ?? -1
-                let index = offset * 24 + calendar.component(.hour, from: cursor)
-                guard totals.indices.contains(index) else { break }
-                let next = min(limit, interval.end)
-                totals[index][id, default: 0] += next.timeIntervalSince(cursor)
-                if let title = session.taskTitle, !titles[index].contains(title) {
-                    titles[index].append(title)
-                }
-                cursor = next
+                guard (0..<7).contains(offset) else { break }
+                visit(interval, offset * 24 + calendar.component(.hour, from: cursor))
+                cursor = interval.end
             }
         }
-        var heatmap: [AnalyticsHourCell] = []
-        heatmap.reserveCapacity(168)
-        var points: [AnalyticsLinePoint] = []
-        for offset in 0..<7 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: heatStart) else { continue }
-            for hour in 0..<24 {
-                let index = offset * 24 + hour
-                let values = totals[index]
-                let seconds = values.values.reduce(0, +)
-                let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
-                heatmap.append(AnalyticsHourCell(
-                    date: date, hour: hour, seconds: seconds, taskTitles: titles[index],
-                    categories: seconds == 0 ? [] : categories.compactMap { category in
-                        guard let value = values[category.id] else { return nil }
-                        return AnalyticsCategoryTotal(category: category, seconds: value, ratio: value / seconds)
-                    }
-                ))
-                if offset == 6 {
-                    points.append(AnalyticsLinePoint(hour: hour, seconds: seconds, isFuture: date > now))
-                }
+        for session in sessions where matches(session.listId) {
+            let id = category(of: session).id
+            visitHours(from: session.startDate, to: session.endDate) { hour, index in
+                let seconds = overlap(session.startDate, session.endDate, hour.start, hour.end)
+                focusHours.add(seconds, category: id, at: index)
+                focusHours.addTitle(session.taskTitle, at: index)
             }
         }
-        let peak = points.max { $0.seconds < $1.seconds }
-        let daily = AnalyticsDailyDetail(
-            date: selectedDay,
-            points: points,
-            totalSeconds: points.reduce(0) { $0 + $1.seconds },
-            peakHour: (peak?.seconds ?? 0) > 0 ? peak?.hour : nil,
-            peakSeconds: peak?.seconds ?? 0
-        )
-
+        for block in filteredBlocks {
+            visitHours(from: block.startDate, to: block.endDate) { hour, index in
+                blocksByHour[hour, default: (index, [])].blocks.append(block)
+                scheduledHours.addTitle(block.title, at: index)
+            }
+        }
+        for (hour, scheduled) in blocksByHour {
+            let plan = plannedTime(from: hour.start, to: hour.end, blocks: scheduled.blocks, categories: byId)
+            for (id, value) in plan.seconds { scheduledHours.add(value, category: id, at: scheduled.index) }
+        }
+        let dates = (0..<168).map { index -> Date in
+            let day = calendar.date(byAdding: .day, value: index / 24, to: heatStart) ?? heatStart
+            return calendar.date(bySettingHour: index % 24, minute: 0, second: 0, of: day) ?? day
+        }
+        let focus = focusHours.detail(dates: dates, selectedDay: selectedDay, categories: categories, cutoff: now)
+        let schedule = scheduledHours.detail(dates: dates, selectedDay: selectedDay, categories: categories, cutoff: nil)
+        let planned = trend.reduce(0) { $0 + $1.plannedSeconds }
         return AnalyticsSnapshot(
             period: period,
             range: range,
             selectedDate: selected,
             filterCategoryId: filterId,
             effectiveSeconds: effective,
-            plannedSeconds: trend.reduce(0) { $0 + $1.plannedSeconds },
+            plannedSeconds: planned,
             dailyAverageSeconds: average,
             trend: trend,
             distribution: distribution,
-            heatmap: heatmap,
-            daily: daily
+            heatmap: focus.heatmap,
+            daily: focus.daily,
+            plannedHeatmap: schedule.heatmap,
+            plannedDaily: schedule.daily,
+            plannedAverageSeconds: planned / Double(dayCount),
+            plannedTaskCount: Set(plannedBlocks.map(\.taskId)).count
         )
+    }
+
+    private struct HourlyTotals {
+        var totals = Array(repeating: [UUID: TimeInterval](), count: 168)
+        var titles = Array(repeating: [String](), count: 168)
+
+        mutating func add(_ seconds: TimeInterval, category: UUID, at index: Int) {
+            totals[index][category, default: 0] += seconds
+        }
+
+        mutating func addTitle(_ title: String?, at index: Int) {
+            if let title, !title.isEmpty, !titles[index].contains(title) { titles[index].append(title) }
+        }
+
+        func detail(dates: [Date], selectedDay: Date, categories: [AnalyticsCategory], cutoff: Date?)
+            -> (heatmap: [AnalyticsHourCell], daily: AnalyticsDailyDetail) {
+            let heatmap = dates.enumerated().map { index, date in
+                let values = totals[index]
+                let seconds = values.values.reduce(0, +)
+                return AnalyticsHourCell(
+                    date: date, hour: index % 24, seconds: seconds, taskTitles: titles[index],
+                    categories: seconds == 0 ? [] : categories.compactMap { category in
+                        guard let value = values[category.id] else { return nil }
+                        return AnalyticsCategoryTotal(category: category, seconds: value, ratio: value / seconds)
+                    }
+                )
+            }
+            let points = heatmap.suffix(24).map { cell in
+                AnalyticsLinePoint(hour: cell.hour, seconds: cell.seconds, isFuture: cutoff.map { cell.date > $0 } ?? false)
+            }
+            let peak = points.max { $0.seconds < $1.seconds }
+            let daily = AnalyticsDailyDetail(
+                date: selectedDay, points: points, totalSeconds: points.reduce(0) { $0 + $1.seconds },
+                peakHour: (peak?.seconds ?? 0) > 0 ? peak?.hour : nil, peakSeconds: peak?.seconds ?? 0
+            )
+            return (heatmap, daily)
+        }
     }
 
     /// Completed scheduled tasks count as effective time even when no Pomodoro
@@ -330,12 +358,12 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     /// Count occupied time once. Split only simultaneous minutes equally among
     /// active lists so changing chart granularity never changes their shares.
     private static func plannedTime(
-        in bucket: Bucket, blocks: [WorkspaceTimeBlockItem], categories: [UUID: AnalyticsCategory]
+        from lower: Date, to upper: Date, blocks: [WorkspaceTimeBlockItem], categories: [UUID: AnalyticsCategory]
     ) -> (total: TimeInterval, seconds: [UUID: TimeInterval]) {
         var edges: [(date: Date, id: UUID, delta: Int)] = []
         for block in blocks {
-            let start = max(block.startDate, bucket.start)
-            let end = min(block.endDate, bucket.end)
+            let start = max(block.startDate, lower)
+            let end = min(block.endDate, upper)
             guard end > start else { continue }
             let id = categories[block.listId]?.id ?? AnalyticsCategory.uncategorized.id
             edges.append((start, id, 1))
@@ -344,7 +372,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         var active: [UUID: Int] = [:]
         var seconds: [UUID: TimeInterval] = [:]
         var total: TimeInterval = 0
-        var previous = bucket.start
+        var previous = lower
         for edge in edges.sorted(by: { $0.date < $1.date }) {
             if edge.date > previous, !active.isEmpty {
                 let duration = edge.date.timeIntervalSince(previous)

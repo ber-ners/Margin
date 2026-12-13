@@ -211,7 +211,7 @@ final class DistributionView: NSView {
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        AnalyticsDrawing.drawText(showingPlan ? Strings.Workspace.scheduledHours : "时间分布", at: NSPoint(x: 2, y: 12), attributes: [
+        AnalyticsDrawing.drawText(showingPlan ? Strings.Workspace.Analytics.planDistribution : Strings.Workspace.Analytics.focusDistribution, at: NSPoint(x: 2, y: 12), attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: palette.secondaryText
         ])
@@ -256,7 +256,7 @@ final class DistributionView: NSView {
 
         guard !categories.isEmpty else {
             let emptyCenterY = (barTop + barHeight + bounds.height) / 2
-            AnalyticsDrawing.drawText("暂无分布数据", at: NSPoint(x: bounds.midX, y: emptyCenterY),
+            AnalyticsDrawing.drawText(showingPlan ? Strings.Workspace.Analytics.noPlan : Strings.Workspace.Analytics.noFocus, at: NSPoint(x: bounds.midX, y: emptyCenterY),
                 attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.subtleText], align: .center)
             return
         }
