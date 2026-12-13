@@ -546,7 +546,7 @@ struct EdgeDockAccessibilityAndPerfTests {
         for identifier in identifiers {
             let button = try #require(findSubview(in: view, identifier: identifier) as? NSButton)
             #expect(button.accessibilityRole()?.rawValue == "AXButton")
-            let label = try #require(button.accessibilityLabel() as? String)
+            let label = try #require(button.accessibilityLabel())
             #expect(!label.isEmpty)
             let toolTip = try #require(button.toolTip)
             #expect(!toolTip.isEmpty)
@@ -565,7 +565,7 @@ struct EdgeDockAccessibilityAndPerfTests {
         let item = EdgeDockStatItem(id: "today", kind: .todayFocus, label: "Today", valueText: "0m")
         let cell = EdgeDockStatCellView(item: item)
         #expect(cell.accessibilityRole()?.rawValue == "AXButton")
-        #expect((cell.accessibilityLabel() as? String) == "Today, 0m")
+        #expect(cell.accessibilityLabel() == "Today, 0m")
         #expect(cell.accessibilityIdentifier() == "edgeDock.stat.todayFocus")
         var presses = 0
         cell.onSelect = { presses += 1 }
