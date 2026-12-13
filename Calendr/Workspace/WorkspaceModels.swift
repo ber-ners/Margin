@@ -226,6 +226,8 @@ struct WorkspaceBucketCounts: Equatable, Sendable {
 struct NoteFile: Codable, Equatable, Sendable {
     let name: String
     let data: Data
+    // UTF-16 position in plain notes. Older attachments have no position.
+    var textOffset: Int? = nil
     static let byteLimit = 20 * 1024 * 1024
 }
 

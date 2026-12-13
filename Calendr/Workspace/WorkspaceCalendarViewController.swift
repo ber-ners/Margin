@@ -654,6 +654,9 @@ final class WorkspaceCalendarViewController: NSViewController {
             return
         }
 
+        timelineCanvas.prepareNoteImages(for: state.items, dates: state.dates, calendar: state.calendar) { [viewModel] item in
+            (try? viewModel.dataProvider.noteFiles(for: item)) ?? []
+        }
         if !datesChanged && !modeChanged {
             timelineCanvas.configure(days: displayDays, items: state.items, calendar: state.calendar,
                                      weights: timelineCanvas.columnWeights)
@@ -767,6 +770,7 @@ final class WorkspaceCalendarViewController: NSViewController {
                     alertOffset: alertOffset,
                     files: files
                 )
+                if let files { self?.timelineCanvas.updateNoteImages(files, for: item) }
                 popover?.close()
             },
             onDelete: { [weak self, weak popover] in
@@ -1246,7 +1250,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
         let listId = lists.indices.contains(selectedIdx) ? lists[selectedIdx].id : item.listId
         let start = startPicker.dateValue
         let end = max(start.addingTimeInterval(300), endPicker.dateValue)
-        let notes = notesField.editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = notesField.plainNotes
         let alertOffset = WorkspaceAlertPreset.selectedOffset(in: alertPopup)
         guard !titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             view.window?.makeFirstResponder(titleField)

@@ -29,16 +29,22 @@ extension NoteFile {
         return []
     }
 
-    var thumbnail: NSImage {
+    func preview(maxPixels: Int) -> NSImage? {
+        guard let type = UTType(filenameExtension: (name as NSString).pathExtension),
+              type.conforms(to: .image) else { return nil }
         if let source = CGImageSourceCreateWithData(data as CFData, nil),
            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 88
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels
            ] as CFDictionary) {
             return NSImage(cgImage: image, size: .zero)
         }
-        return NSWorkspace.shared.icon(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data)
+        return nil
+    }
+
+    var fileIcon: NSImage {
+        NSWorkspace.shared.icon(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data)
     }
 
     func show() throws {
@@ -62,7 +68,24 @@ extension NoteFile {
     }
 }
 
+private final class NoteImageAttachment: NSTextAttachment {
+    var file: NoteFile?
+
+    static func make(_ file: NoteFile) -> NSAttributedString? {
+        guard let image = file.preview(maxPixels: 512), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = min(1, 228 / image.size.width, 142 / image.size.height)
+        image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        let attachment = NoteImageAttachment()
+        attachment.file = file
+        attachment.image = image
+        attachment.bounds = NSRect(origin: .zero, size: image.size)
+        attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
+        return NSAttributedString(attachment: attachment)
+    }
+}
+
 final class WorkspaceNotesTextView: NSTextView {
+    var onEdit: (() -> Void)?
     var onFiles: ((NSPasteboard) throws -> Bool)?
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -95,6 +118,7 @@ final class WorkspaceNotesTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         refreshLinks()
+        onEdit?()
     }
 
     func refreshLinks() {
@@ -117,10 +141,20 @@ final class WorkspaceNotesTextView: NSTextView {
             let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
             let glyph = manager.glyphIndex(for: position, in: container)
             if glyph < manager.numberOfGlyphs,
-               manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(position),
-               let url = storage.attribute(.link, at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? URL {
-                NSWorkspace.shared.open(url)
-                return
+               manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(position) {
+                let index = manager.characterIndexForGlyph(at: glyph)
+                if let attachment = storage.attribute(.attachment, at: index, effectiveRange: nil) as? NoteImageAttachment {
+                    setSelectedRange(NSRange(location: index, length: 1))
+                    if event.clickCount == 2 {
+                        do { try attachment.file?.show() }
+                        catch { NSAlert(error: error).runModal() }
+                    }
+                    return
+                }
+                if let url = storage.attribute(.link, at: index, effectiveRange: nil) as? URL {
+                    NSWorkspace.shared.open(url)
+                    return
+                }
             }
         }
         super.mouseDown(with: event)
@@ -140,12 +174,42 @@ final class WorkspaceNotesEditor: NSStackView {
     let editor = WorkspaceNotesTextView(frame: NSRect(x: 0, y: 0, width: 272, height: 64))
     private let strip = NSScrollView()
     private var files: [NoteFile] = []
-    private(set) var changedFiles: [NoteFile]?
+    private let original: [NoteFile]
+    private var editorHeight: NSLayoutConstraint?
+
+    // Keep the ordinary notes column readable by all other workspace surfaces.
+    private var document: (text: String, files: [NoteFile]) {
+        let text = NSMutableString()
+        var images: [NoteFile] = []
+        if let storage = editor.textStorage {
+            let source = storage.string as NSString
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                if var file = (value as? NoteImageAttachment)?.file {
+                    file.textOffset = text.length
+                    images.append(file)
+                } else {
+                    text.append(source.substring(with: range))
+                }
+            }
+        }
+        return (text as String, images + files)
+    }
+
+    var plainNotes: String {
+        let value = document
+        return value.files.contains { $0.textOffset != nil }
+            ? value.text : value.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var changedFiles: [NoteFile]? {
+        let current = document.files
+        return current == original ? nil : current
+    }
     var onResize: (() -> Void)?
 
     init(notes: String?, files: [NoteFile]) {
+        original = files
         super.init(frame: .zero)
-        self.files = files
         orientation = .vertical
         alignment = .width
         spacing = 4
@@ -153,7 +217,10 @@ final class WorkspaceNotesEditor: NSStackView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
-        editor.isRichText = false
+        editor.isRichText = true
+        editor.importsGraphics = false
+        editor.textColor = .textColor
+        editor.isAutomaticLinkDetectionEnabled = false
         editor.allowsUndo = true
         editor.font = .systemFont(ofSize: 12)
         editor.textContainerInset = NSSize(width: 4, height: 5)
@@ -161,35 +228,69 @@ final class WorkspaceNotesEditor: NSStackView {
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
-        editor.string = notes ?? ""
+        let text = notes ?? ""
+        editor.string = text
+        let length = text.utf16.count
+        var inserted = 0
+        for file in files {
+            guard let image = NoteImageAttachment.make(file) else {
+                self.files.append(file)
+                continue
+            }
+            let offset = max(0, min(length, file.textOffset ?? length))
+            let position = String.Index(utf16Offset: offset, in: text)
+            let valid = position.samePosition(in: text.unicodeScalars) != nil
+            editor.textStorage?.insert(image, at: (valid ? offset : length) + inserted)
+            inserted += 1
+        }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        editor.onEdit = { [weak self] in
+            guard let self else { return }
+            let previousHeight = self.editorHeight?.constant
+            self.resizeEditor()
+            if previousHeight != self.editorHeight?.constant { self.onResize?() }
+        }
         editor.refreshLinks()
         editor.onFiles = { [weak self] board in
             guard let self else { return false }
-            let remaining = NoteFile.byteLimit - self.files.reduce(0) { $0 + $1.data.count }
+            let remaining = NoteFile.byteLimit - self.document.files.reduce(0) { $0 + $1.data.count }
             let added = try NoteFile.pasted(from: board, remaining: remaining)
             guard !added.isEmpty else { return false }
-            self.files.append(contentsOf: added)
-            self.updateFiles()
+            let content = NSMutableAttributedString()
+            for file in added {
+                if let image = NoteImageAttachment.make(file) {
+                    content.append(image)
+                } else {
+                    self.files.append(file)
+                }
+            }
+            if content.length > 0 {
+                self.editor.insertText(content, replacementRange: self.editor.selectedRange())
+                self.editor.scrollRangeToVisible(self.editor.selectedRange())
+            }
+            self.renderFiles()
+            self.onResize?()
             return true
         }
         scroll.documentView = editor
         addArrangedSubview(scroll)
-        scroll.heightAnchor.constraint(equalToConstant: 66).isActive = true
+        editorHeight = scroll.heightAnchor.constraint(equalToConstant: 66)
+        editorHeight?.isActive = true
         strip.drawsBackground = false
         strip.hasHorizontalScroller = true
         strip.autohidesScrollers = true
         addArrangedSubview(strip)
         strip.heightAnchor.constraint(equalToConstant: 60).isActive = true
         renderFiles()
+        resizeEditor()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private func updateFiles() {
-        changedFiles = files
-        renderFiles()
-        onResize?()
+    private func resizeEditor() {
+        let hasImages = editor.textStorage?.containsAttachments == true
+        editorHeight?.constant = hasImages ? 184 : 66
     }
 
     private func renderFiles() {
@@ -198,7 +299,7 @@ final class WorkspaceNotesEditor: NSStackView {
         row.orientation = .horizontal
         row.spacing = 6
         for (index, file) in files.enumerated() {
-            let open = NSButton(image: file.thumbnail, target: self, action: #selector(showFile))
+            let open = NSButton(image: file.fileIcon, target: self, action: #selector(showFile))
             open.imageScaling = .scaleProportionallyUpOrDown
             open.isBordered = false
             open.tag = index
@@ -236,6 +337,7 @@ final class WorkspaceNotesEditor: NSStackView {
 
     @objc private func removeFile(_ sender: NSButton) {
         files.remove(at: sender.tag)
-        updateFiles()
+        renderFiles()
+        onResize?()
     }
 }

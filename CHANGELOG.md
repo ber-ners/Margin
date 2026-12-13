@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Show pasted images inline in notes and preview them on day and week calendar cards.
 - Paste screenshots, files and clickable web links into calendar notes. Scheduled blocks share attachments with their linked task.
 - Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
 - Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.

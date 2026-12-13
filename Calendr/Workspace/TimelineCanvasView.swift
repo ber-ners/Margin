@@ -38,6 +38,40 @@ final class TimelineCanvasView: NSView {
     private var days: [Date] = []
     private var items: [WorkspaceCalendarItem] = []
 
+    private enum NoteOwner: Hashable {
+        case task(UUID), event(UUID)
+
+        init?(_ item: WorkspaceCalendarItem) {
+            switch item {
+            case .timeBlock(let block): self = .task(block.taskId)
+            case .event(let event): self = .event(event.id)
+            case .focusSession: return nil
+            }
+        }
+    }
+
+    // Keep only display-sized images for the current days. Drawing and animated
+    // column changes never fetch the original attachments from SQLite.
+    private var noteImages: [NoteOwner: [NSImage]] = [:]
+
+    func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
+                           load: (WorkspaceCalendarItem) -> [NoteFile]) {
+        guard let start = dates.first, let last = dates.last,
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return }
+        var owners = Set<NoteOwner>()
+        for item in items where item.endDate > start && item.startDate < end {
+            guard let owner = NoteOwner(item), owners.insert(owner).inserted, noteImages[owner] == nil else { continue }
+            updateNoteImages(load(item), for: item)
+        }
+        noteImages = noteImages.filter { owners.contains($0.key) }
+    }
+
+    func updateNoteImages(_ files: [NoteFile], for item: WorkspaceCalendarItem) {
+        guard let owner = NoteOwner(item) else { return }
+        noteImages[owner] = Array(files.lazy.compactMap { $0.preview(maxPixels: 360) }.prefix(3))
+        needsDisplay = true
+    }
+
     func configure(days: [Date], items: [WorkspaceCalendarItem], calendar: Calendar, weights: [CGFloat]) {
         let geometryChanged = self.days != days || self.calendar != calendar || columnWeights != weights
         guard geometryChanged || self.items != items else { return }
@@ -631,15 +665,32 @@ final class TimelineCanvasView: NSView {
                 (timeText as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
             }
 
-            // Notes render inside the card. The cardPath clip above makes the card
-            // behave like a small window: whatever doesn't fit is hidden automatically.
-            if let notes = item.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let noteY = rect.minY + (rect.height >= 40 ? 37 : 22)
+            var noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 15),
+                                  height: max(0, rect.maxY - noteY - 4))
+            let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if noteRect.height >= 16, let owner = NoteOwner(item), let images = noteImages[owner], !images.isEmpty {
+                let imageWidth = notes.isEmpty ? noteRect.width : noteRect.width * 0.48
+                let count = min(images.count, max(1, Int(imageWidth / 52)))
+                let slot = (imageWidth - CGFloat(count - 1) * 4) / CGFloat(count)
+                for image in images.prefix(count) where slot >= 16 && image.size.width > 0 && image.size.height > 0 {
+                    let scale = min(slot / image.size.width, min(120, noteRect.height) / image.size.height)
+                    let box = NSRect(x: noteRect.minX, y: noteRect.minY,
+                                     width: image.size.width * scale, height: image.size.height * scale)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).addClip()
+                    image.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+                               respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+                    NSGraphicsContext.restoreGraphicsState()
+                    noteRect.origin.x += box.width + 5
+                    noteRect.size.width -= box.width + 5
+                }
+            }
+            if !notes.isEmpty, noteRect.width > 0, noteRect.height > 0 {
                 let noteAttrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 10),
                     .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
                 ]
-                let noteY = rect.minY + (rect.height >= 40 ? 37 : 22)
-                let noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 12), height: 400)
                 (notes as NSString).draw(with: noteRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: noteAttrs)
             }
         }

@@ -12,16 +12,44 @@ struct WorkspaceNotesTests {
         board.clearContents()
         board.setData(image, forType: .tiff)
         editor.editor.pasteContents(from: board)
-        #expect(editor.changedFiles == [NoteFile(name: "Image.tiff", data: image)])
-        #expect(editor.editor.string == "Read ")
+        #expect(editor.changedFiles == [NoteFile(name: "Image.tiff", data: image, textOffset: 5)])
+        #expect(editor.plainNotes == "Read ")
+        #expect(editor.editor.textStorage?.containsAttachments == true)
 
         board.clearContents()
         board.setString("https://example.org", forType: .string)
         editor.editor.setSelectedRange(NSRange(location: 5, length: 0))
         editor.editor.pasteContents(from: board)
-        #expect(editor.editor.string == "Read https://example.org")
+        #expect(editor.plainNotes == "Read https://example.org")
         let link = editor.editor.textStorage?.attribute(.link, at: 5, effectiveRange: nil) as? URL
         #expect(link?.host == "example.org")
+    }
+
+    @Test func inlineImagePreservesPositionAcrossReopenAndDeletion() throws {
+        let data = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        let file = NoteFile(name: "Image.tiff", data: data, textOffset: 3)
+        let editor = WorkspaceNotesEditor(notes: "中📌文", files: [file])
+        #expect(editor.editor.string == "中📌\u{FFFC}文")
+        #expect(editor.changedFiles == nil)
+        editor.editor.insertText("A", replacementRange: NSRange(location: 0, length: 0))
+        let files = try #require(editor.changedFiles)
+        #expect(files.first?.textOffset == 4)
+        let reopened = WorkspaceNotesEditor(notes: editor.plainNotes, files: files)
+        #expect(reopened.editor.string == "A中📌\u{FFFC}文")
+        reopened.editor.setSelectedRange(NSRange(location: 4, length: 1))
+        reopened.editor.deleteBackward(nil)
+        #expect(reopened.plainNotes == "A中📌文")
+        #expect(reopened.changedFiles == [])
+    }
+
+    @Test func legacyImagesAppearAfterTextAndDocumentsStaySeparate() throws {
+        let data = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        let image = NoteFile(name: "Image.tiff", data: data)
+        let document = NoteFile(name: "Paper.pdf", data: Data([0]))
+        let editor = WorkspaceNotesEditor(notes: "Before", files: [image, document])
+        #expect(editor.editor.string == "Before\u{FFFC}")
+        #expect(editor.plainNotes == "Before")
+        #expect(editor.changedFiles?.last == document)
     }
 
     @Test func copiedFilesAreIndependentAndRespectCombinedLimit() throws {
