@@ -3,7 +3,7 @@ import AppKit
 /// Drives all dock motion from one common-mode timer, scheduled only while a transition is active.
 final class EdgeDockAnimator {
     private enum Channel: Hashable {
-        case fade, geometry
+        case fade, geometry, slide
     }
 
     private struct Key: Hashable {
@@ -19,6 +19,7 @@ final class EdgeDockAnimator {
     private struct Animation {
         let id = UUID()
         let startedAt: TimeInterval
+        let slideTarget: CGRect?
         let update: (TimeInterval, Bool) -> Bool
     }
 
@@ -49,46 +50,55 @@ final class EdgeDockAnimator {
     }
 
     func show(_ panel: EdgeDockPanel, at frame: CGRect, animated: Bool = true, slideFromOffset: CGFloat = 0) {
-        let shouldSlide = animated && !reduceMotion && slideFromOffset != 0
-        let initialFrame = shouldSlide ? frame.offsetBy(dx: slideFromOffset, dy: 0) : frame
+        let entering = visiblePanels.insert(ObjectIdentifier(panel)).inserted
+        let wasVisible = panel.isVisible
+        let slide = Key(panel, .slide)
+        if animated, !entering, wasVisible, animations[slide]?.slideTarget == frame { return }
+        let shouldSlide = animated && !reduceMotion && slideFromOffset != 0 && (entering || !wasVisible)
+        // A re-entry during fade-out starts where the rail is, not at the edge again.
+        let offset = wasVisible && panel.alphaValue > 0 ? panel.frame.minX - frame.minX : slideFromOffset
+        let initialFrame = shouldSlide && abs(offset) <= abs(slideFromOffset) ? frame.offsetBy(dx: offset, dy: 0) : frame
+        animations.removeValue(forKey: slide)
         if panel.frame != initialFrame {
             panel.setFrame(initialFrame, display: false)
         }
-        let entering = visiblePanels.insert(ObjectIdentifier(panel)).inserted
-        let wasVisible = panel.isVisible
         if !wasVisible {
             panel.alphaValue = 0
             panel.orderFrontRegardless()
         }
         if entering || !wasVisible || !animated {
-            fadeIn(panel, duration: animated ? 0.15 : 0)
-            if shouldSlide {
-                start(Key(panel, .geometry)) { [weak panel] elapsed, reduceMotion in
+            let timing = MarginMotion.focus.remaining(from: panel.alphaValue, to: 1, animated: animated)
+            fadeIn(panel, timing: timing)
+            if initialFrame != frame {
+                start(slide, slideTarget: frame) { [weak panel] elapsed, reduceMotion in
                     guard let panel else { return true }
-                    let progress = easedProgress(elapsed, duration: 0.15, reduceMotion: reduceMotion)
+                    let progress = easedProgress(elapsed, timing: timing, reduceMotion: reduceMotion)
                     let currentX = initialFrame.minX + (frame.minX - initialFrame.minX) * progress
                     panel.setFrameOrigin(CGPoint(x: currentX, y: frame.minY))
                     return progress == 1
                 }
             }
         }
+        stopTimerIfIdle()
     }
 
     func hide(_ panel: EdgeDockPanel, animated: Bool = false) {
         cancelGeometry(panel)
-        animations.removeValue(forKey: Key(panel, .fade))
         panel.setMousePassthrough(true)
-        guard visiblePanels.remove(ObjectIdentifier(panel)) != nil else {
-            stopTimerIfIdle()
-            return
+        let fade = Key(panel, .fade)
+        // A second dismissal must not cancel the only callback that orders the panel out.
+        if visiblePanels.remove(ObjectIdentifier(panel)) == nil {
+            guard !animated, animations[fade] != nil else { return }
         }
+        animations.removeValue(forKey: fade)
         if animated && !reduceMotion && panel.isVisible && panel.alphaValue > 0.01 {
             let from = panel.alphaValue
+            let timing = MarginMotion.hover.remaining(from: from, to: 0)
             let id = ObjectIdentifier(panel)
             start(Key(panel, .fade)) { [weak self, weak panel] elapsed, reduceMotion in
                 guard let self, let panel else { return true }
                 if self.visiblePanels.contains(id) { return true }
-                let progress = easedProgress(elapsed, duration: 0.12, reduceMotion: reduceMotion)
+                let progress = easedProgress(elapsed, timing: timing, reduceMotion: reduceMotion)
                 panel.alphaValue = from * (1 - progress)
                 if progress == 1 {
                     self.parkOrOrderOut(panel)
@@ -146,8 +156,9 @@ final class EdgeDockAnimator {
         guard target != peekTarget else { return }
         let from = peekProgress
         peekTarget = target
+        let timing = MarginMotion.hover.remaining(from: from, to: target)
         start(Key(panel, .geometry)) { [weak self] elapsed, reduceMotion in
-            let progress = easedProgress(elapsed, duration: 0.16, reduceMotion: reduceMotion)
+            let progress = easedProgress(elapsed, timing: timing, reduceMotion: reduceMotion)
             let value = from + (target - from) * progress
             self?.peekProgress = value
             render(value)
@@ -157,7 +168,7 @@ final class EdgeDockAnimator {
 
     func unfurl(_ panel: RailPanel, at frame: CGRect, render: @escaping (CGFloat) -> Void) {
         start(Key(panel, .geometry)) { elapsed, reduceMotion in
-            let progress = easedProgress(elapsed, duration: 0.6, reduceMotion: reduceMotion)
+            let progress = easedProgress(elapsed, timing: MarginMotion.dockUnfurl, reduceMotion: reduceMotion)
             render(progress)
             return progress == 1
         }
@@ -165,6 +176,7 @@ final class EdgeDockAnimator {
     }
 
     func finishUnfurl(_ panel: RailPanel) {
+        if let slide = animations.removeValue(forKey: Key(panel, .slide)) { _ = slide.update(0, true) }
         if let animation = animations.removeValue(forKey: Key(panel, .geometry)) {
             _ = animation.update(0, true)
         }
@@ -172,6 +184,7 @@ final class EdgeDockAnimator {
     }
 
     private func cancelGeometry(_ panel: EdgeDockPanel) {
+        animations.removeValue(forKey: Key(panel, .slide))
         animations.removeValue(forKey: Key(panel, .geometry))
         if panel is BubblePanel {
             bubbleTarget = nil
@@ -184,11 +197,11 @@ final class EdgeDockAnimator {
         stopTimerIfIdle()
     }
 
-    private func fadeIn(_ panel: EdgeDockPanel, duration: TimeInterval) {
+    private func fadeIn(_ panel: EdgeDockPanel, timing: MarginMotion.Timing) {
         let from = panel.alphaValue
         start(Key(panel, .fade)) { [weak panel] elapsed, reduceMotion in
             guard let panel else { return true }
-            let progress = easedProgress(elapsed, duration: duration, reduceMotion: reduceMotion)
+            let progress = easedProgress(elapsed, timing: timing, reduceMotion: reduceMotion)
             panel.alphaValue = from + (1 - from) * progress
             return progress == 1
         }
@@ -196,14 +209,14 @@ final class EdgeDockAnimator {
 
     private func start(
         _ key: Key, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-        update: @escaping (TimeInterval, Bool) -> Bool
+        slideTarget: CGRect? = nil, update: @escaping (TimeInterval, Bool) -> Bool
     ) {
         animations.removeValue(forKey: key)
         if update(0, reduceMotion) {
             stopTimerIfIdle()
             return
         }
-        animations[key] = Animation(startedAt: now, update: update)
+        animations[key] = Animation(startedAt: now, slideTarget: slideTarget, update: update)
         guard timer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             self?.step()
@@ -215,6 +228,7 @@ final class EdgeDockAnimator {
     private func step() {
         let now = ProcessInfo.processInfo.systemUptime
         for (key, animation) in animations {
+            guard animations[key]?.id == animation.id else { continue }
             if animation.update(now - animation.startedAt, reduceMotion), animations[key]?.id == animation.id {
                 animations.removeValue(forKey: key)
             }
@@ -237,8 +251,7 @@ final class EdgeDockAnimator {
     }
 }
 
-private func easedProgress(_ elapsed: TimeInterval, duration: TimeInterval, reduceMotion: Bool) -> CGFloat {
-    guard !reduceMotion, elapsed < duration else { return 1 }
-    let remaining = 1 - max(0, elapsed) / duration
-    return CGFloat(1 - remaining * remaining * remaining)
+private func easedProgress(_ elapsed: TimeInterval, timing: MarginMotion.Timing, reduceMotion: Bool) -> CGFloat {
+    guard !reduceMotion, timing.duration > 0, elapsed < timing.duration else { return 1 }
+    return timing.easing(CGFloat(max(0, elapsed) / timing.duration))
 }

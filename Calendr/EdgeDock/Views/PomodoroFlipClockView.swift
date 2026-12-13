@@ -337,8 +337,8 @@ private final class FlipCardView: NSView {
 
         CATransaction.commit()
 
-        let d1: CFTimeInterval = 0.14
-        let d2: CFTimeInterval = 0.20
+        let d1 = MarginMotion.digitFlipFirstPhase
+        let d2 = MarginMotion.digitFlipSecondPhase
         let now = stageLayer.convertTime(CACurrentMediaTime(), from: nil)
         let foldTiming = CAMediaTimingFunction(controlPoints: 0.40, 0.0, 1.0, 0.65)
         let unfoldTiming = CAMediaTimingFunction(controlPoints: 0.18, 0.72, 0.28, 1.0)

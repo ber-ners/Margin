@@ -98,6 +98,56 @@ struct EdgeDockAccessibilityAndPerfTests {
         #expect(fixture.service.queries == initialQueries)
     }
 
+    @MainActor @Test func repeatedDismissalsFinishAndReopeningCancelsTheOldFade() {
+        let animator = EdgeDockAnimator()
+        let panel = RailPanel()
+        let frame = CGRect(x: -1024, y: 100, width: 64, height: 320)
+        defer { animator.reset(panel) }
+
+        animator.setReduceMotion(false)
+        animator.show(panel, at: frame, animated: false)
+        animator.hide(panel, animated: true)
+        animator.hide(panel, animated: true)
+        #expect(animator.isAnimating)
+        animator.setReduceMotion(true)
+        #expect(panel.alphaValue == 0)
+        #expect(!animator.isAnimating)
+
+        animator.setReduceMotion(false)
+        animator.show(panel, at: frame, animated: false)
+        animator.hide(panel, animated: true)
+        animator.show(panel, at: frame, slideFromOffset: 14)
+        #expect(panel.frame.minX == frame.minX)
+        animator.setReduceMotion(true)
+        #expect(panel.alphaValue == 1)
+        #expect(!animator.isAnimating)
+
+        animator.setReduceMotion(false)
+        animator.hide(panel, animated: true)
+        animator.hide(panel, animated: false)
+        #expect(panel.alphaValue == 0)
+        #expect(!animator.isAnimating)
+    }
+
+    @MainActor @Test func railSlideCannotOverwriteAnImmediateReposition() {
+        let animator = EdgeDockAnimator()
+        let panel = RailPanel()
+        defer { animator.reset(panel) }
+        animator.setReduceMotion(false)
+        let frame = CGRect(x: -1024, y: 100, width: 64, height: 320)
+        let destination = frame.offsetBy(dx: -100, dy: 80)
+        animator.show(panel, at: frame, slideFromOffset: 14)
+        #expect(animator.isAnimating)
+        let start = panel.frame
+        animator.show(panel, at: frame, slideFromOffset: 14)
+        #expect(panel.frame == start)
+        animator.show(panel, at: destination, animated: false)
+        animator.setReduceMotion(true)
+        #expect(panel.frame.origin == destination.origin)
+        #expect(panel.alphaValue == 1)
+        #expect(!animator.isAnimating)
+    }
+
     enum AnimationStop: CaseIterable {
         case hide, reset, reduceMotion
     }

@@ -135,9 +135,9 @@ final class TrendChartView: NSView {
         fromWidth = displayedWidth
         toWidth = newWidth
 
-        if animated, window?.isVisible == true {
+        if animated, MarginMotion.canAnimate(in: self) {
             progress = 0
-            runner.run("trend.bars", timing: MarginMotion.drop, update: { [weak self] t in
+            runner.run("trend.bars", timing: MarginMotion.reflow, update: { [weak self] t in
                 guard let self else { return }
                 self.progress = t
                 self.needsDisplay = true

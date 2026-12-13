@@ -44,14 +44,15 @@ final class EdgeDockBubbleTextField: NSTextField {
 /// one system, whether they appear as a circle or a horizontal line.
 enum EdgeDockProgressMotion {
 
-    static let duration: TimeInterval = 0.32
-    static let timing = CAMediaTimingFunction(name: .easeOut)
+    static let duration = MarginMotion.progress.duration
+    static let timing = MarginMotion.progress.mediaTiming
 
     static func setProgress(_ layer: CAShapeLayer, value: Double, previous: inout Double?) {
         let clamped = min(max(value, 0), 1)
+        let reduceMotion = MarginMotion.reduceMotionEnabled
         let shouldAnimate = previous != nil
             && previous != clamped
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !reduceMotion
         let animation: CABasicAnimation? = shouldAnimate ? CABasicAnimation(keyPath: "strokeEnd") : nil
         if let animation {
             animation.fromValue = layer.presentation()?.strokeEnd ?? layer.strokeEnd
@@ -65,8 +66,8 @@ enum EdgeDockProgressMotion {
         CATransaction.setDisableActions(true)
         layer.strokeEnd = CGFloat(clamped)
         layer.opacity = clamped > 0 ? 1 : 0
+        if reduceMotion { layer.removeAnimation(forKey: "strokeEnd") }
         if let animation {
-            layer.removeAnimation(forKey: "strokeEnd")
             layer.add(animation, forKey: "strokeEnd")
         }
         CATransaction.commit()

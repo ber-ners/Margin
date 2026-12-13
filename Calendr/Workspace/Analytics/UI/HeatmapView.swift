@@ -103,7 +103,7 @@ final class HeatmapView: NSView {
         categories = newCats
         targetIntensity = newTargets
 
-        if animated, window?.isVisible == true, !isHiddenOrHasHiddenAncestor {
+        if animated, MarginMotion.canAnimate(in: self) {
             let from = shownIntensity
             runner.run("heatmap.colors", timing: MarginMotion.selection, update: { [weak self] t in
                 guard let self else { return }

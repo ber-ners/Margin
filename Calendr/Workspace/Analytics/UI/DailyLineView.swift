@@ -178,7 +178,7 @@ final class DailyLineView: NSView {
         targetSeconds = targets
 
         if shownSeconds.count != 24 { shownSeconds = targets }
-        if animated, window?.isVisible == true, !isHiddenOrHasHiddenAncestor {
+        if animated, MarginMotion.canAnimate(in: self) {
             // Preserve pixel heights when the target changes scale. Re-selecting
             // tick intervals on each frame would make a descending line jump.
             let scaleRatio = axisScale.maxSeconds / previousScale
@@ -209,7 +209,7 @@ final class DailyLineView: NSView {
     func flashCurrentTime() {
         guard !MarginMotion.reduceMotionEnabled else { return }
         timePulse = 1
-        runner.run("time.flash", timing: MarginMotion.reveal, update: { [weak self] t in
+        runner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] t in
             guard let self else { return }
             self.timePulse = 1 - t
             self.needsDisplay = true

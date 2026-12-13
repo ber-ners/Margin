@@ -372,8 +372,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.fromValue = (layer.presentation()?.transform.m41 ?? 0) + 32 * direction
         slide.toValue = 0
-        slide.duration = MarginMotion.disclosure.duration
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        slide.duration = MarginMotion.navigation.duration
+        slide.timingFunction = MarginMotion.navigation.mediaTiming
         layer.add(slide, forKey: "monthSlide")
     }
 

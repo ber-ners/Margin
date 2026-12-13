@@ -526,6 +526,7 @@ final class WorkspaceCalendarViewController: NSViewController {
                 let fade = CATransition()
                 fade.type = .fade
                 fade.duration = MarginMotion.selection.duration
+                fade.timingFunction = MarginMotion.selection.mediaTiming
                 btn.layer?.add(fade, forKey: "mode.title")
             }
             btn.layer?.backgroundColor = NSColor.clear.cgColor
@@ -591,11 +592,8 @@ final class WorkspaceCalendarViewController: NSViewController {
         let fill = active
             ? MarginTheme.activeSegmentBackground(isDark: isDark)
             : MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06)
-        if animated {
-            MarginMotion.fill(button.layer, with: fill, timing: MarginMotion.hover)
-        } else {
-            button.layer?.backgroundColor = fill.cgColor
-        }
+        MarginMotion.fill(button.layer, with: fill, timing: MarginMotion.selection,
+                          animated: animated && MarginMotion.canAnimate(in: button))
         button.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: active).cgColor
         button.contentTintColor = active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark)
     }
@@ -633,7 +631,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         let switchingMonth = month != (previousMode == .month)
         let modeChanged = state.mode != previousMode
         let datesChanged = state.dates != visibleDays
-        let canAnimate = !visibleDays.isEmpty && view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+        let canAnimate = !visibleDays.isEmpty && MarginMotion.canAnimate(in: calendarContentView)
         let navigating = !modeChanged && datesChanged && (month || state.dates.count == visibleDays.count) &&
             previousFocus != state.focus
         if modeChanged || datesChanged {
@@ -1343,16 +1341,21 @@ private final class ToolbarCircleButton: CursorButton {
     }
 
     private func animatePress(to scale: CGFloat) {
-        guard !MarginMotion.reduceMotionEnabled else { return }
         guard let backing = layer else { return }
+        guard MarginMotion.canAnimate(in: self) else {
+            backing.removeAnimation(forKey: "press")
+            backing.transform = CATransform3DIdentity
+            return
+        }
         let x = bounds.width * (0.5 - backing.anchorPoint.x) * (1 - scale)
         let y = bounds.height * (0.5 - backing.anchorPoint.y) * (1 - scale)
         let target = CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1)
         let animation = CABasicAnimation(keyPath: "transform")
         animation.fromValue = layer?.presentation()?.transform ?? CATransform3DIdentity
         animation.toValue = target
-        animation.duration = MarginMotion.press.duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let timing = scale == 1 ? MarginMotion.hover : MarginMotion.press
+        animation.duration = timing.duration
+        animation.timingFunction = timing.mediaTiming
         layer?.add(animation, forKey: "press")
         CATransaction.begin()
         CATransaction.setDisableActions(true)

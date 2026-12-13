@@ -150,7 +150,10 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
         let startAlpha = textField.alphaValue
         let endAlpha: CGFloat = expanded ? 1 : 0
 
-        runner.run(expandKey, timing: MarginMotion.reveal, update: { [weak self] progress in
+        let timing = MarginMotion.reveal.remaining(
+            from: startAlpha, to: endAlpha, animated: MarginMotion.canAnimate(in: self)
+        )
+        runner.run(expandKey, timing: timing, update: { [weak self] progress in
             guard let self else { return }
             widthConstraint.constant = MarginMotion.lerp(fromWidth, toWidth, progress)
             textField.alphaValue = MarginMotion.lerp(startAlpha, endAlpha, progress)

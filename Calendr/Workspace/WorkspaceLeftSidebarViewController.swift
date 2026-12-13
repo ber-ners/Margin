@@ -421,11 +421,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             case .insert(let index, _, _): inserted.insert(index)
             }
         }
-        let animated = view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+        let animated = MarginMotion.canAnimate(in: view)
         let changed = IndexSet(rows.indices.filter { old[ids[$0]] != rows[$0] && !inserted.contains($0) })
         emptyHintLabel.isHidden = !rows.isEmpty
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated ? MarginMotion.selection.duration : 0
+            context.timingFunction = MarginMotion.selection.mediaTiming
             tableView.beginUpdates()
             schedules = rows
             if !removed.isEmpty { tableView.removeRows(at: removed, withAnimation: animated ? .effectFade : []) }
@@ -518,7 +519,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         }
         let target = row.convert(row.bounds, to: bucketsStack)
         guard !target.isEmpty, target != bucketSelectionPill.frame else { return }
-        MarginMotion.move(bucketSelectionPill, to: target, animated: view.window?.isVisible == true)
+        MarginMotion.move(bucketSelectionPill, to: target, animated: MarginMotion.canAnimate(in: view))
     }
 
     private func moveList(_ id: UUID, to index: Int?) -> Bool {
@@ -562,11 +563,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             row.onTogglePin = { [weak self] in
                 _ = self?.moveList(list.id, to: nil)
             }
-            if view.window?.isVisible == true, !MarginMotion.reduceMotionEnabled {
+            if MarginMotion.canAnimate(in: view) {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0
                 fade.toValue = 1
                 fade.duration = MarginMotion.disclosure.duration
+                fade.timingFunction = MarginMotion.disclosure.mediaTiming
                 row.layer?.add(fade, forKey: "insert")
             }
         }
@@ -619,14 +621,19 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
             ? MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
             : MarginTheme.hairlineColor(isDark: isDark).cgColor
 
-        for (key, color) in [("backgroundColor", background), ("borderColor", border)] where !MarginMotion.reduceMotionEnabled {
+        let animated = MarginMotion.canAnimate(in: captureBox)
+        for (key, color) in [("backgroundColor", background), ("borderColor", border)] {
+            guard animated else {
+                captureBox.layer?.removeAnimation(forKey: "focus.\(key)")
+                continue
+            }
             let animation = CABasicAnimation(keyPath: key)
             animation.fromValue = key == "backgroundColor"
                 ? captureBox.layer?.presentation()?.backgroundColor
                 : captureBox.layer?.presentation()?.borderColor
             animation.toValue = color
             animation.duration = MarginMotion.focus.duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.timingFunction = MarginMotion.focus.mediaTiming
             captureBox.layer?.add(animation, forKey: "focus.\(key)")
         }
         CATransaction.begin()
@@ -702,7 +709,10 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         let key = "disclosure.\(id.uuidString)"
         let from = expansionProgress[id] ?? (target == 1 ? 0 : 1)
         expansionProgress[id] = from
-        motionRunner.run(key, timing: MarginMotion.disclosure, update: { [weak self] progress in
+        let timing = MarginMotion.disclosure.remaining(
+            from: from, to: target, animated: MarginMotion.canAnimate(in: view)
+        )
+        motionRunner.run(key, timing: timing, update: { [weak self] progress in
             guard let self else { return }
             expansionProgress[id] = MarginMotion.lerp(from, target, progress)
             guard let index = currentTasks.firstIndex(where: { $0.id == id }) else { return }
@@ -1052,11 +1062,13 @@ private final class SidebarMenuButton: CursorButton {
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = MarginMotion.press.duration
+            context.timingFunction = MarginMotion.press.mediaTiming
             animator().alphaValue = 0.62
         }
         super.mouseDown(with: event)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = MarginMotion.hover.duration
+            context.timingFunction = MarginMotion.hover.mediaTiming
             animator().alphaValue = 1
         }
     }
@@ -1069,10 +1081,11 @@ private final class SidebarBucketRow: NSView {
     var isSelected: Bool = false {
         didSet {
             if isSelected != oldValue {
-                if window?.isVisible == true, !MarginMotion.reduceMotionEnabled {
+                if MarginMotion.canAnimate(in: self) {
                     let fade = CATransition()
                     fade.type = .fade
                     fade.duration = MarginMotion.selection.duration
+                    fade.timingFunction = MarginMotion.selection.mediaTiming
                     layer?.add(fade, forKey: "selection")
                 }
                 applyTheme(isDark: MarginTheme.isDark(effectiveAppearance))
@@ -1151,9 +1164,9 @@ private final class SidebarBucketRow: NSView {
 
     func applyTheme(isDark: Bool) {
         // The shared pill owns the selected background so it can slide.
-        layer?.backgroundColor = !isSelected && isHovered
-            ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
-            : NSColor.clear.cgColor
+        let background = !isSelected && isHovered
+            ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05) : NSColor.clear
+        MarginMotion.fill(layer, with: background, timing: MarginMotion.hover, animated: MarginMotion.canAnimate(in: self))
         if isSelected {
             iconView.contentTintColor = MarginTheme.primaryText(isDark: isDark)
             titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
@@ -1419,9 +1432,8 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         durationBadge.textColor = MarginTheme.secondaryText(isDark: isDark)
         listDot.layer?.backgroundColor = accentColor.cgColor
 
-        cardView.layer?.backgroundColor = isHovered
-            ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06).cgColor
-            : NSColor.clear.cgColor
+        let background = isHovered ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06) : NSColor.clear
+        MarginMotion.fill(cardView.layer, with: background, timing: MarginMotion.hover, animated: MarginMotion.canAnimate(in: self))
         cardView.layer?.borderColor = isHovered
             ? MarginTheme.hairlineColor(isDark: isDark, elevated: true).cgColor
             : NSColor.clear.cgColor
@@ -1433,6 +1445,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = MarginMotion.focus.duration
+            fade.timingFunction = MarginMotion.focus.mediaTiming
             control.layer?.add(fade, forKey: "completion")
         }
     }
@@ -1563,8 +1576,9 @@ private final class ListFilterRow: NSView {
         countLabel.stringValue = String(count)
         countLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
         let fill = isSelected ? MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: true) : NSColor.clear
-        MarginMotion.fill(layer, with: fill, timing: MarginMotion.disclosure)
-        MarginMotion.fill(dot.layer, with: accent, timing: MarginMotion.disclosure)
+        let animate = MarginMotion.canAnimate(in: self)
+        MarginMotion.fill(layer, with: fill, timing: MarginMotion.selection, animated: animate)
+        MarginMotion.fill(dot.layer, with: accent, timing: MarginMotion.selection, animated: animate)
     }
 
     init(count: Int, list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {

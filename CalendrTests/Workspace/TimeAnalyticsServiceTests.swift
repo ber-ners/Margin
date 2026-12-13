@@ -193,6 +193,26 @@ struct TimeAnalyticsServiceTests {
         }
     }
 
+    @Test @MainActor func interruptedTransitionsRespectRemainingDistanceAndImmediateUpdates() {
+        let timing = MarginMotion.selection
+        let reverse = timing.remaining(from: 0.25, to: 0)
+        #expect(reverse.duration == timing.duration / 4)
+        #expect(reverse.easing(0.5) == timing.easing(0.5))
+        #expect(timing.remaining(from: 1, to: 1).duration == 0)
+        #expect(timing.remaining(from: 0, to: 1, animated: false).duration == 0)
+        #expect(!MarginMotion.canAnimate(in: NSView()))
+
+        let layer = CALayer()
+        layer.frame = CGRect(x: 12, y: 4, width: 60, height: 20)
+        layer.backgroundColor = NSColor.blue.cgColor
+        layer.add(CABasicAnimation(keyPath: "position"), forKey: "position")
+        layer.add(CABasicAnimation(keyPath: "backgroundColor"), forKey: "fill")
+        MarginMotion.move(layer, to: layer.frame, animated: false)
+        MarginMotion.fill(layer, with: .blue, timing: timing, animated: false)
+        #expect(layer.animation(forKey: "position") == nil)
+        #expect(layer.animation(forKey: "fill") == nil)
+    }
+
     @Test @MainActor func bottomChartSwitchKeepsClicksAndLayoutInSync() throws {
         let bottom = BottomSwitcherView(palette: AnalyticsPalette(isDark: true))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 834, height: 276),

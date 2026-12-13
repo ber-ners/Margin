@@ -83,7 +83,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
 
     private func apply(calendarVisible: Bool, animated: Bool) {
         current = calendarVisible ? .calendar : .analytics
-        let canAnimate = animated && view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+        let canAnimate = animated && MarginMotion.canAnimate(in: view)
         calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
 
         // Resume from the last displayed frame, including when a click reverses the fade.
@@ -91,8 +91,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
         let analytics = analyticsViewController.view
         let start = analytics.alphaValue
         let end: CGFloat = calendarVisible ? 0 : 1
-        let duration = canAnimate ? MarginMotion.selection.duration * abs(end - start) : 0
-        let timing = MarginMotion.Timing(duration: duration, easing: MarginMotion.easeInOutCubic)
+        let timing = MarginMotion.selection.remaining(from: start, to: end, animated: canAnimate)
         paneMotion.run("analytics", timing: timing, update: { [weak self] progress in
             let opacity = MarginMotion.lerp(start, end, progress)
             analytics.alphaValue = opacity

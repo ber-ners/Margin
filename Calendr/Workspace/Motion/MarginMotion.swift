@@ -2,7 +2,7 @@
 //  MarginMotion.swift
 //  Calendr
 //
-//  Unified motion tokens for the Workspace window. Durations only — visual
+//  Shared timing for the workspace, Edge Dock and menu bar. Visual
 //  values (colors, fonts, sizes) stay in MarginTheme and at their call sites.
 //
 
@@ -11,27 +11,55 @@ import AppKit
 enum MarginMotion {
 
     struct Timing {
+        enum Curve {
+            case easeOut, easeInOut, linear
+        }
+
         let duration: TimeInterval
-        let easing: (CGFloat) -> CGFloat
+        let curve: Curve
+
+        func easing(_ progress: CGFloat) -> CGFloat {
+            switch curve {
+            case .easeOut: return MarginMotion.easeOutCubic(progress)
+            case .easeInOut: return MarginMotion.easeInOutCubic(progress)
+            case .linear: return progress
+            }
+        }
+
+        var mediaTiming: CAMediaTimingFunction {
+            switch curve {
+            case .easeOut: return CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
+            case .easeInOut: return CAMediaTimingFunction(controlPoints: 0.645, 0.045, 0.355, 1)
+            case .linear: return CAMediaTimingFunction(name: .linear)
+            }
+        }
+
+        /// A reversal continues from the displayed fraction, without replaying a full transition.
+        func remaining(from: CGFloat, to: CGFloat, animated: Bool = true) -> Timing {
+            let fraction = animated ? min(1, abs(to - from)) : 0
+            return Timing(duration: duration * fraction, curve: curve)
+        }
     }
 
     // MARK: - Tokens
 
-    static let press = Timing(duration: 0.08, easing: easeOutCubic)
-    static let hover = Timing(duration: 0.12, easing: easeOutCubic)
-    static let focus = Timing(duration: 0.18, easing: easeOutCubic)
-    static let selection = Timing(duration: 0.20, easing: easeInOutCubic)
-    static let disclosure = Timing(duration: 0.22, easing: easeOutCubic)
-    static let reveal = Timing(duration: 0.24, easing: easeOutCubic)
-    static let navigation = Timing(duration: 0.26, easing: easeInOutCubic)
-    static let reflow = Timing(duration: 0.28, easing: easeInOutCubic)
-    static let drop = Timing(duration: 0.30, easing: easeOutCubic)
-    static let morph = Timing(duration: 0.32, easing: easeInOutCubic)
-    static let digitFlip = Timing(duration: 0.32, easing: linear)
+    static let press = Timing(duration: 0.08, curve: .easeOut)
+    static let hover = Timing(duration: 0.12, curve: .easeOut)
+    static let focus = Timing(duration: 0.18, curve: .easeOut)
+    static let selection = Timing(duration: 0.20, curve: .easeInOut)
+    static let disclosure = Timing(duration: 0.22, curve: .easeOut)
+    static let reveal = Timing(duration: 0.24, curve: .easeOut)
+    static let navigation = Timing(duration: 0.26, curve: .easeInOut)
+    static let reflow = Timing(duration: 0.28, curve: .easeInOut)
+    static let drop = Timing(duration: 0.30, curve: .easeOut)
+    static let morph = Timing(duration: 0.32, curve: .easeInOut)
 
     /// The two phases of a digit flip. Their sum is `digitFlip.duration`.
     static let digitFlipFirstPhase: TimeInterval = 0.14
     static let digitFlipSecondPhase: TimeInterval = 0.18
+    static let digitFlip = Timing(duration: digitFlipFirstPhase + digitFlipSecondPhase, curve: .linear)
+    static let progress = Timing(duration: 0.32, curve: .easeOut)
+    static let dockUnfurl = Timing(duration: 0.60, curve: .easeOut)
 
     // MARK: - Reduce Motion
 
@@ -39,7 +67,12 @@ enum MarginMotion {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    static func canAnimate(in view: NSView) -> Bool {
+        view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor && !reduceMotionEnabled
+    }
+
     static func move(_ layer: CALayer, to rect: CGRect, animated: Bool) {
+        if !animated || reduceMotionEnabled { layer.removeAnimation(forKey: "position") }
         guard layer.frame != rect else { return }
         let from = layer.presentation()?.position ?? layer.position
         let hasPosition = !layer.bounds.isEmpty
@@ -53,28 +86,30 @@ enum MarginMotion {
         slide.fromValue = NSValue(point: from)
         slide.toValue = NSValue(point: layer.position)
         slide.duration = selection.duration
-        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        slide.timingFunction = selection.mediaTiming
         layer.add(slide, forKey: "position")
     }
 
-    static func fill(_ layer: CALayer?, with color: NSColor, timing: Timing) {
-        guard let layer, layer.backgroundColor != color.cgColor else { return }
+    static func fill(_ layer: CALayer?, with color: NSColor, timing: Timing, animated: Bool = true) {
+        guard let layer else { return }
+        let animate = animated && !reduceMotionEnabled
+        if !animate { layer.removeAnimation(forKey: "fill") }
+        guard layer.backgroundColor != color.cgColor else { return }
         let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.backgroundColor = color.cgColor
         CATransaction.commit()
-        guard let from, !reduceMotionEnabled else { return }
+        guard let from, animate else { return }
         let fade = CABasicAnimation(keyPath: "backgroundColor")
         fade.fromValue = from
         fade.toValue = color.cgColor
         fade.duration = timing.duration
+        fade.timingFunction = timing.mediaTiming
         layer.add(fade, forKey: "fill")
     }
 
     // MARK: - Easing (low rebound, low visual noise)
-
-    static func linear(_ t: CGFloat) -> CGFloat { t }
 
     static func easeInCubic(_ t: CGFloat) -> CGFloat {
         t * t * t

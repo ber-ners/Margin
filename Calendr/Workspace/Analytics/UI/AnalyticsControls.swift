@@ -66,11 +66,12 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
         let w = bounds.width / CGFloat(segments.count)
         let idx = segments.firstIndex(of: selected) ?? 0
         let rect = CGRect(x: w * CGFloat(idx) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
-        if animated && window?.isVisible == true {
+        if animated && MarginMotion.canAnimate(in: self) {
             MarginMotion.move(indicator.layer!, to: rect, animated: true)
         } else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            indicator.layer?.removeAnimation(forKey: "position")
             indicator.frame = rect
             CATransaction.commit()
         }
@@ -233,7 +234,8 @@ final class AnalyticsTextButton: NSView {
 
     private func animateHover(to target: CGFloat) {
         let from = hoverProgress
-        runner.run("btn.hover", timing: MarginMotion.hover, update: { [weak self] t in
+        let timing = MarginMotion.hover.remaining(from: from, to: target, animated: MarginMotion.canAnimate(in: self))
+        runner.run("btn.hover", timing: timing, update: { [weak self] t in
             guard let self else { return }
             self.hoverProgress = MarginMotion.lerp(from, target, t)
             self.needsDisplay = true
@@ -242,7 +244,11 @@ final class AnalyticsTextButton: NSView {
 
     override func viewDidHide() {
         super.viewDidHide()
-        runner.finishAll()
+        runner.cancelAll()
+        hovered = false
+        pressed = false
+        hoverProgress = 0
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -289,7 +295,7 @@ final class StatNumberView: NSView {
     /// Numeric transition: retargetable, so rapid data refreshes never queue.
     func setSeconds(_ seconds: TimeInterval, animated: Bool) {
         target = max(0, seconds)
-        guard animated, window?.isVisible == true else {
+        guard animated, MarginMotion.canAnimate(in: self) else {
             runner.cancel("stat.number")
             displayed = target
             needsDisplay = true

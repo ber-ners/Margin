@@ -64,7 +64,7 @@ final class AnalyticsTooltipView: NSView {
         needsDisplay = true
         isHidden = false
 
-        if wasVisible && window?.isVisible == true {
+        if wasVisible && MarginMotion.canAnimate(in: self) {
             runner.run("tooltip.move", timing: MarginMotion.hover, update: { [weak self] t in
                 guard let self else { return }
                 self.setFrameOrigin(MarginMotion.lerp(fromOrigin, origin, t))
@@ -75,7 +75,7 @@ final class AnalyticsTooltipView: NSView {
         }
 
         let from = reveal
-        runner.run("tooltip.reveal", timing: MarginMotion.hover, update: { [weak self] t in
+        runner.run("tooltip.reveal", timing: MarginMotion.hover.remaining(from: from, to: 1), update: { [weak self] t in
             guard let self else { return }
             self.reveal = MarginMotion.lerp(from, 1, t)
             self.alphaValue = self.reveal
@@ -96,7 +96,7 @@ final class AnalyticsTooltipView: NSView {
         guard !isHidden else { return }
         runner.cancel("tooltip.move")
         let from = reveal
-        runner.run("tooltip.reveal", timing: MarginMotion.hover, update: { [weak self] t in
+        runner.run("tooltip.reveal", timing: MarginMotion.hover.remaining(from: from, to: 0), update: { [weak self] t in
             guard let self else { return }
             self.reveal = MarginMotion.lerp(from, 0, t)
             self.alphaValue = self.reveal

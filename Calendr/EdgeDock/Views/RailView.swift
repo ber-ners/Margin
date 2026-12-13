@@ -202,7 +202,7 @@ final class RailView: EdgeDockFlippedView {
     }
 
     private func updateFloatingAppearance(animated: Bool) {
-        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let shouldAnimate = animated && MarginMotion.canAnimate(in: self)
         let targetAlpha: CGFloat = isFloating ? 1.0 : 0.72
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -215,8 +215,8 @@ final class RailView: EdgeDockFlippedView {
 
         if shouldAnimate {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                context.duration = MarginMotion.focus.duration
+                context.timingFunction = MarginMotion.focus.mediaTiming
                 dragAffordanceView.animator().alphaValue = targetAlpha
             }
         } else {

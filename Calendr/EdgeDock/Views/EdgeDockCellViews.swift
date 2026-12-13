@@ -417,7 +417,7 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
     }
 
     private func updateHighlightAppearance(animated: Bool) {
-        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let shouldAnimate = animated && MarginMotion.canAnimate(in: self)
         let isDateCell = module.kind == .date
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -436,10 +436,8 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
             overlayView.isHidden = !isDateCell
             if isDateCell {
                 let alpha: CGFloat = isSelected ? 0.16 : (isHovered ? 0.10 : 0)
-                overlayView.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
-                    isDark: isDark,
-                    alpha: alpha
-                ).cgColor
+                let color = EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: alpha)
+                MarginMotion.fill(overlayView.layer, with: color, timing: MarginMotion.hover, animated: shouldAnimate)
             }
 
             let targetGlowColor = isDateCell ? NSColor.clear.cgColor : module.accentColor.cgColor
@@ -450,8 +448,8 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
                 let glowAnimation = CABasicAnimation(keyPath: "shadowOpacity")
                 glowAnimation.fromValue = indicatorLayer.presentation()?.shadowOpacity ?? indicatorLayer.shadowOpacity
                 glowAnimation.toValue = targetShadowOpacity
-                glowAnimation.duration = 0.16
-                glowAnimation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                glowAnimation.duration = MarginMotion.hover.duration
+                glowAnimation.timingFunction = MarginMotion.hover.mediaTiming
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)

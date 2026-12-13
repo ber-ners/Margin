@@ -176,10 +176,8 @@ final class BottomSwitcherView: NSView {
         dailyLineView.clearHover()
 
         let from = position
-        let animate = animated && window?.isVisible == true && !isHiddenOrHasHiddenAncestor
-        let timing = MarginMotion.Timing(
-            duration: animate ? MarginMotion.selection.duration * abs(target - from) : 0,
-            easing: MarginMotion.selection.easing
+        let timing = MarginMotion.selection.remaining(
+            from: from, to: target, animated: animated && MarginMotion.canAnimate(in: self)
         )
         runner.run("bottom.switch", timing: timing, update: { [weak self] t in
             self?.apply(position: t == 1 ? target : MarginMotion.lerp(from, target, t))

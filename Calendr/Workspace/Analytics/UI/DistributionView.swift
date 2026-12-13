@@ -65,7 +65,7 @@ final class DistributionView: NSView {
         let targets = distribution.map { CGFloat($0.ratio) }
 
         if displayedRatios.count != targets.count { displayedRatios = targets }
-        if animated, displayedRatios != targets, window?.isVisible == true {
+        if animated, displayedRatios != targets, MarginMotion.canAnimate(in: self) {
             let from = displayedRatios
             runner.run("dist.bar", timing: MarginMotion.reflow, update: { [weak self] t in
                 guard let self else { return }

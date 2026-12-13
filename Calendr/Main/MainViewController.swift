@@ -1167,7 +1167,8 @@ class MainViewController: NSViewController {
             let newOrigin = NSPoint(x: 0, y: newOriginY)
 
             NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.3
+                context.duration = MarginMotion.canAnimate(in: scrollView) ? MarginMotion.reflow.duration : 0
+                context.timingFunction = MarginMotion.reflow.mediaTiming
                 scrollView.contentView.animator().setBoundsOrigin(newOrigin)
             })
         }

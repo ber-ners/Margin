@@ -490,7 +490,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
         guard let annotation = view.annotation else { return }
         mapView.deselectAnnotation(annotation, animated: false)
-        mapView.setCenter(annotation.coordinate, animated: true)
+        mapView.setCenter(annotation.coordinate, animated: MarginMotion.canAnimate(in: mapView))
     }
 
     private var isMapVisible = false
@@ -499,7 +499,11 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
         guard !isMapVisible else { return }
         isMapVisible = true
 
-        mapView.animator().alphaValue = 1
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = MarginMotion.canAnimate(in: mapView) ? MarginMotion.reveal.duration : 0
+            context.timingFunction = MarginMotion.reveal.mediaTiming
+            mapView.animator().alphaValue = 1
+        }
         mapView.isScrollEnabled = true
 
         let annotation = MKPointAnnotation()
