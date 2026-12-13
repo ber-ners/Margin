@@ -9,7 +9,6 @@ import AppKit
 import RxSwift
 
 enum ReminderAction: Equatable {
-    case open
     case complete(_ color: NSColor)
     case remind(DateComponents)
 }
@@ -40,10 +39,6 @@ class ReminderOptionsViewModel: BaseContextMenuViewModel<ReminderAction> {
         self.workspace = workspace
 
         super.init(callback: callback)
-
-        if [.calendar, .menubar].contains(source) {
-            addItem(.open)
-        }
 
         guard !completed else { return }
 
@@ -91,9 +86,6 @@ class ReminderOptionsViewModel: BaseContextMenuViewModel<ReminderAction> {
     override func onAction( _ action: Action) -> Completable {
 
         switch action {
-        case .open:
-            return .empty()
-
         case .complete:
             return calendarService.completeReminder(id: event.id, complete: true)
 
@@ -123,8 +115,6 @@ extension ReminderAction: ContextMenuAction {
 
     var icon: NSImage? {
         switch self {
-        case .open:
-            return Icons.Calendar.reminders
         case .complete(let color):
             return Icons.Reminder.complete.with(color: color)
         case .remind:
@@ -134,8 +124,6 @@ extension ReminderAction: ContextMenuAction {
 
     var title: String {
         switch self {
-        case .open:
-            return Strings.Event.Action.open
         case .complete:
             return Strings.Reminder.Options.complete
         case .remind(let dateComponents):

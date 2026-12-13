@@ -16,15 +16,12 @@ class ReminderOptionsViewModelTests {
 
     let dateProvider = MockDateProvider()
     let calendarService = MockCalendarServiceProvider()
-    let workspace = MockWorkspaceServiceProvider()
 
     @Test func testOptions_fromList() throws {
 
         let viewModel = try #require(mock(event: .make(type: .reminder(completed: false)), source: .calendar))
 
         #expect(viewModel.items == [
-            .action(.open),
-            .separator,
             .action(.complete(.clear)),
             .separator,
             .action(.remind(.init(minute: 5))),
@@ -40,8 +37,6 @@ class ReminderOptionsViewModelTests {
         let viewModel = try #require(mock(event: .make(type: .reminder(completed: false)), source: .menubar))
 
         #expect(viewModel.items == [
-            .action(.open),
-            .separator,
             .action(.complete(.clear)),
             .separator,
             .action(.remind(.init(minute: 5))),
@@ -100,18 +95,7 @@ class ReminderOptionsViewModelTests {
 
         let viewModel = try #require(mock(event: .make(type: .reminder(completed: true)), source: .calendar))
 
-        #expect(viewModel.items == [.action(.open)])
-    }
-
-    @Test func testOptions_withOpenTriggered_doesNotLaunchExternalApp() throws {
-        let viewModel = try #require(mock(event: .make(id: "12345", type: .reminder(completed: false)), source: .calendar))
-
-        var openedURLs: [URL] = []
-        workspace.didOpenURL = { openedURLs.append($0) }
-
-        viewModel.triggerAction(.open)
-
-        #expect(openedURLs.isEmpty)
+        #expect(viewModel == nil)
     }
 
     @Test func testReminder_rescheduleBy1Hour() throws {

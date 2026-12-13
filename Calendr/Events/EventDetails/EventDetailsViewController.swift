@@ -31,7 +31,6 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     private let meetingInfoTextView = NSTextView()
     private let meetingInfoScrollView = NSScrollView()
 
-    private let openButton = NSButton()
     private let skipButton = NSButton()
     private let optionsButton = NSButton()
 
@@ -69,7 +68,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
         scrollView.contentView.leading(equalTo: detailsStackView)
         scrollView.contentView.trailing(equalTo: detailsStackView)
         scrollView.contentView.height(equalTo: detailsStackView, priority: .dragThatCanResizeWindow)
-        scrollView.contentView.height(lessThanOrEqualTo: 0.8 * NSScreen.main!.visibleFrame.height)
+        scrollView.contentView.height(lessThanOrEqualTo: 0.8 * (NSScreen.main?.visibleFrame.height ?? 800))
 
         detailsStackView.edgeInsets = .init(horizontal: 12)
         detailsStackView.setHuggingPriority(.required, for: .horizontal)
@@ -96,7 +95,6 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
 
         setUpLink()
-        setUpOpen()
         setUpSkip()
         setUpOptions()
         setUpLabels()
@@ -150,15 +148,6 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
         linkBtn.rx.tap
             .bind(to: viewModel.linkTapped)
-            .disposed(by: disposeBag)
-    }
-
-    private func setUpOpen() {
-
-        addOpenButton()
-
-        openButton.rx.tap
-            .bind(to: viewModel.openTapped)
             .disposed(by: disposeBag)
     }
 
@@ -274,15 +263,6 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
             detailsStackView.addArrangedSubview(stack)
         }
-    }
-
-    private func addOpenButton() {
-
-        openButton.title = Strings.Event.Action.open
-
-        setButtonStyle(openButton)
-
-        footerStackView.addArrangedSubview(openButton)
     }
 
     private func addSkipButton() {

@@ -51,7 +51,8 @@ enum EventDuration {
                 formatter.dateStyle = .long
             }
             formatter.timeStyle = .none
-            return formatter.string(from: event.start, to: event.end)
+            let range = event.range(using: dateProvider, timeZone: event.durationTimeZone(forceLocal: forceLocalTimeZone))
+            return formatter.string(from: event.start, to: range.fixedEnd)
         } else {
             formatter.timeStyle = preferredTimeStyle
 

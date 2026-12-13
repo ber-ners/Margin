@@ -125,16 +125,20 @@ private func applyHighlights(
     )
 
     for highlight in highlights {
-        guard let range = highlight.range.intersection(fullRange) else { continue }
+        guard let range = highlight.range.intersection(fullRange),
+              range.location != NSNotFound, NSMaxRange(range) <= fullRange.length else { continue }
         attributedString.addAttributes([
             .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
             .foregroundColor: highlight.color,
         ], range: range)
     }
 
-    if let textStorage = textField.editor?.textStorage {
-        attributedString.enumerateAttributes(in: fullRange) { attributes, range, _ in
-            textStorage.setAttributes(attributes, range: range)
+    if let editor = textField.editor,
+       !editor.hasMarkedText(),
+       let textStorage = editor.textStorage {
+        let safeRange = NSRange(location: 0, length: textStorage.length)
+        attributedString.enumerateAttributes(in: safeRange) { attributes, range, _ in
+            textStorage.setAttributes(attributes, range: NSIntersectionRange(range, safeRange))
         }
     } else {
         textField.attributedStringValue = attributedString

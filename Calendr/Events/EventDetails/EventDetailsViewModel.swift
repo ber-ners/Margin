@@ -46,7 +46,6 @@ class EventDetailsViewModel {
     let copyLinkState: Observable<CopyLinkState>
 
     let linkTapped: AnyObserver<Void>
-    let openTapped: AnyObserver<Void>
     let skipTapped: AnyObserver<Void>
     let openAttachment: AnyObserver<Attachment>
     let openMaps: AnyObserver<Coordinates>
@@ -183,8 +182,6 @@ class EventDetailsViewModel {
             return .event(event, .skip)
         }
 
-        openTapped = .init { _ in }
-
         canShowMap = { [location] (showMap: Bool) in
             guard showMap, !location.isEmpty else { return false }
 
@@ -209,7 +206,7 @@ class EventDetailsViewModel {
         }(settings.showMap.lastValue() ?? false)
 
         coordinates = Maybe.create { [canShowMap, location] observer in
-            Task {
+            let task = Task {
                 guard canShowMap else {
                     observer(.completed)
                     return
@@ -224,7 +221,7 @@ class EventDetailsViewModel {
                 }
                 observer(.completed)
             }
-            return Disposables.create()
+            return Disposables.create { task.cancel() }
         }
         .asObservable()
         .share(replay: 1, scope: .forever)
@@ -235,14 +232,14 @@ class EventDetailsViewModel {
 
         weather = coordinates.flatMap { coordinates in
             Maybe.create { observer in
-                Task {
+                let task = Task {
                     guard let weather = await weatherService.weather(for: coordinates, on: event.start) else {
                         observer(.completed)
                         return
                     }
                     observer(.success((weather, event.isAllDay)))
                 }
-                return Disposables.create()
+                return Disposables.create { task.cancel() }
             }
         }
         .asObservable()

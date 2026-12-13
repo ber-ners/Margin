@@ -8,8 +8,9 @@
 import Cocoa
 
 private let invalidHtmlTags = try! NSRegularExpression(pattern: "<https?://[^>]+>")
-private let whitespacesBetweenHtmlLineBreaks = try! NSRegularExpression(pattern: "<br>\\s+<br>")
-private let threeOrMoreHtmlLineBreaks = try! NSRegularExpression(pattern: "(<br>){3,}")
+private let whitespacesBetweenHtmlLineBreaks = try! NSRegularExpression(pattern: "<br\\s*>\\s+<br\\s*>")
+private let threeOrMoreHtmlLineBreaks = try! NSRegularExpression(pattern: "(<br\\s*>){3,}")
+private let htmlTags = try! NSRegularExpression(pattern: "<[^>]+>")
 
 extension StringProtocol {
 
@@ -37,32 +38,32 @@ extension StringProtocol {
         )
     }
 
+    /// Converts simple HTML note markup into an attributed string without
+    /// WebKit. Remote content is never fetched; only entities and basic tags
+    /// are decoded so no remote pixels can load.
     func html(font: NSFont, color: NSColor) -> NSAttributedString? {
-
-        guard
-            let data = trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: .newlines, with: "<br>")
-                .replacingOccurrences(of: invalidHtmlTags, with: "")
-                .replacingOccurrences(of: whitespacesBetweenHtmlLineBreaks, with: "<br><br>")
-                .replacingOccurrences(of: threeOrMoreHtmlLineBreaks, with: "<br><br>")
-                .data(using: .unicode),
-            let attribStr = NSMutableAttributedString(html: data, documentAttributes: nil)
-        else { return nil }
-
-        let range = NSMakeRange(0, attribStr.length)
-
-        // 🔨 Fix huge spacing in <li> tags
-        if let paragraphStyle = attribStr.rulerAttributes(in: range)[.paragraphStyle] as? NSMutableParagraphStyle {
-            paragraphStyle.defaultTabInterval = 12
-            attribStr.addAttribute(.paragraphStyle, value: paragraphStyle, range: range)
-        }
-
-        attribStr.addAttributes([
+        let normalized = trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: invalidHtmlTags, with: "")
+            .replacingOccurrences(of: whitespacesBetweenHtmlLineBreaks, with: "<br><br>")
+            .replacingOccurrences(of: threeOrMoreHtmlLineBreaks, with: "<br><br>")
+        var text = normalized
+            .replacingOccurrences(of: "<br>", with: "\n")
+            .replacingOccurrences(of: "</p>", with: "\n")
+            .replacingOccurrences(of: "</div>", with: "\n")
+            .replacingOccurrences(of: "</li>", with: "\n")
+        text = htmlTags.stringByReplacingMatches(in: text, range: text.nsRange, withTemplate: "")
+        text = text
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+        let attributed = NSAttributedString(string: text, attributes: [
             .foregroundColor: color,
             .font: font
-        ], range: range)
-
-        return attribStr
+        ])
+        return attributed.string.isEmpty ? nil : attributed
     }
 
     var ucfirst: String {

@@ -33,38 +33,25 @@ class EventOptionsViewModelTests {
     @Test func testOptions_withPendingInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.pending)), source: .details)
-        #expect(viewModel?.items == [
-            .action(.status(.accept)),
-            .action(.status(.maybe)),
-            .action(.status(.decline))
-        ])
+        #expect(viewModel?.items == [.action(.status(.accept))])
     }
 
     @Test func testOptions_withAcceptedInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.accepted)), source: .details)
-        #expect(viewModel?.items == [
-            .action(.status(.maybe)),
-            .action(.status(.decline))
-        ])
+        #expect(viewModel == nil)
     }
 
     @Test func testOptions_withMaybeInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.maybe)), source: .details)
-        #expect(viewModel?.items == [
-            .action(.status(.accept)),
-            .action(.status(.decline))
-        ])
+        #expect(viewModel?.items == [.action(.status(.accept))])
     }
 
     @Test func testOptions_withDeclinedInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.declined)), source: .details)
-        #expect(viewModel?.items == [
-            .action(.status(.accept)),
-            .action(.status(.maybe))
-        ])
+        #expect(viewModel?.items == [.action(.status(.accept))])
     }
 
     @Test func testStatusChanged_shouldChangeStatus() {
@@ -91,17 +78,14 @@ class EventOptionsViewModelTests {
     @Test func testOptions_fromList_withUnknownInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.unknown)), source: .calendar)
-        #expect(viewModel?.items == [.action(.open), .separator, .action(.delete)])
+        #expect(viewModel == nil)
     }
 
     @Test func testOptions_fromList_withUnknownInvitationStatus_withLink() {
 
         let viewModel = mock(event: .make(url: EventLink.zoomLink.url, type: .event(.unknown)), source: .calendar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.link(.zoomLink, isInProgress: false)),
-            .separator,
             .action(.delete)
         ])
     }
@@ -110,12 +94,7 @@ class EventOptionsViewModelTests {
 
         let viewModel = mock(event: .make(type: .event(.pending)), source: .calendar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.status(.accept)),
-            .action(.status(.maybe)),
-            .action(.status(.decline)),
-            .separator,
             .action(.delete)
         ])
     }
@@ -129,23 +108,16 @@ class EventOptionsViewModelTests {
             ),
             source: .calendar
         )
-        #expect(viewModel?.items == [
-            .action(.open)
-        ])
+        #expect(viewModel == nil)
     }
 
     @Test func testOptions_fromList_withLink() {
 
         let viewModel = mock(event: .make(url: EventLink.zoomLink.url, type: .event(.pending)), source: .calendar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.link(.zoomLink, isInProgress: false)),
             .separator,
             .action(.status(.accept)),
-            .action(.status(.maybe)),
-            .action(.status(.decline)),
-            .separator,
             .action(.delete)
         ])
     }
@@ -153,15 +125,13 @@ class EventOptionsViewModelTests {
     @Test func testOptions_fromMenuBar_withUnknownInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.unknown)), source: .menubar)
-        #expect(viewModel?.items == [.action(.open), .separator, .action(.skip)])
+        #expect(viewModel?.items == [.action(.skip)])
     }
 
     @Test func testOptions_fromMenuBar_withUnknownInvitationStatus_withLink() {
 
         let viewModel = mock(event: .make(url: EventLink.zoomLink.url, type: .event(.unknown)), source: .menubar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.link(.zoomLink, isInProgress: false)),
             .separator,
             .action(.skip)
@@ -172,13 +142,9 @@ class EventOptionsViewModelTests {
 
         let viewModel = mock(event: .make(type: .event(.pending)), source: .menubar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.skip),
             .separator,
-            .action(.status(.accept)),
-            .action(.status(.maybe)),
-            .action(.status(.decline))
+            .action(.status(.accept))
         ])
     }
 
@@ -186,15 +152,11 @@ class EventOptionsViewModelTests {
 
         let viewModel = mock(event: .make(url: EventLink.zoomLink.url, type: .event(.pending)), source: .menubar)
         #expect(viewModel?.items == [
-            .action(.open),
-            .separator,
             .action(.link(.zoomLink, isInProgress: false)),
             .separator,
             .action(.skip),
             .separator,
-            .action(.status(.accept)),
-            .action(.status(.maybe)),
-            .action(.status(.decline))
+            .action(.status(.accept))
         ])
     }
 
@@ -207,14 +169,14 @@ class EventOptionsViewModelTests {
 
         let viewModel = mock(event: event, source: .calendar)
 
-        #expect(viewModel?.items == [.action(.open)])
+        #expect(viewModel == nil)
     }
 
     @Test func testOptions_fromList_withBirthday_doesNotIncludeDelete() {
 
         let viewModel = mock(event: .make(type: .birthday), source: .calendar)
 
-        #expect(viewModel?.items == [.action(.open)])
+        #expect(viewModel == nil)
     }
 
     @Test func testDeleteStandaloneEvent_withConfirmation_deletesOnlyThatEvent() {
@@ -322,17 +284,6 @@ class EventOptionsViewModelTests {
 
         #expect(confirmation.callCount == 1)
         #expect(deletedEvent == nil)
-    }
-
-    @Test func testOptions_withOpenTriggered_doesNotLaunchExternalApp() {
-        let viewModel = mock(event: .make(id: "12345", type: .event(.pending)), source: .calendar)
-
-        var openedURLs: [URL] = []
-        workspace.didOpenURL = { openedURLs.append($0) }
-
-        viewModel?.triggerAction(.open)
-
-        #expect(openedURLs.isEmpty)
     }
 
     @Test func testEventLinkAction_isMeeting() {

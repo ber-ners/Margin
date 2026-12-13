@@ -235,6 +235,7 @@ enum EditorMetrics {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview("Editor Components") {
     @Previewable @State var text: String = ""
 
@@ -263,3 +264,4 @@ enum EditorMetrics {
     .padding()
     .frame(width: 300)
 }
+#endif

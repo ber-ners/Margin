@@ -249,7 +249,7 @@ class CalendarView: NSView {
             gridView.removeTrackingArea(trackingArea)
         }
 
-        gridView.addTrackingRect(rect, owner: self, userData: nil, assumeInside: false)
+        gridView.addTrackingArea(NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeInKeyWindow, .mouseMoved], owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) {

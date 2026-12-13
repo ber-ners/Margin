@@ -18,6 +18,7 @@ class Expectation: CustomStringConvertible {
     private let comment: Comment
     private let sourceLocation: SourceLocation
 
+    private let lock = NSLock()
     private var sleep: Task<(), Error>?
     private var confirm: Confirmation?
     private var fulfillmentCount = 0
@@ -34,11 +35,16 @@ class Expectation: CustomStringConvertible {
     }
 
     func fulfill() {
-        guard !finished else { return }
-        sleep?.cancel()
-        fulfilledAt = .now
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
         fulfillmentCount += 1
-        confirm?()
+        let shouldCancel = !isInverted && fulfillmentCount >= expectedFulfillmentCount
+        let task = sleep
+        let confirmation = confirm
+        fulfilledAt = .now
+        lock.unlock()
+        if shouldCancel { task?.cancel() }
+        confirmation?()
     }
 
     fileprivate func wait() async {
@@ -50,20 +56,43 @@ class Expectation: CustomStringConvertible {
             expectedCount: expectedCount,
             sourceLocation: sourceLocation,
         ) { confirm in
-            defer { finished = true }
+            let initialCount: Int
+            lock.lock()
+            finished = false
             self.confirm = confirm
+            initialCount = fulfillmentCount
+            lock.unlock()
+            defer {
+                lock.lock()
+                finished = true
+                self.confirm = nil
+                self.sleep = nil
+                lock.unlock()
+            }
 
-            for _ in 0..<fulfillmentCount {
+            for _ in 0..<initialCount {
                 confirm()
             }
 
-            guard expectedCount == 0 || fulfillmentCount < expectedCount else { return }
+            lock.lock()
+            let shouldWait = isInverted || fulfillmentCount < expectedFulfillmentCount
+            lock.unlock()
+            guard shouldWait else { return }
 
             let waitDuration = isInverted ? invertedTimeout : defaultTimeout
-            self.sleep = Task {
+            let task = Task {
                 try await Task.sleep(for: waitDuration)
             }
-            try? await sleep?.value
+            lock.lock()
+            self.sleep = task
+            let currentCount = fulfillmentCount
+            lock.unlock()
+            if isInverted || currentCount < expectedCount {
+                try? await task.value
+            }
+            lock.lock()
+            sleep = nil
+            lock.unlock()
         }
     }
 }

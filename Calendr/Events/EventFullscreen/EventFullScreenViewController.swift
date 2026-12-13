@@ -143,7 +143,9 @@ struct ContentView_Previews: PreviewProvider {
             "Lorem ipsum dolor sit amet dolor pit amet ipsum dolor sit amet dolor sit amet",
         ], id: \.self) { title in
             ZStack {
+                #if DEBUG
                 DesktopWallpaper()
+                #endif
                 ContentView(title: title)
             }
             .previewDisplayName(title.prefix(20).description)
@@ -198,6 +200,7 @@ private struct SliderPopupView: View {
     }
 }
 
+#if DEBUG
 private struct DesktopWallpaper: View {
     let imageURL = URL(string: "https://picsum.photos/id/289/367/267")
 
@@ -216,3 +219,4 @@ private struct DesktopWallpaper: View {
         }
     }
 }
+#endif

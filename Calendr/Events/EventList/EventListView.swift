@@ -10,6 +10,8 @@ import RxSwift
 
 class EventListView: NSView {
 
+    private static var renderBagKey: UInt8 = 0
+
     private let disposeBag = DisposeBag()
 
     private let viewModel: EventListViewModel
@@ -59,18 +61,22 @@ class EventListView: NSView {
             .observe(on: MainScheduler.instance)
             .withUnretained(self)
             .map { view, items in
-                items.map { (item: EventListItem) -> NSView in
+                // Layers built for a previous render must be disposed with it.
+                let renderBag = DisposeBag()
+                let views: [NSView] = items.map { (item: EventListItem) -> NSView in
                     switch item {
                     case .event(let viewModel):
                         return EventView(viewModel: viewModel)
 
                     case .section(let text):
-                        return view.makeSection(text)
+                        return view.makeSection(text, bag: renderBag)
 
                     case .interval(let viewModel):
                         return EventIntervalView(viewModel: viewModel)
                     }
                 }
+                objc_setAssociatedObject(view, &EventListView.renderBagKey, renderBag, .OBJC_ASSOCIATION_RETAIN)
+                return views
             }
             .bind(to: contentStackView.rx.arrangedSubviews)
             .disposed(by: disposeBag)
@@ -82,7 +88,7 @@ class EventListView: NSView {
             .disposed(by: disposeBag)
     }
 
-    private func makeLine() -> NSView {
+    private func makeLine(into bag: DisposeBag) -> NSView {
 
         let line = NSView.spacer(height: 1)
         line.wantsLayer = true
@@ -90,15 +96,15 @@ class EventListView: NSView {
         line.rx.updateLayer
             .map { NSColor.secondaryLabelColor.effectiveCGColor }
             .bind(to: line.layer!.rx.backgroundColor)
-            .disposed(by: disposeBag)
+            .disposed(by: bag)
 
         return line
     }
 
-    private func makeSection(_ text: String) -> NSStackView {
+    private func makeSection(_ text: String, bag: DisposeBag) -> NSStackView {
 
-        let line1 = makeLine()
-        let line2 = makeLine()
+        let line1 = makeLine(into: bag)
+        let line2 = makeLine(into: bag)
 
         defer {
             line2.width(equalTo: line1)

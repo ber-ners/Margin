@@ -438,8 +438,9 @@ class EventView: NSView {
     }
 
     override func updateTrackingAreas() {
+        super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea(_:))
-        addTrackingRect(bounds, owner: self, userData: nil, assumeInside: false)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .mouseMoved], owner: self, userInfo: nil))
 
         // 🔨 Fix unhover not detected when scrolling
         guard let mouseLocation = window?.mouseLocationOutsideOfEventStream,

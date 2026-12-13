@@ -29,7 +29,7 @@ struct WorkspaceViewModelTests {
         dateProvider: MockDateProvider,
         viewModel: WorkspaceViewModel
     ) {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar(identifier: .gregorian).with(timeZone: .utc)
         var comps = DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 30)
         comps.timeZone = TimeZone(secondsFromGMT: 0)
         let now = calendar.date(from: comps)!
@@ -250,8 +250,7 @@ struct WorkspaceViewModelTests {
         func waitUntil(_ condition: () -> Bool) async {
             for _ in 0..<150 where !condition() {
                 settle()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(20))
             }
             settle()
         }
@@ -419,7 +418,7 @@ struct WorkspaceViewModelTests {
     }
 
     @Test @MainActor func fiveDayPagingIncludesWeekendsInBothDirections() {
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar(identifier: .gregorian).with(timeZone: .utc)
         calendar.timeZone = .utc
         calendar.firstWeekday = 2
         func december(_ day: Int) -> Date { .make(year: 2026, month: 12, day: day) }
@@ -503,7 +502,7 @@ struct WorkspaceViewModelTests {
 
     @MainActor
     @Test func localWorkspaceAdapterSharesSingleSourceOfTruthWithCalendarService() async throws {
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = Calendar(identifier: .gregorian).with(timeZone: .utc)
         var comps = DateComponents(year: 2026, month: 12, day: 15, hour: 9, minute: 0)
         comps.timeZone = TimeZone(secondsFromGMT: 0)
         let now = calendar.date(from: comps)!
@@ -571,7 +570,7 @@ struct WorkspaceViewModelTests {
     @Test func weekendTodayAutoEnablesSevenDayWeek() throws {
         var comps = DateComponents(year: 2026, month: 12, day: 12, hour: 11, minute: 0) // Saturday
         comps.timeZone = TimeZone(secondsFromGMT: 0)
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = Calendar(identifier: .gregorian).with(timeZone: .utc)
         calendar.firstWeekday = 2 // Monday
         let saturday = calendar.date(from: comps)!
 

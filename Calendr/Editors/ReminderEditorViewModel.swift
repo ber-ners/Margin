@@ -48,6 +48,7 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
     private let scheduler: ImmediateSchedulerType
 
     private let disposeBag = DisposeBag()
+    private var isSaving = false
 
     init(
         dueDate: Date,
@@ -87,17 +88,18 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
     }
 
     var hasValidInput: Bool {
-        title.isNotBlank && (!isEditing || selectedCalendarId != nil)
+        title.trimmed.isNotBlank && selectedCalendarId != nil
     }
 
     func saveReminder() {
-        guard hasValidInput, let selectedCalendarId else { return }
+        guard !isSaving, hasValidInput, let selectedCalendarId else { return }
+        isSaving = true
 
         let save: Completable
         if let editingEvent {
             save = calendarService.updateReminder(
                 id: editingEvent.id,
-                title: title,
+                title: title.trimmed,
                 calendar: selectedCalendarId,
                 date: hasDueDate ? dueDate : nil,
                 isAllDay: isAllDay,
@@ -106,7 +108,7 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
             )
         } else {
             save = calendarService.createReminder(
-                title: title,
+                title: title.trimmed,
                 calendar: selectedCalendarId,
                 date: nil,
                 isAllDay: false,
@@ -115,8 +117,10 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
         }
         save.observe(on: scheduler)
             .subscribe(onCompleted: { [weak self] in
+                self?.isSaving = false
                 self?.confirmClose()
             }, onError: { [weak self] error in
+                self?.isSaving = false
                 self?.error = error.unexpected
             })
             .disposed(by: disposeBag)

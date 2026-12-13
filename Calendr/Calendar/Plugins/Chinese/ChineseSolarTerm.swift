@@ -24,20 +24,34 @@ struct ChineseSolarTerm: Equatable {
 
 extension ChineseSolarTerm {
 
+    private static let cacheLock = NSLock()
+    private static var yearCache: [Int: [Int: Date]] = [:]
+
     init?(from date: Date) {
         let year = shanghaiCalendar.component(.year, from: date)
         for yearToCheck in [year - 1, year] {
-            for index in solarTermNames.indices {
-                guard
-                    let termDate = dateOfSolarTerm(year: yearToCheck, index: index),
-                    shanghaiCalendar.isDate(date, inSameDayAs: termDate)
-                else { continue }
-
+            let terms = Self.cachedTerms(for: yearToCheck)
+            for (index, termDate) in terms {
+                guard shanghaiCalendar.isDate(date, inSameDayAs: termDate) else { continue }
                 self.text = solarTermNames[index]
                 return
             }
         }
         return nil
+    }
+
+    private static func cachedTerms(for year: Int) -> [(Int, Date)] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let cached = yearCache[year] {
+            return cached.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        }
+        var terms: [Int: Date] = [:]
+        for index in solarTermNames.indices {
+            terms[index] = dateOfSolarTerm(year: year, index: index)
+        }
+        yearCache[year] = terms
+        return terms.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 }
 

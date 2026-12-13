@@ -40,7 +40,7 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
     }
     var isAllDay = false {
         didSet {
-            guard isAllDay != oldValue else { return }
+            guard !isInitializing, isAllDay != oldValue else { return }
             adjustDatesForAllDayChange()
         }
     }
@@ -92,6 +92,8 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
 
     private var eventDuration: TimeInterval
     private var isSyncingDates = false
+    private var isInitializing = true
+    private var isSaving = false
     private var parsedTitle: EventTitleParseResult = .empty()
     private var defaultCalendarId: String?
     private var hasCalendarInstruction = false
@@ -140,6 +142,7 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
             notes = editingEvent.notes ?? ""
             selectedAlert = alertOption(for: editingEvent.alertOffset)
         }
+        isInitializing = false
 
         loadCalendars()
     }
@@ -160,8 +163,12 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
 
     var parsedUrl: URL? {
         let trimmed = url.trimmed
-        guard !trimmed.isEmpty else { return nil }
-        return URL(string: trimmed)
+        guard !trimmed.isEmpty, let candidate = URL(string: trimmed), candidate.scheme != nil else { return nil }
+        return candidate
+    }
+
+    var hasValidURL: Bool {
+        url.trimmed.isEmpty || parsedUrl != nil
     }
 
     var hasValidDateRange: Bool {
@@ -174,6 +181,7 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
     var hasValidInput: Bool {
         cleanTitle.isNotBlank
             && hasValidDateRange
+            && hasValidURL
             && selectedCalendarId != nil
     }
 
@@ -194,7 +202,8 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
     }
 
     func saveEvent() {
-        guard hasValidInput, let selectedCalendarId else { return }
+        guard !isSaving, hasValidInput, let selectedCalendarId else { return }
+        isSaving = true
 
         let save: Completable
         if let editingEvent {
@@ -253,8 +262,10 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
 
         save.observe(on: scheduler)
             .subscribe(onCompleted: { [weak self] in
+                self?.isSaving = false
                 self?.confirmClose()
             }, onError: { [weak self] error in
+                self?.isSaving = false
                 self?.error = error.unexpected
             })
             .disposed(by: disposeBag)

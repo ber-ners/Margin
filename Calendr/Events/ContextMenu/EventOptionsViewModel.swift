@@ -9,7 +9,6 @@ import AppKit
 import RxSwift
 
 enum EventAction: Equatable {
-    case open
     case link(EventLink, isInProgress: Bool)
     case skip
     case status(EventStatusAction)
@@ -18,8 +17,6 @@ enum EventAction: Equatable {
 
 enum EventStatusAction: Equatable {
     case accept
-    case maybe
-    case decline
 }
 
 class EventOptionsViewModel: BaseContextMenuViewModel<EventAction> {
@@ -47,13 +44,9 @@ class EventOptionsViewModel: BaseContextMenuViewModel<EventAction> {
 
         super.init(callback: callback)
 
-        if [.calendar, .menubar].contains(source) {
-            addItem(.open)
-
-            if let link = event.detectLink(using: workspace) {
-                addSeparator()
-                addItem(.link(link, isInProgress: event.isInProgress(using: dateProvider)))
-            }
+        if [.calendar, .menubar].contains(source),
+           let link = event.detectLink(using: workspace) {
+            addItem(.link(link, isInProgress: event.isInProgress(using: dateProvider)))
         }
 
         if source ~= .menubar {
@@ -66,12 +59,6 @@ class EventOptionsViewModel: BaseContextMenuViewModel<EventAction> {
 
             if event.status != .accepted {
                 addItem(.status(.accept))
-            }
-            if event.status != .maybe {
-                addItem(.status(.maybe))
-            }
-            if event.status != .declined {
-                addItem(.status(.decline))
             }
         }
 
@@ -86,8 +73,6 @@ class EventOptionsViewModel: BaseContextMenuViewModel<EventAction> {
     override func onAction(_ action: Action) -> Completable {
 
         switch action {
-        case .open:
-            break
         case .link(let link, _):
             workspace.open(link)
         case .skip:
@@ -120,10 +105,6 @@ private extension EventStatusAction {
         switch self {
         case .accept:
             return .accepted
-        case .maybe:
-            return .maybe
-        case .decline:
-            return .declined
         }
     }
 }
@@ -132,9 +113,6 @@ extension EventAction: ContextMenuAction {
 
     var icon: NSImage? {
         switch self {
-        case .open:
-            return Icons.Calendar.calendar
-
         case .link(let link, let isInProgress):
             let icon = if link.isMeeting {
                 isInProgress ? Icons.Event.video_fill : Icons.Event.video
@@ -147,10 +125,6 @@ extension EventAction: ContextMenuAction {
             return Icons.Event.skip
         case .status(.accept):
             return Icons.EventStatus.accepted.with(color: .systemGreen)
-        case .status(.maybe):
-            return Icons.EventStatus.maybe.with(color: .systemOrange)
-        case .status(.decline):
-            return Icons.EventStatus.declined.with(color: .systemRed)
         case .delete:
             return Icons.Event.delete
         }
@@ -158,18 +132,12 @@ extension EventAction: ContextMenuAction {
 
     var title: String {
         switch self {
-        case .open:
-            return Strings.Event.Action.open
         case .link(let link, _):
             return link.isMeeting ? Strings.Event.Action.join : link.url.host() ?? "???"
         case .skip:
             return Strings.Event.Action.skip
         case .status(.accept):
             return Strings.Event.Action.accept
-        case .status(.maybe):
-            return Strings.Event.Action.maybe
-        case .status(.decline):
-            return Strings.Event.Action.decline
         case .delete:
             return Strings.Event.Action.delete
         }
