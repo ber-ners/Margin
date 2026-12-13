@@ -19,3 +19,5 @@ references/
 *.pem
 *.cer
 *.xcuserstate
+__pycache__/
+*.py[cod]
