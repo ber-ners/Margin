@@ -363,7 +363,7 @@ private final class InboxCalendarService: MockCalendarServiceProvider {
     private(set) var reminderArgs: [CreateReminderArgs] = []
     private(set) var eventArgs: [CreateEventArgs] = []
 
-    override func createReminder(title: String, calendar: String, date: Date, isAllDay: Bool, notes: String?) -> Completable {
+    override func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
         reminderArgs.append((title, calendar, date, isAllDay, notes))
         return reminderResult
     }

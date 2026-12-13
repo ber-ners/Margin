@@ -12,6 +12,15 @@ import RxSwift
 import Testing
 @testable import Calendr
 
+private final class EmptyFocusStore: FocusStoring {
+    var sessions: Observable<[FocusSession]> { .just([]) }
+    func allSessions() throws -> [FocusSession] { [] }
+    func sessions(from start: Date, to end: Date) throws -> [FocusSession] { [] }
+    @discardableResult func create(_ session: FocusSession) throws -> FocusSession { session }
+    func update(_ session: FocusSession) throws {}
+    func delete(id: UUID) throws {}
+}
+
 @Suite("Workspace & Time-Blocking")
 struct WorkspaceViewModelTests {
 
@@ -127,7 +136,12 @@ struct WorkspaceViewModelTests {
         let task = try #require(vm.quickCaptureTask(title: "111"))
         let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
         let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
-        let split = WorkspaceSplitViewController(viewModel: vm)
+        let analytics = TimeAnalyticsService(
+            focusStore: EmptyFocusStore(),
+            dataProvider: vm.dataProvider,
+            dateProvider: dates
+        )
+        let split = WorkspaceSplitViewController(viewModel: vm, analyticsProvider: analytics)
         _ = split.view
         let sidebar = split.sidebarViewController
         let calendar = split.calendarViewController.view

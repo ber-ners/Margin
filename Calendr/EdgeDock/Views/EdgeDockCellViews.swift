@@ -964,12 +964,7 @@ extension EdgeDockMockModule {
             )
 
         case .pomodoro:
-            let mintColor = NSColor(
-                srgbRed: 62 / 255,
-                green: 184 / 255,
-                blue: 160 / 255,
-                alpha: 1
-            )
+            let mintColor = MarginTheme.pomodoroGreen
             return EdgeDockMockModule(
                 id: kind.rawValue,
                 kind: kind,

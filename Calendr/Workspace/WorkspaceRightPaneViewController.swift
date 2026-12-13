@@ -9,7 +9,6 @@
 //
 
 import AppKit
-import RxSwift
 
 final class WorkspaceRightPaneViewController: NSViewController {
 
@@ -17,10 +16,9 @@ final class WorkspaceRightPaneViewController: NSViewController {
 
     let calendarViewController: WorkspaceCalendarViewController
     private let analyticsViewController: AnalyticsWorkspaceViewController
-    private let switcher = NSSegmentedControl(labels: ["Calendar", "Analytics"], trackingMode: .selectOne, target: nil, action: nil)
     private var current: Pane = .calendar
 
-    private let disposeBag = DisposeBag()
+    private let paneMotion = MotionRunner()
 
     init(
         calendarViewController: WorkspaceCalendarViewController,
@@ -45,47 +43,60 @@ final class WorkspaceRightPaneViewController: NSViewController {
 
         addChild(calendarViewController)
         addChild(analyticsViewController)
-        for child in [calendarViewController, analyticsViewController] {
-            child.view.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child.view)
-            NSLayoutConstraint.activate([
-                child.view.topAnchor.constraint(equalTo: view.topAnchor),
-                child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                child.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-            ])
-        }
 
-        switcher.selectedSegment = Pane.calendar.rawValue
-        switcher.segmentStyle = .rounded
-        switcher.font = .systemFont(ofSize: 11, weight: .medium)
-        switcher.target = self
-        switcher.action = #selector(switchPane(_:))
-        switcher.translatesAutoresizingMaskIntoConstraints = false
-        switcher.setAccessibilityLabel("Workspace view")
-        view.addSubview(switcher)
+        calendarViewController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(calendarViewController.view)
         NSLayoutConstraint.activate([
-            switcher.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
-            switcher.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            switcher.widthAnchor.constraint(equalToConstant: 176)
+            calendarViewController.view.topAnchor.constraint(equalTo: view.topAnchor),
+            calendarViewController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            calendarViewController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            calendarViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        apply(calendarVisible: true)
+        analyticsViewController.view.wantsLayer = true
+        analyticsViewController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(analyticsViewController.view)
+        NSLayoutConstraint.activate([
+            analyticsViewController.view.topAnchor.constraint(equalTo: view.topAnchor, constant: 52),
+            analyticsViewController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            analyticsViewController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            analyticsViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        calendarViewController.onToggleAnalytics = { [weak self] in
+            guard let self else { return }
+            self.show(self.current == .calendar ? .analytics : .calendar)
+        }
+
+        apply(calendarVisible: true, animated: false)
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        paneMotion.finishAll()
     }
 
     func show(_ pane: Pane) {
-        switcher.selectedSegment = pane.rawValue
-        apply(calendarVisible: pane == .calendar)
+        guard pane != current else { return }
+        apply(calendarVisible: pane == .calendar, animated: true)
     }
 
-    @objc private func switchPane(_ sender: NSSegmentedControl) {
-        guard let pane = Pane(rawValue: sender.selectedSegment) else { return }
-        show(pane)
-    }
-
-    private func apply(calendarVisible: Bool) {
-        calendarViewController.view.isHidden = !calendarVisible
-        analyticsViewController.view.isHidden = calendarVisible
+    private func apply(calendarVisible: Bool, animated: Bool) {
         current = calendarVisible ? .calendar : .analytics
+        let canAnimate = animated && view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
+        calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
+
+        // Resume from the last displayed frame, including when a click reverses the fade.
+        let analytics = analyticsViewController.view
+        let start = analytics.alphaValue
+        let end: CGFloat = calendarVisible ? 0 : 1
+        let duration = canAnimate ? MarginMotion.selection.duration * abs(end - start) : 0
+        let timing = MarginMotion.Timing(duration: duration, easing: MarginMotion.easeInOutCubic)
+        paneMotion.run("analytics", timing: timing, update: { [weak self] progress in
+            let opacity = MarginMotion.lerp(start, end, progress)
+            analytics.alphaValue = opacity
+            analytics.isHidden = opacity == 0
+            self?.calendarViewController.setCalendarOpacity(1 - opacity)
+        })
     }
 }

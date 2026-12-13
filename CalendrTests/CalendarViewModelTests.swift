@@ -1341,6 +1341,52 @@ class CalendarViewModelTests {
         ])
     }
 
+    @Test func testUndatedReminders_appearInTodayEventListWithoutPollutingCalendarCells() throws {
+
+        var eventList: DateEvents?
+        viewModel.eventListObservable
+            .bind { eventList = $0 }
+            .disposed(by: disposeBag)
+
+        let initialUndated = EventModel.make(
+            id: "undated-1",
+            start: .make(year: 2021, month: 1, day: 1),
+            title: "Unscheduled Task",
+            isAllDay: true,
+            type: .reminder(completed: false),
+            calendar: calendarService.m_calendars[3],
+            isUndated: true
+        )
+        calendarService.m_undatedReminders = [initialUndated]
+        calendarsSubject.onNext(["4"])
+        dateSubject.onNext(.make(year: 2021, month: 1, day: 1))
+
+        #expect(eventList?.date == .make(year: 2021, month: 1, day: 1))
+        #expect(eventList?.events.map(\.id) == ["undated-1"])
+
+        let todayCell = try #require(lastValue?.first { $0.date == .make(year: 2021, month: 1, day: 1) })
+        #expect(!todayCell.events.contains(where: { $0.id == "undated-1" }))
+
+        let addedUndated = EventModel.make(
+            id: "undated-2",
+            start: .make(year: 2021, month: 1, day: 1),
+            title: "Quick Note",
+            isAllDay: true,
+            type: .reminder(completed: false),
+            calendar: calendarService.m_calendars[3],
+            isUndated: true
+        )
+        calendarService.m_undatedReminders = [initialUndated, addedUndated]
+        calendarService.changeObserver.onNext(())
+
+        #expect(eventList?.events.map(\.id) == ["undated-1", "undated-2"])
+
+        dateSubject.onNext(.make(year: 2021, month: 1, day: 2))
+
+        #expect(eventList?.date == .make(year: 2021, month: 1, day: 2))
+        #expect(eventList?.events.contains(where: { $0.isUndated }) != true)
+    }
+
     // MARK: - Helpers
 
     private func assertExpectedEvents<T, U: Collection<T> & Equatable>(

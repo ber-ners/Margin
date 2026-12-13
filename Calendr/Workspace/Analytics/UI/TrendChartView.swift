@@ -22,9 +22,11 @@ final class TrendChartView: NSView {
         let categories: [AnalyticsCategory]
         let matrix: [[CGFloat]]   // [bucket][category]
         let max: CGFloat
+        let steps: Int
+        let unit: AnalyticsDrawing.AxisUnit
 
         static let empty = ChartData(values: [], planned: [], labels: [], dates: [],
-                                     categories: [], matrix: [], max: 1)
+                                     categories: [], matrix: [], max: 1800, steps: 3, unit: .minutes)
     }
 
     private let runner = MotionRunner()
@@ -93,16 +95,27 @@ final class TrendChartView: NSView {
         let matrix = points.map { p in
             cats.map { cat in CGFloat(p.effectiveByCategory.first(where: { $0.category.id == cat.id })?.seconds ?? 0) }
         }
-        let peak = max((values + planned).max() ?? 0, 1)
-        let maxValue = niceCeil(peak)
+        let peak = (values + planned).max() ?? 0
+        let scale = AnalyticsDrawing.axisScale(forPeakSeconds: peak, defaultEmptySeconds: 1800)
 
         let newData = ChartData(values: values, planned: planned,
                                 labels: points.map { $0.label }, dates: points.map { $0.date },
-                                categories: cats, matrix: matrix, max: maxValue)
-        let current = interpolated(fromData, toData, progress)
+                                categories: cats, matrix: matrix,
+                                max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
+        let current: ChartData
+        if toData.values.isEmpty {
+            current = ChartData(values: Array(repeating: 0, count: values.count),
+                                planned: Array(repeating: 0, count: planned.count),
+                                labels: newData.labels, dates: newData.dates,
+                                categories: cats,
+                                matrix: Array(repeating: Array(repeating: 0, count: cats.count), count: values.count),
+                                max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
+        } else {
+            current = interpolated(fromData, toData, progress)
+        }
 
-        let slotWidth = (bounds.width - leftPad - rightPad) / CGFloat(max(1, points.count))
-        let newWidth = max(4, min(slotWidth * 0.6, 30))
+        let slotWidth = max(0, bounds.width - leftPad - rightPad) / CGFloat(max(1, points.count))
+        let newWidth = max(6, min(slotWidth * 0.48, 32))
 
         fromData = current
         toData = newData
@@ -110,10 +123,10 @@ final class TrendChartView: NSView {
         toWidth = newWidth
 
         if animated, window?.isVisible == true {
-            let p = progress
+            progress = 0
             runner.run("trend.bars", timing: MarginMotion.drop, update: { [weak self] t in
                 guard let self else { return }
-                self.progress = MarginMotion.lerp(p, 1, t)
+                self.progress = t
                 self.needsDisplay = true
             })
             runner.run("trend.width", timing: MarginMotion.reflow, update: { [weak self] t in
@@ -129,13 +142,14 @@ final class TrendChartView: NSView {
         }
 
         if let h = hoveredIndex, h >= points.count { hoveredIndex = nil }
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let slot = (bounds.width - leftPad - rightPad) / CGFloat(max(1, toData.values.count))
-        displayedWidth = max(4, min(slot * 0.6, 30))
+        let slot = max(0, bounds.width - leftPad - rightPad) / CGFloat(max(1, toData.values.count))
+        displayedWidth = max(6, min(slot * 0.48, 32))
         fromWidth = displayedWidth
         toWidth = displayedWidth
         tooltip.isHidden = true
@@ -167,18 +181,11 @@ final class TrendChartView: NSView {
         return ChartData(values: values, planned: planned,
                          labels: count == b.labels.count ? b.labels : [],
                          dates: count == b.dates.count ? b.dates : [],
-                         categories: b.categories, matrix: matrix, max: max)
+                         categories: b.categories, matrix: matrix,
+                         max: max, steps: b.steps, unit: b.unit)
     }
 
     private func currentData() -> ChartData { interpolated(fromData, toData, progress) }
-
-    private func niceCeil(_ value: CGFloat) -> CGFloat {
-        guard value > 0 else { return 1 }
-        let exp = pow(10, floor(log10(value)))
-        let normalized = value / exp
-        let step: CGFloat = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10
-        return step * exp
-    }
 
     // MARK: - Geometry
 
@@ -199,8 +206,10 @@ final class TrendChartView: NSView {
         case .day:
             return calendar.isDate(date, inSameDayAs: selectedDate)
         case .week:
-            return calendar.component(.yearForWeekOfYear, from: date) == calendar.component(.yearForWeekOfYear, from: selectedDate)
-                && calendar.component(.weekOfYear, from: date) == calendar.component(.weekOfYear, from: selectedDate)
+            var mondayFirst = calendar
+            mondayFirst.firstWeekday = 2
+            return mondayFirst.component(.yearForWeekOfYear, from: date) == mondayFirst.component(.yearForWeekOfYear, from: selectedDate)
+                && mondayFirst.component(.weekOfYear, from: date) == mondayFirst.component(.weekOfYear, from: selectedDate)
         case .month:
             return calendar.component(.year, from: date) == calendar.component(.year, from: selectedDate)
                 && calendar.component(.month, from: date) == calendar.component(.month, from: selectedDate)
@@ -216,6 +225,12 @@ final class TrendChartView: NSView {
             options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
     }
 
+    override func resetCursorRects() {
+        for frame in slotFrames(toData.values.count, in: plotRect()) {
+            addCursorRect(frame, cursor: .pointingHand)
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let data = currentData()
@@ -228,8 +243,11 @@ final class TrendChartView: NSView {
         if let hit, data.dates.indices.contains(hit) {
             let actual = data.values[hit]
             let plan = data.planned[hit]
+            let titleText = (period == .week)
+                ? weekAxisLabel(for: data.dates[hit], fallback: data.labels[hit])
+                : data.labels[hit]
             var lines: [NSAttributedString] = [
-                styled(data.labels[hit], font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText),
+                styled(titleText, font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText),
                 styled("计划 \(AnalyticsFormat.duration(TimeInterval(plan)))  ·  实际 \(AnalyticsFormat.duration(TimeInterval(actual)))",
                        font: .systemFont(ofSize: 11, weight: .regular), color: palette.secondaryText)
             ]
@@ -270,16 +288,23 @@ final class TrendChartView: NSView {
         let plot = plotRect()
         guard !plot.isEmpty else { return }
 
+        // Section title & right-aligned planned swatch.
+        AnalyticsDrawing.drawText("专注趋势",
+            at: NSPoint(x: 0, y: 12),
+            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                         .foregroundColor: palette.secondaryText])
+        drawLegend(rightEdge: plot.maxX, centerY: 12)
+
         // Y grid + labels.
-        let unit = axisUnit(data.max)
-        for i in 0...4 {
-            let frac = CGFloat(i) / 4
+        let steps = max(1, data.steps)
+        for i in 0...steps {
+            let frac = CGFloat(i) / CGFloat(steps)
             let y = plot.maxY - plot.height * frac
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
                 .foregroundColor: palette.subtleText
             ]
-            AnalyticsDrawing.drawText(axisLabel(data.max * frac, unit: unit),
+            AnalyticsDrawing.drawText(AnalyticsDrawing.axisLabel(forSeconds: data.max * frac, unit: data.unit),
                 at: NSPoint(x: leftPad - 8, y: y), attributes: attrs, align: .right)
             let line = NSBezierPath()
             line.move(to: NSPoint(x: leftPad, y: y))
@@ -297,115 +322,92 @@ final class TrendChartView: NSView {
 
         let slots = slotFrames(data.values.count, in: plot)
         let barW = displayedWidth
-        let actualW = max(3, barW * 0.62)
-        let selectedBand = palette.nestedOverlay
+        let actualW = barW
+        let topRadius = min(4, actualW / 2)
+        let bottomRadius = min(2, actualW / 2)
 
         for (i, slot) in slots.enumerated() {
             let centerX = slot.midX
-            if isSelected(data.dates.indices.contains(i) ? data.dates[i] : selectedDate) {
-                var band = slot.insetBy(dx: 1, dy: 0)
-                band = CGRect(x: band.minX, y: plot.minY, width: band.width, height: plot.height)
-                if i % 2 == 0 { selectedBand.setFill() } else { selectedBand.withAlphaComponent(0.6).setFill() }
+            let selectedSlot = period != .day && isSelected(data.dates.indices.contains(i) ? data.dates[i] : selectedDate)
+            if hoveredIndex == i {
+                let band = CGRect(x: slot.minX + 1, y: plot.minY, width: max(0, slot.width - 2), height: plot.height)
+                palette.nestedOverlay.setFill()
                 NSBezierPath(roundedRect: band, xRadius: 5, yRadius: 5).fill()
             }
 
             let planH = plot.height * min(1, data.planned[i] / data.max)
             if planH > 0.5 {
-                let planRect = CGRect(x: centerX - barW / 2, y: plot.minY, width: barW, height: planH)
-                palette.nestedOverlay.withAlphaComponent(0.9).setFill()
-                NSBezierPath(cgPath: AnalyticsDrawing.topRoundedRect(planRect, radius: 4)).fill()
-                // Target cap line — visually distinct from actual categories.
-                let cap = NSBezierPath()
-                cap.move(to: NSPoint(x: planRect.minX, y: planRect.maxY - 0.5))
-                cap.line(to: NSPoint(x: planRect.maxX, y: planRect.maxY - 0.5))
-                cap.lineWidth = 2
-                palette.warningOrange.withAlphaComponent(0.75).setStroke()
-                cap.stroke()
+                let planRect = CGRect(x: centerX - barW / 2, y: plot.maxY - planH, width: barW, height: planH)
+                palette.plannedBar.setFill()
+                NSBezierPath(cgPath: AnalyticsDrawing.topRoundedRect(planRect, radius: topRadius)).fill()
             }
 
             // Actual stacked column (never clipped to plan).
-            var y = plot.minY
-            let total = data.values[i]
-            if total > 0 {
-                for (j, cat) in data.categories.enumerated() {
-                    let seg = data.matrix[i][j]
-                    guard seg > 0 else { continue }
-                    let h = plot.height * (seg / data.max)
-                    let rect = CGRect(x: centerX - actualW / 2, y: y, width: actualW, height: h)
-                    let color = palette.categoryColor(cat.colorHex)
-                    let dimmed: CGFloat = (hoveredIndex == nil || hoveredIndex == i) ? 1 : 0.55
-                    color.withAlphaComponent(dimmed).setFill()
-                    let isTop = y + h >= plot.minY + plot.height * (total / data.max) - 0.5
-                    let path = isTop
-                        ? AnalyticsDrawing.topRoundedRect(rect, radius: min(4, actualW / 2))
-                        : AnalyticsDrawing.roundedRect(rect, radius: 0)
-                    NSBezierPath(cgPath: path).fill()
-                    y += h
-                }
+            var y = plot.maxY
+            let segments: [(cat: AnalyticsCategory, value: CGFloat)] = data.categories.enumerated().compactMap { j, cat in
+                let seg = data.matrix[i][j]
+                return seg > 0 ? (cat, seg) : nil
             }
-
-            if hoveredIndex == i {
-                let ring = NSBezierPath(roundedRect: slot.insetBy(dx: 0.5, dy: 0), xRadius: 5, yRadius: 5)
-                ring.lineWidth = 1
-                palette.hairline.setStroke()
-                ring.stroke()
+            for (idx, seg) in segments.enumerated() {
+                let h = plot.height * (seg.value / data.max)
+                y -= h
+                let rect = CGRect(x: centerX - actualW / 2, y: y, width: actualW, height: h)
+                let color = palette.categoryColor(seg.cat.colorHex)
+                let dimmed: CGFloat = (hoveredIndex == nil || hoveredIndex == i) ? 1 : 0.55
+                color.withAlphaComponent(dimmed).setFill()
+                let isBottom = idx == 0
+                let isTop = idx == segments.count - 1
+                let path: CGPath
+                if isTop && isBottom {
+                    path = AnalyticsDrawing.roundedRect(rect, radius: topRadius)
+                } else if isTop {
+                    path = AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)
+                } else if isBottom {
+                    path = AnalyticsDrawing.bottomRoundedRect(rect, radius: bottomRadius)
+                } else {
+                    path = AnalyticsDrawing.roundedRect(rect, radius: 0)
+                }
+                NSBezierPath(cgPath: path).fill()
             }
 
             // X labels; sample when crowded.
             let stride = data.values.count > 16 ? 3 : (data.values.count > 9 ? 2 : 1)
             if i % stride == 0 && data.labels.indices.contains(i) {
-                AnalyticsDrawing.drawText(data.labels[i],
+                let labelText = (period == .week && data.dates.indices.contains(i))
+                    ? weekAxisLabel(for: data.dates[i], fallback: data.labels[i])
+                    : data.labels[i]
+                AnalyticsDrawing.drawText(labelText,
                     at: NSPoint(x: centerX, y: bounds.height - bottomPad / 2 - 1),
-                    attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.subtleText],
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 10.5, weight: selectedSlot ? .semibold : .regular),
+                        .foregroundColor: selectedSlot ? palette.primaryText : palette.subtleText
+                    ],
                     align: .center)
             }
         }
-
-        drawLegend(in: CGRect(x: leftPad, y: 4, width: plot.width, height: 18))
     }
 
-    private func drawLegend(in rect: CGRect) {
-        var x = rect.minX
+    private func weekAxisLabel(for date: Date, fallback: String) -> String {
+        let idx = (calendar.component(.weekday, from: date) - 1 + 7) % 7
+        if Locale.preferredLanguages.first?.hasPrefix("zh") == true {
+            return ["日", "一", "二", "三", "四", "五", "六"][idx]
+        }
+        if calendar.shortWeekdaySymbols.indices.contains(idx) {
+            return calendar.shortWeekdaySymbols[idx]
+        }
+        return fallback
+    }
+
+    private func drawLegend(rightEdge: CGFloat, centerY: CGFloat) {
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.secondaryText
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+            .foregroundColor: palette.subtleText
         ]
-        // Planned cap swatch.
-        let cap = NSBezierPath()
-        cap.move(to: NSPoint(x: x, y: rect.midY))
-        cap.line(to: NSPoint(x: x + 16, y: rect.midY))
-        cap.lineWidth = 2
-        palette.warningOrange.withAlphaComponent(0.75).setStroke()
-        cap.stroke()
-        x += 21
-        AnalyticsDrawing.drawText("计划", at: NSPoint(x: x, y: rect.midY), attributes: attrs)
-        x += (("计划" as NSString).size(withAttributes: attrs)).width + 14
-
-        for cat in toData.categories {
-            let dot = NSRect(x: x, y: rect.midY - 4, width: 8, height: 8)
-            palette.categoryColor(cat.colorHex).setFill()
-            NSBezierPath(roundedRect: dot, xRadius: 2, yRadius: 2).fill()
-            x += 12
-            let name = cat.name
-            AnalyticsDrawing.drawText(name, at: NSPoint(x: x, y: rect.midY), attributes: attrs)
-            x += (name as NSString).size(withAttributes: attrs).width + 12
-            if x > rect.maxX - 40 { break }
-        }
-    }
-
-    private enum Unit { case seconds, minutes, hours }
-
-    private func axisUnit(_ max: CGFloat) -> Unit {
-        if max >= 3600 { return .hours }
-        if max >= 60 { return .minutes }
-        return .seconds
-    }
-
-    private func axisLabel(_ value: CGFloat, unit: Unit) -> String {
-        let v = Int(value.rounded())
-        switch unit {
-        case .hours: return "\(v)h"
-        case .minutes: return "\(v)m"
-        case .seconds: return "\(v)s"
-        }
+        let label = "计划"
+        let textW = (label as NSString).size(withAttributes: attrs).width
+        AnalyticsDrawing.drawText(label, at: NSPoint(x: rightEdge, y: centerY), attributes: attrs, align: .right)
+        let swatch = NSRect(x: rightEdge - textW - 13, y: centerY - 4, width: 8, height: 8)
+        palette.plannedBar.setFill()
+        NSBezierPath(roundedRect: swatch, xRadius: 2, yRadius: 2).fill()
     }
 }

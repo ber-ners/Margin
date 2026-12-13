@@ -107,14 +107,27 @@ struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
     var alertOffset: TimeInterval? = nil
 }
 
+struct WorkspaceFocusBlockItem: Equatable, Identifiable, Sendable {
+    let id: UUID
+    var listId: UUID?
+    var taskId: UUID?
+    var title: String
+    var startDate: Date
+    var endDate: Date
+    var isActive: Bool
+    var notes: String?
+}
+
 enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
     case timeBlock(WorkspaceTimeBlockItem)
     case event(WorkspaceCalendarEventItem)
+    case focusSession(WorkspaceFocusBlockItem)
 
     var id: String {
         switch self {
         case .timeBlock(let block): return "tb:\(block.id.uuidString)"
         case .event(let event): return "ev:\(event.id.uuidString)"
+        case .focusSession(let focus): return focus.isActive ? "fs-live:\(focus.id.uuidString)" : "fs:\(focus.id.uuidString)"
         }
     }
 
@@ -122,6 +135,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.id
         case .event(let event): return event.id
+        case .focusSession(let focus): return focus.id
         }
     }
 
@@ -129,6 +143,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.listId
         case .event(let event): return event.listId
+        case .focusSession(let focus): return focus.listId ?? AnalyticsCategory.uncategorized.id
         }
     }
 
@@ -136,6 +151,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.title
         case .event(let event): return event.title
+        case .focusSession(let focus): return focus.title
         }
     }
 
@@ -143,6 +159,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.startDate
         case .event(let event): return event.startDate
+        case .focusSession(let focus): return focus.startDate
         }
     }
 
@@ -150,12 +167,13 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.endDate
         case .event(let event): return event.endDate
+        case .focusSession(let focus): return focus.endDate
         }
     }
 
     var isAllDay: Bool {
         switch self {
-        case .timeBlock: return false
+        case .timeBlock, .focusSession: return false
         case .event(let event): return event.isAllDay
         }
     }
@@ -163,7 +181,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
     var isCompleted: Bool {
         switch self {
         case .timeBlock(let block): return block.isCompleted
-        case .event: return false
+        case .event, .focusSession: return false
         }
     }
 
@@ -171,6 +189,7 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         switch self {
         case .timeBlock(let block): return block.notes
         case .event(let event): return event.notes
+        case .focusSession(let focus): return focus.notes
         }
     }
 
@@ -179,10 +198,21 @@ enum WorkspaceCalendarItem: Equatable, Identifiable, Sendable {
         return false
     }
 
+    var isFocusSession: Bool {
+        if case .focusSession = self { return true }
+        return false
+    }
+
+    var isActiveFocus: Bool {
+        if case .focusSession(let focus) = self { return focus.isActive }
+        return false
+    }
+
     var alertOffset: TimeInterval? {
         switch self {
         case .timeBlock(let block): return block.alertOffset
         case .event(let event): return event.alertOffset
+        case .focusSession: return nil
         }
     }
 }

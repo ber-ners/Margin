@@ -31,7 +31,7 @@ protocol CalendarServiceProviding {
     func dueAndOverdueReminders(on date: Date, calendars: [String]) -> Single<[EventModel]>
     func undatedIncompleteReminders(calendars: [String]) -> Single<[EventModel]>
 
-    func createReminder(title: String, calendar: String, date: Date, isAllDay: Bool, notes: String?) -> Completable
+    func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable
     func updateReminder(
         id: String, title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?, updateDueDate: Bool
     ) -> Completable

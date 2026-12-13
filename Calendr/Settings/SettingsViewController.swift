@@ -6,6 +6,7 @@
 //
 
 import Cocoa
+import KeyboardShortcuts
 import RxSwift
 
 enum SettingsTab: Int, CaseIterable {
@@ -108,6 +109,8 @@ final class SettingsViewController: NSViewController {
     private var selection: SettingsTab = .general
     private var displayed: NSViewController?
 
+    var selectedTab: SettingsTab { selection }
+
     init(
         settingsViewModel: SettingsViewModel,
         calendarsViewModel: CalendarListViewModel,
@@ -191,9 +194,22 @@ final class SettingsViewController: NSViewController {
         document.width(equalTo: clip.widthAnchor, priority: .defaultLow)
 
         keyboard.listen(in: self) { [weak self] event, key in
-            guard case .escape = key else { return event }
-            self?.view.window?.performClose(nil)
-            return nil
+            guard let self, let window = self.view.window, window.attachedSheet == nil else {
+                return event
+            }
+            switch key {
+            case .command(.char("w")):
+                window.performClose(nil)
+                return nil
+            case .escape:
+                if window.firstResponder is NSTextView || window.firstResponder is KeyboardShortcuts.RecorderCocoa {
+                    return event
+                }
+                window.performClose(nil)
+                return nil
+            default:
+                return event
+            }
         }
         select(selection)
     }
@@ -230,9 +246,13 @@ final class SettingsViewController: NSViewController {
         }
     }
 
+    func setPresented(_ presented: Bool) {
+        settingsViewModel.toggleIsPresented.onNext(presented)
+    }
+
     override func viewWillAppear() {
         super.viewWillAppear()
-        settingsViewModel.toggleIsPresented.onNext(true)
+        setPresented(true)
         settingsViewModel.windowDidBecomeKey()
     }
 
@@ -241,6 +261,7 @@ final class SettingsViewController: NSViewController {
         if let window = view.window {
             window.contentMinSize = NSSize(width: 660, height: 410)
             window.styleMask.insert(.resizable)
+            notificationCenter.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
             notificationCenter.addObserver(
                 self, selector: #selector(becameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window
             )
@@ -255,7 +276,7 @@ final class SettingsViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         notificationCenter.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        settingsViewModel.toggleIsPresented.onNext(false)
+        setPresented(false)
     }
 }
 

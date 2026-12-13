@@ -168,6 +168,30 @@ class CalendarViewModel {
         .distinctUntilChanged()
         .share(replay: 1)
 
+        // Get undated incomplete tasks/notes for the menu bar event list
+        let undatedRemindersObservable = enabledCalendars
+            .startWith([])
+            .repeat(when: calendarService.changeObservable)
+            .flatMapLatest { calendars -> Single<[EventModel]> in
+                guard !calendars.isEmpty else { return .just([]) }
+                return calendarService.undatedIncompleteReminders(calendars: calendars)
+                    .catchAndReturn([])
+            }
+            .distinctUntilChanged()
+            .share(replay: 1)
+
+        let filteredUndatedRemindersObservable = Observable.combineLatest(
+            undatedRemindersObservable,
+            searchObservable
+        )
+        .map { reminders, searchTerm in
+            reminders.filter {
+                searchTerm.isBlank || EventSearch.search(searchTerm, in: $0)
+            }
+        }
+        .distinctUntilChanged()
+        .share(replay: 1)
+
         let filteredEventsObservable = Observable.combineLatest(
             eventsObservable,
             settings.showDeclinedEvents,
@@ -439,16 +463,18 @@ class CalendarViewModel {
                 hasSearchObservable,
                 filteredEventsObservable,
                 showInvitesObservable,
-                filteredInvitesObservable
+                filteredInvitesObservable,
+                filteredUndatedRemindersObservable
             )
-            .compactMap { cellViewModels, hasSearch, filteredEvents, showInvites, filteredInvites in
+            .compactMap { cellViewModels, hasSearch, filteredEvents, showInvites, filteredInvites, filteredUndated in
 
                 if showInvites, let filteredInvites {
                     return DateEvents(date: .distantPast, events: filteredInvites.suffix(Constants.maxSearchResults))
                 }
 
                 if hasSearch, let filteredEvents {
-                    return DateEvents(date: .distantPast, events: filteredEvents.suffix(Constants.maxSearchResults))
+                    let combined = filteredEvents + filteredUndated
+                    return DateEvents(date: .distantPast, events: Array(combined.suffix(Constants.maxSearchResults)))
                 }
 
                 guard
@@ -469,7 +495,7 @@ class CalendarViewModel {
                         }
                     }
 
-                return DateEvents(date: focused.date, events: overdue + focused.events)
+                return DateEvents(date: focused.date, events: overdue + filteredUndated + focused.events)
             }
             .distinctUntilChanged()
             .share(replay: 1)

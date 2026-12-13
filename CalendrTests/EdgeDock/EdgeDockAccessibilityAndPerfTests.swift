@@ -228,6 +228,273 @@ struct EdgeDockAccessibilityAndPerfTests {
         #expect(ceil(host.fittingSize.height) <= eventsHeight + 1)
         host.refreshAppearance()
     }
+
+    @MainActor @Test func eventsBubbleHoverAndClickWorkWithoutActiveApp() throws {
+        _ = NSApplication.shared
+
+        let calendar = Calendar.gregorian.with(timeZone: .utc)
+        let list = CalendarModel.make(id: "selected", color: .systemBlue)
+        let morning = EventModel.make(
+            id: "morning",
+            start: .make(year: 2026, month: 12, day: 13, hour: 4, minute: 30, timeZone: .utc),
+            title: "Morning",
+            calendar: list
+        )
+        let debugging = EventModel.make(
+            id: "debugging",
+            start: .make(year: 2026, month: 12, day: 13, hour: 15, timeZone: .utc),
+            title: "debugging",
+            calendar: list
+        )
+        let state = EdgeDockEventsState(
+            todayEvents: [morning, debugging],
+            remainingTodayCount: 1,
+            nextEvent: debugging,
+            nextEventCountdownText: "6h"
+        )
+
+        let panel = BubblePanel(allowsKeyFocus: false)
+        defer { panel.orderOut(nil) }
+
+        let eventsView = EventsModuleBubbleView()
+        panel.contentContainerView.addSubview(eventsView)
+        eventsView.edges(equalTo: panel.contentContainerView)
+        eventsView.configure(with: state, hasCalendarAccess: true, calendar: calendar)
+
+        panel.setFrame(CGRect(x: -1024, y: 100, width: 280, height: 340), display: true)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+
+        let upNextView = try #require(findSubview(in: eventsView, identifier: "edgeDock.events.upNext"))
+        let rowView = try #require(findSubview(in: eventsView, identifier: "edgeDock.events.item.0"))
+
+        #expect(upNextView.acceptsFirstMouse(for: nil))
+        #expect(rowView.acceptsFirstMouse(for: nil))
+
+        for interactiveView in [upNextView, rowView] {
+            interactiveView.updateTrackingAreas()
+            #expect(interactiveView.trackingAreas.contains { area in
+                area.options.contains(.activeAlways) && !area.options.contains(.activeInActiveApp)
+            })
+        }
+
+        let upNextChild = try #require(upNextView.subviews.first)
+        let upNextPoint = upNextChild.convert(
+            CGPoint(x: upNextChild.bounds.midX, y: upNextChild.bounds.midY),
+            to: upNextView.superview
+        )
+        #expect(upNextView.hitTest(upNextPoint) === upNextView)
+
+        let rowChild = try #require(rowView.subviews.first)
+        let rowPoint = rowChild.convert(
+            CGPoint(x: rowChild.bounds.midX, y: rowChild.bounds.midY),
+            to: rowView.superview
+        )
+        #expect(rowView.hitTest(rowPoint) === rowView)
+
+        var revealedIds: [String] = []
+        eventsView.onRevealEvent = { revealedIds.append($0.id) }
+
+        for (index, targetView) in [rowView, upNextView].enumerated() {
+            let windowPoint = targetView.convert(
+                CGPoint(x: targetView.bounds.midX, y: targetView.bounds.midY),
+                to: nil
+            )
+            let down = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: index + 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            panel.sendEvent(down)
+        }
+
+        #expect(revealedIds == ["morning", "debugging"])
+    }
+
+    @MainActor @Test func tasksBubbleQuickAddTriggerSwitchesToInlineInputAndCreatesUnscheduledItem() throws {
+        _ = NSApplication.shared
+
+        let calendar = Calendar.gregorian.with(timeZone: .utc)
+        let now: Date = .make(year: 2026, month: 12, day: 13, hour: 9, timeZone: .utc)
+        let list = CalendarModel.make(id: "selected", color: .systemBlue)
+        let todayTask = EventModel.make(
+            id: "today",
+            start: .make(year: 2026, month: 12, day: 13, hour: 15, timeZone: .utc),
+            title: "debugging",
+            type: .reminder(completed: false),
+            calendar: list
+        )
+        let initialState = EdgeDockTasksState(
+            todayReminders: [todayTask],
+            overdueReminders: [],
+            undatedReminders: []
+        )
+
+        let panel = BubblePanel(allowsKeyFocus: false)
+        defer { panel.orderOut(nil) }
+
+        let tasksView = TasksModuleBubbleView()
+        panel.contentContainerView.addSubview(tasksView)
+        tasksView.edges(equalTo: panel.contentContainerView)
+        tasksView.configure(with: initialState, hasReminderAccess: true, referenceDate: now, calendar: calendar)
+
+        panel.setFrame(CGRect(x: -1024, y: 100, width: 280, height: 340), display: true)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+
+        let triggerView = try #require(findSubview(in: tasksView, identifier: "edgeDock.tasks.quickAddButton"))
+        let inputField = try #require(findSubview(in: tasksView, identifier: "edgeDock.tasks.quickAddField") as? NSTextField)
+
+        #expect(!tasksView.isQuickAddActive)
+        #expect(!triggerView.isHiddenOrHasHiddenAncestor)
+        #expect(triggerView.acceptsFirstMouse(for: nil))
+        triggerView.updateTrackingAreas()
+        #expect(triggerView.trackingAreas.contains { area in
+            area.options.contains(.activeAlways) && !area.options.contains(.activeInActiveApp)
+        })
+        let triggerChild = try #require(triggerView.subviews.first)
+        let triggerHitPoint = triggerChild.convert(
+            CGPoint(x: triggerChild.bounds.midX, y: triggerChild.bounds.midY),
+            to: triggerView.superview
+        )
+        #expect(triggerView.hitTest(triggerHitPoint) === triggerView)
+        #expect(inputField.isHiddenOrHasHiddenAncestor)
+        #expect(tasksView.textInputResponder == nil)
+
+        let collapsedHeight = tasksView.preferredContentHeight(maxHeight: 600)
+
+        var focusedResponders: [NSResponder] = []
+        tasksView.onFocusRequest = { focusedResponders.append($0) }
+
+        let triggerWindowPoint = triggerView.convert(
+            CGPoint(x: triggerView.bounds.midX, y: triggerView.bounds.midY),
+            to: nil
+        )
+        let clickTrigger = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: triggerWindowPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        panel.sendEvent(clickTrigger)
+
+        #expect(tasksView.isQuickAddActive)
+        #expect(triggerView.isHidden)
+        #expect(!inputField.isHiddenOrHasHiddenAncestor)
+        #expect(focusedResponders.last === inputField)
+        #expect(tasksView.textInputResponder === inputField)
+        #expect(inputField.placeholderString == Strings.EdgeDock.Tasks.quickAddPlaceholder)
+        #expect(tasksView.preferredContentHeight(maxHeight: 600) == collapsedHeight)
+
+        var createdTitles: [String] = []
+        tasksView.onQuickCreateUnscheduledTask = { createdTitles.append($0) }
+
+        inputField.stringValue = "   \n "
+        #expect(tasksView.control(inputField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(createdTitles.isEmpty)
+
+        inputField.stringValue = " 买牛奶 "
+        #expect(tasksView.control(inputField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(createdTitles == ["买牛奶"])
+        #expect(inputField.stringValue.isEmpty)
+        #expect(tasksView.isQuickAddActive)
+
+        #expect(findSubview(in: tasksView, identifier: "edgeDock.tasks.quickAddCancel") != nil)
+
+        inputField.stringValue = "随记内容"
+        tasksView.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: inputField))
+        let submitButton = try #require(findSubview(in: tasksView, identifier: "edgeDock.tasks.quickAddSubmit") as? NSButton)
+        submitButton.performClick(nil)
+        #expect(createdTitles == ["买牛奶", "随记内容"])
+        #expect(inputField.stringValue.isEmpty)
+        #expect(tasksView.isQuickAddActive)
+
+        var endFocusCount = 0
+        tasksView.onQuickAddEndFocus = { endFocusCount += 1 }
+        let cancelButton = try #require(findSubview(in: tasksView, identifier: "edgeDock.tasks.quickAddCancel") as? NSButton)
+        cancelButton.performClick(nil)
+        #expect(!tasksView.isQuickAddActive)
+        #expect(!triggerView.isHidden)
+        #expect(inputField.isHiddenOrHasHiddenAncestor)
+        #expect(endFocusCount == 1)
+
+        tasksView.beginQuickAdd(requestFocus: false)
+        inputField.stringValue = "未提交草稿"
+        var escapeCount = 0
+        tasksView.onEscape = { escapeCount += 1 }
+        #expect(tasksView.control(inputField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(!tasksView.isQuickAddActive)
+        #expect(inputField.stringValue.isEmpty)
+        #expect(escapeCount == 1)
+
+        tasksView.beginQuickAdd(requestFocus: false)
+        let unscheduled = EventModel.make(
+            id: "new-unscheduled",
+            start: now,
+            title: "买牛奶",
+            type: .reminder(completed: false),
+            calendar: list,
+            isUndated: true
+        )
+        tasksView.configure(
+            with: EdgeDockTasksState(
+                todayReminders: [todayTask],
+                overdueReminders: [],
+                undatedReminders: [unscheduled]
+            ),
+            hasReminderAccess: true,
+            referenceDate: now,
+            calendar: calendar
+        )
+        #expect(tasksView.isQuickAddActive)
+        let unscheduledTitle = try #require(findSubview(in: tasksView, identifier: "edgeDock.tasks.title.1") as? NSTextField)
+        #expect(unscheduledTitle.stringValue == "买牛奶")
+
+        let host = EdgeDockBubbleHostView(frame: NSRect(x: 0, y: 0, width: 280, height: 400))
+        host.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        let fixture = DashboardPerformanceFixture()
+        fixture.subscribe()
+        let snapshot = try #require(fixture.latest)
+
+        var hostFocusedResponders: [NSResponder] = []
+        host.onFocusRequest = { hostFocusedResponders.append($0) }
+        host.configure(kind: .tasks, snapshot: snapshot)
+        #expect(host.textInputResponder == nil)
+
+        host.beginTasksQuickAdd()
+        #expect(host.textInputResponder != nil)
+        #expect(hostFocusedResponders.count == 1)
+
+        host.configure(kind: .events, snapshot: snapshot)
+        host.configure(kind: .tasks, snapshot: snapshot)
+        #expect(host.textInputResponder == nil)
+    }
+}
+
+@MainActor
+private func findSubview(in root: NSView, identifier: String) -> NSView? {
+    if root.accessibilityIdentifier() == identifier {
+        return root
+    }
+    for subview in root.subviews {
+        if let match = findSubview(in: subview, identifier: identifier) {
+            return match
+        }
+    }
+    return nil
 }
 
 private struct PerformanceSettings: EdgeDockSettings {
@@ -235,6 +502,7 @@ private struct PerformanceSettings: EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { enabled.asObservable() }
     let edgeDockShowLunar = Observable.just(false)
     let edgeDockShowUndatedReminders = Observable.just(true)
+    let edgeDockGlassOpacity = Observable.just(78)
 }
 
 private final class DashboardPerformanceFixture {

@@ -20,9 +20,11 @@ final class DistributionView: NSView {
     private var displayedRatios: [CGFloat] = []
     private var targetRatios: [CGFloat] = []
     private var hoveredId: UUID?
+    private var hoveredClear = false
 
     private let barInset: CGFloat = 2
-    private let barHeight: CGFloat = 16
+    private let barTop: CGFloat = 30
+    private let barHeight: CGFloat = 8
     private let rowHeight: CGFloat = 28
 
     init(palette: AnalyticsPalette) {
@@ -67,12 +69,17 @@ final class DistributionView: NSView {
             runner.cancel("dist.bar")
             displayedRatios = targets
         }
+        if let id = filterCategoryId, !distribution.contains(where: { $0.id == id }) {
+            hoveredClear = false
+        }
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         hoveredId = nil
+        hoveredClear = false
     }
 
     override func viewDidHide() {
@@ -98,14 +105,17 @@ final class DistributionView: NSView {
     /// one-to-one correspondence with `categories`. Carry the category id on
     /// every segment instead of relying on the array index.
     private func barSegments() -> [BarSegment] {
-        let width = bounds.width - barInset * 2
+        let nonZeroCount = categories.indices.filter { $0 < displayedRatios.count && displayedRatios[$0] > 0 }.count
+        let gap: CGFloat = nonZeroCount > 1 ? 2 : 0
+        let totalGap = gap * CGFloat(max(0, nonZeroCount - 1))
+        let width = max(0, bounds.width - barInset * 2 - totalGap)
         var segments: [BarSegment] = []
         var x = barInset
         for (i, cat) in categories.enumerated() {
             guard i < displayedRatios.count, displayedRatios[i] > 0 else { continue }
             let w = width * displayedRatios[i]
-            segments.append(BarSegment(id: cat.id, rect: CGRect(x: x, y: 8, width: w, height: barHeight)))
-            x += w
+            segments.append(BarSegment(id: cat.id, rect: CGRect(x: x, y: barTop, width: w, height: barHeight)))
+            x += w + gap
         }
         return segments
     }
@@ -114,40 +124,82 @@ final class DistributionView: NSView {
     /// directly from `categories` in order, so their position is stable too.
     private func categoryId(at point: NSPoint) -> UUID? {
         for segment in barSegments() where segment.rect.contains(point) { return segment.id }
-        guard point.y > 8 + barHeight + 6 else { return nil }
-        let row = Int((point.y - (8 + barHeight + 12)) / rowHeight)
+        guard point.y >= barTop + barHeight + 12 else { return nil }
+        let row = Int((point.y - (barTop + barHeight + 12)) / rowHeight)
         guard categories.indices.contains(row) else { return nil }
         return categories[row].id
     }
 
+    private func clearFilterRect() -> CGRect? {
+        guard filterCategoryId != nil else { return nil }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
+        let size = ("清除筛选" as NSString).size(withAttributes: attrs)
+        return CGRect(x: bounds.width - 2 - size.width - 6, y: 12 - size.height / 2 - 3,
+                      width: size.width + 10, height: size.height + 6)
+    }
+
+    private func rowRect(for index: Int) -> CGRect {
+        CGRect(x: 0, y: barTop + barHeight + 12 + CGFloat(index) * rowHeight,
+               width: bounds.width, height: rowHeight - 2)
+    }
+
+    override func resetCursorRects() {
+        if let clearRect = clearFilterRect() {
+            addCursorRect(clearRect, cursor: .pointingHand)
+        }
+        for segment in barSegments() {
+            addCursorRect(segment.rect, cursor: .pointingHand)
+        }
+        for (i, _) in categories.enumerated() {
+            let rect = rowRect(for: i)
+            guard rect.maxY <= bounds.height + 4 else { break }
+            addCursorRect(rect, cursor: .pointingHand)
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        let id = categoryId(at: convert(event.locationInWindow, from: nil))
-        guard id != hoveredId else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let clear = clearFilterRect()?.contains(p) == true
+        let id = clear ? nil : categoryId(at: p)
+        guard id != hoveredId || clear != hoveredClear else { return }
         hoveredId = id
+        hoveredClear = clear
         needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
         hoveredId = nil
+        hoveredClear = false
         needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let id = categoryId(at: convert(event.locationInWindow, from: nil)) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if clearFilterRect()?.contains(p) == true {
+            onSelectCategory?(nil)
+            return
+        }
+        guard let id = categoryId(at: p) else { return }
         onSelectCategory?(filterCategoryId == id ? nil : id)
     }
 
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+        AnalyticsDrawing.drawText("时间分布", at: NSPoint(x: 2, y: 12), attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: palette.secondaryText
-        ]
-        AnalyticsDrawing.drawText("时间分布", at: NSPoint(x: 2, y: bounds.height - 8), attributes: titleAttrs)
+        ])
+
+        if filterCategoryId != nil {
+            AnalyticsDrawing.drawText("清除筛选", at: NSPoint(x: bounds.width - 2, y: 12), attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: hoveredClear ? palette.primaryText : palette.secondaryText
+            ], align: .right)
+        }
 
         // Track.
-        let track = NSRect(x: barInset, y: 8, width: bounds.width - barInset * 2, height: barHeight)
+        let track = NSRect(x: barInset, y: barTop, width: bounds.width - barInset * 2, height: barHeight)
         palette.nestedOverlay.setFill()
         NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2).fill()
 
@@ -156,7 +208,7 @@ final class DistributionView: NSView {
             let rect = segment.rect
             let selected = filterCategoryId == cat.id
             let dim: CGFloat = (filterCategoryId == nil || selected || hoveredId == nil || hoveredId == cat.id) ? 1 : 0.4
-            let color = palette.categoryColor(cat.colorHex).withAlphaComponent(selected ? 1 : 0.85 * dim)
+            let color = palette.categoryColor(cat.category.colorHex).withAlphaComponent(selected ? 1 : 0.85 * dim)
             color.setFill()
             let radius = min(barHeight / 2, rect.width / 2)
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
@@ -170,13 +222,15 @@ final class DistributionView: NSView {
         }
 
         guard !categories.isEmpty else {
-            AnalyticsDrawing.drawText("暂无分布数据", at: NSPoint(x: bounds.midX, y: 8 + barHeight + 24),
+            let emptyCenterY = (barTop + barHeight + bounds.height) / 2
+            AnalyticsDrawing.drawText("暂无分布数据", at: NSPoint(x: bounds.midX, y: emptyCenterY),
                 attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.subtleText], align: .center)
             return
         }
 
-        var y: CGFloat = 8 + barHeight + 14
+        var y: CGFloat = barTop + barHeight + 12
         for cat in categories {
+            guard y + rowHeight <= bounds.height + 4 else { break }
             let selected = filterCategoryId == cat.id
             let dim: CGFloat = (filterCategoryId == nil || selected || hoveredId == nil || hoveredId == cat.id) ? 1 : 0.45
 
@@ -187,19 +241,19 @@ final class DistributionView: NSView {
                              xRadius: 5, yRadius: 5).fill()
             }
 
-            let dot = NSRect(x: 8, y: y + rowHeight / 2 - 5, width: 10, height: 10)
-            palette.categoryColor(cat.colorHex).withAlphaComponent(dim).setFill()
+            let dot = NSRect(x: 6, y: y + rowHeight / 2 - 3, width: 6, height: 6)
+            palette.categoryColor(cat.category.colorHex).withAlphaComponent(dim).setFill()
             NSBezierPath(roundedRect: dot, xRadius: 3, yRadius: 3).fill()
 
             let nameAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: selected ? .semibold : .regular),
                 .foregroundColor: palette.primaryText.withAlphaComponent(dim)
             ]
-            AnalyticsDrawing.drawText(cat.category.name, at: NSPoint(x: 24, y: y + rowHeight / 2), attributes: nameAttrs)
+            AnalyticsDrawing.drawText(cat.category.name, at: NSPoint(x: 18, y: y + rowHeight / 2), attributes: nameAttrs)
 
-            let meta = "\(AnalyticsFormat.compactDuration(cat.seconds))   \(Int((cat.ratio * 100).rounded()))%"
+            let meta = AnalyticsFormat.compactDuration(cat.seconds)
             let metaAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: palette.secondaryText.withAlphaComponent(dim)
             ]
             AnalyticsDrawing.drawText(meta, at: NSPoint(x: bounds.width - 8, y: y + rowHeight / 2),

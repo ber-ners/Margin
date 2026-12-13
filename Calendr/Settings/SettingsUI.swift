@@ -120,6 +120,48 @@ extension SettingsUI {
         )
     }
 
+    func bindPercent(
+        control: NSSlider,
+        valueLabel: NSTextField,
+        observable: Observable<Int>,
+        observer: AnyObserver<Int>
+    ) -> Disposable {
+        let clamped = observable
+            .map { max(0, min(100, $0)) }
+            .distinctUntilChanged()
+
+        return Disposables.create(
+            clamped.bind { [weak control, weak valueLabel] value in
+                if let control, control.integerValue != value {
+                    control.integerValue = value
+                }
+                valueLabel?.stringValue = "\(value)%"
+            },
+            control.rx.value
+                .skip(1)
+                .map { max(0, min(100, Int($0.rounded()))) }
+                .distinctUntilChanged()
+                .bind(to: observer)
+        )
+    }
+
+    func makeOpacitySliderRow(
+        title: String,
+        slider: NSSlider,
+        valueLabel: Label
+    ) -> NSStackView {
+        let titleLabel = Label(text: title)
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        valueLabel.textColor = .secondaryLabelColor
+        valueLabel.alignment = .right
+        valueLabel.width(equalTo: 38)
+
+        slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return makeSettingRow([titleLabel, slider, valueLabel], spacing: 10)
+    }
+
     func bind(control: NSSlider, observable: Observable<Int>, observer: AnyObserver<Int>) -> Disposable {
 
         Disposables.create(
@@ -135,6 +177,15 @@ extension SettingsUI {
 }
 
 enum SettingsUISlider {
+
+    static func makeContinuous(minValue: Double = 0, maxValue: Double = 100) -> NSSlider {
+        let slider = NSSlider(value: minValue, minValue: minValue, maxValue: maxValue, target: nil, action: nil)
+        slider.allowsTickMarkValuesOnly = false
+        slider.isContinuous = true
+        slider.controlSize = .small
+        slider.refusesFirstResponder = true
+        return slider
+    }
 
     static func make(minValue: Double, step: Double, numberOfTickMarks: Int) -> NSSlider {
         make(

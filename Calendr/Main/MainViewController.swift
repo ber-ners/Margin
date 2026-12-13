@@ -13,12 +13,7 @@ import SwiftUI
 class MainViewController: NSViewController {
 
     // ViewControllers
-    private lazy var settingsViewController = SettingsViewController(
-        settingsViewModel: settingsViewModel,
-        calendarsViewModel: calendarListViewModel,
-        notificationCenter: notificationCenter,
-        autoUpdater: autoUpdater
-    )
+    private var settingsWindowController: SettingsWindowController?
 
     // Views
     private let mainStatusItem: NSStatusItem
@@ -29,6 +24,7 @@ class MainViewController: NSViewController {
     private let nextReminderView: NextEventView
     private let calendarView: CalendarView
     private let eventListView: EventListView
+    private let unscheduledListView: EventListView
     private let titleLabel: TitleButton
     private let searchInput = NSSearchField()
     private let searchInputSuggestionView = SearchSuggestionView()
@@ -38,9 +34,7 @@ class MainViewController: NSViewController {
     private let pinBtn = ImageButton()
     private let createBtn = ImageButton()
     private let invitesBtn = ImageButton()
-    private let remindersBtn = ImageButton()
     private let calendarBtn = ImageButton()
-    private let settingsBtn = ImageButton()
 
     // ViewModels
     private let mainViewModel: MainViewModel
@@ -78,7 +72,10 @@ class MainViewController: NSViewController {
     private lazy var workspaceViewModel = WorkspaceViewModel(
         dataProvider: workspaceDataProvider,
         dateProvider: dateProvider,
-        workspaceAppearance: settingsViewModel.workspaceAppearance
+        workspaceAppearance: settingsViewModel.workspaceAppearance,
+        workspaceGlassOpacity: settingsViewModel.workspaceGlassOpacity,
+        focusStore: focusStore,
+        pomodoroTimer: pomodoroTimer
     )
     private lazy var workspaceWindowController = WorkspaceWindowController(
         viewModel: workspaceViewModel,
@@ -249,6 +246,12 @@ class MainViewController: NSViewController {
             padding: Constants.EventListView.padding
         )
 
+        unscheduledListView = EventListView(
+            viewModel: eventListViewModel,
+            items: eventListViewModel.unscheduledItems,
+            padding: Constants.UnscheduledListView.padding
+        )
+
         nextEventViewModel = NextEventViewModel(
             type: .event,
             localStorage: localStorage,
@@ -407,6 +410,7 @@ class MainViewController: NSViewController {
         let header = makeHeader()
         let toolBar = makeToolBar()
         let eventListSummary = makeEventListSummary()
+        let unscheduledListScroll = makeUnscheduledListScroll()
         let eventListScroll = makeEventListScroll()
 
         mainStackView.setHuggingPriority(.required, for: .horizontal)
@@ -421,6 +425,7 @@ class MainViewController: NSViewController {
             mainStackView.addArrangedSubview(container)
         }
 
+        mainStackView.addArrangedSubview(unscheduledListScroll)
         mainStackView.addArrangedSubview(eventListScroll)
 
         mainStackView.orientation = .vertical
@@ -428,6 +433,7 @@ class MainViewController: NSViewController {
         mainStackView.spacing = mainStackSpacing
 
         mainStackView.setCustomSpacing(mainStackSpacing + 2, after: eventListSummary.superview!)
+        mainStackView.setCustomSpacing(0, after: unscheduledListScroll)
 
         searchInput.isHidden = true
         searchInput.focusRingType = .none
@@ -501,12 +507,6 @@ class MainViewController: NSViewController {
         calendarViewModel.title
             .bind(to: titleLabel.rx.title)
             .disposed(by: disposeBag)
-
-        remindersBtn.rx.tap.bind { [weak self] in
-            Popover.closeAll()
-            self?.workspaceWindowController.navigate(bucket: .today)
-        }
-        .disposed(by: disposeBag)
 
         workspaceWindowController.onVisibilityChanged = { [weak self] isVisible in
             self?.dockPolicyManager.setMainWindowVisible(isVisible)
@@ -619,51 +619,9 @@ class MainViewController: NSViewController {
             .disposed(by: disposeBag)
 
         createBtn.rx.tap.bind { [weak self] in
-            guard let self else { return }
-
-            let createMenu = makeCreateMenu(from: mainViewModel.createMenuItems)
-            createMenu.popUp(positioning: nil, at: .init(x: 0, y: createBtn.frame.height), in: createBtn)
+            self?.openReminderEditor()
         }
         .disposed(by: disposeBag)
-    }
-
-    private func makeCreateMenu(from items: [MainViewModel.CreateMenuItem]) -> TrackedMenu {
-
-        let createMenu = TrackedMenu()
-
-        for item in items {
-            switch item {
-                case .separator:
-                    createMenu.addItem(.separator())
-
-                case .newEvent:
-                    createMenu.addItem(
-                        withTitle: Strings.Event.Editor.headline,
-                        action: #selector(openEventEditor(_:)),
-                        keyEquivalent: ""
-                    )
-                    .target = self
-
-                case .quickReminder(let title, let offset):
-                    let menuItem = createMenu.addItem(
-                        withTitle: title,
-                        action: #selector(openReminderEditor(_:)),
-                        keyEquivalent: ""
-                    )
-                    menuItem.representedObject = offset
-                    menuItem.target = self
-
-                case .newReminder:
-                    createMenu.addItem(
-                        withTitle: Strings.Reminder.Editor.headline,
-                        action: #selector(openReminderEditor(_:)),
-                        keyEquivalent: ""
-                    )
-                    .target = self
-            }
-        }
-
-        return createMenu
     }
 
     private func setUpDateSuggestion() {
@@ -697,7 +655,7 @@ class MainViewController: NSViewController {
             alert.messageText = error.title
             alert.informativeText = error.message
 
-            if settingsViewController.isViewLoaded, let window = settingsViewController.view.window {
+            if let window = settingsWindowController?.visibleWindow {
                 alert.beginSheetModal(for: window)
             } else {
                 alert.runModal()
@@ -727,53 +685,30 @@ class MainViewController: NSViewController {
         workspace.open(URL(string: "https://github.com/ber-ners/Margin/releases/latest")!)
     }
 
-    private func makeCalendarListMenu() -> NSMenu {
-
-        let calendarListViewController = CalendarListViewController(
-            viewModel: calendarListViewModel,
-            source: .menu
-        )
-        let menuItem = NSMenuItem()
-        menuItem.view = calendarListViewController.view.forAutoLayout()
-        addChild(calendarListViewController)
-
-        let menu = NSMenu()
-        menu.addItem(menuItem)
-        return menu
-    }
-
     private func setUpSettings() {
 
-        let settingsMenu = TrackedMenu()
-
-        settingsMenu.addItem(withTitle: Strings.Settings.title, action: #selector(openSettings), keyEquivalent: ",").target = self
-
-        settingsMenu.addItem(.separator())
-
-        let calendarListMenuItem = settingsMenu.addItem(withTitle: Strings.Settings.Tab.calendars, action: nil, keyEquivalent: "")
-        calendarListMenuItem.submenu = makeCalendarListMenu()
-
-        settingsMenu.addItem(withTitle: Strings.search, action: #selector(showSearchInput), keyEquivalent: "f").target = self
-
-        settingsMenu.addItem(.separator())
-
-        settingsMenu.addItem(withTitle: Strings.quit, action: #selector(terminate), keyEquivalent: "q").target = self
-
-        settingsBtn.rx.tap.bind { [settingsBtn] in
-            settingsMenu.popUp(positioning: nil, at: .init(x: 0, y: settingsBtn.frame.height), in: settingsBtn)
-        }
-        .disposed(by: disposeBag)
-
         mainViewModel.openSettings
-            .bind { [weak self] tab, shouldPresent in
-                guard let self else { return }
-
-                settingsViewController.select(tab)
-                if shouldPresent {
-                    presentAsModalWindow(settingsViewController)
-                }
+            .bind { [weak self] tab, _ in
+                self?.openSettingsWindow(tab: tab)
             }
             .disposed(by: disposeBag)
+    }
+
+    private func openSettingsWindow(tab: SettingsTab) {
+        let controller = settingsWindowController ?? makeSettingsWindowController()
+        controller.show(tab: tab)
+    }
+
+    private func makeSettingsWindowController() -> SettingsWindowController {
+        let viewController = SettingsViewController(
+            settingsViewModel: settingsViewModel,
+            calendarsViewModel: calendarListViewModel,
+            notificationCenter: notificationCenter,
+            autoUpdater: autoUpdater
+        )
+        let controller = SettingsWindowController(contentViewController: viewController)
+        settingsWindowController = controller
+        return controller
     }
 
     @objc private func terminate() {
@@ -782,13 +717,6 @@ class MainViewController: NSViewController {
 
     @objc func openSettings() {
         mainViewModel.openSettingsObserver.onNext(.general)
-    }
-
-    @objc private func openEventEditor(_ sender: NSMenuItem? = nil) {
-
-        let startDate = mainViewModel.dateForNewEvent()
-
-        openEventEditor(at: startDate)
     }
 
     private func openEventEditor(at startDate: Date, editingEvent: EventModel? = nil, title: String? = nil) {
@@ -808,10 +736,10 @@ class MainViewController: NSViewController {
         viewController.delegate = viewModel
 
         viewModel.onCloseConfirmed = { [weak viewController] in
-            viewController?.dismiss(nil)
+            viewController?.closeWindow()
         }
 
-        presentAsModalWindow(viewController)
+        viewController.presentWindow()
     }
 
     @objc private func openReminderEditor(_ sender: NSMenuItem? = nil) {
@@ -837,15 +765,10 @@ class MainViewController: NSViewController {
         viewController.delegate = viewModel
 
         viewModel.onCloseConfirmed = { [weak viewController] in
-            viewController?.dismiss(nil)
+            viewController?.closeWindow()
         }
 
-        presentAsModalWindow(viewController)
-    }
-
-    @objc private func showSearchInput() {
-
-        mainViewModel.showSearchInputObserver.onNext(())
+        viewController.presentWindow()
     }
 
     private func hideSearchInput() {
@@ -1185,6 +1108,33 @@ class MainViewController: NSViewController {
         }
     }
 
+    private func makeUnscheduledListScroll() -> NSScrollView {
+
+        let scrollView = EventListScrollView()
+
+        scrollView.drawsBackground = false
+        scrollView.documentView = unscheduledListView
+        scrollView.scrollerStyle = .overlay
+        scrollView.hasVerticalScroller = true
+        scrollView.scrollerInsets.right = -2
+
+        scrollView.contentView.edges(equalTo: scrollView)
+        scrollView.contentView.edges(equalTo: unscheduledListView).bottom.priority = .defaultHigh
+        scrollView.height(lessThanOrEqualTo: Constants.UnscheduledListView.maxHeight)
+
+        eventListViewModel.unscheduledItems
+            .observe(on: MainScheduler.instance)
+            .bind { [weak scrollView, unscheduledListView] items in
+                scrollView?.isHidden = items.isEmpty
+                guard !items.isEmpty else { return }
+                unscheduledListView.layoutSubtreeIfNeeded()
+                unscheduledListView.scrollTop()
+            }
+            .disposed(by: disposeBag)
+
+        return scrollView
+    }
+
     private func makeEventListScroll() -> NSScrollView {
 
         let scrollView = EventListScrollView()
@@ -1268,7 +1218,7 @@ class MainViewController: NSViewController {
 
     private func makeToolBar() -> NSView {
 
-        [pinBtn, remindersBtn, calendarBtn, settingsBtn].forEach { $0.size(equalTo: 22) }
+        [pinBtn, calendarBtn].forEach { $0.size(equalTo: 22) }
 
         pinBtn.setButtonType(.toggle)
         pinBtn.image = Icons.Calendar.unpinned
@@ -1283,16 +1233,10 @@ class MainViewController: NSViewController {
         invitesBtn.alternateImage = invitesBtnImage(.on)
         invitesBtn.toolTip = Strings.Tooltips.Toolbar.invites
 
-        remindersBtn.image = Icons.Calendar.reminders.with(scale: .large)
-        remindersBtn.toolTip = Strings.Tooltips.Toolbar.openReminders
-
         calendarBtn.image = Icons.Calendar.calendar.with(scale: .large)
         calendarBtn.toolTip = Strings.Tooltips.Toolbar.openCalendar
 
-        settingsBtn.image = Icons.Calendar.settings.with(scale: .large)
-        settingsBtn.toolTip = Strings.Tooltips.Toolbar.openMenu
-
-        return NSStackView(views: [pinBtn, createBtn, .spacer, invitesBtn, remindersBtn, calendarBtn, settingsBtn])
+        return NSStackView(views: [pinBtn, createBtn, .spacer, invitesBtn, calendarBtn])
     }
 
 }
@@ -1312,6 +1256,17 @@ private enum Constants {
         static let padding = NSEdgeInsets(
             left: MainStackView.margin / 2,
             bottom: MainStackView.margin / 2,
+            right: MainStackView.margin / 2
+        )
+    }
+
+    enum UnscheduledListView {
+
+        static let maxHeight: CGFloat = 120
+
+        static let padding = NSEdgeInsets(
+            left: MainStackView.margin / 2,
+            bottom: 0,
             right: MainStackView.margin / 2
         )
     }

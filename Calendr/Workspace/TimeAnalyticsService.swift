@@ -57,7 +57,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             dataProvider.lists,
             calendar
         )
-        .map { state, sessions, blocks, lists, cal in
+        .map { [dateProvider] state, sessions, blocks, lists, cal in
             Self.makeSnapshot(
                 period: state.0,
                 selected: state.1,
@@ -65,7 +65,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 sessions: sessions,
                 blocks: blocks,
                 lists: lists,
-                now: self.dateProvider.now,
+                now: dateProvider.now,
                 calendar: cal
             )
         }

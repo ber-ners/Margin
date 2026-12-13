@@ -26,6 +26,7 @@ final class WorkspaceViewModel {
     let selectedCalendarItemId = BehaviorSubject<String?>(value: nil)
     let searchQuery = BehaviorSubject<String>(value: "")
     let workspaceAppearance: Observable<WorkspaceAppearance>
+    let workspaceGlassOpacity: Observable<Int>
 
     // MARK: - Derived Streams
 
@@ -49,6 +50,7 @@ final class WorkspaceViewModel {
     let dataProvider: WorkspaceDataProviding
     let dateProvider: DateProviding
     let undoManager: UndoManager
+    private let focusStore: FocusStoring?
 
     private let disposeBag = DisposeBag()
 
@@ -57,12 +59,17 @@ final class WorkspaceViewModel {
         dateProvider: DateProviding,
         undoManager: UndoManager = UndoManager(),
         scheduler: SchedulerType = MainScheduler.instance,
-        workspaceAppearance: Observable<WorkspaceAppearance> = .just(.glass)
+        workspaceAppearance: Observable<WorkspaceAppearance> = .just(.glass),
+        workspaceGlassOpacity: Observable<Int> = .just(35),
+        focusStore: FocusStoring? = nil,
+        pomodoroTimer: PomodoroTimer? = nil
     ) {
         self.dataProvider = dataProvider
         self.dateProvider = dateProvider
         self.undoManager = undoManager
+        self.focusStore = focusStore
         self.workspaceAppearance = workspaceAppearance.share(replay: 1)
+        self.workspaceGlassOpacity = workspaceGlassOpacity.share(replay: 1)
         self.undoManager.groupsByEvent = false
         self.focusDate = BehaviorSubject(value: dateProvider.calendar.startOfDay(for: dateProvider.now))
         self.showWeekend = BehaviorSubject(value: dateProvider.calendar.isDateInWeekend(dateProvider.now))
@@ -93,10 +100,13 @@ final class WorkspaceViewModel {
                     .map(\.taskId)
             )
             let todayCount = activeTasks.count { task in
-                if let due = task.dueDate, cal.isDate(due, inSameDayAs: todayStart) {
-                    return true
-                }
-                return todayBlockTaskIds.contains(task.id)
+                Self.isTaskInToday(
+                    task,
+                    todayStart: todayStart,
+                    todayBlockTaskIds: todayBlockTaskIds,
+                    scheduledTaskIds: scheduledTaskIds,
+                    calendar: cal
+                )
             }
             let scheduledCount = activeTasks.count { task in
                 task.dueDate != nil || scheduledTaskIds.contains(task.id)
@@ -156,12 +166,39 @@ final class WorkspaceViewModel {
             .observe(on: scheduler)
             .share(replay: 1)
 
+        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let defaultFocusTitle = isZh ? "番茄专注" : "Pomodoro"
+        let focusingNote = isZh ? "专注中" : "Focusing"
+
+        let closedFocusObs: Observable<[FocusSession]> = focusStore?.sessions ?? .just([])
+        let liveFocusObs: Observable<WorkspaceFocusBlockItem?> = pomodoroTimer?
+            .state
+            .map { state -> WorkspaceFocusBlockItem? in
+                guard state.isRunning,
+                      let start = state.segmentStartDate,
+                      let end = state.plannedEndDate else { return nil }
+                return WorkspaceFocusBlockItem(
+                    id: state.sessionId ?? UUID(),
+                    listId: state.listId,
+                    taskId: state.taskId,
+                    title: state.taskTitle ?? defaultFocusTitle,
+                    startDate: start,
+                    endDate: max(start.addingTimeInterval(60), end),
+                    isActive: true,
+                    notes: focusingNote
+                )
+            }
+            .distinctUntilChanged()
+            ?? .just(nil)
+
+        let focusStream = Observable.combineLatest(closedFocusObs, liveFocusObs)
+
         // Publish one coherent frame, including adjacent dates while a column closes.
         calendarPresentation = Observable.combineLatest(
-            dataProvider.timeBlocks, dataProvider.events, focusDate, calendarMode,
+            dataProvider.timeBlocks, dataProvider.events, focusStream, focusDate, calendarMode,
             showWeekend, selectedListFilterId, calendarObs
         )
-        .map { blocks, events, focus, mode, weekend, listFilterId, cal -> CalendarPresentation in
+        .map { blocks, events, focusPair, focus, mode, weekend, listFilterId, cal -> CalendarPresentation in
             let dates = Self.computeVisibleDates(focus: focus, mode: mode, includeWeekend: weekend, calendar: cal)
             let padding = mode == .month ? 0 : 6
             let first = dates.first ?? focus
@@ -183,7 +220,32 @@ final class WorkspaceViewModel {
                 }
                 .map { .event($0) }
 
-            let items = (mappedBlocks + mappedEvents).sorted {
+            let (closedSessions, liveFocus) = focusPair
+            var mappedFocus: [WorkspaceCalendarItem] = closedSessions
+                .filter { session in
+                    guard session.endDate.timeIntervalSince(session.startDate) >= 1 else { return false }
+                    if let listFilterId, session.listId != listFilterId { return false }
+                    return session.endDate > rangeStart && session.startDate < rangeEnd
+                }
+                .map { session in
+                    .focusSession(WorkspaceFocusBlockItem(
+                        id: session.id,
+                        listId: session.listId,
+                        taskId: session.taskId,
+                        title: session.taskTitle ?? defaultFocusTitle,
+                        startDate: session.startDate,
+                        endDate: session.endDate,
+                        isActive: false,
+                        notes: nil
+                    ))
+                }
+            if let liveFocus,
+               liveFocus.endDate > rangeStart && liveFocus.startDate < rangeEnd,
+               listFilterId == nil || liveFocus.listId == listFilterId {
+                mappedFocus.append(.focusSession(liveFocus))
+            }
+
+            let items = (mappedBlocks + mappedEvents + mappedFocus).sorted {
                 if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
                 return $0.endDate < $1.endDate
             }
@@ -335,6 +397,7 @@ final class WorkspaceViewModel {
     ) -> [WorkspaceTaskItem] {
         let todayStart = calendar.startOfDay(for: now)
         let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart)!
+        let scheduledTaskIds = Set(blocks.map(\.taskId))
         let todayBlockTaskIds = Set(
             blocks
                 .filter { $0.endDate > todayStart && $0.startDate < todayEnd }
@@ -350,10 +413,13 @@ final class WorkspaceViewModel {
                 case .inbox:
                     return task.isUnscheduled
                 case .today:
-                    if let due = task.dueDate, calendar.isDate(due, inSameDayAs: todayStart) {
-                        return true
-                    }
-                    return todayBlockTaskIds.contains(task.id)
+                    return isTaskInToday(
+                        task,
+                        todayStart: todayStart,
+                        todayBlockTaskIds: todayBlockTaskIds,
+                        scheduledTaskIds: scheduledTaskIds,
+                        calendar: calendar
+                    )
                 case .scheduled:
                     return !task.isUnscheduled
                 }
@@ -367,6 +433,20 @@ final class WorkspaceViewModel {
                 }
                 return lhs.createdAt > rhs.createdAt
             }
+    }
+
+    private static func isTaskInToday(
+        _ task: WorkspaceTaskItem,
+        todayStart: Date,
+        todayBlockTaskIds: Set<UUID>,
+        scheduledTaskIds: Set<UUID>,
+        calendar: Calendar
+    ) -> Bool {
+        if scheduledTaskIds.contains(task.id) {
+            return todayBlockTaskIds.contains(task.id)
+        }
+        guard let due = task.dueDate else { return false }
+        return calendar.isDate(due, inSameDayAs: todayStart)
     }
 
     func createList(title: String, colorHex: String) {
@@ -489,6 +569,9 @@ final class WorkspaceViewModel {
                     )), toStart: prevStart, endDate: prevEnd)
                 }
             }
+
+        case .focusSession:
+            break
         }
     }
 
@@ -538,6 +621,10 @@ final class WorkspaceViewModel {
                     target.restoreEventWithUndo(event)
                 }
             }
+        case .focusSession(let focus):
+            if !focus.isActive {
+                try? focusStore?.delete(id: focus.id)
+            }
         }
     }
 
@@ -580,6 +667,16 @@ final class WorkspaceViewModel {
                 notes: notes,
                 alertOffset: .some(alertOffset)
             )
+        case .focusSession(let focus):
+            guard !focus.isActive,
+                  var existing = try? focusStore?.allSessions().first(where: { $0.id == focus.id })
+            else { return }
+            existing.taskTitle = trimmed
+            existing.listId = listId == AnalyticsCategory.uncategorized.id ? nil : listId
+            existing.startDate = startDate
+            existing.endDate = endDate
+            existing.updatedAt = dateProvider.now
+            try? focusStore?.update(existing)
         }
     }
 

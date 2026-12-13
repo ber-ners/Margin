@@ -23,6 +23,8 @@ struct AnalyticsPalette {
     var segmentedBackground: NSColor { MarginTheme.segmentedBackground(isDark: isDark) }
     var activeSegment: NSColor { MarginTheme.activeSegmentBackground(isDark: isDark) }
     var selectedBackground: NSColor { MarginTheme.selectedBackground(isDark: isDark) }
+    var todayColumn: NSColor { MarginTheme.todayColumnBackground(isDark: isDark) }
+    var plannedBar: NSColor { MarginTheme.activeSegmentBackground(isDark: isDark) }
     var warningOrange: NSColor { MarginTheme.warningOrange }
     var currentTimeRed: NSColor { MarginTheme.currentTimeRed }
 
@@ -46,20 +48,103 @@ enum AnalyticsDrawing {
         return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
     }
 
-    /// Top-corners-only rounded rect — used for bar columns sitting on a baseline.
+    /// Top-corners-only rounded rect in a flipped view (minY is top, maxY is baseline).
     static func topRoundedRect(_ rect: CGRect, radius: CGFloat) -> CGPath {
         let r = max(0, min(radius, rect.width / 2, rect.height))
         let path = CGMutablePath()
         path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.minX + r, y: rect.minY), radius: r)
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.maxX, y: rect.minY + r), radius: r)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+
+    /// Bottom-corners-only rounded rect in a flipped view (minY is top, maxY is baseline).
+    static func bottomRoundedRect(_ rect: CGRect, radius: CGFloat) -> CGPath {
+        let r = max(0, min(radius, rect.width / 2, rect.height))
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
         path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
                     tangent2End: CGPoint(x: rect.maxX - r, y: rect.maxY), radius: r)
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
                     tangent2End: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
         path.closeSubpath()
         return path
+    }
+
+    /// Multiplies a color's existing alpha instead of replacing it, preserving
+    /// translucent MarginTheme tokens such as `nestedOverlay`.
+    static func scalingAlpha(of color: NSColor, by factor: CGFloat) -> NSColor {
+        let base = color.usingColorSpace(.sRGB) ?? color
+        return base.withAlphaComponent(base.alphaComponent * max(0, min(1, factor)))
+    }
+
+    enum AxisUnit {
+        case seconds, minutes, hours
+
+        var divisor: CGFloat {
+            switch self {
+            case .seconds: return 1
+            case .minutes: return 60
+            case .hours: return 3600
+            }
+        }
+
+        var suffix: String {
+            switch self {
+            case .seconds: return "s"
+            case .minutes: return "m"
+            case .hours: return "h"
+            }
+        }
+    }
+
+    struct AxisScale: Equatable {
+        let maxSeconds: CGFloat
+        let steps: Int
+        let unit: AxisUnit
+    }
+
+    static func axisScale(forPeakSeconds peak: CGFloat, defaultEmptySeconds: CGFloat = 1800) -> AxisScale {
+        let effective = peak > 0 ? peak : max(defaultEmptySeconds, 1)
+        if effective < 60 {
+            let candidates: [(CGFloat, Int)] = [(15, 3), (30, 3), (60, 3)]
+            let match = candidates.first(where: { $0.0 >= effective }) ?? (60, 3)
+            return AxisScale(maxSeconds: match.0, steps: match.1, unit: .seconds)
+        }
+        if effective <= 3600 {
+            let minutes = effective / 60
+            let candidates: [(CGFloat, Int)] = [(3, 3), (6, 3), (12, 3), (15, 3), (30, 3), (45, 3), (60, 3)]
+            let match = candidates.first(where: { $0.0 >= minutes }) ?? (60, 3)
+            return AxisScale(maxSeconds: match.0 * 60, steps: match.1, unit: .minutes)
+        }
+        let hours = effective / 3600
+        let candidates: [(CGFloat, Int)] = [(2, 2), (3, 3), (4, 4), (6, 3), (8, 4), (12, 3), (16, 4), (24, 4)]
+        if let match = candidates.first(where: { $0.0 >= hours }) {
+            return AxisScale(maxSeconds: match.0 * 3600, steps: match.1, unit: .hours)
+        }
+        let exp = pow(10, floor(log10(hours)))
+        let normalized = hours / exp
+        let largeCandidates: [(CGFloat, Int)] = [(1.2, 3), (2, 4), (3, 3), (4, 4), (6, 3), (8, 4), (12, 3)]
+        let match = largeCandidates.first(where: { $0.0 >= normalized }) ?? (12, 3)
+        return AxisScale(maxSeconds: match.0 * exp * 3600, steps: match.1, unit: .hours)
+    }
+
+    static func axisLabel(forSeconds seconds: CGFloat, unit: AxisUnit) -> String {
+        let scaled = seconds / unit.divisor
+        let rounded = scaled.rounded()
+        if abs(scaled - rounded) < 0.05 {
+            return "\(Int(rounded))\(unit.suffix)"
+        }
+        return String(format: "%.1f%@", scaled, unit.suffix)
     }
 
     /// Draws a single line of text vertically centered in a flipped NSView.

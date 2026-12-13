@@ -16,10 +16,11 @@ enum EdgeDockTheme {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
-    static func glassFillColor(isDark: Bool) -> NSColor {
-        isDark
-            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 56 / 255, alpha: 0.78)
-            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.76)
+    static func glassFillColor(isDark: Bool, opacity: Int = 78) -> NSColor {
+        let clamped = CGFloat(max(0, min(100, opacity))) / 100.0
+        return isDark
+            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 56 / 255, alpha: clamped)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: opacity == 78 ? 0.76 : clamped)
     }
 
     static func strokeColor(isDark: Bool, floatBoost: CGFloat = 0) -> NSColor {
@@ -81,6 +82,17 @@ class EdgeDockPanel: NSPanel {
         set { visualEffectView.material = newValue }
     }
 
+    /// Background tint fill opacity (`0...100`) layered above `NSVisualEffectView`.
+    var glassOpacity: Int {
+        get { surfaceFillView.glassOpacity }
+        set {
+            let clamped = max(0, min(100, newValue))
+            guard surfaceFillView.glassOpacity != clamped else { return }
+            surfaceFillView.glassOpacity = clamped
+            syncSurfaceAppearance()
+        }
+    }
+
     let visualEffectView: NSVisualEffectView
     let contentContainerView: NSView
 
@@ -130,6 +142,7 @@ class EdgeDockPanel: NSPanel {
         animationBehavior = .none
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
+        worksWhenModal = true
 
         effectView.addSubview(surfaceFillView)
         surfaceFillView.edges(equalTo: effectView)
@@ -222,7 +235,9 @@ class EdgeDockPanel: NSPanel {
     private func syncSurfaceAppearance() {
         let appearance = effectContainerView.effectiveAppearance
         let isDark = EdgeDockTheme.isDark(appearance)
-        let targetMaterial = EdgeDockTheme.panelMaterial(isDark: isDark)
+        let targetMaterial: NSVisualEffectView.Material = glassOpacity < 20
+            ? (isDark ? .underWindowBackground : .popover)
+            : EdgeDockTheme.panelMaterial(isDark: isDark)
         if visualEffectView.material != targetMaterial {
             visualEffectView.material = targetMaterial
         }
@@ -269,6 +284,14 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
         didSet { needsDisplay = true }
     }
 
+    var glassOpacity: Int = 78 {
+        didSet {
+            if oldValue != glassOpacity {
+                needsDisplay = true
+            }
+        }
+    }
+
     init(role: Role) {
         self.role = role
         super.init(frame: .zero)
@@ -295,7 +318,7 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
             switch role {
             case .fill:
                 context.addPath(path)
-                context.setFillColor(EdgeDockTheme.glassFillColor(isDark: isDark).cgColor)
+                context.setFillColor(EdgeDockTheme.glassFillColor(isDark: isDark, opacity: glassOpacity).cgColor)
                 context.fillPath()
             case .stroke:
                 let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress
