@@ -5,6 +5,8 @@
 //  Created by Paker on 16/06/2026.
 //
 
+#if DEBUG
+
 import Foundation
 
 class MockFileProvider: FileProviding {
@@ -50,3 +52,5 @@ class MockFileProvider: FileProviding {
         spyStopAccessing?(url)
     }
 }
+
+#endif
