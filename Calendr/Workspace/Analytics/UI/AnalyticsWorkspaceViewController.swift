@@ -79,6 +79,17 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         timer?.invalidate()
     }
 
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        startTimer()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        timer?.invalidate()
+        timer = nil
+    }
+
     // MARK: - Layout
 
     private func buildLayout() {
@@ -203,6 +214,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
                 self.updateDirection(for: s.selectedDate)
                 self.currentSelectedDate = s.selectedDate
                 self.currentFilter = s.filterCategoryId
+                guard self.isViewLoaded, !self.view.isHiddenOrHasHiddenAncestor else { return }
                 self.render(animated: true)
             })
             .disposed(by: disposeBag)
@@ -212,7 +224,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             .subscribe(onNext: { [weak self] mode in
                 guard let self else { return }
                 self.currentMode = mode
-                if mode == .heatmap, let snapshot = self.snapshot {
+                if mode == .heatmap, let snapshot = self.snapshot, !self.view.isHiddenOrHasHiddenAncestor {
                     self.configureHeatmap(snapshot, animated: false)
                 }
                 self.bottom.dailyLineView.updateNow(self.dateProvider.now)
@@ -222,7 +234,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
         appearance
             .subscribe(onNext: { [weak self] appearance in
-                guard let self else { return }
+                guard let self, !self.view.isHiddenOrHasHiddenAncestor else { return }
                 self.currentAppearance = appearance
                 MarginTheme.workspaceAppearance = appearance
                 self.render(animated: false)
@@ -230,12 +242,19 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             .disposed(by: disposeBag)
 
         dateProvider.calendarUpdated
-            .subscribe(onNext: { [weak self] _ in self?.render(animated: false) })
+            .subscribe(onNext: { [weak self] _ in
+                guard let self, !self.view.isHiddenOrHasHiddenAncestor else { return }
+                self.render(animated: false)
+            })
             .disposed(by: disposeBag)
 
-        // Keep the current-time marker fresh without replaying any data animation.
+        if !view.isHiddenOrHasHiddenAncestor { startTimer() }
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            guard let self, !self.view.isHiddenOrHasHiddenAncestor, self.view.window?.isVisible == true else { return }
+            guard let self, !self.view.isHiddenOrHasHiddenAncestor else { return }
             self.provider.refreshTime()
             if self.currentMode == .dailyLine {
                 self.bottom.dailyLineView.updateNow(self.dateProvider.now)
@@ -246,7 +265,6 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
     func refreshTime() {
         provider.refreshTime()
-        render(animated: false)
     }
 
     // MARK: - Rendering
@@ -276,7 +294,11 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     }
 
     private func render(animated: Bool) {
-        guard let s = snapshot, isViewLoaded else { return }
+        guard let s = snapshot, isViewLoaded, !view.isHiddenOrHasHiddenAncestor else { return }
+        render(snapshot: s, animated: animated)
+    }
+
+    private func render(snapshot s: AnalyticsSnapshot, animated: Bool) {
         MarginTheme.workspaceAppearance = currentAppearance
         let palette = AnalyticsPalette(isDark: MarginTheme.isDark(view.effectiveAppearance))
         let dividerColor = palette.hairline.cgColor

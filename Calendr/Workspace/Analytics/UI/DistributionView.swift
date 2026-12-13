@@ -62,7 +62,8 @@ final class DistributionView: NSView {
         self.showingPlan = showingPlan
         self.categories = distribution
         self.filterCategoryId = filterCategoryId
-        let targets = distribution.map { CGFloat($0.ratio) }
+        var targets = distribution.map { CGFloat($0.ratio) }
+        targets = targets.map { $0.isFinite ? max(0, $0) : 0 }
 
         if displayedRatios.count != targets.count { displayedRatios = targets }
         if animated, displayedRatios != targets, MarginMotion.canAnimate(in: self) {
@@ -81,6 +82,7 @@ final class DistributionView: NSView {
         if let id = filterCategoryId, !distribution.contains(where: { $0.id == id }) {
             hoveredClear = false
         }
+        firstRow = min(firstRow, max(0, categories.count - visibleRowCount))
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
@@ -118,7 +120,7 @@ final class DistributionView: NSView {
         let nonZeroCount = categories.indices.filter { $0 < displayedRatios.count && displayedRatios[$0] > 0 }.count
         let gap: CGFloat = nonZeroCount > 1 ? 2 : 0
         let totalGap = gap * CGFloat(max(0, nonZeroCount - 1))
-        let width = max(0, bounds.width - barInset * 2 - totalGap)
+        let width = max(0, bounds.width.isFinite ? bounds.width - barInset * 2 - totalGap : 0)
         var segments: [BarSegment] = []
         var x = barInset
         for (i, cat) in categories.enumerated() {
@@ -160,7 +162,7 @@ final class DistributionView: NSView {
         for segment in barSegments() {
             addCursorRect(segment.rect, cursor: .pointingHand)
         }
-        for (i, _) in categories.enumerated() {
+        for i in firstRow..<categories.count {
             let rect = rowRect(for: i)
             guard rect.maxY <= bounds.height + 4 else { break }
             addCursorRect(rect, cursor: .pointingHand)
@@ -179,6 +181,7 @@ final class DistributionView: NSView {
         scrollDelta -= CGFloat(rows) * rowHeight
         firstRow = max(0, min(categories.count - visibleRowCount, firstRow + rows))
         hoveredId = nil
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -232,7 +235,7 @@ final class DistributionView: NSView {
         }
 
         // Track.
-        let track = NSRect(x: barInset, y: barTop, width: bounds.width - barInset * 2, height: barHeight)
+        let track = NSRect(x: barInset, y: barTop, width: max(0, bounds.width - barInset * 2), height: barHeight)
         palette.nestedOverlay.setFill()
         NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2).fill()
 

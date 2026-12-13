@@ -262,6 +262,7 @@ protocol FocusStoring: AnyObject {
 enum AnalyticsFormat {
     /// "18h 20m", "0m", "45s" — sub-minute real durations stay visible.
     static func duration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite else { return "0m" }
         let total = max(0, Int(seconds.rounded(.down)))
         if total < 60 { return "\(total)s" }
         let hours = total / 3600
@@ -272,6 +273,7 @@ enum AnalyticsFormat {
     static func clock(_ hour: Int) -> String { String(format: "%02d:00", hour) }
 
     static func compactDuration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite else { return "0m" }
         let total = max(0, Int(seconds.rounded(.down)))
         if total < 60 { return "\(total)s" }
         let hours = total / 3600

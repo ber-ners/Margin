@@ -114,6 +114,8 @@ final class AnalyticsTooltipView: NSView {
         runner.finishAll()
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func draw(_ dirtyRect: NSRect) {
         let bg = MarginTheme.popoverBackground(isDark: palette.isDark)
         bg.setFill()

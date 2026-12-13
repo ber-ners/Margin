@@ -358,6 +358,7 @@ final class TrendChartView: NSView {
         let barW = min(displayedWidth, slotWidth * (paired ? 0.33 : 0.68))
         let offset = paired ? (barW + gap) / 2 : 0
         let topRadius = min(4, barW / 2)
+        let safeMax = data.max > 0 && data.max.isFinite ? data.max : 1
 
         for (i, slot) in slots.enumerated() {
             let centerX = slot.midX
@@ -378,7 +379,7 @@ final class TrendChartView: NSView {
             }
             var planY = plot.maxY
             for (idx, seg) in planSegments.enumerated() {
-                let h = plot.height * (seg.value / data.max)
+                let h = plot.height * (seg.value / safeMax)
                 planY -= h
                 let rect = CGRect(x: centerX - offset - barW / 2, y: planY, width: barW, height: h)
                 palette.categoryColor(seg.cat.colorHex).withAlphaComponent(0.85 * dimmed).setFill()
@@ -390,7 +391,7 @@ final class TrendChartView: NSView {
 
             // Actual focus: one green bar, never clipped to the plan. Category
             // detail remains in the hover tooltip via `matrix`.
-            let actualH = plot.height * min(1, data.values[i] / data.max)
+            let actualH = plot.height * min(1, data.values[i] / safeMax)
             if actualH > 0.5 {
                 let rect = CGRect(x: centerX + offset - barW / 2, y: plot.maxY - actualH,
                                   width: barW, height: actualH)
@@ -399,7 +400,7 @@ final class TrendChartView: NSView {
             }
 
             // X labels; sample when crowded.
-            let stride = max(1, Int(ceil(24 / slot.width)))
+            let stride = slot.width > 0.01 ? max(1, Int(ceil(24 / slot.width))) : 24
             let nearSelection = period == .month && abs(i + 1 - calendar.component(.day, from: selectedDate)) < stride
             if selectedSlot || (i % stride == 0 && !nearSelection) {
                 let labelText = (period == .week && data.dates.indices.contains(i))

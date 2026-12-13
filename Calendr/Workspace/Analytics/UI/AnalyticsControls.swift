@@ -108,7 +108,7 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
     }
 
     private func segment(at point: NSPoint) -> Option? {
-        guard bounds.contains(point) else { return nil }
+        guard bounds.contains(point), bounds.width.isFinite, bounds.width > 0 else { return nil }
         let w = bounds.width / CGFloat(segments.count)
         return segments[min(segments.count - 1, max(0, Int(point.x / w)))]
     }
@@ -315,7 +315,7 @@ final class StatNumberView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let total = Int(displayed.rounded())
+        let total = displayed.isFinite ? Int(displayed.rounded()) : 0
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60

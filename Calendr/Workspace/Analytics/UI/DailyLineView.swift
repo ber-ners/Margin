@@ -23,6 +23,7 @@ final class DailyLineHeaderView: NSView {
     private let today: AnalyticsTextButton
     private var summaryText = ""
     private var isToday = true
+    private var currentDate = Date()
 
     init(palette: AnalyticsPalette) {
         self.palette = palette
@@ -67,6 +68,7 @@ final class DailyLineHeaderView: NSView {
 
     func configure(detail: AnalyticsDailyDetail, metric: AnalyticsMetric, calendar: Calendar, isToday: Bool, palette: AnalyticsPalette) {
         self.isToday = isToday
+        self.currentDate = detail.date
         updatePalette(palette)
         let c = calendar.dateComponents([.month, .day], from: detail.date)
         var summary = "\(c.month ?? 0)月\(c.day ?? 0)日 · \(metric.title) \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
@@ -74,7 +76,7 @@ final class DailyLineHeaderView: NSView {
             summary += " · 峰值 \(String(format: "%02d:00", peak))"
         }
         summaryText = summary
-        next.isEnabled = metric == .plan || !isToday
+        next.isEnabled = metric == .plan || calendar.startOfDay(for: currentDate) <= calendar.startOfDay(for: Date())
         today.isEnabled = !isToday
         needsDisplay = true
     }
@@ -357,7 +359,6 @@ final class DailyLineView: NSView {
                 attributes: [.font: NSFont.systemFont(ofSize: 13),
                              .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.subtleText, by: annotationOpacity)],
                 align: .center)
-            return
         }
 
         // Area fill.

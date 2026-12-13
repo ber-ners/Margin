@@ -140,7 +140,11 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             $0.endDate > matchStart && $0.startDate < matchEnd && $0.duration >= minimumFocusSeconds
         }
         let completed = completedTaskSessions(blocks: completedBlocks, sessions: recorded, now: now)
-        let sessions = recorded + completed.filter { $0.duration >= minimumFocusSeconds }
+        // Clip completed-task intervals by any recorded focus, rather than
+        // discarding an entire task because a short Pomodoro overlapped it.
+        let clipped = unionIntervals(subtractIntervals(completed, covering: recorded))
+            .filter { $0.duration >= minimumFocusSeconds }
+        let sessions = recorded + clipped
         let categories = self.categories(from: lists)
         let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
 
@@ -221,7 +225,14 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 plannedItems: plannedItems,
                 effectiveByCategory: categories.compactMap { category in
                     guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
-                    return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: 0)
+                    let pointTotal = segments.reduce(0) {
+                        $0 + overlap($1.startDate, $1.endDate, bucket.start, bucket.end)
+                    }
+                    return AnalyticsCategoryTotal(
+                        category: category,
+                        seconds: seconds,
+                        ratio: pointTotal > 0 ? seconds / pointTotal : 0
+                    )
                 }
             )
         }
@@ -333,19 +344,74 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         blocks: [WorkspaceTimeBlockItem], sessions: [FocusSession], now: Date
     ) -> [FocusSession] {
         guard !blocks.isEmpty else { return [] }
-        let byTask = Dictionary(grouping: sessions, by: \.taskId)
         return blocks.compactMap { block in
             let end = min(block.endDate, now)
             guard end > block.startDate else { return nil }
-            let covered = byTask[block.taskId, default: []].contains {
-                $0.endDate > block.startDate && $0.startDate < end
-            }
-            guard !covered else { return nil }
             return FocusSession(
                 id: block.id, taskId: block.taskId, listId: block.listId,
                 taskTitle: block.title, startDate: block.startDate, endDate: end,
                 source: .manual, createdAt: block.startDate, updatedAt: block.startDate
             )
+        }
+    }
+
+    /// Subtract focus intervals from derived completed-task intervals.
+    /// Collapse overlapping derived intervals so simultaneous scheduled work
+    /// is counted once. Recorded focus is kept separate to preserve its own
+    /// list attribution.
+    private static func unionIntervals(_ intervals: [FocusSession]) -> [FocusSession] {
+        guard let first = intervals.max(by: { $0.startDate < $1.startDate }) else { return [] }
+        var merged: [FocusSession] = []
+        var current = first
+        for interval in intervals.sorted(by: { $0.startDate < $1.startDate }).dropFirst() {
+            if interval.startDate <= current.endDate {
+                current.endDate = max(current.endDate, interval.endDate)
+            } else {
+                merged.append(current)
+                current = interval
+            }
+        }
+        merged.append(current)
+        return merged
+    }
+
+    private static func subtractIntervals(
+        _ intervals: [FocusSession], covering sessions: [FocusSession]
+    ) -> [FocusSession] {
+        let merged: [(Date, Date)] = {
+            guard let first = sessions.max(by: { $0.startDate < $1.startDate }) else { return [] }
+            var result: [(Date, Date)] = []
+            var current = (first.startDate, first.endDate)
+            for session in sessions.sorted(by: { $0.startDate < $1.startDate }).dropFirst() {
+                if session.startDate <= current.1 {
+                    current.1 = max(current.1, session.endDate)
+                } else {
+                    result.append(current)
+                    current = (session.startDate, session.endDate)
+                }
+            }
+            result.append(current)
+            return result
+        }()
+        return intervals.flatMap { interval -> [FocusSession] in
+            var pieces: [(Date, Date)] = [(interval.startDate, interval.endDate)]
+            for cover in merged where cover.1 > interval.startDate && cover.0 < interval.endDate {
+                pieces = pieces.flatMap { start, end -> [(Date, Date)] in
+                    guard cover.1 > start, cover.0 < end else { return [(start, end)] }
+                    var remaining: [(Date, Date)] = []
+                    if start < cover.0 { remaining.append((start, cover.0)) }
+                    if cover.1 < end { remaining.append((cover.1, end)) }
+                    return remaining
+                }
+            }
+            return pieces.compactMap { start, end in
+                guard end > start else { return nil }
+                var result = interval
+                result.id = UUID()
+                result.startDate = start
+                result.endDate = end
+                return result
+            }
         }
     }
 

@@ -99,6 +99,7 @@ final class HeatmapView: NSView {
             }
         }
 
+        let outgoingCategories = categories
         lookup = newLookup
         categories = newCats
         targetIntensity = newTargets
@@ -112,6 +113,9 @@ final class HeatmapView: NSView {
                         let start = from[d][h]
                         let end = newTargets[d][h]
                         self.shownIntensity[d][h] = MarginMotion.lerp(start, end, t)
+                        if end == 0, t < 1, let outgoing = outgoingCategories[d][h] {
+                            self.categories[d][h] = outgoing
+                        }
                     }
                 }
                 self.needsDisplay = true
@@ -210,7 +214,8 @@ final class HeatmapView: NSView {
             }
             for cat in cell.categories where cat.seconds > 0 {
                 lines.append(styled("● \(cat.category.name)  \(AnalyticsFormat.duration(cat.seconds))",
-                    font: .systemFont(ofSize: 11, weight: .regular), color: palette.categoryColor(cat.category.colorHex)))
+                    font: .systemFont(ofSize: 11, weight: .regular),
+                    color: palette.readable(palette.categoryColor(cat.category.colorHex))))
             }
             tooltip.show(lines, anchor: p, in: bounds)
         } else {
