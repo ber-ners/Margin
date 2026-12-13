@@ -4,7 +4,7 @@
 >
 > 适用范围：Phase 0 源码审计与技术可行性评估（基于实际克隆仓库与本机工具链实测）
 >
-> 关联文档：[implementation-phases.md](file:///Users/lyf/Margin/docs/implementation-phases.md) · [private-api-audit.md](file:///Users/lyf/Margin/docs/private-api-audit.md)
+> 关联文档：[implementation-phases.md](implementation-phases.md) · [private-api-audit.md](private-api-audit.md)
 
 ---
 
@@ -22,9 +22,9 @@
 2. **单一响应式状态源**：业务数据统一由 RxSwift 管理，SwiftUI 视图仅通过只读适配状态消费界面所需数据，避免维护重复状态源。
 3. **基线测试优先清零**：优先修复 4 个因宿主 Locale 导致失败的 `SettingsViewModelTests` 用例，并作为独立 Commit 提交。
 4. **Phase 1 前置核心验证**：在 Phase 1 模拟原型阶段即提前验证透明区域鼠标穿透、边缘唤醒、全局鼠标事件与非激活面板焦点控制。
-5. **公开 API 与私有 API 隔离**：新增代码仅使用公开 macOS API；Calendr 既有私有 API 登记在独立审计清单 [private-api-audit.md](file:///Users/lyf/Margin/docs/private-api-audit.md)，只隔离复用、不扩散新增。
+5. **公开 API 与私有 API 隔离**：新增代码仅使用公开 macOS API；Calendr 既有私有 API 登记在独立审计清单 [private-api-audit.md](private-api-audit.md)，只隔离复用、不扩散新增。
 6. **性能数据实测原则**：原生实现的 CPU、内存、能耗及动画性能必须经过 Instruments / Activity Monitor 实测，未实测前不得提前宣称性能优势或承诺固定指标。
-7. **参考仓库只读**：严禁修改 `/Users/lyf/Margin/references/token-monitor` 参考仓库。
+7. **参考仓库只读**：严禁修改 `references/token-monitor` 参考仓库。
 8. **阶段范围冻结**：在原生窗口、反向圆角、鼠标交互与动画通过验证前，不提前开发 Inbox、AI 功能或其他扩展业务。
 
 ---
@@ -33,7 +33,7 @@
 
 ### 2.1 工作区目录布局
 - **主工程**：`/Users/lyf/Margin`（MIT License，Copyright (c) 2021 Carlos César Neves Enumo）
-- **UI 与交互参考**：`/Users/lyf/Margin/references/token-monitor`（MIT License，Copyright (c) 2026 Javis，独立只读参考目录，`--depth 1` 浅克隆）
+- **UI 与交互参考**：`references/token-monitor`（MIT License，Copyright (c) 2026 Javis，独立只读参考目录，`--depth 1` 浅克隆）
 
 > 分发与关于页需保留两个原始项目的版权声明与 MIT License。
 
@@ -63,7 +63,7 @@
     3. 中文农历/节气已内置于 `Calendr/Calendar/Plugins/Chinese/CalendarCellPlugin+Chinese.swift`，Date Module 可直接复用。
     4. `EventTitleParser` 仅支持英文和捷克语，中文解析按规划留待后续独立任务。
 - **私有 API 审计**：
-  - 经全仓排查，Calendr 存在 `PA-01` ~ `PA-09` 共 9 处既有私有/半公开机制（主要集中在 `ReminderKit` KVC、`EKAttachment` KVC、`EKParticipant` KVC、`EKCalendar.selfIdentityEmail`），均已登记于 [private-api-audit.md](file:///Users/lyf/Margin/docs/private-api-audit.md)。Margin 新增模块严禁新增或扩散私有 API 调用。
+  - 经全仓排查，Calendr 存在 `PA-01` ~ `PA-09` 共 9 处既有私有/半公开机制（主要集中在 `ReminderKit` KVC、`EKAttachment` KVC、`EKParticipant` KVC、`EKCalendar.selfIdentityEmail`），均已登记于 [private-api-audit.md](private-api-audit.md)。Margin 新增模块严禁新增或扩散私有 API 调用。
 
 ### 3.2 Token Monitor Edge Dock 审计
 - **三层表面架构**（`src/electron/edgeDock/controller.js`）：`peek`、`rail`、`bubble` 三个独立窗口，常驻内存并通过透明度淡入淡出切换可见性（`150ms / 120ms`），避免重复 `orderOut/orderFront` 导致旧帧闪现；在 Darwin &lt; 25（macOS &lt; 26）上将隐藏表面停靠至屏幕外（`parkedCardBounds`）规避 Space 切换闪烁。

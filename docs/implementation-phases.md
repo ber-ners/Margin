@@ -2,9 +2,9 @@
 
 > 基础工程：`/Users/lyf/Margin`（AppKit 核心 + SwiftUI 按需 + RxSwift 单一状态源）
 >
-> 参考工程：`/Users/lyf/Margin/references/token-monitor`（只读参考，严禁修改）
+> 参考工程：`references/token-monitor`（只读参考，严禁修改）
 >
-> 私有 API 边界：新增代码仅使用公开 macOS API，既有私有 API 隔离清单见 [private-api-audit.md](file:///Users/lyf/Margin/docs/private-api-audit.md)
+> 私有 API 边界：新增代码仅使用公开 macOS API，既有私有 API 隔离清单见 [private-api-audit.md](private-api-audit.md)
 
 ---
 
@@ -40,7 +40,7 @@ Phase 5 (品牌化 + 辅助功能 + Instruments 实测性能报告 + 签名发�
 ## 前置步骤（已完成 / 独立提交）
 
 - 修复 `CalendrTests/SettingsViewModelTests.swift` 中因未绑定 `MockDateProvider` Locale 导致宿主中文环境下失败的 4 个测试用例，验证全量基线测试 100% 通过后单独提交（`test(settings): ...`）。
-- 维护独立私有 API 审计清单 [private-api-audit.md](file:///Users/lyf/Margin/docs/private-api-audit.md)。
+- 维护独立私有 API 审计清单 [private-api-audit.md](private-api-audit.md)。
 
 ---
 

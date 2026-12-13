@@ -1,3 +1,5 @@
+> **Historical snapshot:** The measurements below were captured on an earlier pre-SQLite / pre-Workspace build produced by `./assemble.sh`. They are not current Workspace/SQLite performance measurements and must not be cited as such without re-profiling the current Debug/Release configuration.
+
 # Margin Phase 5 — Final Verification & Real Instruments Performance Report
 
 - **Date / Host**: 2026-12-12, macOS 26.6 (25G72), MacBook Air, Apple M5 (8-core GPU), 16 GiB RAM.

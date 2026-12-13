@@ -83,12 +83,12 @@ else
 fi
 
 # 2. Guard the new Margin modules against private APIs and WebView/Electron stack.
-FORBIDDEN_PATTERN='safeValue\(forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|dlopen|dlsym|NSClassFromString'
-for dir in Calendr/{EdgeDock,QuickCapture,LocalStore,Workspace,Theme}; do
-    if [[ -d "$dir" ]] && grep -rnE "$FORBIDDEN_PATTERN" "$dir"; then
-        error "forbidden private API or WebView reference in $dir"
+FORBIDDEN_PATTERN='safeValue\(forKey:|setValue\([^)]*forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|dlopen|dlsym|NSClassFromString'
+while IFS= read -r file; do
+    if grep -nE "$FORBIDDEN_PATTERN" "$file"; then
+        error "forbidden private API or WebView reference in $file"
     fi
-done
+done < <(find Calendr -type f -name '*.swift' ! -path 'Calendr/Utils/Inspect.swift' ! -path 'Calendr/Mocks/*')
 if git ls-files | grep -E '(^|/)(\.DS_Store|Config\.local\.xcconfig|sbxenv\.local\.yaml|\.env(\..*)?)$|\.(p12|key|pem|cer|mobileprovision|provisionprofile|xcuserstate)$|(^|/)xcuserdata/|^(\.build|\.swiftpm|dist)/'; then
     error "forbidden local artifact"
 fi

@@ -42,6 +42,7 @@ if [[ $public == 1 ]]; then
     submit() { xcrun notarytool submit "$1" --keychain-profile "$MARGIN_NOTARY_KEYCHAIN_PROFILE" --wait; }
     ditto -c -k --keepParent "$app" "$out/submission.zip"
     submit "$out/submission.zip"
+    rm -f "$out/submission.zip"
     xcrun stapler staple "$app"
     xcrun stapler validate "$app"
     spctl --assess --type execute "$app"

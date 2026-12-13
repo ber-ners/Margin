@@ -59,8 +59,11 @@ for message in history.split("\0"):
 
 if args.version:
     notes = f"## [{args.version}] - {args.date}\n"
-    for group, entries in groups.items():
-        notes += f"\n### {group}\n\n" + "\n".join(entries) + "\n"
+    ORDER = ['Breaking Changes', 'Added', 'Changed', 'Fixed', 'Reverted', 'Engineering']
+    for group in ORDER:
+        entries = groups.get(group)
+        if entries:
+            notes += f"\n### {group}\n\n" + "\n".join(entries) + "\n"
     if args.update_changelog:
         path = Path("CHANGELOG.md")
         text = path.read_text()

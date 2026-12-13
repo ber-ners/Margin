@@ -11,3 +11,11 @@ references/
 *.mobileprovision
 *.xcarchive
 *.xcresult
+
+.codebuddy/
+.env
+.env.*
+*.key
+*.pem
+*.cer
+*.xcuserstate
