@@ -30,6 +30,30 @@ private enum ListRowMetrics {
     static let visibleCount = 3
 }
 
+private final class QuickCaptureField: NSTextField {
+    var onFocus: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onFocus?()
+        super.mouseDown(with: event)
+    }
+}
+
+private final class QuickCaptureBox: NSView {
+    weak var field: QuickCaptureField?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), let field else { return nil }
+        return hit === field || hit.isDescendant(of: field) ? hit : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let field, window?.makeFirstResponder(field) == true {
+            field.onFocus?()
+        }
+    }
+}
+
 final class WorkspaceLeftSidebarViewController: NSViewController {
 
     private let viewModel: WorkspaceViewModel
@@ -46,15 +70,20 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
     private var lastThemeKey: ThemeKey?
     private let miniCalendar = SidebarMonthView()
+    private let calendarViewport = NSView()
+    private let listsScroll = NSScrollView()
     private let bucketSelectionPill = CALayer()
     private var bucketsStack: NSStackView!
     private var listHeight: NSLayoutConstraint?
+    private var calendarRestTop: NSLayoutConstraint?
+    private var captureFocused = false
+    private var requestedListHeight: CGFloat = 0
     private var listCounts: [UUID: Int] = [:]
 
     // Quick Capture
-    private let captureBox = NSView()
+    private let captureBox = QuickCaptureBox()
     private let captureIcon = NSImageView()
-    private let captureField = NSTextField()
+    private let captureField = QuickCaptureField()
 
     // Buckets
     private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.Workspace.unscheduled)
@@ -124,7 +153,9 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     }
 
     func focusQuickCapture() {
-        view.window?.makeFirstResponder(captureField)
+        if view.window?.makeFirstResponder(captureField) == true {
+            animateCaptureFocus(true)
+        }
     }
 
     // MARK: - Setup
@@ -161,6 +192,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         captureField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         captureField.placeholderString = Self.cleanCapturePlaceholder
         captureField.delegate = self
+        captureBox.field = captureField
+        captureField.onFocus = { [weak self] in self?.animateCaptureFocus(true) }
 
         let captureStack = NSStackView(views: [captureIcon, captureField])
             .with(spacing: SidebarRowMetrics.itemSpacing)
@@ -251,16 +284,17 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         listRows.spacing = 0
         listRows.translatesAutoresizingMaskIntoConstraints = false
         listRows.alignment = .width
-        let listsScroll = NSScrollView()
         listsScroll.drawsBackground = false
         listsScroll.hasVerticalScroller = true
         listsScroll.autohidesScrollers = true
         listsScroll.scrollerStyle = .overlay
+        listsScroll.verticalScroller?.refusesFirstResponder = true
         listsScroll.documentView = listRows
         listRows.top(equalTo: listsScroll.contentView)
         listRows.leading(equalTo: listsScroll.contentView)
         listRows.width(equalTo: listsScroll.contentView)
-        listHeight = listsScroll.height(equalTo: 0)
+        // Let overflow scroll before compressing the header or the task area.
+        listHeight = listsScroll.height(equalTo: 0, priority: .init(740))
 
         let topContent = NSStackView(views: [captureBox, bucketsStack, sectionHeader])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 10)
@@ -280,13 +314,33 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         footerContent.top(equalTo: listContainer.bottomAnchor, constant: 8)
         // Keep at least one task visible when the window is short and the sidebar is wide.
         listContainer.height(greaterThanOrEqualTo: 44)
-        view.addSubview(miniCalendar)
+        // Clip the translated month at the sidebar edge, keeping its day cells full size.
+        calendarViewport.clipsToBounds = true
+        view.addSubview(calendarViewport)
+        calendarViewport.leading(equalTo: footerContent)
+        calendarViewport.trailing(equalTo: footerContent)
+        calendarViewport.top(equalTo: calendarDivider.bottomAnchor)
+        calendarViewport.bottom(equalTo: view, constant: -18)
+        calendarViewport.height(greaterThanOrEqualTo: 0)
+        calendarViewport.addSubview(miniCalendar)
         footerContent.bottomAnchor.constraint(equalTo: miniCalendar.contentTopAnchor, constant: -6).isActive = true
-        miniCalendar.bottom(equalTo: view, constant: -18)
         miniCalendar.center(in: footerContent, orientation: .horizontal)
         miniCalendar.height(equalTo: miniCalendar.widthAnchor)
         miniCalendar.width(lessThanOrEqualTo: footerContent.widthAnchor)
         miniCalendar.width(equalTo: footerContent.widthAnchor, priority: .defaultHigh)
+
+        // Mirror the actual scroll viewport height from its compact baseline.
+        // Each extra point moves the month down one point, leaving the list header fixed.
+        let travel = NSLayoutGuide()
+        view.addLayoutGuide(travel)
+        calendarRestTop = travel.topAnchor.constraint(equalTo: calendarViewport.bottomAnchor)
+        calendarRestTop?.isActive = true
+        NSLayoutConstraint.activate([
+            travel.leadingAnchor.constraint(equalTo: calendarViewport.leadingAnchor),
+            travel.widthAnchor.constraint(equalToConstant: 0),
+            travel.heightAnchor.constraint(equalTo: listsScroll.heightAnchor),
+            travel.bottomAnchor.constraint(equalTo: miniCalendar.bottomAnchor)
+        ])
     }
 
     private func setUpBindings() {
@@ -523,6 +577,45 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         MarginMotion.move(bucketSelectionPill, to: target, animated: view.window?.isVisible == true)
     }
 
+    private func updateListHeight() {
+        guard let listHeight, let calendarRestTop else { return }
+        let compact = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
+        let target = captureFocused ? CGFloat(currentLists.count) * ListRowMetrics.height : compact
+        guard requestedListHeight != target else { return }
+        requestedListHeight = target
+
+        let startHeight = listsScroll.frame.height
+        let visibleTarget = min(target, max(compact, startHeight + calendarViewport.frame.height))
+        let startTop = calendarRestTop.constant
+        let update: (CGFloat) -> Void = { progress in
+            // Keep the full preferred height after motion so resizing can reveal more rows.
+            listHeight.constant = progress >= 1 ? target : startHeight + (visibleTarget - startHeight) * progress
+            calendarRestTop.constant = startTop + (-compact - startTop) * progress
+        }
+        guard view.window?.isVisible == true, !MarginMotion.reduceMotionEnabled else {
+            motionRunner.cancel("capture.lists")
+            update(1)
+            restoreListScroller()
+            return
+        }
+
+        // Intermediate clip sizes can briefly reveal the overlay thumb.
+        // Leave space-reserving system scrollbars alone to avoid a width change.
+        if listsScroll.scrollerStyle == .overlay {
+            listsScroll.hasVerticalScroller = false
+        }
+        motionRunner.run("capture.lists", timing: MarginMotion.disclosure, update: update) { [weak self] in
+            self?.restoreListScroller()
+        }
+    }
+
+    private func restoreListScroller() {
+        guard !listsScroll.hasVerticalScroller else { return }
+        view.layoutSubtreeIfNeeded()
+        listsScroll.hasVerticalScroller = true
+        listsScroll.verticalScroller?.refusesFirstResponder = true
+    }
+
     private func rebuildListRows() {
         let ids = Set(currentLists.map(\.id))
         for (id, row) in filterRows where !ids.contains(id) {
@@ -531,19 +624,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             filterRows[id] = nil
         }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        let targetHeight = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
-        if listHeight?.constant != targetHeight {
-            let animated = view.window?.isVisible == true && !MarginMotion.reduceMotionEnabled
-            if animated {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = MarginMotion.disclosure.duration
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    listHeight?.animator().constant = targetHeight
-                }
-            } else {
-                listHeight?.constant = targetHeight
-            }
-        }
+        updateListHeight()
         for (index, list) in currentLists.enumerated() {
             let selected = currentListFilterId == list.id
             let count = listCounts[list.id, default: 0]
@@ -616,6 +697,9 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
     }
 
     private func animateCaptureFocus(_ focused: Bool) {
+        guard captureFocused != focused else { return }
+        captureFocused = focused
+        updateListHeight()
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         let background = focused
             ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.08).cgColor
@@ -642,6 +726,11 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === captureField && commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            view.window?.makeFirstResponder(nil)
+            animateCaptureFocus(false)
+            return true
+        }
         if control === captureField && commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let text = captureField.stringValue
             if viewModel.quickCaptureTask(title: text) != nil {
