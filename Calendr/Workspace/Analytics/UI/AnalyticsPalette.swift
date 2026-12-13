@@ -24,9 +24,10 @@ struct AnalyticsPalette {
     var activeSegment: NSColor { MarginTheme.activeSegmentBackground(isDark: isDark) }
     var selectedBackground: NSColor { MarginTheme.selectedBackground(isDark: isDark) }
     var todayColumn: NSColor { MarginTheme.todayColumnBackground(isDark: isDark) }
-    var plannedBar: NSColor { MarginTheme.activeSegmentBackground(isDark: isDark) }
     var warningOrange: NSColor { MarginTheme.warningOrange }
     var currentTimeRed: NSColor { MarginTheme.currentTimeRed }
+    /// Unified color for real focus, independent of the task's list color.
+    var focusGreen: NSColor { MarginTheme.pomodoroGreen }
 
     /// Stable category color. `colorHex` is authoritative; fall back to the
     /// uncategorized swatch for malformed values.

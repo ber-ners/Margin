@@ -20,13 +20,15 @@ final class TrendChartView: NSView {
         let labels: [String]
         let dates: [Date]
         let categories: [AnalyticsCategory]
-        let matrix: [[CGFloat]]   // [bucket][category]
+        let matrix: [[CGFloat]]        // [bucket][category] — actual focus
+        let plannedMatrix: [[CGFloat]] // [bucket][category] — planned time
         let max: CGFloat
         let steps: Int
         let unit: AnalyticsDrawing.AxisUnit
 
         static let empty = ChartData(values: [], planned: [], labels: [], dates: [],
-                                     categories: [], matrix: [], max: 1800, steps: 3, unit: .minutes)
+                                     categories: [], matrix: [], plannedMatrix: [],
+                                     max: 1800, steps: 3, unit: .minutes)
     }
 
     private let runner = MotionRunner()
@@ -85,30 +87,39 @@ final class TrendChartView: NSView {
         tooltip.updatePalette(palette)
 
         var cats: [AnalyticsCategory] = []
-        for p in points {
-            for total in p.effectiveByCategory where !cats.contains(where: { $0.id == total.category.id }) {
+        func collect(_ totals: [AnalyticsCategoryTotal]) {
+            for total in totals where !cats.contains(where: { $0.id == total.category.id }) {
                 cats.append(total.category)
             }
         }
+        for p in points {
+            collect(p.effectiveByCategory)
+            collect(p.plannedByCategory)
+        }
         let values = points.map { CGFloat($0.effectiveSeconds) }
         let planned = points.map { CGFloat($0.plannedSeconds) }
-        let matrix = points.map { p in
-            cats.map { cat in CGFloat(p.effectiveByCategory.first(where: { $0.category.id == cat.id })?.seconds ?? 0) }
+        func buildMatrix(_ pick: (AnalyticsTrendPoint) -> [AnalyticsCategoryTotal]) -> [[CGFloat]] {
+            points.map { p in
+                let totals = pick(p)
+                return cats.map { cat in CGFloat(totals.first(where: { $0.category.id == cat.id })?.seconds ?? 0) }
+            }
         }
+        let matrix = buildMatrix { $0.effectiveByCategory }
+        let plannedMatrix = buildMatrix { $0.plannedByCategory }
         let peak = (values + planned).max() ?? 0
         let scale = AnalyticsDrawing.axisScale(forPeakSeconds: peak, defaultEmptySeconds: 1800)
 
         let newData = ChartData(values: values, planned: planned,
                                 labels: points.map { $0.label }, dates: points.map { $0.date },
-                                categories: cats, matrix: matrix,
+                                categories: cats, matrix: matrix, plannedMatrix: plannedMatrix,
                                 max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
         let current: ChartData
         if toData.values.isEmpty {
+            let zeros = Array(repeating: Array(repeating: CGFloat(0), count: cats.count), count: values.count)
             current = ChartData(values: Array(repeating: 0, count: values.count),
                                 planned: Array(repeating: 0, count: planned.count),
                                 labels: newData.labels, dates: newData.dates,
-                                categories: cats,
-                                matrix: Array(repeating: Array(repeating: 0, count: cats.count), count: values.count),
+                                categories: cats, matrix: zeros, plannedMatrix: zeros,
                                 max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
         } else {
             current = interpolated(fromData, toData, progress)
@@ -170,18 +181,33 @@ final class TrendChartView: NSView {
         let values = (0..<count).map { value(a.values, b.values, $0) }
         let planned = (0..<count).map { value(a.planned, b.planned, $0) }
         let max = MarginMotion.lerp(a.max, b.max, t)
+        // Categories can appear/disappear between snapshots, so align by id
+        // instead of index for both the actual and the planned matrices.
+        func lerpMatrix(_ from: [[CGFloat]], _ fromCats: [AnalyticsCategory],
+                        _ to: [[CGFloat]], _ toCats: [AnalyticsCategory],
+                        _ i: Int, _ j: Int, _ cat: AnalyticsCategory) -> CGFloat {
+            let av: CGFloat = {
+                guard from.indices.contains(i),
+                      let ai = fromCats.firstIndex(where: { $0.id == cat.id }),
+                      from[i].indices.contains(ai) else { return 0 }
+                return from[i][ai]
+            }()
+            return MarginMotion.lerp(av, to[i][j], t)
+        }
         let matrix = (0..<count).map { i -> [CGFloat] in
             b.categories.enumerated().map { j, cat in
-                let av = a.matrix.indices.contains(i) && a.categories.contains(where: { $0.id == cat.id })
-                    ? a.matrix[i][a.categories.firstIndex(where: { $0.id == cat.id })!] : 0
-                let bv = b.matrix[i][j]
-                return MarginMotion.lerp(av, bv, t)
+                lerpMatrix(a.matrix, a.categories, b.matrix, b.categories, i, j, cat)
+            }
+        }
+        let plannedMatrix = (0..<count).map { i -> [CGFloat] in
+            b.categories.enumerated().map { j, cat in
+                lerpMatrix(a.plannedMatrix, a.categories, b.plannedMatrix, b.categories, i, j, cat)
             }
         }
         return ChartData(values: values, planned: planned,
                          labels: count == b.labels.count ? b.labels : [],
                          dates: count == b.dates.count ? b.dates : [],
-                         categories: b.categories, matrix: matrix,
+                         categories: b.categories, matrix: matrix, plannedMatrix: plannedMatrix,
                          max: max, steps: b.steps, unit: b.unit)
     }
 
@@ -288,12 +314,12 @@ final class TrendChartView: NSView {
         let plot = plotRect()
         guard !plot.isEmpty else { return }
 
-        // Section title & right-aligned planned swatch.
+        // Section title & right-aligned legend.
         AnalyticsDrawing.drawText("专注趋势",
             at: NSPoint(x: 0, y: 12),
             attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                          .foregroundColor: palette.secondaryText])
-        drawLegend(rightEdge: plot.maxX, centerY: 12)
+        drawLegend(rightEdge: plot.maxX, centerY: 12, categories: data.categories)
 
         // Y grid + labels.
         let steps = max(1, data.steps)
@@ -324,7 +350,6 @@ final class TrendChartView: NSView {
         let barW = displayedWidth
         let actualW = barW
         let topRadius = min(4, actualW / 2)
-        let bottomRadius = min(2, actualW / 2)
 
         for (i, slot) in slots.enumerated() {
             let centerX = slot.midX
@@ -334,40 +359,35 @@ final class TrendChartView: NSView {
                 palette.nestedOverlay.setFill()
                 NSBezierPath(roundedRect: band, xRadius: 5, yRadius: 5).fill()
             }
+            let dimmed: CGFloat = (hoveredIndex == nil || hoveredIndex == i) ? 1 : 0.55
 
-            let planH = plot.height * min(1, data.planned[i] / data.max)
-            if planH > 0.5 {
-                let planRect = CGRect(x: centerX - barW / 2, y: plot.maxY - planH, width: barW, height: planH)
-                palette.plannedBar.setFill()
-                NSBezierPath(cgPath: AnalyticsDrawing.topRoundedRect(planRect, radius: topRadius)).fill()
-            }
-
-            // Actual stacked column (never clipped to plan).
-            var y = plot.maxY
-            let segments: [(cat: AnalyticsCategory, value: CGFloat)] = data.categories.enumerated().compactMap { j, cat in
-                let seg = data.matrix[i][j]
+            // Planned column: stacked in each list's own color. Segments are
+            // normalized in the service, so the stack height still equals the
+            // authoritative plannedSeconds behind the headline number.
+            let planSegments: [(cat: AnalyticsCategory, value: CGFloat)] = data.categories.enumerated().compactMap { j, cat in
+                let seg = data.plannedMatrix[i][j]
                 return seg > 0 ? (cat, seg) : nil
             }
-            for (idx, seg) in segments.enumerated() {
+            var planY = plot.maxY
+            for (idx, seg) in planSegments.enumerated() {
                 let h = plot.height * (seg.value / data.max)
-                y -= h
-                let rect = CGRect(x: centerX - actualW / 2, y: y, width: actualW, height: h)
-                let color = palette.categoryColor(seg.cat.colorHex)
-                let dimmed: CGFloat = (hoveredIndex == nil || hoveredIndex == i) ? 1 : 0.55
-                color.withAlphaComponent(dimmed).setFill()
-                let isBottom = idx == 0
-                let isTop = idx == segments.count - 1
-                let path: CGPath
-                if isTop && isBottom {
-                    path = AnalyticsDrawing.roundedRect(rect, radius: topRadius)
-                } else if isTop {
-                    path = AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)
-                } else if isBottom {
-                    path = AnalyticsDrawing.bottomRoundedRect(rect, radius: bottomRadius)
-                } else {
-                    path = AnalyticsDrawing.roundedRect(rect, radius: 0)
-                }
+                planY -= h
+                let rect = CGRect(x: centerX - barW / 2, y: planY, width: barW, height: h)
+                palette.categoryColor(seg.cat.colorHex).withAlphaComponent(0.85 * dimmed).setFill()
+                let path: CGPath = idx == planSegments.count - 1
+                    ? AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)
+                    : AnalyticsDrawing.roundedRect(rect, radius: 0)
                 NSBezierPath(cgPath: path).fill()
+            }
+
+            // Actual focus: one green bar, never clipped to the plan. Category
+            // detail remains in the hover tooltip via `matrix`.
+            let actualH = plot.height * min(1, data.values[i] / data.max)
+            if actualH > 0.5 {
+                let rect = CGRect(x: centerX - actualW / 2, y: plot.maxY - actualH,
+                                  width: actualW, height: actualH)
+                palette.focusGreen.withAlphaComponent(dimmed).setFill()
+                NSBezierPath(cgPath: AnalyticsDrawing.topRoundedRect(rect, radius: topRadius)).fill()
             }
 
             // X labels; sample when crowded.
@@ -398,16 +418,38 @@ final class TrendChartView: NSView {
         return fallback
     }
 
-    private func drawLegend(rightEdge: CGFloat, centerY: CGFloat) {
+    private func drawLegend(rightEdge: CGFloat, centerY: CGFloat, categories: [AnalyticsCategory]) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
             .foregroundColor: palette.subtleText
         ]
-        let label = "计划"
-        let textW = (label as NSString).size(withAttributes: attrs).width
-        AnalyticsDrawing.drawText(label, at: NSPoint(x: rightEdge, y: centerY), attributes: attrs, align: .right)
-        let swatch = NSRect(x: rightEdge - textW - 13, y: centerY - 4, width: 8, height: 8)
-        palette.plannedBar.setFill()
-        NSBezierPath(roundedRect: swatch, xRadius: 2, yRadius: 2).fill()
+        func textWidth(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: attrs).width
+        }
+
+        // Rightmost: green swatch + 专注.
+        let focusLabel = "专注"
+        let focusW = textWidth(focusLabel)
+        AnalyticsDrawing.drawText(focusLabel, at: NSPoint(x: rightEdge, y: centerY),
+                                  attributes: attrs, align: .right)
+        let focusSwatch = NSRect(x: rightEdge - focusW - 13, y: centerY - 4, width: 8, height: 8)
+        palette.focusGreen.setFill()
+        NSBezierPath(roundedRect: focusSwatch, xRadius: 2, yRadius: 2).fill()
+
+        // To its left: two-tone list swatch + 计划 (plan bars use list colors).
+        let planLabel = "计划"
+        let planW = textWidth(planLabel)
+        let planTextRight = focusSwatch.minX - 12
+        AnalyticsDrawing.drawText(planLabel, at: NSPoint(x: planTextRight, y: centerY),
+                                  attributes: attrs, align: .right)
+        let planSwatch = NSRect(x: planTextRight - planW - 13, y: centerY - 4, width: 8, height: 8)
+        let first = categories.first ?? .uncategorized
+        let second = categories.count > 1 ? categories[1] : first
+        let leftHalf = NSRect(x: planSwatch.minX, y: planSwatch.minY, width: 4, height: 8)
+        let rightHalf = NSRect(x: planSwatch.minX + 4, y: planSwatch.minY, width: 4, height: 8)
+        palette.categoryColor(first.colorHex).setFill()
+        NSBezierPath(roundedRect: leftHalf, xRadius: 2, yRadius: 2).fill()
+        palette.categoryColor(second.colorHex).setFill()
+        NSBezierPath(roundedRect: rightHalf, xRadius: 2, yRadius: 2).fill()
     }
 }

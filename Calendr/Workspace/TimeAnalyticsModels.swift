@@ -116,6 +116,9 @@ struct AnalyticsTrendPoint: Equatable, Identifiable, Sendable {
     /// Bucket start, used for click-to-select linkage.
     let date: Date
     let plannedSeconds: TimeInterval
+    /// Planned time split by list. The parts are normalized to sum to
+    /// `plannedSeconds`, so the colored stack never disagrees with the headline.
+    let plannedByCategory: [AnalyticsCategoryTotal]
     let effectiveByCategory: [AnalyticsCategoryTotal]
 
     var effectiveSeconds: TimeInterval {

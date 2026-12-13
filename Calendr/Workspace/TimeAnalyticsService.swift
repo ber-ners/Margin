@@ -146,6 +146,17 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         let planned = plannedIntervals.reduce(0) {
             $0 + overlap($1.start, $1.end, range.start, range.end)
         }
+        // Planned time per list, merged within each list so overlapping blocks
+        // of the same list are never counted twice. This is only used to color
+        // the plan bars; `plannedIntervals` above stays the authoritative total.
+        var plannedByList: [UUID: [WorkspaceTimeBlockItem]] = [:]
+        for block in plannedBlocks {
+            let id = byId[block.listId]?.id ?? AnalyticsCategory.uncategorized.id
+            plannedByList[id, default: []].append(block)
+        }
+        let plannedIntervalsByList = plannedByList.mapValues {
+            Self.mergedIntervals($0.map { (start: $0.startDate, end: $0.endDate) })
+        }
         let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
         let average = effective / Double(dayCount)
 
@@ -173,12 +184,35 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                     session.startDate, session.endDate, bucket.start, bucket.end
                 )
             }
+            let bucketPlanned = plannedIntervals.reduce(0) {
+                $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
+            }
+            var rawPlanned: [UUID: TimeInterval] = [:]
+            for (id, intervals) in plannedIntervalsByList {
+                let seconds = intervals.reduce(0) {
+                    $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
+                }
+                if seconds > 0 { rawPlanned[id] = seconds }
+            }
+            // The per-list unions may overlap each other, so their sum can exceed
+            // the global union. Scale back to the authoritative bucket total so
+            // the stacked colors add up to exactly `plannedSeconds`.
+            let rawTotal = rawPlanned.values.reduce(0, +)
+            let scale = rawTotal > 0 ? bucketPlanned / rawTotal : 0
+
             return AnalyticsTrendPoint(
                 id: bucket.id,
                 label: bucket.label,
                 date: bucket.date,
-                plannedSeconds: plannedIntervals.reduce(0) {
-                    $0 + overlap($1.start, $1.end, bucket.start, bucket.end)
+                plannedSeconds: bucketPlanned,
+                plannedByCategory: categories.compactMap { category in
+                    guard let seconds = rawPlanned[category.id], seconds > 0 else { return nil }
+                    let scaled = seconds * scale
+                    return AnalyticsCategoryTotal(
+                        category: category,
+                        seconds: scaled,
+                        ratio: bucketPlanned > 0 ? scaled / bucketPlanned : 0
+                    )
                 },
                 effectiveByCategory: categories.compactMap { category in
                     guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
