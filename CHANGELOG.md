@@ -76,6 +76,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - `test(settings): pin en_US locale in SettingsViewModelTests` — Inject explicit `en_US` locale into `MockDateProvider` so `DateComponentsFormatter` tests pass deterministically regardless of host system locale.
 - Make focus sessions a single shared observable stream so Edge Dock stats and Pomodoro store subscribers see current sessions without a stale initial value.
 - Restore the 500 ms reminder-completion debounce and align event-list, context-menu and updater test expectations with actual production behavior.
+- Keep sequential Pomodoro focus sessions in a single timeline column without splitting unrelated events, display adaptive time/duration labels on 20m and 30m cards, hide sub-minute mis-taps from the timeline, and support undo when deleting saved focus sessions.
 
 ### Engineering
 

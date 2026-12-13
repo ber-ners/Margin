@@ -760,6 +760,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             item: item,
             files: files,
             lists: currentLists,
+            calendar: viewModel.dateProvider.calendar,
             onSave: { [weak self, weak popover] title, listId, start, end, notes, alertOffset, files in
                 try self?.viewModel.updateCalendarItemDetails(
                     item,
@@ -1146,6 +1147,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
 
     private let item: WorkspaceCalendarItem
     private let lists: [WorkspaceListItem]
+    private let calendar: Calendar
     private var listChoices: [UUID?] = []
     private let onSave: (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void
     private let onDelete: () -> Void
@@ -1159,12 +1161,14 @@ private final class CalendarItemInspectorViewController: NSViewController {
         item: WorkspaceCalendarItem,
         files: [NoteFile],
         lists: [WorkspaceListItem],
+        calendar: Calendar,
         onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void,
         onDelete: @escaping () -> Void
     ) {
         self.item = item
         notesField = WorkspaceNotesEditor(notes: item.notes, files: files)
         self.lists = lists
+        self.calendar = calendar
         self.onSave = onSave
         self.onDelete = onDelete
         super.init(nibName: nil, bundle: nil)
@@ -1189,6 +1193,18 @@ private final class CalendarItemInspectorViewController: NSViewController {
         let kindLabel = NSTextField(labelWithString: kindText)
         kindLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         kindLabel.textColor = .secondaryLabelColor
+
+        let headerRow: NSView
+        if item.isFocusSession {
+            let range = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+            let duration = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
+            let timeLabel = NSTextField(labelWithString: "\(range) · \(duration)")
+            timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            timeLabel.textColor = .secondaryLabelColor
+            headerRow = NSStackView(views: [kindLabel, .spacer, timeLabel]).with(alignment: .centerY)
+        } else {
+            headerRow = kindLabel
+        }
 
         titleField.stringValue = item.title
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
@@ -1233,7 +1249,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
             .with(alignment: .centerY)
             .with(distribution: .fillEqually)
             .with(spacing: 8)
-        let stack = NSStackView(views: [kindLabel, titleField, popups, notesField, actions])
+        let stack = NSStackView(views: [headerRow, titleField, popups, notesField, actions])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 8)

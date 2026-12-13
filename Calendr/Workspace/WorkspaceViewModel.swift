@@ -238,7 +238,9 @@ final class WorkspaceViewModel {
             let (closedSessions, liveFocus) = focusPair
             var mappedFocus: [WorkspaceCalendarItem] = closedSessions
                 .filter { session in
-                    guard session.endDate.timeIntervalSince(session.startDate) >= 1 else { return false }
+                    guard session.endDate.timeIntervalSince(session.startDate) >= TimeAnalyticsService.minimumFocusSeconds else {
+                        return false
+                    }
                     if let listFilterId, session.listId != listFilterId { return false }
                     return session.endDate > rangeStart && session.startDate < rangeEnd
                 }
@@ -697,8 +699,13 @@ final class WorkspaceViewModel {
                 }
             }
         case .focusSession(let focus):
-            if !focus.isActive {
-                try? focusStore?.delete(id: focus.id)
+            guard !focus.isActive,
+                  let existing = try? focusStore?.allSessions().first(where: { $0.id == focus.id }) else { return }
+            try? focusStore?.delete(id: focus.id)
+            withUndoStep(named: Strings.focusDelete) {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.restoreFocusSessionWithUndo(existing)
+                }
             }
         }
     }
@@ -778,6 +785,17 @@ final class WorkspaceViewModel {
     private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
         dataProvider.restoreEvent(event, files: files)
         registerUndoCreateEvent(event)
+    }
+
+    private func restoreFocusSessionWithUndo(_ session: FocusSession) {
+        _ = try? focusStore?.create(session)
+        undoManager.registerUndo(withTarget: self) { target in
+            try? target.focusStore?.delete(id: session.id)
+            target.undoManager.registerUndo(withTarget: target) { inner in
+                inner.restoreFocusSessionWithUndo(session)
+            }
+        }
+        undoManager.setActionName(Strings.focusDelete)
     }
 
     // MARK: - Pure Date & Snap Helpers

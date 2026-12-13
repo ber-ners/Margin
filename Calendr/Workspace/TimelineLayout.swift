@@ -12,7 +12,7 @@ struct TimelinePositionedItem: Equatable {
     let dayIndex: Int
     let columnIndex: Int
     let columnCount: Int
-    let frame: CGRect
+    var frame: CGRect
 }
 
 struct TaskDropOptions {
@@ -144,10 +144,15 @@ enum TimelineLayout {
             let dayStart = calendar.startOfDay(for: day)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
 
-            // Use the same minimum height for painting, clustering and column reuse.
-            func visualEnd(_ item: WorkspaceCalendarItem) -> Date {
+            // Non-focus items keep a 22pt collision span so short scheduled blocks
+            // don't paint over one another. Focus sessions are sequential in practice,
+            // so they cluster and stack by real end time rather than opening a
+            // second green column for consecutive 20m/30m Pomodoros.
+            func collisionEnd(_ item: WorkspaceCalendarItem) -> Date {
+                let realEnd = min(item.endDate, dayEnd)
+                if item.isFocusSession { return realEnd }
                 let start = max(item.startDate, dayStart)
-                return max(start.addingTimeInterval(22 * 3600 / hourHeight), min(item.endDate, dayEnd))
+                return max(start.addingTimeInterval(22 * 3600 / hourHeight), realEnd)
             }
 
             let dayItems = items.filter { !$0.isAllDay && $0.endDate > dayStart && $0.startDate < dayEnd }
@@ -160,14 +165,14 @@ enum TimelineLayout {
                     return $0.id < $1.id
                 }
 
-            // Sweep-line cluster assignment so concurrent items share column width cleanly.
+            // Sweep-line cluster assignment so concurrent items share column width only where needed.
             var clusters: [[WorkspaceCalendarItem]] = []
             var currentCluster: [WorkspaceCalendarItem] = []
             var clusterMaxEnd = Date.distantPast
 
             for item in dayItems {
                 let clippedStart = max(item.startDate, dayStart)
-                let clippedEnd = visualEnd(item)
+                let clippedEnd = collisionEnd(item)
                 if currentCluster.isEmpty || clippedStart < clusterMaxEnd {
                     currentCluster.append(item)
                     if clippedEnd > clusterMaxEnd { clusterMaxEnd = clippedEnd }
@@ -181,23 +186,41 @@ enum TimelineLayout {
                 clusters.append(currentCluster)
             }
 
+            var dayResults: [TimelinePositionedItem] = []
             for cluster in clusters {
-                var columnEndDates: [Date] = []
+                let planItems = cluster.filter { !$0.isFocusSession }
+                let focusItems = cluster.filter { $0.isFocusSession }
+
+                var planColumnEndDates: [Date] = []
                 var assigned: [(item: WorkspaceCalendarItem, col: Int)] = []
 
-                for item in cluster {
+                for item in planItems {
                     let clippedStart = max(item.startDate, dayStart)
-                    let clippedEnd = visualEnd(item)
-                    if let freeCol = columnEndDates.firstIndex(where: { $0 <= clippedStart }) {
-                        columnEndDates[freeCol] = clippedEnd
+                    let clippedEnd = collisionEnd(item)
+                    if let freeCol = planColumnEndDates.firstIndex(where: { $0 <= clippedStart }) {
+                        planColumnEndDates[freeCol] = clippedEnd
                         assigned.append((item, freeCol))
                     } else {
-                        columnEndDates.append(clippedEnd)
-                        assigned.append((item, columnEndDates.count - 1))
+                        planColumnEndDates.append(clippedEnd)
+                        assigned.append((item, planColumnEndDates.count - 1))
                     }
                 }
 
-                let totalCols = max(1, columnEndDates.count)
+                var focusColumnEndDates: [Date] = []
+                let planCols = planColumnEndDates.count
+                for item in focusItems {
+                    let clippedStart = max(item.startDate, dayStart)
+                    let clippedEnd = min(item.endDate, dayEnd)
+                    if let freeCol = focusColumnEndDates.firstIndex(where: { $0 <= clippedStart }) {
+                        focusColumnEndDates[freeCol] = clippedEnd
+                        assigned.append((item, planCols + freeCol))
+                    } else {
+                        focusColumnEndDates.append(clippedEnd)
+                        assigned.append((item, planCols + focusColumnEndDates.count - 1))
+                    }
+                }
+
+                let totalCols = max(1, planCols + focusColumnEndDates.count)
                 for entry in assigned {
                     let clippedStart = max(entry.item.startDate, dayStart)
                     let clippedEnd = min(entry.item.endDate, dayEnd)
@@ -205,7 +228,7 @@ enum TimelineLayout {
                     let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar))
                     let frame = cardFrame(column: columnFrames[dayIdx], index: entry.col, count: totalCols,
                                           y: topY + 1, height: max(20, bottomY - topY - 2))
-                    results.append(TimelinePositionedItem(
+                    dayResults.append(TimelinePositionedItem(
                         item: entry.item,
                         dayIndex: dayIdx,
                         columnIndex: entry.col,
@@ -214,6 +237,26 @@ enum TimelineLayout {
                     ))
                 }
             }
+
+            // Clamp short focus cards so their visual minimum height never overlaps
+            // the next card in the same horizontal lane.
+            for idx in dayResults.indices where dayResults[idx].item.isFocusSession {
+                let current = dayResults[idx].frame
+                let nextMinY = dayResults.enumerated()
+                    .filter { otherIdx, other in
+                        otherIdx != idx
+                            && other.frame.minY > current.minY
+                            && current.minX < other.frame.maxX
+                            && other.frame.minX < current.maxX
+                    }
+                    .map(\.element.frame.minY)
+                    .min()
+                if let nextMinY, current.maxY > nextMinY - 2 {
+                    dayResults[idx].frame.size.height = max(6, nextMinY - 2 - current.minY)
+                }
+            }
+
+            results.append(contentsOf: dayResults)
         }
 
         return results

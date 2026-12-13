@@ -504,6 +504,116 @@ struct WorkspaceViewModelTests {
         #expect(Set(positioned.map(\.columnIndex)) == [0, 1])
     }
 
+    @Test func sequentialFocusSessionsShareSingleColumnWithoutSqueezingUnrelatedEvents() throws {
+        let (_, dateProvider, _) = makeTestContext()
+        let cal = dateProvider.calendar
+        let day = cal.startOfDay(for: dateProvider.now)
+        let listId = UUID()
+
+        func focus(_ title: String, startMin: Int, endMin: Int) -> WorkspaceCalendarItem {
+            .focusSession(WorkspaceFocusBlockItem(
+                id: UUID(), listId: listId, taskId: nil, title: title,
+                startDate: day.addingTimeInterval(Double(startMin * 60)),
+                endDate: day.addingTimeInterval(Double(endMin * 60)),
+                isActive: false, notes: nil
+            ))
+        }
+
+        // Unrelated event stays full width when no focus session overlaps it.
+        let morningEvent = WorkspaceCalendarItem.event(WorkspaceCalendarEventItem(
+            id: UUID(), listId: listId, title: "Morning",
+            startDate: day.addingTimeInterval(9 * 3600),
+            endDate: day.addingTimeInterval(10 * 3600),
+            isAllDay: false, location: nil, url: nil, notes: nil
+        ))
+
+        // Standalone 20m + 30m back-to-back focus sessions never split into two green columns.
+        let standalone20 = focus("F1", startMin: 18 * 60, endMin: 18 * 60 + 20)
+        let standalone30 = focus("F2", startMin: 18 * 60 + 20, endMin: 18 * 60 + 50)
+
+        // Evening event with three sequential short/medium focus segments stays at 2 columns total
+        // (1 event column + 1 shared focus column), never 2 green columns.
+        let eveningEvent = WorkspaceCalendarItem.event(WorkspaceCalendarEventItem(
+            id: UUID(), listId: listId, title: "Evening",
+            startDate: day.addingTimeInterval(21 * 3600),
+            endDate: day.addingTimeInterval(22 * 3600),
+            isAllDay: false, location: nil, url: nil, notes: nil
+        ))
+        let f1 = focus("P1", startMin: 21 * 60 + 5, endMin: 21 * 60 + 15)
+        let f2 = focus("P2", startMin: 21 * 60 + 20, endMin: 21 * 60 + 38)
+        let f3 = focus("P3", startMin: 21 * 60 + 42, endMin: 21 * 60 + 58)
+
+        let positioned = TimelineLayout.layout(
+            items: [morningEvent, standalone20, standalone30, eveningEvent, f1, f2, f3],
+            days: [day],
+            canvasWidth: 200,
+            calendar: cal
+        )
+
+        let byId = Dictionary(uniqueKeysWithValues: positioned.map { ($0.item.id, $0) })
+        #expect(byId[morningEvent.id]?.columnCount == 1)
+        #expect(byId[standalone20.id]?.columnCount == 1)
+        #expect(byId[standalone30.id]?.columnCount == 1)
+        #expect((byId[standalone20.id]?.frame.maxY ?? .infinity) <= (byId[standalone30.id]?.frame.minY ?? -.infinity))
+
+        #expect(byId[eveningEvent.id]?.columnCount == 2)
+        #expect(byId[eveningEvent.id]?.columnIndex == 0)
+        for item in [f1, f2, f3] {
+            #expect(byId[item.id]?.columnCount == 2)
+            #expect(byId[item.id]?.columnIndex == 1)
+        }
+        #expect((byId[f1.id]?.frame.maxY ?? .infinity) <= (byId[f2.id]?.frame.minY ?? -.infinity))
+        #expect((byId[f2.id]?.frame.maxY ?? .infinity) <= (byId[f3.id]?.frame.minY ?? -.infinity))
+    }
+
+    @Test @MainActor func shortFocusMistapIsHiddenAndFocusDeletionSupportsUndo() async throws {
+        let (_, dateProvider, _) = makeTestContext()
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: MainScheduler.instance)
+        let focusStore = FocusStore(store: store)
+        let vm = WorkspaceViewModel(
+            dataProvider: adapter,
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance,
+            focusStore: focusStore
+        )
+
+        let shortSession = FocusSession.make(
+            taskTitle: "Mis-tap",
+            start: dateProvider.now,
+            end: dateProvider.now.addingTimeInterval(20)
+        )
+        let validSession = FocusSession.make(
+            taskTitle: "Deep Work",
+            start: dateProvider.now.addingTimeInterval(300),
+            end: dateProvider.now.addingTimeInterval(1500)
+        )
+        try focusStore.create(shortSession)
+        try focusStore.create(validSession)
+
+        var timelineItems: [WorkspaceCalendarItem] = []
+        let loaded = expectation(description: "focus items loaded")
+        let token = vm.calendarItems.subscribe(onNext: { items in
+            timelineItems = items
+            if items.contains(where: { $0.rawUUID == validSession.id }) {
+                loaded.fulfill()
+            }
+        })
+        defer { token.dispose() }
+        await fulfillment(of: [loaded])
+
+        #expect(!timelineItems.contains(where: { $0.rawUUID == shortSession.id }))
+        let focusItem = try #require(timelineItems.first { $0.rawUUID == validSession.id })
+
+        vm.deleteCalendarItem(focusItem)
+        #expect(try focusStore.allSessions().contains(where: { $0.id == validSession.id }) == false)
+
+        vm.undoManager.undo()
+        #expect(try focusStore.allSessions().contains(where: { $0.id == validSession.id }) == true)
+    }
+
     @MainActor
     @Test func localWorkspaceAdapterSharesSingleSourceOfTruthWithCalendarService() async throws {
         let calendar = Calendar(identifier: .gregorian).with(timeZone: .utc)

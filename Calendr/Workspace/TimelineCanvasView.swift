@@ -711,32 +711,61 @@ final class TimelineCanvasView: NSView {
             let titleColor = item.isCompleted
                 ? MarginTheme.subtleText(isDark: isDark)
                 : MarginTheme.primaryText(isDark: isDark)
+            let isCompactTwoLine = rect.height >= 28 && rect.height < 40
+            let isSingleLine = rect.height < 28
+            let titleFontSize: CGFloat = rect.height >= 34 ? (rect.height >= 40 ? 12 : 11.5) : 10.5
             var titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .font: NSFont.systemFont(ofSize: titleFontSize, weight: .semibold),
                 .foregroundColor: titleColor
             ]
             if item.isCompleted {
                 titleAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
 
-            let availableWidth = max(12, rect.maxX - textLeading - 8)
+            let timeFontSize: CGFloat = rect.height >= 40 ? 10.5 : (rect.height >= 34 ? 10 : 9.5)
+            let timeAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: timeFontSize, weight: .regular),
+                .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
+            ]
+
             let titleText = item.title as NSString
-            let titleRect = NSRect(x: textLeading, y: rect.minY + min(5, (rect.height - 16) / 2), width: availableWidth, height: 16)
-            titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
+            let noteY: CGFloat
+            if !isSingleLine {
+                let titleTop = rect.minY + (rect.height >= 40 ? 5 : (rect.height >= 34 ? 3 : 1))
+                let titleHeight: CGFloat = rect.height >= 40 ? 16 : (rect.height >= 34 ? 15 : 13)
+                let availableWidth = max(12, rect.maxX - textLeading - 6)
+                let titleRect = NSRect(x: textLeading, y: titleTop, width: availableWidth, height: titleHeight)
+                titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
 
-            if rect.height >= 40 && rect.width >= 48 {
-                let timeRange = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
-                let timeAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
-                    .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
-                ]
-                let timeRect = NSRect(x: rect.minX + 9, y: rect.minY + 22, width: max(0, rect.width - 12), height: 14)
-                let timeText = (timeRange as NSString).size(withAttributes: timeAttrs).width <= timeRect.width
-                    ? timeRange : String(timeRange.prefix(5))
-                (timeText as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
+                let timeTop = isCompactTwoLine ? titleTop + titleHeight : rect.minY + 22
+                let timeRect = NSRect(x: rect.minX + 9, y: timeTop, width: max(0, rect.width - 13), height: isCompactTwoLine ? 12 : 14)
+                if let timeLabel = bestTimeLabel(for: item, maxWidth: timeRect.width, attributes: timeAttrs) {
+                    (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
+                }
+                noteY = rect.height >= 40 ? rect.minY + 37 : rect.maxY
+            } else {
+                let lineHeight = min(15, max(11, rect.height - 2))
+                let lineY = rect.minY + max(1, (rect.height - lineHeight) / 2)
+                let rightEdge = rect.maxX - 5
+                let lineWidth = max(12, rightEdge - textLeading)
+                if lineWidth >= 28, let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth - 15, attributes: timeAttrs) {
+                    let titleWidth = max(12, lineWidth - timeLabel.width - 4)
+                    let titleRect = NSRect(x: textLeading, y: lineY, width: titleWidth, height: lineHeight)
+                    titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
+
+                    let timeY = lineY + max(0, (lineHeight - 12) / 2)
+                    let timeRect = NSRect(x: rightEdge - timeLabel.width, y: timeY, width: timeLabel.width, height: 12)
+                    (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
+                } else if item.isFocusSession, let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth, attributes: timeAttrs) {
+                    let timeY = lineY + max(0, (lineHeight - 12) / 2)
+                    let timeRect = NSRect(x: textLeading, y: timeY, width: lineWidth, height: 12)
+                    (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
+                } else {
+                    let titleRect = NSRect(x: textLeading, y: lineY, width: lineWidth, height: lineHeight)
+                    titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
+                }
+                noteY = rect.maxY
             }
-
-            let noteY = rect.minY + (rect.height >= 40 ? 37 : 22)
             var noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 15),
                                   height: max(0, rect.maxY - noteY - 4))
             let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -765,6 +794,36 @@ final class TimelineCanvasView: NSView {
                 (notes as NSString).draw(with: noteRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: noteAttrs)
             }
         }
+    }
+
+    private func bestTimeLabel(
+        for item: WorkspaceCalendarItem,
+        maxWidth: CGFloat,
+        attributes: [NSAttributedString.Key: Any]
+    ) -> (text: String, width: CGFloat)? {
+        guard maxWidth > 0 else { return nil }
+        let timeRange = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+        let startText = String(timeRange.prefix(5))
+        let candidates: [String]
+        if item.isFocusSession {
+            let durationText = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
+            candidates = [
+                "\(timeRange) · \(durationText)",
+                timeRange,
+                "\(startText) · \(durationText)",
+                startText,
+                durationText
+            ]
+        } else {
+            candidates = [timeRange, startText]
+        }
+        for candidate in candidates {
+            let width = ceil((candidate as NSString).size(withAttributes: attributes).width)
+            if width <= maxWidth {
+                return (candidate, width)
+            }
+        }
+        return nil
     }
 
     private func drawPreview(_ preview: DragPreview, isDark: Bool, hourHeight: CGFloat, columnFrames: [CGRect]) {
@@ -863,6 +922,10 @@ final class TimelineCanvasView: NSView {
                 let range = WorkspaceViewModel.formattedTimeRange(
                     start: $0.item.startDate, end: $0.item.endDate, calendar: calendar
                 )
+                if $0.item.isFocusSession {
+                    let duration = WorkspaceViewModel.formattedDuration($0.item.endDate.timeIntervalSince($0.item.startDate))
+                    return "\($0.item.title) · \(range) · \(duration)"
+                }
                 return $0.item.title + " · " + range + ($0.item.isTimeBlock ? "\n" + Strings.Workspace.dayCopy : "")
             }
             needsDisplay = true
