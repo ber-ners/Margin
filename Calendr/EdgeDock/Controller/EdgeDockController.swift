@@ -65,7 +65,7 @@ final class EdgeDockController: NSObject {
     /// does not change the bubble's measured height.
     private enum BubbleLayoutMarker: Equatable {
         case other
-        case pomodoro(isRunning: Bool, hasSession: Bool, hasTask: Bool)
+        case pomodoro(isRunning: Bool, hasSession: Bool, hasTask: Bool, showsTargetPicker: Bool)
     }
 
     private struct BubbleHeightKey: Equatable {
@@ -115,6 +115,7 @@ final class EdgeDockController: NSObject {
     private var lastBubbleConfiguration: BubbleConfigurationKey?
     private var lastBubbleHeightKey: BubbleHeightKey?
     private var lastBubbleHeight: CGFloat = 200
+    private var isPresentingBubbleMenu = false
 
     init(
         viewModel: EdgeDockViewModel,
@@ -185,6 +186,14 @@ final class EdgeDockController: NSObject {
         bubbleView.onPomodoroPauseResume = { [weak self] in self?.viewModel.togglePomodoro() }
         bubbleView.onPomodoroReset = { [weak self] in self?.viewModel.resetPomodoro() }
         bubbleView.onPomodoroStepDuration = { [weak self] in self?.viewModel.stepPomodoroDuration($0) }
+        bubbleView.onPomodoroSelectTarget = { [weak self] in self?.viewModel.selectPomodoroTarget($0) }
+        bubbleView.onPomodoroMenuVisibilityChange = { [weak self] isVisible in
+            guard let self else { return }
+            self.isPresentingBubbleMenu = isVisible
+            if !isVisible {
+                self.pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
+            }
+        }
         bubbleView.onOpenCalendarApp = { [weak self] in
             guard let self, let date = dashboard?.date.selectedDate else { return }
             onOpenCalendar?(date)
@@ -808,7 +817,7 @@ final class EdgeDockController: NSObject {
         } else {
             dismissedCell = nil
         }
-        if bubblePanel.isKeyWindow {
+        if bubblePanel.isKeyWindow || isPresentingBubbleMenu {
             input.inBubble = true
             input.cellIndex = nil
         }
@@ -1045,7 +1054,8 @@ final class EdgeDockController: NSObject {
             marker = .pomodoro(
                 isRunning: pomodoro.isRunning,
                 hasSession: pomodoro.hasSession,
-                hasTask: !(pomodoro.taskTitle?.isEmpty ?? true)
+                hasTask: !(pomodoro.taskTitle?.isEmpty ?? true),
+                showsTargetPicker: !pomodoro.hasSession && pomodoro.targets.count >= 2
             )
         } else {
             marker = .other

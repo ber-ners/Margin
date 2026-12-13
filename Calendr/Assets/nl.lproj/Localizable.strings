@@ -514,6 +514,8 @@
 //"edge_dock.pomodoro.decrease" = "Decrease by 5 minutes";
 //"edge_dock.pomodoro.increase" = "Increase by 5 minutes";
 //"edge_dock.pomodoro.ready" = "Ready";
+//"edge_dock.pomodoro.free_focus" = "Free focus";
+//"edge_dock.pomodoro.select_target" = "Select focus target";
 //"edge_dock.tasks.progress" = "Today's progress";
 //"edge_dock.tasks.progress_value" = "%ld of %ld completed";
 //"edge_dock.tasks.label" = "Tasks";

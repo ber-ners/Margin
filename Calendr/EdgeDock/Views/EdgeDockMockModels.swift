@@ -39,6 +39,15 @@ struct EdgeDockStatItem: Identifiable, Equatable {
     let valueText: String
 }
 
+struct EdgeDockPomodoroTarget: Equatable, Identifiable {
+    let id: String
+    let taskId: UUID?
+    let listId: UUID?
+    let title: String
+    let subtitle: String?
+    let isFreeFocus: Bool
+}
+
 struct EdgeDockPomodoroState: Equatable {
     let isRunning: Bool
     let hasSession: Bool
@@ -50,6 +59,8 @@ struct EdgeDockPomodoroState: Equatable {
     let phaseTitle: String
     let statusText: String
     let taskTitle: String?
+    let targets: [EdgeDockPomodoroTarget]
+    let selectedTargetId: String?
 
     init(
         isRunning: Bool,
@@ -61,7 +72,9 @@ struct EdgeDockPomodoroState: Equatable {
         progress: Double,
         phaseTitle: String,
         statusText: String,
-        taskTitle: String? = nil
+        taskTitle: String? = nil,
+        targets: [EdgeDockPomodoroTarget] = [],
+        selectedTargetId: String? = nil
     ) {
         self.isRunning = isRunning
         self.hasSession = hasSession
@@ -73,6 +86,8 @@ struct EdgeDockPomodoroState: Equatable {
         self.phaseTitle = phaseTitle
         self.statusText = statusText
         self.taskTitle = taskTitle
+        self.targets = targets
+        self.selectedTargetId = selectedTargetId
     }
 
     /// Neutral live fallback when no Pomodoro timer is wired up. No fake session

@@ -44,6 +44,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onPomodoroPauseResume: (() -> Void)?
     var onPomodoroReset: (() -> Void)?
     var onPomodoroStepDuration: ((Int) -> Void)?
+    var onPomodoroSelectTarget: ((String) -> Void)?
+    var onPomodoroMenuVisibilityChange: ((Bool) -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
     private var latestSnapshot: EdgeDockDashboardSnapshot?
@@ -135,6 +137,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 hasSession: pomodoro.hasSession,
                 phaseTitle: pomodoro.phaseTitle,
                 taskTitle: pomodoro.taskTitle,
+                targets: pomodoro.targets,
+                selectedTargetId: pomodoro.selectedTargetId,
                 todayFocusText: stats.todayText,
                 weekFocusText: stats.weekText,
                 monthFocusText: stats.monthText
@@ -260,6 +264,12 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         pomodoroView.onStepDuration = { [weak self] delta in
             self?.onPomodoroStepDuration?(delta)
+        }
+        pomodoroView.onSelectTarget = { [weak self] targetId in
+            self?.onPomodoroSelectTarget?(targetId)
+        }
+        pomodoroView.onMenuVisibilityChange = { [weak self] isVisible in
+            self?.onPomodoroMenuVisibilityChange?(isVisible)
         }
     }
 

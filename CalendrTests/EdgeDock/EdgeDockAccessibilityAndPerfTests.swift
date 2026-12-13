@@ -561,6 +561,30 @@ struct EdgeDockAccessibilityAndPerfTests {
         #expect((clock.accessibilityValue() as? String) == "25:00")
     }
 
+    @MainActor @Test func pomodoroTargetPickerShowsOnlyForMultipleConcurrentReadyTargets() throws {
+        _ = NSApplication.shared
+        let view = PomodoroModuleBubbleView()
+        let picker = try #require(findSubview(in: view, identifier: "edgeDock.pomodoro.targetPicker") as? NSButton)
+        #expect(picker.isHidden)
+        #expect(picker.accessibilityRole()?.rawValue == "AXPopUpButton")
+
+        let targets = [
+            EdgeDockPomodoroTarget(id: "tb:1", taskId: UUID(), listId: nil, title: "Plan A", subtitle: "21:00–22:00", isFreeFocus: false),
+            EdgeDockPomodoroTarget(id: "tb:2", taskId: UUID(), listId: nil, title: "Plan B", subtitle: "21:00–21:30", isFreeFocus: false),
+            EdgeDockPomodoroTarget(id: "free", taskId: nil, listId: nil, title: Strings.edgeDockPomodoroFreeFocus, subtitle: nil, isFreeFocus: true)
+        ]
+
+        view.configure(hasSession: false, taskTitle: "Plan A", targets: [targets[0]], selectedTargetId: "tb:1")
+        #expect(picker.isHidden)
+
+        view.configure(hasSession: false, taskTitle: "Plan B", targets: targets, selectedTargetId: "tb:2")
+        #expect(!picker.isHidden)
+        #expect((picker.accessibilityValue() as? String) == "Plan B")
+
+        view.configure(hasSession: true, taskTitle: "Plan B", targets: targets, selectedTargetId: "tb:2")
+        #expect(picker.isHidden)
+    }
+
     @MainActor @Test func focusStatCellExposesVoiceOverButtonMetadata() {
         let item = EdgeDockStatItem(id: "today", kind: .todayFocus, label: "Today", valueText: "0m")
         let cell = EdgeDockStatCellView(item: item)

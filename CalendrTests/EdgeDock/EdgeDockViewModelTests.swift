@@ -408,6 +408,150 @@ struct EdgeDockViewModelTests {
         #expect(snapshot.focusStats.monthText == "2h 0m")
         #expect(snapshot.pomodoro.hasSession == false)
     }
+
+    @MainActor
+    @Test func singleActivePlanPreviewsTargetWithoutShowingMultiPlanPicker() async throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9, minute: 30, timeZone: .utc)
+        let listId = UUID()
+        let taskId = UUID()
+        let block = WorkspaceTimeBlockItem(
+            id: UUID(),
+            taskId: taskId,
+            listId: listId,
+            title: "Deep Work",
+            startDate: .make(year: 2026, month: 12, day: 12, hour: 9, timeZone: .utc),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 10, timeZone: .utc),
+            isCompleted: false
+        )
+        let workspaceData = InMemoryWorkspaceDataProvider(timeBlocks: [block])
+        let workspaceStore = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
+        let focusStore = FocusStore(store: workspaceStore)
+        let timer = PomodoroTimer(recorder: focusStore, focusDuration: 25 * 60, now: { now })
+        let fixture = DashboardFixture(
+            now: now,
+            workspaceDataProvider: workspaceData,
+            focusStore: focusStore,
+            pomodoroTimer: timer
+        )
+
+        fixture.subscribe()
+        await Task.yield()
+        let pomodoro = try #require(fixture.latest?.pomodoro)
+        #expect(pomodoro.targets.count == 1)
+        #expect(pomodoro.selectedTargetId == "tb:\(block.id.uuidString)")
+        #expect(pomodoro.taskTitle == "Deep Work")
+
+        fixture.viewModel.togglePomodoro()
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+        let started = try #require(fixture.latest?.pomodoro)
+        #expect(started.hasSession)
+        #expect(started.isRunning)
+        #expect(started.taskTitle == "Deep Work")
+        #expect(started.targets.isEmpty)
+        #expect(started.selectedTargetId == nil)
+        timer.reset()
+    }
+
+    @MainActor
+    @Test func concurrentPlansExposePickerPrioritizeTargetsAndRespectUserChoice() async throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 21, minute: 15, timeZone: .utc)
+        let listA = UUID()
+        let listB = UUID()
+        let taskA = UUID()
+        let taskB = UUID()
+        let completedBlock = WorkspaceTimeBlockItem(
+            id: UUID(),
+            taskId: UUID(),
+            listId: listA,
+            title: "Finished Block",
+            startDate: .make(year: 2026, month: 12, day: 12, hour: 21, timeZone: .utc),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 21, minute: 30, timeZone: .utc),
+            isCompleted: true
+        )
+        let longBlock = WorkspaceTimeBlockItem(
+            id: UUID(),
+            taskId: taskA,
+            listId: listA,
+            title: "Long Plan",
+            startDate: .make(year: 2026, month: 12, day: 12, hour: 20, timeZone: .utc),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 22, timeZone: .utc),
+            isCompleted: false
+        )
+        let shortBlock = WorkspaceTimeBlockItem(
+            id: UUID(),
+            taskId: taskB,
+            listId: listB,
+            title: "Focused Sprint",
+            startDate: .make(year: 2026, month: 12, day: 12, hour: 21, timeZone: .utc),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 21, minute: 45, timeZone: .utc),
+            isCompleted: false
+        )
+        let activeEvent = WorkspaceCalendarEventItem(
+            id: UUID(),
+            listId: listA,
+            title: "Team Sync",
+            startDate: .make(year: 2026, month: 12, day: 12, hour: 21, timeZone: .utc),
+            endDate: .make(year: 2026, month: 12, day: 12, hour: 22, timeZone: .utc),
+            isAllDay: false
+        )
+        let workspaceData = InMemoryWorkspaceDataProvider(
+            timeBlocks: [completedBlock, longBlock, shortBlock],
+            events: [activeEvent]
+        )
+        let workspaceStore = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
+        let focusStore = FocusStore(store: workspaceStore)
+        let timer = PomodoroTimer(recorder: focusStore, focusDuration: 25 * 60, now: { now })
+        let fixture = DashboardFixture(
+            now: now,
+            workspaceDataProvider: workspaceData,
+            focusStore: focusStore,
+            pomodoroTimer: timer
+        )
+
+        fixture.subscribe()
+        await Task.yield()
+        let initial = try #require(fixture.latest?.pomodoro)
+        #expect(initial.targets.map(\.title) == [
+            "Focused Sprint",
+            "Long Plan",
+            "Team Sync",
+            "Finished Block",
+            Strings.edgeDockPomodoroFreeFocus
+        ])
+        #expect(initial.selectedTargetId == "tb:\(shortBlock.id.uuidString)")
+        #expect(initial.taskTitle == "Focused Sprint")
+
+        // Switch to Team Sync (event) and start.
+        let eventTargetId = "ev:\(activeEvent.id.uuidString)"
+        fixture.viewModel.selectPomodoroTarget(eventTargetId)
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+        #expect(fixture.latest?.pomodoro.selectedTargetId == eventTargetId)
+        #expect(fixture.latest?.pomodoro.taskTitle == "Team Sync")
+
+        fixture.viewModel.togglePomodoro()
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+        #expect(fixture.latest?.pomodoro.hasSession == true)
+        #expect(fixture.latest?.pomodoro.taskTitle == "Team Sync")
+        timer.reset()
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+
+        // Switch to Free focus and verify it starts unlinked.
+        fixture.viewModel.selectPomodoroTarget(EdgeDockViewModel.freeFocusTargetId)
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+        #expect(fixture.latest?.pomodoro.selectedTargetId == EdgeDockViewModel.freeFocusTargetId)
+
+        fixture.viewModel.togglePomodoro()
+        fixture.scheduler.advanceTo(fixture.scheduler.clock)
+        await Task.yield()
+        #expect(fixture.latest?.pomodoro.hasSession == true)
+        #expect(fixture.latest?.pomodoro.taskTitle == nil)
+        timer.reset()
+    }
 }
 
 private final class DashboardFixture {

@@ -516,6 +516,8 @@
 "edge_dock.pomodoro.decrease" = "減少 5 分鐘";
 "edge_dock.pomodoro.increase" = "增加 5 分鐘";
 "edge_dock.pomodoro.ready" = "待開始";
+//"edge_dock.pomodoro.free_focus" = "Free focus";
+//"edge_dock.pomodoro.select_target" = "Select focus target";
 "edge_dock.tasks.progress" = "今日進度";
 "edge_dock.tasks.progress_value" = "已完成 %1$ld / %2$ld";
 "edge_dock.tasks.label" = "任務";
