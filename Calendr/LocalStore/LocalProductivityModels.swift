@@ -12,6 +12,7 @@ struct LocalCollection: Codable, Equatable, Identifiable, Sendable {
     var colorHex: String
     var sortOrder = 0
     var isDefault = false
+    var isPinned: Bool? // Older collections omit this key.
     var isHoliday = false
     var isVisible = true
     var createdAt = Date()

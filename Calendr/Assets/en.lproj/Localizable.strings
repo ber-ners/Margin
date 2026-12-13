@@ -399,6 +399,8 @@
 "workspace.mark_complete" = "Mark as complete";
 "workspace.move_to_list" = "Move to list";
 "workspace.delete_task" = "Delete task";
+"workspace.pin_list" = "Pin List";
+"workspace.unpin_list" = "Unpin List";
 "workspace.rename_list" = "Rename list";
 "workspace.change_color" = "Change color";
 "workspace.delete_list" = "Delete list";

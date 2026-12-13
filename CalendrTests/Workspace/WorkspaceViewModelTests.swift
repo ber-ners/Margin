@@ -45,6 +45,36 @@ struct WorkspaceViewModelTests {
         return (provider, dateProvider, viewModel)
     }
 
+    @Test @MainActor func pinnedListsKeepTheirOrderAndDoNotChangeCalendars() throws {
+        let (_, dates, _) = makeTestContext()
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { dates.now })
+        let adapter = LocalWorkspaceDataAdapter(store: store)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates)
+        let calendars = try store.collectionSnapshot().filter { $0.kind == .calendar }
+        func snapshot() throws -> [WorkspaceListItem] {
+            try #require(adapter.lists.take(1).lastValue())
+        }
+
+        let initial = try snapshot()
+        try #require(initial.count == 3)
+        let ids = initial.map(\.id)
+        try vm.moveList(id: ids[2], to: nil, in: initial)
+        let pinned = try snapshot()
+        #expect(pinned.map(\.id) == [ids[2], ids[0], ids[1]])
+        #expect(pinned.first?.isPinned == true)
+        try vm.moveList(id: ids[1], to: 0, in: pinned)
+        #expect(try snapshot() == pinned)
+        try vm.moveList(id: ids[0], to: 3, in: pinned)
+        let reopened = try LocalWorkspaceStore(database: database, now: { dates.now })
+        let lists = try reopened.collectionSnapshot().filter { $0.kind == .taskList }
+        #expect(lists.map(\.id) == [ids[2], ids[1], ids[0]])
+        #expect(lists.first?.isPinned == true)
+        #expect(try reopened.collectionSnapshot().filter { $0.kind == .calendar } == calendars)
+        try vm.moveList(id: ids[2], to: nil, in: snapshot())
+        #expect(try snapshot().allSatisfy { !$0.isPinned })
+    }
+
     @Test func marginThemeColorTokensAndContrastFallback() {
         let baseDark = MarginTheme.canvasBackground(isDark: true)
         #expect(baseDark.usingColorSpace(.sRGB)?.redComponent ?? 0 > 0.13)

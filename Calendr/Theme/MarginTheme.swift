@@ -204,7 +204,13 @@ enum MarginTheme {
         ("Purple", "#9b7ede"),
         ("Amber", "#d4a359"),
         ("Sage", "#52b788"),
-        ("Coral", "#f47788")
+        ("Coral", "#f47788"),
+        ("Red", "#e15252"),
+        ("Orange", "#eb803d"),
+        ("Olive", "#8fa843"),
+        ("Sky", "#439fcf"),
+        ("Pink", "#d760ac"),
+        ("Slate", "#8593a7")
     ]
 
     static func readableAccent(_ color: NSColor, isDark: Bool) -> NSColor {

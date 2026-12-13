@@ -43,6 +43,7 @@ struct WorkspaceListItem: Equatable, Identifiable, Sendable {
     var colorHex: String
     var sortOrder: Int
     var isDefault: Bool
+    var isPinned = false
 
     var color: NSColor {
         MarginTheme.color(fromHex: colorHex) ?? NSColor.systemBlue
@@ -235,6 +236,7 @@ protocol WorkspaceDataProviding: AnyObject {
     @discardableResult func createList(title: String, colorHex: String) -> WorkspaceListItem
     func updateList(id: UUID, title: String?, colorHex: String?)
     func deleteList(id: UUID)
+    func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws
 
     @discardableResult func createTask(title: String, listId: UUID?, dueDate: Date?) -> WorkspaceTaskItem
     func updateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??)
@@ -326,6 +328,21 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
             if let title { current[idx].title = title }
             if let colorHex { current[idx].colorHex = colorHex }
             listsSubject.onNext(current)
+        }
+    }
+
+    func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws {
+        try lock.withLock {
+            let current = try listsSubject.value()
+            let byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+            guard ids.count == current.count, Set(ids) == Set(byID.keys) else { throw LocalStoreError.invalidOrder }
+            let ordered = try ids.enumerated().map { index, id -> WorkspaceListItem in
+                guard var list = byID[id] else { throw LocalStoreError.invalidOrder }
+                list.sortOrder = index
+                list.isPinned = pinned.contains(id)
+                return list
+            }
+            listsSubject.onNext(ordered)
         }
     }
 

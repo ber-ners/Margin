@@ -399,6 +399,8 @@
 "workspace.mark_complete" = "标为已完成";
 "workspace.move_to_list" = "移动到列表";
 "workspace.delete_task" = "删除任务";
+"workspace.pin_list" = "置顶列表";
+"workspace.unpin_list" = "取消置顶";
 "workspace.rename_list" = "重命名列表";
 "workspace.change_color" = "更改颜色";
 "workspace.delete_list" = "删除列表";

@@ -27,7 +27,6 @@ private enum SidebarRowMetrics {
 
 private enum ListRowMetrics {
     static let height: CGFloat = 26
-    static let visibleCount = 5
 }
 
 private final class QuickCaptureField: NSTextField {
@@ -99,10 +98,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     // Lists Footer
     private let listsHeaderLabel = NSTextField(labelWithString: Strings.Workspace.lists.uppercased())
     private let addListButton = SidebarMenuButton(cursor: .pointingHand)
-    private let listRows = NSStackView(.vertical)
+    private let listRows = SidebarListTable()
 
     private var filterRows: [UUID: ListFilterRow] = [:]
     private var currentLists: [WorkspaceListItem] = []
+    private var pendingRevealID: UUID?
     var onRevealSession: ((WorkspaceTimeBlockItem) -> Void)?
     private var schedules: [WorkspaceTaskSchedule] = [] {
         didSet { currentTasks = schedules.map(\.task) }
@@ -281,18 +281,16 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         addListButton.size(equalTo: 22)
 
         let listsHeader = NSStackView(views: [listsHeaderLabel, .spacer, addListButton]).with(alignment: .centerY)
-        listRows.spacing = 0
-        listRows.translatesAutoresizingMaskIntoConstraints = false
-        listRows.alignment = .width
+        listRows.onMove = { [weak self] id, index in
+            self?.moveList(id, to: index) ?? false
+        }
         listsScroll.drawsBackground = false
         listsScroll.hasVerticalScroller = true
         listsScroll.autohidesScrollers = true
         listsScroll.scrollerStyle = .overlay
         listsScroll.verticalScroller?.refusesFirstResponder = true
         listsScroll.documentView = listRows
-        listRows.top(equalTo: listsScroll.contentView)
-        listRows.leading(equalTo: listsScroll.contentView)
-        listRows.width(equalTo: listsScroll.contentView)
+        listsScroll.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.35).isActive = true
         // Let overflow scroll before compressing the header or the task area.
         listHeight = listsScroll.height(equalTo: 0, priority: .init(740))
 
@@ -378,6 +376,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 guard let self else { return }
                 currentLists = lists
                 rebuildListRows()
+                if let id = pendingRevealID, let row = lists.firstIndex(where: { $0.id == id }) {
+                    pendingRevealID = nil
+                    listRows.scrollRowToVisible(row)
+                }
                 refreshVisibleTasks()
             }
             .disposed(by: disposeBag)
@@ -520,27 +522,27 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
         MarginMotion.move(bucketSelectionPill, to: target, animated: view.window?.isVisible == true)
     }
 
-    private func updateListHeight() {
-        listHeight?.constant = CGFloat(min(ListRowMetrics.visibleCount, currentLists.count)) * ListRowMetrics.height
+    private func moveList(_ id: UUID, to index: Int?) -> Bool {
+        do {
+            if index == nil { pendingRevealID = id }
+            try viewModel.moveList(id: id, to: index, in: currentLists)
+            return true
+        } catch {
+            pendingRevealID = nil
+            NSAlert(error: error).runModal()
+            return false
+        }
     }
 
     private func rebuildListRows() {
         let ids = Set(currentLists.map(\.id))
-        for (id, row) in filterRows where !ids.contains(id) {
-            listRows.removeArrangedSubview(row)
-            row.removeFromSuperview()
-            filterRows[id] = nil
-        }
+        filterRows = filterRows.filter { ids.contains($0.key) }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        updateListHeight()
-        for (index, list) in currentLists.enumerated() {
+        listHeight?.constant = CGFloat(currentLists.count) * ListRowMetrics.height
+        for list in currentLists {
             let selected = currentListFilterId == list.id
             let count = listCounts[list.id, default: 0]
             if let row = filterRows[list.id] {
-                if listRows.arrangedSubviews.firstIndex(of: row) != index {
-                    listRows.removeArrangedSubview(row)
-                    listRows.insertArrangedSubview(row, at: index)
-                }
                 row.update(count: count, list: list, isSelected: selected, isDark: isDark)
                 continue
             }
@@ -558,7 +560,9 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             row.onDelete = { [weak self] in
                 self?.viewModel.deleteList(id: list.id)
             }
-            listRows.insertArrangedSubview(row, at: index)
+            row.onTogglePin = { [weak self] in
+                _ = self?.moveList(list.id, to: nil)
+            }
             if view.window?.isVisible == true, !MarginMotion.reduceMotionEnabled {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0
@@ -567,6 +571,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
                 row.layer?.add(fade, forKey: "insert")
             }
         }
+        listRows.display(currentLists.compactMap { filterRows[$0.id] })
     }
 
     // MARK: - Actions
@@ -1454,6 +1459,86 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     }
 }
 
+private final class SidebarListTable: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
+    private static let listType = NSPasteboard.PasteboardType("com.margin.workspace.list-id")
+    private var rows: [ListFilterRow] = []
+    var onMove: ((UUID, Int) -> Bool)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        let column = NSTableColumn(identifier: .init("WorkspaceList"))
+        column.resizingMask = .autoresizingMask
+        addTableColumn(column)
+        style = .plain
+        headerView = nil
+        intercellSpacing = .zero
+        rowHeight = ListRowMetrics.height
+        backgroundColor = .clear
+        selectionHighlightStyle = .none
+        delegate = self
+        dataSource = self
+        target = self
+        action = #selector(selectList)
+        registerForDraggedTypes([Self.listType])
+        setDraggingSourceOperationMask(.move, forLocal: true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func display(_ updated: [ListFilterRow]) {
+        guard !rows.elementsEqual(updated, by: { $0 === $1 }) else { return }
+        rows = updated
+        reloadData()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        rows[row]
+    }
+
+    @objc private func selectList() {
+        if rows.indices.contains(clickedRow) { rows[clickedRow].onTap?() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        return rows.indices.contains(index) ? rows[index].menu : nil
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        let item = NSPasteboardItem()
+        item.setString(rows[row].list.id.uuidString, forType: Self.listType)
+        return item
+    }
+
+    private func source(_ info: NSDraggingInfo, insertion: Int) -> UUID? {
+        guard (0...rows.count).contains(insertion), info.draggingSource as? NSTableView === self,
+              let raw = info.draggingPasteboard.string(forType: Self.listType),
+              let id = UUID(uuidString: raw), let from = rows.firstIndex(where: { $0.list.id == id }),
+              insertion != from, insertion != from + 1 else { return nil }
+        let boundary = rows.prefix(while: { $0.list.isPinned }).count
+        return (rows[from].list.isPinned ? insertion <= boundary : insertion >= boundary) ? id : nil
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        var insertion = row
+        if operation == .on, rows.indices.contains(row),
+           convert(info.draggingLocation, from: nil).y > rect(ofRow: row).midY { insertion += 1 }
+        guard source(info, insertion: insertion) != nil else { return [] }
+        setDropRow(insertion, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let id = source(info, insertion: row) else { return false }
+        return onMove?(id, row) ?? false
+    }
+}
+
 private final class ListFilterRow: NSView {
 
     var onTap: (() -> Void)?
@@ -1461,13 +1546,17 @@ private final class ListFilterRow: NSView {
     var onChangeColor: ((String) -> Void)?
     var onDelete: (() -> Void)?
 
-    private var list: WorkspaceListItem
+    var onTogglePin: (() -> Void)?
+    private let pinItem = NSMenuItem()
+    private let pinIcon = NSImageView()
+    fileprivate private(set) var list: WorkspaceListItem
     private let countLabel = NSTextField(labelWithString: "")
     private let dot = NSView()
     private let label = NSTextField(labelWithString: "")
 
     func update(count: Int, list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {
         self.list = list
+        updatePin()
         let accent = MarginTheme.readableAccent(list.color, isDark: isDark)
         label.stringValue = list.title
         label.font = .systemFont(ofSize: 12.5, weight: isSelected ? .semibold : .medium)
@@ -1504,11 +1593,18 @@ private final class ListFilterRow: NSView {
         layer?.backgroundColor = isSelected
             ? MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: true).cgColor
             : NSColor.clear.cgColor
-        let stack = NSStackView(views: [dot, label, .spacer, countLabel]).with(spacing: 10).with(alignment: .centerY)
+        pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: Strings.Workspace.pinList)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))
+        pinIcon.contentTintColor = .secondaryLabelColor
+        updatePin()
+        let stack = NSStackView(views: [dot, label, .spacer, pinIcon, countLabel]).with(spacing: 10).with(alignment: .centerY)
         addSubview(stack)
         stack.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 4))
 
         let menu = NSMenu()
+        pinItem.action = #selector(togglePin)
+        pinItem.target = self
+        menu.addItem(pinItem)
         let renameItem = NSMenuItem(title: Strings.Workspace.renameList, action: #selector(handleRename), keyEquivalent: "")
         renameItem.target = self
         menu.addItem(renameItem)
@@ -1516,6 +1612,11 @@ private final class ListFilterRow: NSView {
         let colorMenu = NSMenu()
         for preset in MarginTheme.presetPaletteHexes {
             let item = NSMenuItem(title: preset.name, action: #selector(handleColor(_:)), keyEquivalent: "")
+            item.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                (MarginTheme.color(fromHex: preset.hex) ?? .systemBlue).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+                return true
+            }
             item.representedObject = preset.hex
             item.target = self
             colorMenu.addItem(item)
@@ -1536,12 +1637,12 @@ private final class ListFilterRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func mouseUp(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        if bounds.contains(pt) {
-            onTap?()
-        }
+    private func updatePin() {
+        pinIcon.isHidden = !list.isPinned
+        pinItem.title = list.isPinned ? Strings.Workspace.unpinList : Strings.Workspace.pinList
     }
+
+    @objc private func togglePin() { onTogglePin?() }
 
     @objc private func handleRename() {
         let alert = NSAlert()
@@ -1588,7 +1689,7 @@ private final class NewListPopoverViewController: NSViewController, NSTextFieldD
     }
 
     override func loadView() {
-        let root = AppearanceObservingView(frame: NSRect(x: 0, y: 0, width: 236, height: 96))
+        let root = AppearanceObservingView(frame: NSRect(x: 0, y: 0, width: 236, height: 118))
         root.onAppearanceChanged = { [weak self] in
             self?.applyTheme()
         }
@@ -1609,8 +1710,10 @@ private final class NewListPopoverViewController: NSViewController, NSTextFieldD
         nameBox.addSubview(nameField)
         nameField.edges(equalTo: nameBox, margins: .init(horizontal: 10, vertical: 7))
 
-        let swatchStack = NSStackView(.horizontal).with(spacing: 8)
-        for preset in MarginTheme.presetPaletteHexes {
+        let swatchStack = NSStackView(.vertical).with(spacing: 8)
+        var swatchRow = NSStackView(.horizontal).with(spacing: 8)
+        swatchStack.addArrangedSubview(swatchRow)
+        for (index, preset) in MarginTheme.presetPaletteHexes.enumerated() {
             let btn = CursorButton(cursor: .pointingHand)
             btn.title = ""
             btn.isBordered = false
@@ -1623,7 +1726,13 @@ private final class NewListPopoverViewController: NSViewController, NSTextFieldD
             btn.target = self
             btn.action = #selector(selectSwatch(_:))
             swatchButtons.append((btn, preset.hex))
-            swatchStack.addArrangedSubview(btn)
+            btn.toolTip = preset.name
+            btn.setAccessibilityLabel(preset.name)
+            if index > 0 && index.isMultiple(of: 6) {
+                swatchRow = NSStackView(.horizontal).with(spacing: 8)
+                swatchStack.addArrangedSubview(swatchRow)
+            }
+            swatchRow.addArrangedSubview(btn)
         }
 
         createButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: Strings.Workspace.createList)?

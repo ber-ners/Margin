@@ -212,6 +212,24 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
+    func arrangeTaskLists(ids: [UUID], pinned: Set<UUID>) throws {
+        try mutate {
+            let lists = try collectionSnapshot().filter { $0.kind == .taskList }
+            try validateOrder(ids, lists)
+            let byID = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
+            // Reuse the task list slots so calendars retain their own order.
+            for (id, slot) in zip(ids, lists) {
+                guard var list = byID[id] else { throw LocalStoreError.invalidOrder }
+                let pin = pinned.contains(id)
+                guard list.sortOrder != slot.sortOrder || (list.isPinned ?? false) != pin else { continue }
+                list.sortOrder = slot.sortOrder
+                list.isPinned = pin
+                list.updatedAt = now()
+                try save(list)
+            }
+        }
+    }
+
     func reorderCollections(orderedIds: [UUID]) throws {
         try mutate {
             let values = try collectionSnapshot()

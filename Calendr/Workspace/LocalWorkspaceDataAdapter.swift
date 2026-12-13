@@ -36,7 +36,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                             title: $0.title,
                             colorHex: $0.colorHex,
                             sortOrder: $0.sortOrder,
-                            isDefault: $0.isDefault
+                            isDefault: $0.isDefault,
+                            isPinned: $0.isPinned ?? false
                         )
                     }
             }
@@ -141,6 +142,10 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         if let title { collection.title = title }
         if let colorHex { collection.colorHex = colorHex }
         try? store.updateCollection(collection)
+    }
+
+    func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws {
+        try store.arrangeTaskLists(ids: ids, pinned: pinned)
     }
 
     func deleteList(id: UUID) {

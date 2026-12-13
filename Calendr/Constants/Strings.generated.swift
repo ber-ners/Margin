@@ -950,6 +950,10 @@ internal enum Strings {
     internal static let moveToList = Strings.tr("Localizable", "workspace.move_to_list", fallback: "Move to list")
     /// Delete task
     internal static let deleteTask = Strings.tr("Localizable", "workspace.delete_task", fallback: "Delete task")
+    /// Pin List
+    internal static let pinList = Strings.tr("Localizable", "workspace.pin_list", fallback: "Pin List")
+    /// Unpin List
+    internal static let unpinList = Strings.tr("Localizable", "workspace.unpin_list", fallback: "Unpin List")
     /// Rename list
     internal static let renameList = Strings.tr("Localizable", "workspace.rename_list", fallback: "Rename list")
     /// Change color

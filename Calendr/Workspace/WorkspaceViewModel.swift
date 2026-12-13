@@ -77,7 +77,9 @@ final class WorkspaceViewModel {
         let calendarObs = dateProvider.calendarUpdated.startWith(dateProvider.calendar).share(replay: 1)
 
         lists = dataProvider.lists
-            .map { $0.sorted { $0.sortOrder < $1.sortOrder } }
+            .map { lists in
+                lists.sorted { $0.isPinned != $1.isPinned ? $0.isPinned : $0.sortOrder < $1.sortOrder }
+            }
             .distinctUntilChanged()
             .observe(on: scheduler)
             .share(replay: 1)
@@ -460,6 +462,25 @@ final class WorkspaceViewModel {
 
     func updateList(id: UUID, title: String?, colorHex: String?) {
         dataProvider.updateList(id: id, title: title, colorHex: colorHex)
+    }
+
+    // A nil insertion index toggles the pin. Dragging only reorders within a section.
+    func moveList(id: UUID, to insertion: Int?, in lists: [WorkspaceListItem]) throws {
+        guard let from = lists.firstIndex(where: { $0.id == id }) else { return }
+        var ordered = lists
+        var list = ordered.remove(at: from)
+        let boundary = ordered.prefix(while: { $0.isPinned }).count
+        let target: Int
+        if let insertion {
+            guard (0...lists.count).contains(insertion) else { return }
+            target = insertion > from ? insertion - 1 : insertion
+            guard target != from, list.isPinned ? target <= boundary : target >= boundary else { return }
+        } else {
+            list.isPinned.toggle()
+            target = list.isPinned ? 0 : boundary
+        }
+        ordered.insert(list, at: target)
+        try dataProvider.arrangeLists(ids: ordered.map(\.id), pinned: Set(ordered.filter(\.isPinned).map(\.id)))
     }
 
     func deleteList(id: UUID) {

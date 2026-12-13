@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Choose from 12 list colors, pin lists and drag to reorder them. The list area grows with the window and scrolls below its fixed header.
 - Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.
 - Show overlapping live Pomodoro sessions as a green rail beside their scheduled task and repaint the full selection glow during calendar reflow.
 - Color Time Analytics trend plan bars with each list's own color and render actual focus as one green bar, so scheduled work and real focus are visually distinct.
