@@ -486,7 +486,7 @@ class SettingsViewModel:
                 return Strings.Formatter.Date.Relative.in(
                     dateFormatter.string(
                         from: hours > 0 ? DateComponents(hour: hours) : DateComponents(minute: 30)
-                    )!
+                    ) ?? ""
                 )
             }
             .share(replay: 1)
@@ -501,7 +501,7 @@ class SettingsViewModel:
                 return Strings.Formatter.Date.Relative.in(
                     dateFormatter.string(
                         from: DateComponents(minute: minutes)
-                    )!
+                    ) ?? ""
                 )
             }
             .share(replay: 1)
@@ -533,7 +533,7 @@ class SettingsViewModel:
                 return Strings.Formatter.Date.Relative.in(
                     dateFormatter.string(
                         from: DateComponents(day: days)
-                    )!
+                    ) ?? ""
                 )
             }
             .share(replay: 1)

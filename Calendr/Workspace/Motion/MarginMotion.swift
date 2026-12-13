@@ -133,8 +133,9 @@ enum MarginMotion {
 
     /// A restrained spring: slight overshoot, settling quickly.
     static func softSpring(_ t: CGFloat) -> CGFloat {
-        let overshoot: CGFloat = 1.12
         let p = min(1, max(0, t))
+        guard p > 0, p < 1 else { return p }
+        let overshoot: CGFloat = 1.12
         return 1 - pow(1 - p, 3) * cos(p * .pi * 2) * overshoot
     }
 

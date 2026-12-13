@@ -101,10 +101,14 @@ class WeatherServiceProvider: WeatherServiceProviding {
 
         if let weather = cache.get(cacheKey) {
             if dateProvider.now < weather.expirationDate {
+                #if DEBUG
                 print("Cache hit for weather in: \(cacheKey)")
+                #endif
                 return weather
             } else {
+                #if DEBUG
                 print("Cache expired for weather in: \(cacheKey)")
+                #endif
                 cache.remove(cacheKey)
             }
         }
@@ -123,10 +127,13 @@ class WeatherServiceProvider: WeatherServiceProviding {
                 expirationDate: min(daily.metadata.expirationDate, hourly.metadata.expirationDate)
             )
             cache.set(cacheKey, weather)
+            #if DEBUG
             print(weather)
+            #endif
 
             return weather
         } catch {
+            #if DEBUG
             guard let error = error as? WeatherError else {
                 if !BuildConfig.isTesting {
                     print(error.localizedDescription)
@@ -142,6 +149,7 @@ class WeatherServiceProvider: WeatherServiceProviding {
             if let recoverySuggestion = error.recoverySuggestion {
                 print("recoverySuggestion", recoverySuggestion)
             }
+            #endif
             return nil
         }
     }

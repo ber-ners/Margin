@@ -66,7 +66,8 @@ extension StringProtocol {
     }
 
     var ucfirst: String {
-        replacingCharacters(in: ...startIndex, with: prefix(1).uppercased())
+        guard !isEmpty else { return self }
+        return replacingCharacters(in: ...startIndex, with: prefix(1).uppercased())
     }
 
     var urlEncodedQueryItem: String? {

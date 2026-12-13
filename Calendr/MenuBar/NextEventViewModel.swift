@@ -137,6 +137,7 @@ class NextEventViewModel {
                 }
 
                 return calendarService.events(from: start, to: end, calendars: calendars)
+                    .catchAndReturn([])
             }
             .share(replay: 1)
 

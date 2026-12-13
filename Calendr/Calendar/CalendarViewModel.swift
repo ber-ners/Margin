@@ -162,6 +162,7 @@ class CalendarViewModel {
                 to: dateProvider.calendar.endOfDay(for: range.end),
                 calendars: calendars
             )
+            .catchAndReturn([])
         }
         .optional()
         .startWith(nil)

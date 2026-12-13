@@ -34,7 +34,6 @@ protocol GeocodeServiceProviding {
 class GeocodeServiceProvider<LocationCache: Cache>: GeocodeServiceProviding
 where LocationCache.Key == String, LocationCache.Value == Coordinates? {
 
-    private let geocoder = CLGeocoder()
     private let cache: LocationCache
 
     init(cache: LocationCache = LRUCache(capacity: 50)) {
@@ -44,17 +43,31 @@ where LocationCache.Key == String, LocationCache.Value == Coordinates? {
     func geocodeLocation(_ location: String) async -> Coordinates? {
 
         if let coordinates = cache.get(location) {
+            #if DEBUG
             print("Cache hit for location: \"\(location)\"")
+            #endif
             return coordinates
         }
 
+        #if DEBUG
         print("Geocoding \"\(location)\"")
+        #endif
 
         let sanitized = location.replacingOccurrences(of: ["(", ")"], with: " ")
+        let geocoder = CLGeocoder()
+        var geocoderLocation: CLLocationCoordinate2D?
 
         do {
-            let geocoderLocation = try await geocodeAddressString(sanitized)
+            geocoderLocation = try await geocodeAddressString(geocoder, sanitized)
+        } catch {
+            #if DEBUG
+            if !BuildConfig.isTesting {
+                print(error.localizedDescription)
+            }
+            #endif
+        }
 
+        do {
             let searchLocation = try await naturalLanguageSearch(sanitized, in: geocoderLocation)
 
             guard let result = searchLocation ?? geocoderLocation else {
@@ -66,14 +79,18 @@ where LocationCache.Key == String, LocationCache.Value == Coordinates? {
             cache.set(location, coordinates)
             return coordinates
         } catch {
-            if !BuildConfig.isTesting {
-                print(error.localizedDescription)
+            // Preserve a valid geocoder result even if the local search fails.
+            guard let geocoderLocation else {
+                cache.set(location, nil)
+                return nil
             }
-            return nil
+            let coordinates = Coordinates(geocoderLocation)
+            cache.set(location, coordinates)
+            return coordinates
         }
     }
 
-    private func geocodeAddressString(_ address: String) async throws -> CLLocationCoordinate2D? {
+    private func geocodeAddressString(_ geocoder: CLGeocoder, _ address: String) async throws -> CLLocationCoordinate2D? {
         do {
             let placemarks = try await geocoder.geocodeAddressString(address)
             return placemarks.first?.location?.coordinate
@@ -81,7 +98,9 @@ where LocationCache.Key == String, LocationCache.Value == Coordinates? {
             guard let error = error as? CLError, error.code == .geocodeFoundNoResult else {
                 throw error
             }
+            #if DEBUG
             print("Geocode found no result for \"\(address)\"")
+            #endif
             return nil
         }
     }
@@ -105,7 +124,9 @@ where LocationCache.Key == String, LocationCache.Value == Coordinates? {
             guard let error = error as? MKError, error.code == .placemarkNotFound else {
                 throw error
             }
+            #if DEBUG
             print("Placemark not found for \"\(location)\"")
+            #endif
             return nil
         }
     }

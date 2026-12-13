@@ -24,7 +24,7 @@ class LRUCache<Key: Hashable, Value>: Cache {
     private let locker = NSLock()
 
     init(capacity: Int) {
-        self.capacity = capacity
+        self.capacity = max(0, capacity)
     }
 
     func get(_ key: Key) -> Value? {
@@ -52,6 +52,7 @@ class LRUCache<Key: Hashable, Value>: Cache {
     }
 
     private func unsafe_set(_ key: Key, _ value: Value) {
+        guard capacity > 0 else { return }
         if cache[key] != nil {
             // If the key already exists, update the value and move it to the end
             if let index = order.firstIndex(of: key) {

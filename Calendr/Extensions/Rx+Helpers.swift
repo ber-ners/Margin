@@ -51,7 +51,8 @@ extension ObservableType {
 
     func lastValue() -> Element? {
         var value: Element? = nil
-        _ = bind { value = $0 }
+        let disposable = subscribe(onNext: { value = $0 })
+        disposable.dispose()
         return value
     }
 

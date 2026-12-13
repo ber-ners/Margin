@@ -129,7 +129,7 @@ class EventViewModel {
                 .share(replay: 1, scope: .forever)
 
             isCompleted
-                .debounce(.microseconds(600), scheduler: scheduler)
+                .debounce(.milliseconds(600), scheduler: scheduler)
                 .filter { $0 != wasCompleted }
                 .flatMapFirst { [completeTapped] in
                     calendarService.completeReminder(id: event.id, complete: $0)

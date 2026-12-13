@@ -61,6 +61,7 @@ class StatusItemViewModel {
                 return calendarService
                     .events(from: start, to: end, calendars: calendars)
                     .map { $0.contains(where: \.type.isBirthday) }
+                    .catchAndReturn(false)
             }
             .startWith(false)
 
