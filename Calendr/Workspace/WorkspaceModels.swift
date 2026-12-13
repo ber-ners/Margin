@@ -297,11 +297,14 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     private let timeBlocksSubject: BehaviorSubject<[WorkspaceTimeBlockItem]>
     private let eventsSubject: BehaviorSubject<[WorkspaceCalendarEventItem]>
     private let lock = NSLock()
+    // A synchronous calendar subscriber can request attachments while the
+    // schedule lock is held by the publisher. File access never publishes.
+    private let filesLock = NSLock()
     private var taskFiles: [UUID: [NoteFile]] = [:]
     private var eventFiles: [UUID: [NoteFile]] = [:]
 
     func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] {
-        lock.withLock {
+        filesLock.withLock {
             switch item {
             case .timeBlock(let block): return taskFiles[block.taskId] ?? []
             case .event(let event): return eventFiles[event.id] ?? []
@@ -313,12 +316,12 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
         switch item {
         case .timeBlock(let block):
-            if let files = edit.files { lock.withLock { taskFiles[block.taskId] = files } }
+            if let files = edit.files { filesLock.withLock { taskFiles[block.taskId] = files } }
             updateTask(id: block.taskId, title: edit.title, notes: edit.notes ?? "", listId: edit.listId, dueDate: nil)
             moveOrResizeTimeBlock(id: block.id, startDate: edit.start, endDate: edit.end)
             updateTimeBlockAlert(id: block.id, alertOffset: edit.alert)
         case .event(let event):
-            if let files = edit.files { lock.withLock { eventFiles[event.id] = files } }
+            if let files = edit.files { filesLock.withLock { eventFiles[event.id] = files } }
             updateEvent(id: event.id, title: edit.title, listId: edit.listId, startDate: edit.start,
                         endDate: edit.end, notes: edit.notes ?? "", alertOffset: .some(edit.alert))
         case .focusSession: throw LocalStoreError.unsupportedEdit
@@ -504,7 +507,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     func deleteTask(id: UUID) {
         lock.withLock {
             var currentTasks = (try? tasksSubject.value()) ?? []
-            taskFiles[id] = nil
+            filesLock.withLock { taskFiles[id] = nil }
             currentTasks.removeAll { $0.id == id }
             tasksSubject.onNext(currentTasks)
 
@@ -616,7 +619,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         lock.withLock {
             var current = (try? eventsSubject.value()) ?? []
             guard !current.contains(where: { $0.id == event.id }) else { return }
-            eventFiles[event.id] = files
+            filesLock.withLock { eventFiles[event.id] = files }
             current.append(event)
             eventsSubject.onNext(current)
         }
@@ -646,7 +649,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
 
     func deleteEvent(id: UUID) {
         lock.withLock {
-            eventFiles[id] = nil
+            filesLock.withLock { eventFiles[id] = nil }
             var current = (try? eventsSubject.value()) ?? []
             current.removeAll { $0.id == id }
             eventsSubject.onNext(current)
