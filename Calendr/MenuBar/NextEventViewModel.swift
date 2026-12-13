@@ -184,10 +184,12 @@ class NextEventViewModel {
                 hoursToCheck,
                 fullScreenRange -> Observable<NextEvent?> in
 
-                Observable<Int>.interval(.seconds(1), scheduler: scheduler)
+                guard !events.isEmpty || !overdue.isEmpty else { return Observable<NextEvent?>.just(nil) }
+
+                return Observable<Int>.interval(.seconds(1), scheduler: scheduler)
                     .void()
                     .startWith(())
-                    .map {
+                    .map { () -> NextEvent? in
                         let now = dateProvider.now
 
                         let eventsInRange = events

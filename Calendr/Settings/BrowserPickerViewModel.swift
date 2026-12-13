@@ -72,8 +72,8 @@ class BrowserPickerViewModel {
         selectedIndexObserver = localStorage.rx.observer(for: \.defaultBrowserPerCalendar)
             .mapObserver { [options] index in
                 var mapping = localStorage.defaultBrowserPerCalendar
-                if index > 0 {
-                    mapping[calendarId] = options[index].url.absoluteString
+                if let option = options[safe: index], index > 0 {
+                    mapping[calendarId] = option.url.absoluteString
                 } else {
                     mapping.removeValue(forKey: calendarId)
                 }
