@@ -23,6 +23,14 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     var onDeleteTask: ((String) -> Void)?
     var onQuickAddEndFocus: (() -> Void)?
 
+    /// Snapshot of an in-progress inline title edit, keyed by item id so a row
+    /// reorder during a dashboard refresh cannot move the draft to another task.
+    private struct ActiveTitleEdit {
+        let itemID: String
+        let draft: String
+        let selectedRange: NSRange?
+    }
+
     private(set) var isQuickAddActive = false
     private var hasReminderAccess = true
     private var state: EdgeDockTasksState?
@@ -397,6 +405,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     // MARK: - Sections
 
     private func rebuildSections(for state: EdgeDockTasksState) {
+        let activeEdit = captureActiveTitleEdit()
         sectionsStack.arrangedSubviews.forEach {
             sectionsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -430,6 +439,37 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         sectionsStack.layoutSubtreeIfNeeded()
         let contentHeight = ceil(sectionsStack.fittingSize.height)
         scrollContainer.heightConstraint.constant = min(max(contentHeight, 28), 220)
+        if let activeEdit { restore(activeEdit) }
+    }
+
+    /// Captures the field editor draft before row views are discarded.
+    private func captureActiveTitleEdit() -> ActiveTitleEdit? {
+        for entry in rowTitleFields where entry.field.currentEditor() != nil {
+            guard let index = titleFieldIndices[entry.field],
+                  let item = rowItems[safe: index] else { continue }
+            return ActiveTitleEdit(
+                itemID: item.id,
+                draft: entry.field.stringValue,
+                selectedRange: entry.field.currentEditor()?.selectedRange
+            )
+        }
+        return nil
+    }
+
+    /// Re-applies a preserved draft to the matching rebuilt row and restores focus/caret.
+    private func restore(_ edit: ActiveTitleEdit) {
+        for entry in rowTitleFields {
+            guard let index = titleFieldIndices[entry.field],
+                  rowItems[safe: index]?.id == edit.itemID else { continue }
+            let field = entry.field
+            field.stringValue = edit.draft
+            field.textColor = EdgeDockTheme.primaryTextColor(isDark: EdgeDockTheme.isDark(effectiveAppearance))
+            field.window?.makeFirstResponder(field)
+            if let range = edit.selectedRange, let editor = field.currentEditor() {
+                editor.selectedRange = range
+            }
+            return
+        }
     }
 
     private func addSection(title: String, items: [EventModel], isScheduled: Bool, emptyText: String) {
@@ -538,7 +578,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             keyEquivalent: ""
         )
         deleteItem.target = self
-        deleteItem.tag = index
+        deleteItem.representedObject = item.id
         contextMenu.addItem(deleteItem)
         row.menu = contextMenu
         titleField.menu = contextMenu
@@ -571,7 +611,13 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
             for badge in rowTimeBadges {
                 badge.textColor = muted
             }
-            for entry in rowTitleFields where entry.field.window?.firstResponder !== entry.field {
+            for entry in rowTitleFields {
+                // The 1 Hz Pomodoro tick re-applies appearance constantly. Rewriting an
+                // attributed string under an active field editor resets the caret and can
+                // discard a half-typed draft, so leave both editing signals untouched.
+                let isEditing = entry.field.currentEditor() != nil
+                    || entry.field.window?.firstResponder === entry.field
+                guard !isEditing else { continue }
                 if entry.isCompleted {
                     entry.field.attributedStringValue = NSAttributedString(
                         string: entry.field.stringValue,
@@ -668,8 +714,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     @objc private func handleDeleteMenu(_ sender: NSMenuItem) {
-        guard let item = rowItems[safe: sender.tag] else { return }
-        onDeleteTask?(item.id)
+        guard let id = sender.representedObject as? String else { return }
+        onDeleteTask?(id)
     }
 }
 

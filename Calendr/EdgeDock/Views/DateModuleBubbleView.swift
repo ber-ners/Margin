@@ -23,6 +23,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     private let selectionLayer = CALayer()
     private var selectedMonth = Date()
     private var hasConfiguredDate = false
+    private var isPositioningSelectionLayer = false
 
     private let rootStack = NSStackView(.vertical)
     private let dayNumberLabel = NSTextField(labelWithString: "")
@@ -62,6 +63,16 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        // The selected day's frame can change when the bubble is resized (chips,
+        // font metrics, screen change), so keep the sliding layer attached to it.
+        guard !isPositioningSelectionLayer, !dayCells.isEmpty else { return }
+        isPositioningSelectionLayer = true
+        defer { isPositioningSelectionLayer = false }
+        moveSelectionToSelectedDay(animated: false)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -264,6 +275,12 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         let totalCells = leadingEmptyDays + totalDaysInMonth
         let rowCount = Int(ceil(Double(totalCells) / 7.0))
 
+        // One formatter for the whole grid rather than a new one per cell.
+        let accessibilityDateFormatter = DateFormatter()
+        accessibilityDateFormatter.calendar = calendar
+        accessibilityDateFormatter.dateStyle = .full
+        accessibilityDateFormatter.timeStyle = .none
+
         for week in 0..<rowCount {
             let weekRow = NSStackView(.horizontal)
                 .with(distribution: .fillEqually)
@@ -298,11 +315,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.topAnchor.constraint(equalTo: cell.topAnchor, constant: 0.5).isActive = true
                 button.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
 
-                let dateFormatter = DateFormatter()
-                dateFormatter.calendar = calendar
-                dateFormatter.dateStyle = .full
-                dateFormatter.timeStyle = .none
-                var accessibilityParts = [dateFormatter.string(from: cellDate)]
+                var accessibilityParts = [accessibilityDateFormatter.string(from: cellDate)]
                 if isToday { accessibilityParts.append("Today") }
                 if isSelected { accessibilityParts.append("Selected") }
                 button.setAccessibilityLabel(accessibilityParts.joined(separator: ", "))

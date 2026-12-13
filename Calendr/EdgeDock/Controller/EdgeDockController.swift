@@ -45,6 +45,35 @@ final class EdgeDockController: NSObject {
         let metrics: EdgeDockMetrics
     }
 
+    /// The slice of the dashboard that a visible bubble actually renders. A
+    /// Pomodoro tick changes only `pomodoro`, so bubbles showing other modules
+    /// must not be reconfigured or re-laid out every second.
+    private struct BubbleConfigurationKey: Equatable {
+        let kind: EdgeDockModuleKind
+        let cellIndex: Int
+        let date: EdgeDockDateState?
+        let tasks: EdgeDockTasksState?
+        let events: EdgeDockEventsState?
+        let authorization: EdgeDockAuthorizationState?
+        let pomodoro: EdgeDockPomodoroState?
+        let focusStats: EdgeDockFocusStatsState?
+    }
+
+    /// Layout-affecting part of the Pomodoro slice; the countdown text itself
+    /// does not change the bubble's measured height.
+    private enum BubbleLayoutMarker: Equatable {
+        case other
+        case pomodoro(isRunning: Bool, hasSession: Bool, hasTask: Bool)
+    }
+
+    private struct BubbleHeightKey: Equatable {
+        let kind: EdgeDockModuleKind
+        let cellIndex: Int
+        let width: CGFloat
+        let maxHeight: CGFloat
+        let marker: BubbleLayoutMarker
+    }
+
     private var modules: [EdgeDockModuleKind] = []
     private var dashboard: EdgeDockDashboardSnapshot?
     private let peekPanel = PeekPanel()
@@ -81,6 +110,9 @@ final class EdgeDockController: NSObject {
     private var dismissedCell: Int?
     private var lastPointerPoint: CGPoint?
     private var drag: Drag?
+    private var lastBubbleConfiguration: BubbleConfigurationKey?
+    private var lastBubbleHeightKey: BubbleHeightKey?
+    private var lastBubbleHeight: CGFloat = 200
 
     init(
         viewModel: EdgeDockViewModel,
@@ -403,6 +435,7 @@ final class EdgeDockController: NSObject {
             intent.focusCell(index)
             dismissedCell = nil
             setHoveredCell(nil)
+            invalidateBubbleConfiguration()
             if index == nil, bubble != nil { closeBubble(restorePreviousApp: true) }
             relayoutDock()
         } else if let index = intent.snapshot.cell {
@@ -480,6 +513,7 @@ final class EdgeDockController: NSObject {
         layout = nil
         activeScreen = nil
         dismissedCell = nil
+        invalidateBubbleConfiguration()
         railPanel.railView.selectedIndex = nil
         setHoveredCell(nil)
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)
@@ -525,6 +559,7 @@ final class EdgeDockController: NSObject {
         if let index = intent.snapshot.cell {
             animator.invalidateBubbleGeometry(bubblePanel)
             bubble = nil
+            invalidateBubbleConfiguration()
             showBubble(for: index)
         }
         refreshHitTesting()
@@ -901,13 +936,45 @@ final class EdgeDockController: NSObject {
         showBubble(for: index)
     }
 
+    /// Projects the dashboard onto only the fields the selected bubble renders.
+    private func bubbleConfigurationKey(for index: Int, snapshot: EdgeDockDashboardSnapshot?) -> BubbleConfigurationKey? {
+        guard let kind = index == modules.count ? .tasks : modules[safe: index] else { return nil }
+        switch kind {
+        case .date:
+            return BubbleConfigurationKey(kind: kind, cellIndex: index, date: snapshot?.date,
+                                          tasks: nil, events: nil, authorization: nil, pomodoro: nil, focusStats: nil)
+        case .tasks:
+            return BubbleConfigurationKey(kind: kind, cellIndex: index, date: nil,
+                                          tasks: snapshot?.tasks, events: nil,
+                                          authorization: snapshot?.authorization, pomodoro: nil, focusStats: nil)
+        case .events:
+            return BubbleConfigurationKey(kind: kind, cellIndex: index, date: nil,
+                                          tasks: nil, events: snapshot?.events,
+                                          authorization: snapshot?.authorization, pomodoro: nil, focusStats: nil)
+        case .pomodoro:
+            return BubbleConfigurationKey(kind: kind, cellIndex: index, date: nil,
+                                          tasks: nil, events: nil, authorization: nil,
+                                          pomodoro: snapshot?.pomodoro, focusStats: snapshot?.focusStats)
+        case .inbox, .quickAdd:
+            return BubbleConfigurationKey(kind: kind, cellIndex: index, date: nil,
+                                          tasks: nil, events: nil, authorization: nil, pomodoro: nil, focusStats: nil)
+        }
+    }
+
+    private func invalidateBubbleConfiguration() {
+        lastBubbleConfiguration = nil
+        lastBubbleHeightKey = nil
+    }
+
     private func showBubble(for index: Int) {
-        guard let kind = index == modules.count ? .tasks : modules[safe: index] else { return }
-        if kind != bubbleView.currentKind {
+        guard let key = bubbleConfigurationKey(for: index, snapshot: dashboard) else { return }
+        railPanel.railView.selectedIndex = modules.indices.contains(index) ? index : nil
+        guard key != lastBubbleConfiguration else { return }
+        if key.kind != bubbleView.currentKind {
             focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: true)
         }
-        bubbleView.configure(kind: kind, snapshot: dashboard, calendar: dateProvider.calendar)
-        railPanel.railView.selectedIndex = modules.indices.contains(index) ? index : nil
+        bubbleView.configure(kind: key.kind, snapshot: dashboard, calendar: dateProvider.calendar)
+        lastBubbleConfiguration = key
         refreshBubble()
     }
 
@@ -921,13 +988,39 @@ final class EdgeDockController: NSObject {
             : (leftSpace >= preferredWidth || leftSpace >= rightSpace ? EdgeDockSide.right : .left)
         let cardSpace = side == .left ? rightSpace : leftSpace
         let clampedBubbleWidth = max(180, min(metrics.bubbleWidth, cardSpace - metrics.bubbleGap - metrics.bubbleTail - metrics.screenMargin))
-        bubbleInset.constant = side == .left ? metrics.bubbleTail : 0
-        bubbleWidth.constant = clampedBubbleWidth
-        bubblePanel.contentView?.layoutSubtreeIfNeeded()
+        let inset = side == .left ? metrics.bubbleTail : 0
+        if bubbleInset.constant != inset || bubbleWidth.constant != clampedBubbleWidth {
+            bubbleInset.constant = inset
+            bubbleWidth.constant = clampedBubbleWidth
+            bubblePanel.contentView?.layoutSubtreeIfNeeded()
+        }
         let maxHeight = workArea.height - 2 * metrics.screenMargin
-        let height = bubbleView.preferredContentHeight(maxHeight: maxHeight)
-        bubbleHeight.constant = height
-        bubbleView.layoutSubtreeIfNeeded()
+        let marker: BubbleLayoutMarker
+        if let pomodoro = dashboard?.pomodoro, bubbleView.currentKind == .pomodoro {
+            marker = .pomodoro(
+                isRunning: pomodoro.isRunning,
+                hasSession: pomodoro.hasSession,
+                hasTask: !(pomodoro.taskTitle?.isEmpty ?? true)
+            )
+        } else {
+            marker = .other
+        }
+        let heightKey = BubbleHeightKey(
+            kind: bubbleView.currentKind, cellIndex: index, width: clampedBubbleWidth,
+            maxHeight: maxHeight, marker: marker
+        )
+        let height: CGFloat
+        if heightKey == lastBubbleHeightKey {
+            height = lastBubbleHeight
+        } else {
+            height = bubbleView.preferredContentHeight(maxHeight: maxHeight)
+            lastBubbleHeightKey = heightKey
+            lastBubbleHeight = height
+        }
+        if bubbleHeight.constant != height {
+            bubbleHeight.constant = height
+            bubbleView.layoutSubtreeIfNeeded()
+        }
         let rawFrame = EdgeDockGeometry.bubbleBounds(
             railBounds: layout.rail, cellIndex: index == modules.count ? 0 : index,
             height: height, workArea: workArea, side: side, metrics: metrics
@@ -993,6 +1086,7 @@ final class EdgeDockController: NSObject {
     private func closeBubble(restorePreviousApp: Bool) {
         bubbleView.endTasksQuickAdd()
         bubble = nil
+        invalidateBubbleConfiguration()
         railPanel.railView.selectedIndex = nil
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)
         animator.hide(bubblePanel, animated: true)
