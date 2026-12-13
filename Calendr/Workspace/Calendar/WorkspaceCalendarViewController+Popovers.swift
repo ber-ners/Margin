@@ -1,0 +1,249 @@
+//
+//  WorkspaceCalendarViewController+Popovers.swift
+//  Calendr
+//
+//  On-demand item inspector and quick-range create popovers.
+//
+
+import AppKit
+
+private enum WorkspaceAlertPreset {
+    static var options: [(title: String, offset: TimeInterval?)] { [
+        (Strings.Workspace.alertNone, nil),
+        (Strings.Workspace.alertAtStart, 0),
+        (Strings.Workspace.alertMinutesBefore(5), -300),
+        (Strings.Workspace.alertMinutesBefore(15), -900),
+        (Strings.Workspace.alertMinutesBefore(30), -1800),
+        (Strings.Workspace.alertHourBefore, -3600)
+    ] }
+
+    static func populate(_ popup: NSPopUpButton, selectedOffset: TimeInterval?) {
+        popup.removeAllItems()
+        for option in options {
+            popup.addItem(withTitle: option.title)
+        }
+        let idx = options.firstIndex { $0.offset == selectedOffset } ?? 0
+        popup.selectItem(at: idx)
+    }
+
+    static func selectedOffset(in popup: NSPopUpButton) -> TimeInterval? {
+        let idx = popup.indexOfSelectedItem
+        return options.indices.contains(idx) ? options[idx].offset : nil
+    }
+}
+
+final class CalendarItemInspectorViewController: NSViewController {
+
+    private let item: WorkspaceCalendarItem
+    private let lists: [WorkspaceListItem]
+    private let calendar: Calendar
+    private var listChoices: [UUID?] = []
+    private let onSave: (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void
+    private let onDelete: () -> Void
+
+    private let titleField = NSTextField()
+    private let listPopup = NSPopUpButton()
+    private let alertPopup = NSPopUpButton()
+    private let notesField: WorkspaceNotesEditor
+
+    init(
+        item: WorkspaceCalendarItem,
+        files: [NoteFile],
+        lists: [WorkspaceListItem],
+        calendar: Calendar,
+        onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.item = item
+        notesField = WorkspaceNotesEditor(notes: item.notes, files: files)
+        self.lists = lists
+        self.calendar = calendar
+        self.onSave = onSave
+        self.onDelete = onDelete
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 168))
+
+        let kindText: String
+        if item.isTimeBlock {
+            kindText = Strings.Workspace.kindTimeBlock
+        } else if item.isFocusSession {
+            kindText = Strings.focusCommandSubtitle
+        } else {
+            kindText = Strings.Workspace.kindEvent
+        }
+        let kindLabel = NSTextField(labelWithString: kindText)
+        kindLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        kindLabel.textColor = .secondaryLabelColor
+
+        let headerRow: NSView
+        if item.isFocusSession {
+            let range = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+            let duration = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
+            let timeLabel = NSTextField(labelWithString: "\(range) · \(duration)")
+            timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            timeLabel.textColor = .secondaryLabelColor
+            headerRow = NSStackView(views: [kindLabel, .spacer, timeLabel]).with(alignment: .centerY)
+        } else {
+            headerRow = kindLabel
+        }
+
+        titleField.stringValue = item.title
+        titleField.font = .systemFont(ofSize: 13, weight: .medium)
+
+        // Focus sessions can be uncategorized. Keep an explicit uncategorized
+        // choice so saving never silently reassigns them to the first list.
+        // Events use collections; time blocks and focus sessions use task lists.
+        let isEvent = !item.isTimeBlock && !item.isFocusSession
+        let availableLists = isEvent ? lists : lists.filter { $0.id == item.listId || !item.isTimeBlock }
+        var choices: [UUID?] = availableLists.map(\.id)
+        if item.isFocusSession {
+            choices.insert(nil, at: 0)
+        }
+        listChoices = choices
+        for (index, choice) in choices.enumerated() {
+            listPopup.addItem(withTitle: choice.flatMap { id in availableLists.first { $0.id == id }?.title } ?? "—")
+            if choice == item.listId { listPopup.selectItem(at: index) }
+        }
+
+        alertPopup.isHidden = item.isFocusSession
+
+        notesField.isHidden = item.isFocusSession
+
+        let deleteTitle: String
+        if item.isTimeBlock {
+            deleteTitle = Strings.Workspace.unschedule
+        } else if item.isFocusSession {
+            deleteTitle = Strings.focusDelete
+        } else {
+            deleteTitle = Strings.Workspace.deleteEvent
+        }
+        let deleteButton = NSButton(title: deleteTitle, target: self, action: #selector(handleDelete))
+        deleteButton.bezelStyle = .rounded
+
+        let saveButton = NSButton(title: Strings.Workspace.save, target: self, action: #selector(handleSave))
+        saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
+
+        let actions = NSStackView(views: [deleteButton, .spacer, saveButton]).with(alignment: .centerY)
+        let popups = NSStackView(views: [listPopup, alertPopup])
+            .with(orientation: .horizontal)
+            .with(alignment: .centerY)
+            .with(distribution: .fillEqually)
+            .with(spacing: 8)
+        let stack = NSStackView(views: [headerRow, titleField, popups, notesField, actions])
+            .with(orientation: .vertical)
+            .with(alignment: .width)
+            .with(spacing: 8)
+        view.addSubview(stack)
+        stack.edges(equalTo: view, margins: .init(horizontal: 14, vertical: 14))
+        notesField.onResize = { [weak self, weak stack] in
+            guard let self, let stack else { return }
+            let size = NSSize(width: 306, height: stack.fittingSize.height + 28)
+            self.view.setFrameSize(size)
+            self.preferredContentSize = size
+        }
+        notesField.onResize?()
+    }
+
+    @objc private func handleSave() {
+        let selectedId = listChoices[safe: listPopup.indexOfSelectedItem] ?? item.listId
+        let listId = selectedId ?? AnalyticsCategory.uncategorized.id
+        let notes = notesField.plainNotes
+        let alertOffset = WorkspaceAlertPreset.selectedOffset(in: alertPopup)
+        guard !titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            view.window?.makeFirstResponder(titleField)
+            NSSound.beep()
+            return
+        }
+        do {
+            try onSave(titleField.stringValue, listId, item.startDate, item.endDate, notes.isEmpty ? nil : notes, alertOffset,
+                       notesField.changedFiles)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func handleDelete() {
+        onDelete()
+    }
+}
+
+final class QuickRangeCreatePopoverViewController: NSViewController {
+
+    private let start: Date
+    private let end: Date
+    private let lists: [WorkspaceListItem]
+    private let calendar: Calendar
+    private let onCreate: (String, UUID?, Bool, TimeInterval?) -> Void
+
+    private let titleField = NSTextField()
+    private let listPopup = NSPopUpButton()
+    private let alertPopup = NSPopUpButton()
+    private let asTaskCheckbox = NSButton(checkboxWithTitle: Strings.Workspace.saveAsTask, target: nil, action: nil)
+
+    init(
+        start: Date,
+        end: Date,
+        lists: [WorkspaceListItem],
+        calendar: Calendar,
+        onCreate: @escaping (String, UUID?, Bool, TimeInterval?) -> Void
+    ) {
+        self.start = start
+        self.end = end
+        self.lists = lists
+        self.calendar = calendar
+        self.onCreate = onCreate
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 184))
+
+        let rangeLabel = NSTextField(labelWithString: WorkspaceViewModel.formattedTimeRange(start: start, end: end, calendar: calendar))
+        rangeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        rangeLabel.textColor = .secondaryLabelColor
+
+        titleField.placeholderString = Strings.Workspace.eventTitlePlaceholder
+        for list in lists {
+            listPopup.addItem(withTitle: list.title)
+        }
+        WorkspaceAlertPreset.populate(alertPopup, selectedOffset: nil)
+
+        let createButton = NSButton(title: Strings.Workspace.create, target: self, action: #selector(handleCreate))
+        createButton.bezelStyle = .rounded
+        createButton.keyEquivalent = "\r"
+
+        let stack = NSStackView(views: [rangeLabel, titleField, listPopup, alertPopup, asTaskCheckbox, createButton])
+            .with(orientation: .vertical)
+            .with(alignment: .width)
+            .with(spacing: 8)
+        view.addSubview(stack)
+        stack.edges(equalTo: view, margins: .init(horizontal: 14, vertical: 14))
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(titleField)
+    }
+
+    @objc private func handleCreate() {
+        let title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        let idx = listPopup.indexOfSelectedItem
+        let listId = lists.indices.contains(idx) ? lists[idx].id : lists.first?.id
+        onCreate(title, listId, asTaskCheckbox.state == .on, WorkspaceAlertPreset.selectedOffset(in: alertPopup))
+    }
+}

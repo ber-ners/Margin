@@ -117,6 +117,7 @@ final class EdgeDockViewModel {
     private let pomodoroTimer: PomodoroTimer?
     private let focusStore: FocusStoring?
     private let selectedDate = BehaviorSubject<Date?>(value: nil)
+    private let selectedPomodoroTargetId = BehaviorSubject<String?>(value: nil)
     private let inboxSearchQuery = BehaviorSubject(value: "")
     private let refreshRequests = PublishSubject<Void>()
     private let disposeBag = DisposeBag()
@@ -282,10 +283,39 @@ final class EdgeDockViewModel {
                 )
             }
 
-        let pomodoroState: Observable<EdgeDockPomodoroState> = pomodoroTimer?
-            .state
-            .map { state in
-                EdgeDockPomodoroState(
+        let workspaceBlocks = workspaceDataProvider?.timeBlocks.catch { _ in .just([]) } ?? .just([])
+        let workspaceEvents = workspaceDataProvider?.events.catch { _ in .just([]) } ?? .just([])
+        let selectedTargetStream = selectedPomodoroTargetId.asObservable().distinctUntilChanged().observe(on: scheduler)
+
+        let pomodoroState: Observable<EdgeDockPomodoroState> = pomodoroTimer.map { timer in
+            Observable.combineLatest(
+                timer.state,
+                clock,
+                workspaceBlocks,
+                workspaceEvents,
+                selectedTargetStream
+            )
+            .map { state, time, blocks, events, preferredTargetId in
+                let targets: [EdgeDockPomodoroTarget]
+                let selectedTargetId: String?
+                let resolvedTitle: String?
+                if state.hasSession {
+                    targets = []
+                    selectedTargetId = nil
+                    resolvedTitle = state.taskTitle
+                } else {
+                    let resolved = Self.resolvePomodoroSelection(
+                        at: time.now,
+                        blocks: blocks,
+                        events: events,
+                        preferredTargetId: preferredTargetId,
+                        calendar: time.day.calendar
+                    )
+                    targets = resolved.targets
+                    selectedTargetId = resolved.selectedTarget?.id
+                    resolvedTitle = resolved.selectedTarget?.title
+                }
+                return EdgeDockPomodoroState(
                     isRunning: state.isRunning,
                     hasSession: state.hasSession,
                     remainingSeconds: state.remainingSeconds,
@@ -295,12 +325,14 @@ final class EdgeDockViewModel {
                     progress: state.progress,
                     phaseTitle: state.phaseTitle,
                     statusText: state.statusText,
-                    taskTitle: state.taskTitle
+                    taskTitle: resolvedTitle,
+                    targets: targets,
+                    selectedTargetId: selectedTargetId
                 )
             }
             .distinctUntilChanged()
             .share(replay: 1)
-            ?? .just(.idle)
+        } ?? .just(.idle)
 
         let focusStatsState: Observable<EdgeDockFocusStatsState> = focusStore.map { store in
             Observable.combineLatest(store.sessions, clock)
@@ -556,6 +588,12 @@ final class EdgeDockViewModel {
 
     // MARK: - Pomodoro controls
 
+    static let freeFocusTargetId = "free"
+
+    func selectPomodoroTarget(_ targetId: String?) {
+        selectedPomodoroTargetId.onNext(targetId)
+    }
+
     func togglePomodoro() {
         guard let pomodoroTimer else { return }
         if pomodoroTimer.hasActiveSession {
@@ -563,14 +601,114 @@ final class EdgeDockViewModel {
             return
         }
         let now = dateProvider.now
-        if let activeBlock = latestTimeBlocks.first(where: { !$0.isCompleted && $0.startDate <= now && $0.endDate > now })
-            ?? latestTimeBlocks.first(where: { $0.startDate <= now && $0.endDate > now }) {
-            pomodoroTimer.start(taskId: activeBlock.taskId, listId: activeBlock.listId, taskTitle: activeBlock.title)
-        } else if let activeEvent = latestEvents.first(where: { !$0.isAllDay && $0.startDate <= now && $0.endDate > now }) {
-            pomodoroTimer.start(taskId: nil, listId: activeEvent.listId, taskTitle: activeEvent.title)
+        let resolved = Self.resolvePomodoroSelection(
+            at: now,
+            blocks: latestTimeBlocks,
+            events: latestEvents,
+            preferredTargetId: try? selectedPomodoroTargetId.value(),
+            calendar: dateProvider.calendar
+        )
+        if let target = resolved.selectedTarget, !target.isFreeFocus {
+            pomodoroTimer.start(taskId: target.taskId, listId: target.listId, taskTitle: target.title)
         } else {
             pomodoroTimer.start()
         }
+    }
+
+    static func activePomodoroTargets(
+        at now: Date,
+        blocks: [WorkspaceTimeBlockItem],
+        events: [WorkspaceCalendarEventItem],
+        calendar: Calendar
+    ) -> [EdgeDockPomodoroTarget] {
+        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+        func timeRange(start: Date, end: Date) -> String {
+            "\(formatter.string(from: start))–\(formatter.string(from: end))"
+        }
+
+        enum Bucket: Int, Comparable {
+            case uncompletedBlock = 0
+            case event = 1
+            case completedBlock = 2
+
+            static func < (lhs: Bucket, rhs: Bucket) -> Bool { lhs.rawValue < rhs.rawValue }
+        }
+
+        struct Candidate {
+            let bucket: Bucket
+            let duration: TimeInterval
+            let startDate: Date
+            let target: EdgeDockPomodoroTarget
+        }
+
+        var candidates: [Candidate] = blocks
+            .filter { $0.startDate <= now && $0.endDate > now }
+            .map { block in
+                Candidate(
+                    bucket: block.isCompleted ? .completedBlock : .uncompletedBlock,
+                    duration: block.endDate.timeIntervalSince(block.startDate),
+                    startDate: block.startDate,
+                    target: EdgeDockPomodoroTarget(
+                        id: "tb:\(block.id.uuidString)",
+                        taskId: block.taskId,
+                        listId: block.listId,
+                        title: block.title,
+                        subtitle: timeRange(start: block.startDate, end: block.endDate),
+                        isFreeFocus: false
+                    )
+                )
+            }
+
+        candidates += events
+            .filter { !$0.isAllDay && $0.startDate <= now && $0.endDate > now }
+            .map { event in
+                Candidate(
+                    bucket: .event,
+                    duration: event.endDate.timeIntervalSince(event.startDate),
+                    startDate: event.startDate,
+                    target: EdgeDockPomodoroTarget(
+                        id: "ev:\(event.id.uuidString)",
+                        taskId: nil,
+                        listId: event.listId,
+                        title: event.title,
+                        subtitle: timeRange(start: event.startDate, end: event.endDate),
+                        isFreeFocus: false
+                    )
+                )
+            }
+
+        candidates.sort {
+            if $0.bucket != $1.bucket { return $0.bucket < $1.bucket }
+            if $0.duration != $1.duration { return $0.duration < $1.duration }
+            if $0.startDate != $1.startDate { return $0.startDate > $1.startDate }
+            return $0.target.id < $1.target.id
+        }
+
+        return candidates.map(\.target)
+    }
+
+    static func resolvePomodoroSelection(
+        at now: Date,
+        blocks: [WorkspaceTimeBlockItem],
+        events: [WorkspaceCalendarEventItem],
+        preferredTargetId: String?,
+        calendar: Calendar
+    ) -> (targets: [EdgeDockPomodoroTarget], selectedTarget: EdgeDockPomodoroTarget?) {
+        let planTargets = activePomodoroTargets(at: now, blocks: blocks, events: events, calendar: calendar)
+        guard !planTargets.isEmpty else { return ([], nil) }
+        guard planTargets.count >= 2 else { return (planTargets, planTargets[0]) }
+
+        let freeTarget = EdgeDockPomodoroTarget(
+            id: freeFocusTargetId,
+            taskId: nil,
+            listId: nil,
+            title: Strings.edgeDockPomodoroFreeFocus,
+            subtitle: nil,
+            isFreeFocus: true
+        )
+        let allTargets = planTargets + [freeTarget]
+        let selected = preferredTargetId.flatMap { id in allTargets.first(where: { $0.id == id }) } ?? planTargets[0]
+        return (allTargets, selected)
     }
 
     func stepPomodoroDuration(_ deltaMinutes: Int) {

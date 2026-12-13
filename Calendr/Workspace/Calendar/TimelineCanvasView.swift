@@ -1,0 +1,454 @@
+//
+//  TimelineCanvasView.swift
+//  Calendr
+//
+//  Native Core Graphics + AppKit scrollable time-blocking week/day canvas.
+//  Supports drag-in task scheduling with dashed snap preview, move/resize gestures,
+//  drag-out back to sidebar to unschedule, drag-select creation, and inline completion.
+//
+
+import AppKit
+
+final class TimelineCanvasView: NSView {
+
+    struct DragPreview: Equatable {
+        let title: String
+        let startDate: Date
+        let endDate: Date
+        let dayIndex: Int
+        let accentColor: NSColor?
+    }
+
+    var dropOptions = TaskDropOptions()
+    var sidebarTasks: [UUID: WorkspaceTaskItem] = [:]
+    var onScheduleTasks: (([WorkspaceTimeBlockItem]) -> [WorkspaceTimeBlockItem])?
+    var dropPlan: [WorkspaceTimeBlockItem] = [] {
+        didSet {
+            if oldValue != dropPlan { relayout(immediate: !dropPlan.isEmpty) }
+        }
+    }
+    var onMoveOrResizeItem: ((WorkspaceCalendarItem, Date, Date) -> Void)?
+    var onUnscheduleTimeBlock: ((UUID) -> Void)?
+    var onToggleCompletion: ((WorkspaceCalendarItem) -> Void)?
+    var onSelectItem: ((WorkspaceCalendarItem?) -> Void)?
+    var onInspectItem: ((WorkspaceCalendarItem, NSRect) -> Void)?
+    var onCreateRange: ((Date, Date, NSRect) -> Void)?
+    var onCrossPeriodEdge: ((Int) -> Void)?
+
+    var days: [Date] = []
+    private var items: [WorkspaceCalendarItem] = []
+    var linkedTimer: WorkspaceFocusBlockItem?
+    // Invalidate both the old and new selection shadows on every reflow frame.
+    static let drawingOutset: CGFloat = 14
+
+    enum NoteOwner: Hashable {
+        case task(UUID), event(UUID)
+
+        init?(_ item: WorkspaceCalendarItem) {
+            switch item {
+            case .timeBlock(let block): self = .task(block.taskId)
+            case .event(let event): self = .event(event.id)
+            case .focusSession: return nil
+            }
+        }
+    }
+
+    // Keep only display-sized images for the current days. Drawing and animated
+    // column changes never fetch the original attachments from SQLite.
+    var noteImages: [NoteOwner: [NSImage]] = [:]
+    private var noteImageGenerations: [NoteOwner: Int] = [:]
+    private var thumbnailCache: [Int: NSImage] = [:]
+    private var noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
+
+    private static func thumbnailKey(_ file: NoteFile) -> Int {
+        var hasher = Hasher()
+        hasher.combine(file.name)
+        hasher.combine(file.data.count)
+        hasher.combine(file.data.prefix(64))
+        return hasher.finalize()
+    }
+
+    func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
+                           load: (WorkspaceCalendarItem) -> [NoteFile]) {
+        guard let start = dates.first, let last = dates.last,
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return }
+        var owners = Set<NoteOwner>()
+        for item in items where item.endDate > start && item.startDate < end {
+            guard let owner = NoteOwner(item), owners.insert(owner).inserted, noteImages[owner] == nil else { continue }
+            updateNoteImages(load(item), for: item)
+        }
+        noteImages = noteImages.filter { owners.contains($0.key) }
+    }
+
+    func updateNoteImages(_ files: [NoteFile], for item: WorkspaceCalendarItem) {
+        guard let owner = NoteOwner(item) else { return }
+        let generation = (noteImageGenerations[owner] ?? 0) + 1
+        noteImageGenerations[owner] = generation
+        let cached = files.compactMap { thumbnailCache[Self.thumbnailKey($0)] }
+        if cached.count == files.count {
+            noteImages[owner] = Array(cached.prefix(3))
+            needsDisplay = true
+            return
+        }
+        noteImages[owner] = Array(cached.prefix(3))
+        noteImageQueue.async { [weak self] in
+            let resolved = files.prefix(3).compactMap { file -> (NoteFile, NSImage)? in
+                guard let image = file.preview(maxPixels: 360) else { return nil }
+                return (file, image)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.noteImageGenerations[owner] == generation else { return }
+                for (file, image) in resolved { self.thumbnailCache[Self.thumbnailKey(file)] = image }
+                self.noteImages[owner] = resolved.map(\.1)
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    func configure(days: [Date], items: [WorkspaceCalendarItem], calendar: Calendar, weights: [CGFloat]) {
+        let geometryChanged = self.days != days || self.calendar != calendar || columnWeights != weights
+        guard geometryChanged || self.items != items else { return }
+        self.days = days
+        self.items = items
+        self.calendar = calendar
+        columnWeights = weights
+        relayout(immediate: geometryChanged)
+    }
+
+    /// Per-day width weights. All 1s is an ordinary week; weekend entries go
+    /// to 0 during the 7D → 5D reflow. The header uses the same weights.
+    private(set) var columnWeights: [CGFloat] = []
+    var isMorphing = false
+    private var placements: [(String, TimelinePositionedItem)] = []
+
+    // Clustering depends on time, not width. During a morph only project the
+    // cached lane assignments onto the same columns used by the header.
+    func interpolateColumns(_ weights: [CGFloat]) {
+        columnWeights = weights
+        let columns = TimelineLayout.dayColumnFrames(canvasWidth: bounds.width, weights: weights)
+        for (key, entry) in placements where columns.indices.contains(entry.dayIndex) {
+            let frame = TimelineLayout.cardFrame(column: columns[entry.dayIndex], index: entry.columnIndex,
+                                                 count: entry.columnCount, y: entry.frame.minY, height: entry.frame.height)
+            destination[key] = frame
+            displayedFrames[key] = frame
+        }
+        needsDisplay = true
+    }
+
+    var listColors: [UUID: NSColor] = [:] {
+        didSet {
+            needsDisplay = true
+        }
+    }
+
+    func nearestFrame(for taskID: UUID) -> CGRect? {
+        let center = visibleRect.midY
+        return placements.compactMap { key, entry -> CGRect? in
+            guard case .timeBlock(let block) = entry.item, block.taskId == taskID,
+                  let frame = destination[key], frame.width > 0 else { return nil }
+            return frame
+        }.min { abs($0.midY - center) < abs($1.midY - center) }
+    }
+
+    /// Displayed frames are keyed by segmentKey (`<itemID>@<day>`), because one
+    /// overnight item can occupy more than one day column. Look up by the bare
+    /// item id so callers revealing an event can check whether it is on screen.
+    func frame(forItemId id: String) -> CGRect? {
+        if let exact = displayedFrames[id] { return exact }
+        return displayedFrames.first { key, _ in key.hasPrefix(id + "@") }?.value
+    }
+
+    var linkedTaskID: UUID? {
+        didSet {
+            guard oldValue != linkedTaskID else { return }
+            let start = linkedStrength
+            let target = linkedTaskID
+            motionRunner.run("task.selection", timing: MarginMotion.selection, update: { [weak self] t in
+                guard let self else { return }
+                linkedStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
+                if let target { linkedStrength[target] = MarginMotion.lerp(start[target] ?? 0, 1, t) }
+                needsDisplay = true
+            })
+        }
+    }
+    var linkedStrength: [UUID: CGFloat] = [:]
+
+    var selectedItemId: String? {
+        didSet {
+            guard selectedItemId != oldValue else { return }
+            let start = selectionStrength
+            let selected = selectedItemId
+            motionRunner.run("selection", timing: MarginMotion.selection, update: { [weak self] t in
+                guard let self else { return }
+                selectionStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
+                if let selected {
+                    selectionStrength[selected] = MarginMotion.lerp(start[selected] ?? 0, 1, t)
+                }
+                needsDisplay = true
+            })
+        }
+    }
+
+    var snapInterval: WorkspaceSnapInterval = .fifteenMinutes
+
+    /// Transient horizontal offset and alpha used by date navigation.
+    var contentOffsetX: CGFloat = 0 {
+        didSet { if oldValue != contentOffsetX { needsDisplay = true } }
+    }
+    var contentAlpha: CGFloat = 1 {
+        didSet { if oldValue != contentAlpha { needsDisplay = true } }
+    }
+    var settling: Set<String> = []
+    var lift: CGFloat = 0
+    var timeLineHighlight: CGFloat = 0
+
+    var workspaceAppearance: WorkspaceAppearance = .glass {
+        didSet { needsDisplay = true }
+    }
+    var calendar: Calendar = .current {
+        didSet {
+            timeFormatter.calendar = calendar
+            timeFormatter.timeZone = calendar.timeZone
+            dateFormatter.calendar = calendar
+            dateFormatter.timeZone = calendar.timeZone
+        }
+    }
+    let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+    let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM.dd"
+        return formatter
+    }()
+    var nowProvider: () -> Date = { Date() }
+
+    var destination: [String: CGRect] = [:]
+    var selectionStrength: [String: CGFloat] = [:]
+
+    func segmentKey(_ entry: TimelinePositionedItem) -> String {
+        // A single overnight appointment can occupy more than one column.
+        "\(entry.item.id)@\(days[entry.dayIndex].timeIntervalSinceReferenceDate)"
+    }
+
+    // Geometry actually presented on screen. Drawn frames and hit-testing both
+    // read these, so an in-flight reflow never desynchronizes them.
+    var renderedItems: [String: WorkspaceCalendarItem] = [:]
+    var renderOrder: [String] = []
+    var displayedFrames: [String: CGRect] = [:]
+    var displayedAlpha: [String: CGFloat] = [:]
+    var displayedDayIndex: [String: Int] = [:]
+    let motionRunner = MotionRunner()
+    let reflowKey = "timeline.reflow"
+
+    var hoveredItemId: String?
+    var dragPreview: WorkspaceCalendarItem? {
+        didSet {
+            if oldValue != dragPreview { relayout() }
+        }
+    }
+    var selectionPreview: DragPreview?
+
+    enum GestureMode {
+        case none
+        case move(item: WorkspaceCalendarItem, offsetMinutes: Int, duration: TimeInterval, startPoint: NSPoint)
+        case resizeTop(item: WorkspaceCalendarItem)
+        case resizeBottom(item: WorkspaceCalendarItem)
+        case selectRange(dayIndex: Int, anchorMinutes: Int)
+    }
+
+    var gesture: GestureMode = .none
+    var copyPreviewId: UUID?
+    var edgeTurnTimer: Timer?
+    var pendingEdgeDirection: Int = 0
+    private var currentTimeRefreshTimer: Timer?
+    private var lastCurrentTimeDay: Date?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.marginTaskIds])
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        edgeTurnTimer?.invalidate()
+        currentTimeRefreshTimer?.invalidate()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        currentTimeRefreshTimer?.invalidate()
+        currentTimeRefreshTimer = nil
+        guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
+        scheduleCurrentTimeTimer()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        currentTimeRefreshTimer?.invalidate()
+        currentTimeRefreshTimer = nil
+        motionRunner.cancelAll()
+        settling.removeAll()
+        selectionStrength = selectedItemId.map { [$0: 1] } ?? [:]
+        linkedStrength = linkedTaskID.map { [$0: 1] } ?? [:]
+        timeLineHighlight = 0
+        relayout(immediate: true)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if window != nil, currentTimeRefreshTimer == nil { scheduleCurrentTimeTimer() }
+        needsDisplay = true
+    }
+
+    private func scheduleCurrentTimeTimer() {
+        let now = Date()
+        let nextSecond = floor(now.timeIntervalSinceReferenceDate) + 1
+        let timer = Timer(
+            fire: Date(timeIntervalSinceReferenceDate: nextSecond),
+            interval: 1,
+            repeats: true
+        ) { [weak self] _ in
+            self?.refreshCurrentTimeIndicator()
+        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        currentTimeRefreshTimer = timer
+    }
+
+    private func refreshCurrentTimeIndicator() {
+        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }
+        let now = nowProvider()
+        let todayStart = calendar.startOfDay(for: now)
+        if let lastDay = lastCurrentTimeDay, !calendar.isDate(lastDay, inSameDayAs: todayStart) {
+            lastCurrentTimeDay = todayStart
+            needsDisplay = true
+            return
+        }
+        lastCurrentTimeDay = todayStart
+        guard days.contains(where: { calendar.isDate($0, inSameDayAs: now) }) else { return }
+        let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
+        let band = NSRect(x: 0, y: max(0, nowY - 22), width: bounds.width, height: 44)
+        setNeedsDisplay(band)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        relayout(immediate: true)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        render(in: dirtyRect)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow],
+            owner: self
+        ))
+    }
+
+    /// One-shot emphasis of the current-time line after "Today".
+    func flashCurrentTime() {
+        guard !MarginMotion.reduceMotionEnabled else { return }
+        motionRunner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] progress in
+            guard let self else { return }
+            timeLineHighlight = 1 - progress
+            needsDisplay = true
+        })
+    }
+
+    func relayout() {
+        relayout(immediate: false)
+    }
+
+    func relayout(immediate: Bool) {
+        var projected = items
+        if let dragPreview {
+            projected.removeAll { $0.id == dragPreview.id }
+            projected.append(dragPreview)
+        }
+        projected.append(contentsOf: dropPlan.map(WorkspaceCalendarItem.timeBlock))
+        linkedTimer = TimelineLayout.linkedTimer(in: projected)
+        if linkedTimer != nil { projected.removeAll { $0.isActiveFocus } }
+        let positionedItems = TimelineLayout.layout(
+            items: projected,
+            days: days,
+            canvasWidth: bounds.width,
+            calendar: calendar,
+            weights: columnWeights.isEmpty ? nil : columnWeights
+        )
+
+        let entries = positionedItems.map { (segmentKey($0), $0) }
+        placements = entries
+        let targets = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.frame) })
+        let currentItems = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.item) })
+        let indices = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.dayIndex) })
+        let order = entries.map { $0.0 }
+        let unchanged = destination == targets && (motionRunner.isAnimating(reflowKey) || displayedFrames == targets)
+        destination = targets
+
+        if immediate || isMorphing || dragPreview != nil || !dropPlan.isEmpty || selectionPreview != nil ||
+            isHiddenOrHasHiddenAncestor || window?.isVisible != true || MarginMotion.reduceMotionEnabled {
+            motionRunner.cancel(reflowKey)
+            renderedItems = currentItems
+            renderOrder = order
+            displayedFrames = targets
+            displayedAlpha = targets.mapValues { _ in 1 }
+            displayedDayIndex = indices
+            needsDisplay = true
+            return
+        }
+
+        renderedItems.merge(currentItems) { _, new in new }
+        displayedDayIndex.merge(indices) { _, new in new }
+        needsDisplay = true
+        guard !unchanged else { return }
+
+        let exiting = renderOrder.filter { targets[$0] == nil }
+        renderOrder = order + exiting
+        let moving = renderOrder.filter {
+            targets[$0] != displayedFrames[$0] || displayedAlpha[$0] != 1
+        }
+        guard !moving.isEmpty else {
+            motionRunner.cancel(reflowKey)
+            return
+        }
+        let starts = displayedFrames
+        let alphas = displayedAlpha
+        motionRunner.run(reflowKey, timing: MarginMotion.reflow, update: { [weak self] t in
+            guard let self else { return }
+            for id in moving {
+                guard let start = starts[id] ?? targets[id] else { continue }
+                let frame = MarginMotion.lerp(start, targets[id] ?? start, t)
+                let dirty = (displayedFrames[id] ?? frame).union(frame)
+                displayedFrames[id] = frame
+                displayedAlpha[id] = MarginMotion.lerp(alphas[id] ?? 0, targets[id] == nil ? 0 : 1, t)
+                setNeedsDisplay(dirty.offsetBy(dx: contentOffsetX, dy: 0).insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset))
+            }
+        }, completion: { [weak self] in
+            guard let self else { return }
+            for id in exiting {
+                renderedItems[id] = nil
+                displayedFrames[id] = nil
+                displayedAlpha[id] = nil
+                displayedDayIndex[id] = nil
+            }
+            renderOrder = order
+        })
+    }
+
+}

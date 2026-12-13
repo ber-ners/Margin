@@ -1144,6 +1144,10 @@ extension Strings {
   internal static let edgeDockPomodoroIncrease = Strings.tr("Localizable", "edge_dock.pomodoro.increase", fallback: "Increase by 5 minutes")
   /// Ready
   internal static let edgeDockPomodoroReady = Strings.tr("Localizable", "edge_dock.pomodoro.ready", fallback: "Ready")
+  /// Free focus
+  internal static let edgeDockPomodoroFreeFocus = Strings.tr("Localizable", "edge_dock.pomodoro.free_focus", fallback: "Free focus")
+  /// Select focus target
+  internal static let edgeDockPomodoroSelectTarget = Strings.tr("Localizable", "edge_dock.pomodoro.select_target", fallback: "Select focus target")
   /// Today's progress
   internal static let edgeDockTasksProgress = Strings.tr("Localizable", "edge_dock.tasks.progress", fallback: "Today's progress")
   /// %ld of %ld completed

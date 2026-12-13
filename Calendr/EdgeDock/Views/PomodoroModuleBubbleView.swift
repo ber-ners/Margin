@@ -15,6 +15,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     var onPauseResume: (() -> Void)?
     var onReset: (() -> Void)?
     var onStepDuration: ((Int) -> Void)?
+    var onSelectTarget: ((String) -> Void)?
+    var onMenuVisibilityChange: ((Bool) -> Void)?
 
     private var hasConfigured = false
     private var remainingSeconds: Int = 25 * 60
@@ -24,12 +26,15 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private var hasSession = false
     private var phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
     private var taskTitle: String?
+    private var targets: [EdgeDockPomodoroTarget] = []
+    private var selectedTargetId: String?
     private var todayFocusText = "0s"
     private var weekFocusText = "0s"
     private var monthFocusText = "0s"
 
     private let rootStack = NSStackView(.vertical)
     private let taskLabel = NSTextField(labelWithString: "")
+    private let targetPickerButton = PomodoroTargetPickerButton(cursor: .pointingHand)
     private let statusBadgeContainer = EdgeDockFlippedView()
     private let statusBadge = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.focusing)
     private let progressTrack = PomodoroProgressTrackView()
@@ -82,6 +87,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         hasSession: Bool = false,
         phaseTitle: String = Strings.EdgeDock.Pomodoro.focusCycle,
         taskTitle: String? = nil,
+        targets: [EdgeDockPomodoroTarget] = [],
+        selectedTargetId: String? = nil,
         todayFocusText: String = "0s",
         weekFocusText: String = "0s",
         monthFocusText: String = "0s"
@@ -90,7 +97,9 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing || self.hasSession != hasSession
         let oldHasTask = !(self.taskTitle?.isEmpty ?? true)
         let newHasTask = !(taskTitle?.isEmpty ?? true)
-        let layoutChanged = !hasConfigured || oldHasTask != newHasTask
+        let oldShowsPicker = !self.hasSession && self.targets.count >= 2
+        let newShowsPicker = !hasSession && targets.count >= 2
+        let layoutChanged = !hasConfigured || oldHasTask != newHasTask || oldShowsPicker != newShowsPicker
 
         self.remainingSeconds = max(0, remainingSeconds)
         self.durationMinutes = durationMinutes
@@ -99,6 +108,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         self.hasSession = hasSession
         self.phaseTitle = phaseTitle
         self.taskTitle = taskTitle
+        self.targets = targets
+        self.selectedTargetId = selectedTargetId
         self.todayFocusText = todayFocusText
         self.weekFocusText = weekFocusText
         self.monthFocusText = monthFocusText
@@ -139,14 +150,24 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             bottomConstraint
         ])
 
-        // Header row (optional linked task on left, state badge on right — no title text)
+        // Header row (optional linked task or multi-plan picker on left, state badge on right)
         taskLabel.font = .systemFont(ofSize: 11, weight: .medium)
         taskLabel.lineBreakMode = .byTruncatingTail
         taskLabel.maximumNumberOfLines = 1
         taskLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        targetPickerButton.target = self
+        targetPickerButton.action = #selector(handleOpenTargetPicker)
+        targetPickerButton.toolTip = Strings.edgeDockPomodoroSelectTarget
+        targetPickerButton.setAccessibilityRole(.popUpButton)
+        targetPickerButton.setAccessibilityLabel(Strings.edgeDockPomodoroSelectTarget)
+        targetPickerButton.setAccessibilityIdentifier("edgeDock.pomodoro.targetPicker")
+        targetPickerButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        targetPickerButton.isHidden = true
+
         statusBadgeContainer.wantsLayer = true
         statusBadgeContainer.layer?.cornerRadius = 6
+        statusBadgeContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
         statusBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
         statusBadge.alignment = .center
         statusBadge.setContentHuggingPriority(.required, for: .horizontal)
@@ -158,7 +179,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
         let headerSpacer = NSView()
         headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let headerRow = NSStackView(views: [taskLabel, headerSpacer, statusBadgeContainer])
+        headerSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let headerRow = NSStackView(views: [taskLabel, targetPickerButton, headerSpacer, statusBadgeContainer])
             .with(alignment: .centerY)
             .with(spacing: 8)
 
@@ -312,12 +334,24 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         statusBadge.stringValue = badgeTitle
         statusBadge.setAccessibilityValue(badgeTitle)
 
-        if let taskTitle, !taskTitle.isEmpty {
-            taskLabel.stringValue = taskTitle
-            taskLabel.isHidden = false
-        } else {
+        let showsTargetPicker = !hasSession && targets.count >= 2
+        if showsTargetPicker {
+            let selected = targets.first(where: { $0.id == selectedTargetId }) ?? targets.first
+            let displayTitle = selected?.title ?? taskTitle ?? ""
+            targetPickerButton.setTitle(displayTitle)
+            targetPickerButton.setAccessibilityValue(displayTitle)
+            targetPickerButton.isHidden = false
             taskLabel.stringValue = ""
             taskLabel.isHidden = true
+        } else {
+            targetPickerButton.isHidden = true
+            if let taskTitle, !taskTitle.isEmpty {
+                taskLabel.stringValue = taskTitle
+                taskLabel.isHidden = false
+            } else {
+                taskLabel.stringValue = ""
+                taskLabel.isHidden = true
+            }
         }
 
         let minutes = remainingSeconds / 60
@@ -349,6 +383,12 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
 
             taskLabel.textColor = muted
+            targetPickerButton.applyAppearance(
+                textColor: primary,
+                chevronColor: muted,
+                backgroundColor: EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.10 : 0.08).cgColor,
+                borderColor: EdgeDockTheme.strokeColor(isDark: isDark).cgColor
+            )
             statusBadge.textColor = isFocusing ? pomodoroMintColor : muted
             statusBadgeContainer.layer?.backgroundColor = isFocusing
                 ? pomodoroMintColor.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
@@ -415,6 +455,116 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         } else {
             onStepDuration?(PomodoroTimer.defaultDurationMinutes - durationMinutes)
         }
+    }
+
+    @objc private func handleOpenTargetPicker() {
+        guard !hasSession, targets.count >= 2 else { return }
+        let menu = NSMenu()
+        var selectedItem: NSMenuItem?
+        var insertedSeparator = false
+
+        for target in targets {
+            if target.isFreeFocus && !insertedSeparator {
+                menu.addItem(.separator())
+                insertedSeparator = true
+            }
+            let item = NSMenuItem(
+                title: target.title,
+                action: #selector(handleSelectTarget(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = target.id
+            if let subtitle = target.subtitle, !subtitle.isEmpty {
+                let attributed = NSMutableAttributedString(
+                    string: target.title,
+                    attributes: [.font: NSFont.menuFont(ofSize: 13)]
+                )
+                attributed.append(NSAttributedString(
+                    string: "  \(subtitle)",
+                    attributes: [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                        .foregroundColor: NSColor.secondaryLabelColor
+                    ]
+                ))
+                item.attributedTitle = attributed
+            }
+            if target.id == selectedTargetId {
+                item.state = .on
+                selectedItem = item
+            }
+            menu.addItem(item)
+        }
+
+        onMenuVisibilityChange?(true)
+        defer { onMenuVisibilityChange?(false) }
+        menu.popUp(positioning: selectedItem, at: NSPoint(x: 0, y: targetPickerButton.bounds.maxY + 4), in: targetPickerButton)
+    }
+
+    @objc private func handleSelectTarget(_ sender: NSMenuItem) {
+        guard let targetId = sender.representedObject as? String else { return }
+        onSelectTarget?(targetId)
+    }
+}
+
+private final class PomodoroTargetPickerButton: CursorButton {
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let chevronView = NSImageView()
+
+    override init(cursor: NSCursor?) {
+        super.init(cursor: cursor)
+        isBordered = false
+        title = ""
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+
+        titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let cfg = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .semibold)
+        chevronView.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(cfg)
+        chevronView.setContentHuggingPriority(.required, for: .horizontal)
+        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let stack = NSStackView(views: [titleLabel, chevronView])
+            .with(alignment: .centerY)
+            .with(spacing: 4)
+        addSubview(stack)
+        stack.top(equalTo: topAnchor, constant: 3)
+        stack.bottom(equalTo: bottomAnchor, constant: -3)
+        stack.leading(equalTo: leadingAnchor, constant: 8)
+        stack.trailing(equalTo: trailingAnchor, constant: -7)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let local = superview?.convert(point, to: self) else { return nil }
+        return bounds.contains(local) ? self : nil
+    }
+
+    func setTitle(_ value: String) {
+        titleLabel.stringValue = value
+    }
+
+    func applyAppearance(
+        textColor: NSColor,
+        chevronColor: NSColor,
+        backgroundColor: CGColor,
+        borderColor: CGColor
+    ) {
+        titleLabel.textColor = textColor
+        chevronView.contentTintColor = chevronColor
+        layer?.backgroundColor = backgroundColor
+        layer?.borderColor = borderColor
     }
 }
 

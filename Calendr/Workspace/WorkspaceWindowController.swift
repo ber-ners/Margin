@@ -11,6 +11,24 @@ import RxSwift
 
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
+    private let unifiedBackgroundView = NSVisualEffectView()
+    private let unifiedTintView = NSView()
+    private var workspaceAppearance: WorkspaceAppearance = .glass
+    private var workspaceGlassOpacity: Int = 35
+    private var themeDisposeBag = DisposeBag()
+
+    private final class UnifiedBackgroundHost: AppearanceObservingView {
+        var onThemeNeeded: (() -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onThemeNeeded?()
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            onThemeNeeded?()
+        }
+    }
+
     var onVisibilityChanged: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
 
@@ -46,7 +64,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 920, height: 600)
         window.collectionBehavior = [.moveToActiveSpace]
-        window.contentViewController = splitViewController
+        let rootViewController = NSViewController()
+        rootViewController.addChild(splitViewController)
+        splitViewController.view.translatesAutoresizingMaskIntoConstraints = false
+        rootViewController.view.addSubview(splitViewController.view)
+        NSLayoutConstraint.activate([
+            splitViewController.view.leadingAnchor.constraint(equalTo: rootViewController.view.leadingAnchor),
+            splitViewController.view.trailingAnchor.constraint(equalTo: rootViewController.view.trailingAnchor),
+            splitViewController.view.topAnchor.constraint(equalTo: rootViewController.view.topAnchor),
+            splitViewController.view.bottomAnchor.constraint(equalTo: rootViewController.view.bottomAnchor)
+        ])
+        window.contentViewController = rootViewController
 
         if !window.setFrameUsingName("MarginWorkspaceWindow") {
             window.setContentSize(NSSize(width: 1120, height: 720))
@@ -56,6 +84,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
         super.init(window: window)
         window.delegate = self
+        installUnifiedBackground()
 
         splitViewController.calendarViewController.onOpenSettings = { [weak self] in
             self?.onOpenSettings?()
@@ -118,6 +147,65 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         viewModel.undoManager
+    }
+
+    private func installUnifiedBackground() {
+        guard let contentView = window?.contentView else { return }
+
+        let host = UnifiedBackgroundHost()
+        host.frame = contentView.bounds
+        host.autoresizingMask = [.width, .height]
+        host.onThemeNeeded = { [weak self] in
+            self?.applyUnifiedBackground()
+        }
+        contentView.addSubview(host, positioned: .below, relativeTo: splitViewController.view)
+
+        unifiedBackgroundView.blendingMode = .behindWindow
+        unifiedBackgroundView.state = .active
+        unifiedBackgroundView.autoresizingMask = [.width, .height]
+        unifiedBackgroundView.frame = contentView.bounds
+        contentView.addSubview(unifiedBackgroundView, positioned: .above, relativeTo: host)
+
+        unifiedTintView.wantsLayer = true
+        unifiedTintView.autoresizingMask = [.width, .height]
+        unifiedTintView.frame = contentView.bounds
+        contentView.addSubview(unifiedTintView, positioned: .above, relativeTo: unifiedBackgroundView)
+
+        viewModel.workspaceAppearance
+            .distinctUntilChanged()
+            .subscribe(onNext: { [weak self] mode in
+                self?.workspaceAppearance = mode
+                self?.applyUnifiedBackground()
+            })
+            .disposed(by: themeDisposeBag)
+        viewModel.workspaceGlassOpacity
+            .distinctUntilChanged()
+            .subscribe(onNext: { [weak self] opacity in
+                self?.workspaceGlassOpacity = opacity
+                self?.applyUnifiedBackground()
+            })
+            .disposed(by: themeDisposeBag)
+        applyUnifiedBackground()
+    }
+
+    private func applyUnifiedBackground() {
+        guard let window else { return }
+        let isDark = MarginTheme.isDark(window.effectiveAppearance)
+        let glass = workspaceAppearance == .glass
+        let opacity = workspaceGlassOpacity
+        let backdropAlpha = MarginTheme.glassBackdropAlpha(opacity)
+
+        unifiedBackgroundView.isHidden = !glass || backdropAlpha <= 0
+        unifiedBackgroundView.alphaValue = glass ? backdropAlpha : 0
+        unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: opacity)
+
+        let tint = glass
+            ? MarginTheme.canvasGlassTint(isDark: isDark, opacity: opacity)
+            : MarginTheme.canvasBackground(isDark: isDark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        unifiedTintView.layer?.backgroundColor = tint.cgColor
+        CATransaction.commit()
     }
 
     private func presentQuickCommand() {

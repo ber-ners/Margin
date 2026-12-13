@@ -54,6 +54,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Unify the Workspace window surface so the sidebar and calendar share one continuous translucent or solid background instead of appearing as separate panels.
 - Show up to three list-color dots under Edge Dock date-bubble days, mirroring the Workspace sidebar mini calendar.
 - Animate Edge Dock task and event progress lines with the shared rail-ring stroke motion, reveal events from a unified hoverable row in the Workspace week view, and use a text toggle for the Workspace weekend control.
 - Reveal Edge Dock events in Workspace with a highlighted timeline card and smooth scroll, and refresh the date bubble's sliding calendar selection.
@@ -66,6 +67,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Label untitled focus sessions on the timeline with their chronological Pomodoro order instead of a generic focus title, while keeping task-linked sessions named after their task.
 - Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.
 - Count Calendar Occupied Time as the union of overlapping scheduled blocks, so overlapping time blocks are no longer double counted in planned totals or trend buckets.
 - Clip Time Analytics period totals and distribution to the selected range, so the headline number equals the sum of trend buckets even when a focus segment crosses a period boundary.
@@ -76,6 +78,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - `test(settings): pin en_US locale in SettingsViewModelTests` — Inject explicit `en_US` locale into `MockDateProvider` so `DateComponentsFormatter` tests pass deterministically regardless of host system locale.
 - Make focus sessions a single shared observable stream so Edge Dock stats and Pomodoro store subscribers see current sessions without a stale initial value.
 - Restore the 500 ms reminder-completion debounce and align event-list, context-menu and updater test expectations with actual production behavior.
+- Keep sequential Pomodoro focus sessions in a single timeline column without splitting unrelated events, display adaptive time/duration labels on 20m and 30m cards, hide sub-minute mis-taps from the timeline, and support undo when deleting saved focus sessions.
+- Preview the active focus target in the Edge Dock Pomodoro bubble before starting, prioritize uncompleted/shorter overlapping plans, and show a compact target picker (including Free focus) when multiple plans run concurrently.
 
 ### Engineering
 
