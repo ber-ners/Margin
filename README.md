@@ -1,10 +1,30 @@
 # Margin
 
-A native macOS screen-edge calendar, local task list and quick capture inbox. The menu bar and Edge Dock share a local workspace. Requires macOS 15 or later.
+A native macOS menu-bar calendar, screen-edge dashboard, local task workspace and quick-capture inbox. The menu bar, Edge Dock and workspace share one local data model. Requires macOS 15 or later.
 
 [Releases](https://github.com/ber-ners/Margin/releases) · [Development and signing](CONTRIBUTING.md) · [Changes](CHANGELOG.md)
 
 Open the DMG or unzip the release, then copy **Margin.app** into Applications. Updates use the versioned ZIP from the same repository.
+
+Margin builds on [Calendr](https://github.com/pakerwreah/Calendr). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
+
+## What's inside
+
+- **Menu bar calendar and agenda** — check the date, browse months, review upcoming events and reminders, and manage event/reminder editing from the status item.
+- **Edge Dock** — a native, non-activating panel on the screen edge with Date, Tasks, Events and Pomodoro modules. It supports auto-hide and always-visible modes, left/right placement, per-display positioning and configurable modules.
+- **Workspace window** — a local day/week/month planner with task lists, time blocking, notes with attachments, a Pomodoro timer and a Time Analytics view comparing planned time with recorded focus.
+- **Quick Capture and Inbox** — capture a thought or task from the Edge Dock or a global shortcut, search it locally and convert it into a reminder or calendar event.
+- **Natural-language event entry** — type a title together with date, time, duration and calendar instructions.
+- **Local-first data** — tasks, notes, focus sessions and captures are stored in Margin's own local SQLite container and stay in sync with the menu bar and Edge Dock through a single RxSwift state model.
+
+All shortcuts, Edge Dock behavior, appearance and window background can be configured in Settings.
+
+<table>
+<tr>
+  <td><img width="500" src="resources/screenshot.png" alt="Margin menu bar calendar" /></td>
+  <td><img width="500" src="resources/app-icon.png" alt="Margin app icon" /></td>
+</tr>
+</table>
 
 ## Moving from an earlier Margin build
 
@@ -13,8 +33,6 @@ Older builds shared the Calendr identity. Install the first independent release 
 1. In Finder, use Go to Folder to locate `~/Library/Containers/br.paker.Calendr/Data/Library/Application Support/Margin/`. For an unsandboxed development build, check `~/Library/Application Support/Margin/`. Confirm this is your Margin workspace. Back up the entire folder, including `margin.sqlite`, any SQLite sidecars and `inbox.json`.
 2. Launch Margin once to create its container, then quit. Open `~/Library/Containers/io.github.ber-ners.Margin/Data/Library/Application Support/`. If the new Margin folder contains work you want to keep, stop and retain both copies. There is no automatic merge. Otherwise rename the fresh folder as a backup and **copy** the old Margin folder here.
 3. Reopen Margin and verify events, tasks and inbox before retiring the old installation. Reconfigure preferences, shortcuts, login and permissions in the new app. Leave the original preferences and container intact for rollback.
-
-Margin builds on [Calendr](https://github.com/pakerwreah/Calendr). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
 
 ## Natural-language event entry
 
