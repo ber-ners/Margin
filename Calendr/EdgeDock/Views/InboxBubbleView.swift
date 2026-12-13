@@ -8,6 +8,9 @@
 
 import AppKit
 
+// Prototype Inbox surface retained for DEBUG previews only.
+#if DEBUG
+
 /// Self-contained display model for `InboxBubbleView` rows.
 struct InboxRowModel: Equatable, Identifiable {
     let id: UUID
@@ -689,7 +692,8 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
     }
 
     @objc private func handleOpenURL(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue, let url = URL(string: raw) else { return }
+        guard let raw = sender.identifier?.rawValue, let url = URL(string: raw),
+              ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -718,3 +722,5 @@ final class InboxBubbleView: EdgeDockFlippedView, NSTextFieldDelegate, NSSearchF
         onDeleteItem?(item.id)
     }
 }
+
+#endif

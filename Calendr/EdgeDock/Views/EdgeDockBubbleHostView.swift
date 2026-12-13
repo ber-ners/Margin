@@ -124,8 +124,8 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 )
             }
         case .pomodoro:
-            let pomodoro = snapshot?.pomodoro ?? .mockPreview
-            let stats = snapshot?.focusStats ?? .mockPreview
+            let pomodoro = snapshot?.pomodoro ?? .idle
+            let stats = snapshot?.focusStats ?? .empty
             pomodoroView.configure(
                 remainingSeconds: pomodoro.remainingSeconds,
                 durationMinutes: pomodoro.durationMinutes,

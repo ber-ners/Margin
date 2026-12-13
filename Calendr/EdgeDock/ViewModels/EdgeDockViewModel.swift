@@ -16,8 +16,8 @@ struct EdgeDockDashboardSnapshot: Equatable {
         events: EdgeDockEventsState,
         authorization: EdgeDockAuthorizationState,
         inbox: EdgeDockInboxState = .empty,
-        pomodoro: EdgeDockPomodoroState = .mockPreview,
-        focusStats: EdgeDockFocusStatsState = .mockPreview
+        pomodoro: EdgeDockPomodoroState = .idle,
+        focusStats: EdgeDockFocusStatsState = .empty
     ) {
         self.date = date
         self.tasks = tasks
@@ -300,7 +300,7 @@ final class EdgeDockViewModel {
             }
             .distinctUntilChanged()
             .share(replay: 1)
-            ?? .just(.mockPreview)
+            ?? .just(.idle)
 
         let focusStatsState: Observable<EdgeDockFocusStatsState> = focusStore.map { store in
             Observable.combineLatest(store.sessions, clock)
@@ -312,9 +312,16 @@ final class EdgeDockViewModel {
                     let weekStart = mondayFirst.dateInterval(of: .weekOfYear, for: time.now)?.start ?? todayStart
                     let weekEnd = mondayFirst.date(byAdding: .day, value: 7, to: weekStart) ?? todayStart
                     let month = time.day.calendar.dateInterval(of: .month, for: time.now)
+                    // Match Time Analytics: ignore mis-taps, then clip each session to the
+                    // requested window so a focus block crossing midnight is not double counted.
                     func total(from start: Date, to end: Date) -> TimeInterval {
-                        sessions.filter { $0.endDate > start && $0.startDate < end }
-                            .reduce(0) { $0 + $1.duration }
+                        sessions.filter { session in
+                            session.duration >= TimeAnalyticsService.minimumFocusSeconds
+                                && session.endDate > start && session.startDate < end
+                        }
+                        .reduce(0) { sum, session in
+                            sum + max(0, min(session.endDate, end).timeIntervalSince(max(session.startDate, start)))
+                        }
                     }
                     return EdgeDockFocusStatsState(
                         todayText: AnalyticsFormat.duration(total(from: todayStart, to: todayEnd)),
@@ -325,7 +332,7 @@ final class EdgeDockViewModel {
                 }
                 .distinctUntilChanged()
                 .share(replay: 1)
-        } ?? .just(.mockPreview)
+        } ?? .just(.empty)
 
         let dashboard = Observable.combineLatest(clock, dates, queries, data, inbox, pomodoroState, focusStatsState)
             .compactMap { time, date, query, response, inbox, pomodoro, focusStats -> EdgeDockDashboardSnapshot? in
@@ -348,14 +355,24 @@ final class EdgeDockViewModel {
         snapshot = isEnabled
             .flatMapLatest { $0 ? dashboard : .empty() }
 
-        workspaceDataProvider?.timeBlocks
+        // Pomodoro controls only need live workspace blocks/events while the dock
+        // is enabled; do not keep these feeds alive in the background otherwise.
+        isEnabled
+            .flatMapLatest { [weak self] enabled -> Observable<[WorkspaceTimeBlockItem]> in
+                guard enabled, let provider = self?.workspaceDataProvider else { return .empty() }
+                return provider.timeBlocks.catch { _ in .empty() }
+            }
             .observe(on: scheduler)
             .subscribe(onNext: { [weak self] blocks in
                 self?.latestTimeBlocks = blocks
             })
             .disposed(by: disposeBag)
 
-        workspaceDataProvider?.events
+        isEnabled
+            .flatMapLatest { [weak self] enabled -> Observable<[WorkspaceCalendarEventItem]> in
+                guard enabled, let provider = self?.workspaceDataProvider else { return .empty() }
+                return provider.events.catch { _ in .empty() }
+            }
             .observe(on: scheduler)
             .subscribe(onNext: { [weak self] events in
                 self?.latestEvents = events
@@ -585,9 +602,12 @@ private struct DockDay: Equatable {
 
     init(now: Date, calendar: Calendar) {
         self.calendar = calendar
-        let interval = calendar.dateInterval(of: .day, for: now)!
-        start = interval.start
-        end = interval.end
+        // Some calendars can return nil for a degenerate day interval. Keep the
+        // dock alive with a start-of-day fallback instead of crashing the model.
+        let interval = calendar.dateInterval(of: .day, for: now)
+        let dayStart = interval?.start ?? calendar.startOfDay(for: now)
+        start = dayStart
+        end = interval?.end ?? calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
     }
 }
 

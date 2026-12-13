@@ -75,6 +75,22 @@ struct EdgeDockPomodoroState: Equatable {
         self.taskTitle = taskTitle
     }
 
+    /// Neutral live fallback when no Pomodoro timer is wired up. No fake session
+    /// or fake elapsed time is shown to the user.
+    static let idle = Self(
+        isRunning: false,
+        hasSession: false,
+        remainingSeconds: 25 * 60,
+        totalSeconds: 25 * 60,
+        durationMinutes: 25,
+        remainingText: "25:00",
+        progress: 0,
+        phaseTitle: "25 min Focus",
+        statusText: "Ready",
+        taskTitle: nil
+    )
+
+#if DEBUG
     static let mockPreview = Self(
         isRunning: false,
         hasSession: false,
@@ -87,6 +103,7 @@ struct EdgeDockPomodoroState: Equatable {
         statusText: "待开始",
         taskTitle: nil
     )
+#endif
 }
 
 struct EdgeDockFocusStatsState: Equatable {
@@ -94,7 +111,12 @@ struct EdgeDockFocusStatsState: Equatable {
     let weekText: String
     let monthText: String
 
+    /// Neutral live fallback when no FocusStore is wired up.
+    static let empty = Self(todayText: "0m", weekText: "0m", monthText: "0m")
+
+#if DEBUG
     static let mockPreview = Self(todayText: "2h 35m", weekText: "18h 20m", monthText: "76h 15m")
+#endif
 }
 
 /// Mock module model used in Phase 1 before Phase 3 EventKit / RxSwift integration.

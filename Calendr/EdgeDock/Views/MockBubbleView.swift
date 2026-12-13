@@ -8,6 +8,9 @@
 
 import AppKit
 
+// Phase 1 prototype; no production caller. Keep it out of Release builds.
+#if DEBUG
+
 /// Phase 1 Bubble content view displaying the active mock module's details
 /// and an editable `NSTextField` when `supportsInput` is true to verify
 /// non-activating panel keyboard focus.
@@ -271,3 +274,5 @@ private final class EdgeDockFocusableTextField: NSTextField {
         }
     }
 }
+
+#endif

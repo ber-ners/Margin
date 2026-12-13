@@ -8,6 +8,9 @@
 
 import AppKit
 
+// Prototype Quick Add surface retained for DEBUG previews only.
+#if DEBUG
+
 /// Compact non-activating Quick Add surface supporting Reminder / Event switching,
 /// Today / Tomorrow quick date selection, inline submission, and opening the full editor.
 final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
@@ -249,3 +252,5 @@ final class QuickAddModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         onOpenQuickCapture?()
     }
 }
+
+#endif

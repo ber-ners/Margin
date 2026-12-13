@@ -112,8 +112,8 @@ struct EdgeDockViewModelTests {
         #expect(snapshot.events.currentEventProgress == 0.5)
         #expect(snapshot.events.nextEvent?.id == "next")
         #expect(snapshot.events.nextEventStartTimeText == "15:45")
-        #expect(snapshot.pomodoro == .mockPreview)
-        #expect(snapshot.focusStats == .mockPreview)
+        #expect(snapshot.pomodoro == .idle)
+        #expect(snapshot.focusStats == .empty)
 
         fixture.advance(to: .make(year: 2026, month: 12, day: 12, hour: 15, minute: 9, second: 30))
         #expect(fixture.latest?.events.currentEventRemainingText == lastMinute)
