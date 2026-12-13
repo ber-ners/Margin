@@ -24,7 +24,7 @@ private final class EmptyFocusStore: FocusStoring {
 @Suite("Workspace & Time-Blocking")
 struct WorkspaceViewModelTests {
 
-    private func makeTestContext() -> (
+    private func makeTestContext(scheduler: SchedulerType = MainScheduler.instance) -> (
         provider: InMemoryWorkspaceDataProvider,
         dateProvider: MockDateProvider,
         viewModel: WorkspaceViewModel
@@ -40,7 +40,7 @@ struct WorkspaceViewModelTests {
             dataProvider: provider,
             dateProvider: dateProvider,
             undoManager: UndoManager(),
-            scheduler: MainScheduler.instance
+            scheduler: scheduler
         )
         return (provider, dateProvider, viewModel)
     }
@@ -49,7 +49,7 @@ struct WorkspaceViewModelTests {
         let (_, dates, _) = makeTestContext()
         let database = try LocalDatabase(path: ":memory:")
         let store = try LocalWorkspaceStore(database: database, now: { dates.now })
-        let adapter = LocalWorkspaceDataAdapter(store: store)
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
         let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates)
         let calendars = try store.collectionSnapshot().filter { $0.kind == .calendar }
         func snapshot() throws -> [WorkspaceListItem] {
@@ -94,7 +94,8 @@ struct WorkspaceViewModelTests {
     }
 
     @Test @MainActor func completedBucketRetainsSessionsAndSupportsReopening() throws {
-        let (_, dates, vm) = makeTestContext()
+        // This test reads each emission synchronously on the main actor.
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let bag = DisposeBag()
         var rows: [WorkspaceTaskSchedule] = []
         var counts: WorkspaceBucketCounts?
