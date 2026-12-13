@@ -424,7 +424,8 @@ struct WorkspaceViewModelTests {
         func december(_ day: Int) -> Date { .make(year: 2026, month: 12, day: day) }
         let vm = WorkspaceViewModel(
             dataProvider: InMemoryWorkspaceDataProvider(),
-            dateProvider: MockDateProvider(calendar: calendar, now: december(7))
+            dateProvider: MockDateProvider(calendar: calendar, now: december(7)),
+            scheduler: ConcurrentMainScheduler.instance
         )
         var dates: [Date] = []
         let subscription = vm.calendarPresentation.subscribe(onNext: { dates = $0.dates })
