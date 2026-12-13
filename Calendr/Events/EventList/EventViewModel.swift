@@ -18,6 +18,7 @@ class EventViewModel {
     let type: EventType
     let isDeclined: Bool
     let isAllDay: Bool
+    let isUndated: Bool
     let start: Date
     let end: Date
     let link: EventLink?
@@ -97,6 +98,7 @@ class EventViewModel {
         type = event.type
         isDeclined = event.status ~= .declined
         isAllDay = event.isAllDay
+        isUndated = event.isUndated
         start = event.start
         end = event.end
         barStyle = event.status ~= .maybe ? .bordered : .filled
@@ -158,6 +160,10 @@ class EventViewModel {
         subtitleLink = linkText
 
         duration = settings.forceLocalTimeZone.map { forceLocalTimeZone in
+
+            if event.isUndated {
+                return ""
+            }
 
             let timeZone = event.durationTimeZone(forceLocal: forceLocalTimeZone)
             let range = event.range(using: dateProvider, timeZone: timeZone)
@@ -254,7 +260,7 @@ class EventViewModel {
             clock = .just(())
         }
 
-        if event.type == .reminder(completed: false), !event.isAllDay  {
+        if event.type == .reminder(completed: false), !event.isAllDay, !event.isUndated {
 
             let dateFormatter = DateComponentsFormatter()
             dateFormatter.calendar = dateProvider.calendar
@@ -276,7 +282,7 @@ class EventViewModel {
             relativeDuration = .empty()
         }
 
-        progress = total <= 0 || event.isAllDay || !range.isSingleDay || !range.endsToday || event.type == .reminder(completed: true)
+        progress = total <= 0 || event.isAllDay || event.isUndated || !range.isSingleDay || !range.endsToday || event.type == .reminder(completed: true)
             ? .just(nil)
             : clock.map {
 
@@ -314,7 +320,7 @@ class EventViewModel {
 
         showRecurrenceIndicator = settings.showRecurrenceIndicator.map { $0 && event.hasRecurrenceRules }
 
-        showDetails = settings.showAllDayDetails.map { $0 || !event.isAllDay }
+        showDetails = settings.showAllDayDetails.map { $0 || !event.isAllDay || event.isUndated }
     }
 
     func makeDetailsViewModel() -> EventDetailsViewModel {

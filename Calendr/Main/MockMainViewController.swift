@@ -30,6 +30,10 @@ class MockMainViewController: MainViewController {
         let notificationCenter = NotificationCenter.default
         let distributedNotificationCenter = DistributedNotificationCenter.default()
 
+        let focusStore = MockFocusStore()
+        let timeAnalyticsService = MockTimeAnalyticsService(dateProvider: dateProvider)
+        let pomodoroTimer = PomodoroTimer(recorder: focusStore, now: { dateProvider.now })
+
         super.init(
             deeplink: .empty(),
             launchServices: MockLaunchServiceProvider(),
@@ -37,6 +41,9 @@ class MockMainViewController: MainViewController {
             autoUpdater: MockAutoUpdater(),
             workspace: MockWorkspaceServiceProvider(),
             calendarService: MockCalendarServiceProvider(dateProvider: dateProvider),
+            focusStore: focusStore,
+            timeAnalyticsService: timeAnalyticsService,
+            pomodoroTimer: pomodoroTimer,
             geocoder: MockGeocodeServiceProvider(),
             weatherService: MockWeatherServiceProvider(),
             dateProvider: dateProvider,
@@ -57,6 +64,77 @@ class MockMainViewController: MainViewController {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+}
+
+/// In-memory focus dependencies for UI testing. No SQLite file or real timer
+/// side effects: the timer still drives its own observable but records into
+/// this no-op store.
+private final class MockFocusStore: FocusStoring, FocusRecording {
+    private let sessionsSubject = BehaviorSubject<[FocusSession]>(value: [])
+
+    var sessions: Observable<[FocusSession]> { sessionsSubject.asObservable() }
+
+    func allSessions() throws -> [FocusSession] { [] }
+    func sessions(from start: Date, to end: Date) throws -> [FocusSession] { [] }
+    @discardableResult func create(_ session: FocusSession) throws -> FocusSession { session }
+    func update(_ session: FocusSession) throws {}
+    func delete(id: UUID) throws {}
+
+    @discardableResult
+    func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) -> UUID { UUID() }
+    func pause(sessionId: UUID, at date: Date) {}
+    func resume(sessionId: UUID, at date: Date) {}
+    func stop(sessionId: UUID, at date: Date) {}
+    @discardableResult
+    func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) -> UUID { UUID() }
+}
+
+/// Empty analytics snapshot so the workspace can open under UI testing without
+/// touching storage. Observable streams still reflect control changes so the
+/// calendar/analytics date linkage can be exercised.
+private final class MockTimeAnalyticsService: TimeAnalyticsProviding {
+    private let periodSubject = BehaviorSubject<AnalyticsPeriod>(value: .week)
+    private let selectedDateSubject: BehaviorSubject<Date>
+    private let filterSubject = BehaviorSubject<UUID?>(value: nil)
+    private let bottomModeSubject = BehaviorSubject<AnalyticsBottomMode>(value: .heatmap)
+    private let snapshotSubject: BehaviorSubject<AnalyticsSnapshot>
+
+    let snapshot: Observable<AnalyticsSnapshot>
+    let period: Observable<AnalyticsPeriod>
+    let selectedDate: Observable<Date>
+    let filterCategoryId: Observable<UUID?>
+    let bottomMode: Observable<AnalyticsBottomMode>
+
+    init(dateProvider: DateProviding) {
+        let today = dateProvider.calendar.startOfDay(for: dateProvider.now)
+        selectedDateSubject = BehaviorSubject(value: today)
+        snapshotSubject = BehaviorSubject(value: AnalyticsSnapshot(
+            period: .week,
+            range: DateInterval(start: today, duration: 7 * 24 * 60 * 60),
+            selectedDate: today,
+            filterCategoryId: nil,
+            effectiveSeconds: 0,
+            plannedSeconds: 0,
+            dailyAverageSeconds: 0,
+            trend: [],
+            distribution: [],
+            heatmap: [],
+            daily: AnalyticsDailyDetail(date: today, points: [], totalSeconds: 0, peakHour: nil, peakSeconds: 0)
+        ))
+
+        snapshot = snapshotSubject.asObservable()
+        period = periodSubject.asObservable()
+        selectedDate = selectedDateSubject.asObservable()
+        filterCategoryId = filterSubject.asObservable()
+        bottomMode = bottomModeSubject.asObservable()
+    }
+
+    func setPeriod(_ period: AnalyticsPeriod) { periodSubject.onNext(period) }
+    func selectDate(_ date: Date) { selectedDateSubject.onNext(date) }
+    func stepDay(_ delta: Int) {}
+    func goToday() {}
+    func selectCategory(_ id: UUID?) { filterSubject.onNext(id) }
+    func setBottomMode(_ mode: AnalyticsBottomMode) { bottomModeSubject.onNext(mode) }
 }
 
 private typealias TimeFactory = (_ hour: Int, _ minute: Int) -> Date

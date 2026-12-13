@@ -57,7 +57,7 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
     ) {
         let initialDueDate = editingEvent.flatMap { $0.isUndated ? nil : $0.start } ?? dueDate
         self.dueDate = initialDueDate
-        self.hasDueDate = editingEvent?.isUndated != true
+        self.hasDueDate = editingEvent != nil && editingEvent?.isUndated != true
         self.initialDueDate = initialDueDate
         self.editingEvent = editingEvent
         self.calendarService = calendarService
@@ -108,8 +108,8 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
             save = calendarService.createReminder(
                 title: title,
                 calendar: selectedCalendarId,
-                date: dueDate,
-                isAllDay: isAllDay,
+                date: nil,
+                isAllDay: false,
                 notes: notes.trimmed.notEmpty
             )
         }
@@ -141,8 +141,7 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
     }
 
     private func dueDateChanged(from editingEvent: EventModel) -> Bool {
-        hasDueDate != !editingEvent.isUndated
-            || (hasDueDate && (dueDate != initialDueDate || isAllDay != editingEvent.isAllDay))
+        false
     }
 
     private func loadCalendars() {

@@ -65,6 +65,7 @@ final class EdgeDockController: NSObject {
     private var metrics = EdgeDockMetrics()
     private var isRunning = false
     private var isCollapsedByShortcut = false
+    private var currentGlassOpacity = 78
     private var screens: [NSScreen] = []
     private var activeScreen: NSScreen?
     private var workArea = CGRect.zero
@@ -147,10 +148,12 @@ final class EdgeDockController: NSObject {
     private func wireBubbleIntents() {
         bubbleView.onFocusRequest = { [weak self] responder in self?.focusBubbleInput(responder) }
         bubbleView.onEscape = { [weak self] in self?.dismissBubble() }
+        bubbleView.onQuickAddEndFocus = { [weak self] in self?.releaseBubbleInputFocus() }
         bubblePanel.onEscapePressed = { [weak self] in self?.dismissBubble() }
         bubbleView.onSelectDate = { [weak self] in self?.viewModel.selectDate($0) }
         bubbleView.onPomodoroPauseResume = { [weak self] in self?.viewModel.togglePomodoro() }
         bubbleView.onPomodoroReset = { [weak self] in self?.viewModel.resetPomodoro() }
+        bubbleView.onPomodoroStepDuration = { [weak self] in self?.viewModel.stepPomodoroDuration($0) }
         bubbleView.onOpenCalendarApp = { [weak self] in
             guard let self, let date = dashboard?.date.selectedDate else { return }
             onOpenCalendar?(date)
@@ -207,6 +210,15 @@ final class EdgeDockController: NSObject {
         guard bubble != nil, capturePanel?.isVisible != true,
               let view = responder as? NSView, view.window === bubblePanel, !view.isHiddenOrHasHiddenAncestor else { return }
         focusManager.requestBubbleFocus(panel: bubblePanel, responder: responder)
+    }
+
+    private func releaseBubbleInputFocus() {
+        let wasVisible = bubble != nil && bubblePanel.isVisible
+        focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: true)
+        if wasVisible {
+            bubblePanel.orderFrontRegardless()
+            pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
+        }
     }
 
     private func creationCalendar(for entity: CalendarEntityType) -> Single<CalendarModel> {
@@ -272,6 +284,14 @@ final class EdgeDockController: NSObject {
             .observe(on: MainScheduler.asyncInstance)
             .subscribe(onNext: { [weak self] _ in
                 self?.refreshAllAppearances()
+            })
+            .disposed(by: disposeBag)
+
+        settingsViewModel.edgeDockGlassOpacity
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.asyncInstance)
+            .subscribe(onNext: { [weak self] opacity in
+                self?.applyGlassOpacity(opacity)
             })
             .disposed(by: disposeBag)
 
@@ -351,9 +371,7 @@ final class EdgeDockController: NSObject {
         dismissedCell = nil
         intent.focusCell(cell)
         showBubble(for: cell)
-        if let responder = bubbleView.textInputResponder {
-            focusBubbleInput(responder)
-        }
+        bubbleView.beginTasksQuickAdd()
     }
 
     func openQuickCapture() {
@@ -365,6 +383,7 @@ final class EdgeDockController: NSObject {
             panel = capturePanel
         } else {
             panel = CapturePanel()
+            panel.glassOpacity = currentGlassOpacity
             panel.onSubmit = { [weak self] text in
                 let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let self, !title.isEmpty else { return false }
@@ -665,6 +684,14 @@ final class EdgeDockController: NSObject {
         bubbleView.refreshAppearance()
     }
 
+    private func applyGlassOpacity(_ opacity: Int) {
+        currentGlassOpacity = max(0, min(100, opacity))
+        for panel in [peekPanel, railPanel, bubblePanel] as [EdgeDockPanel] {
+            panel.glassOpacity = currentGlassOpacity
+        }
+        capturePanel?.glassOpacity = currentGlassOpacity
+    }
+
     private func renderPeek(progress: CGFloat) {
         guard let screen = activeScreen, let layout else { return }
         let peek = layout.peek
@@ -950,6 +977,7 @@ final class EdgeDockController: NSObject {
     }
 
     private func closeBubble(restorePreviousApp: Bool) {
+        bubbleView.endTasksQuickAdd()
         bubble = nil
         railPanel.railView.selectedIndex = nil
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)

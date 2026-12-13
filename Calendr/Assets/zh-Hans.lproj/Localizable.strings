@@ -82,6 +82,8 @@
 
 // MARK: - Edge Dock v2（待办、日程与番茄钟）
 "edge_dock.tasks.capture_placeholder" = "记录想法或待办，回车加入未安排...";
+"edge_dock.tasks.quick_add_trigger" = "添加待办或随记";
+"edge_dock.tasks.quick_add_placeholder" = "输入待办或随记，回车保存...";
 "edge_dock.tasks.today_section" = "今天";
 "edge_dock.tasks.unscheduled_section" = "未安排";
 "edge_dock.tasks.unschedule" = "移回未安排";
@@ -236,6 +238,11 @@
 "settings.appearance.light_mode" = "浅色";
 "settings.appearance.dark_mode" = "深色";
 "settings.appearance.transparency" = "透明度";
+"settings.appearance.window_background" = "窗口背景";
+"settings.appearance.window_glass" = "半透明";
+"settings.appearance.window_opaque" = "纯色";
+"settings.appearance.background_opacity" = "背景不透明度";
+"settings.appearance.edge_dock_opacity" = "边缘停靠栏不透明度";
 "settings.appearance.accessibility" = "无障碍";
 
 "settings.keyboard.local_shortcuts.title" = "本地快捷键";
@@ -280,14 +287,14 @@
 "editor.confirm.continue" = "继续编辑";
 "editor.confirm.discard" = "放弃所有更改";
 
-//"event.editor.headline" = "New Event";
+"event.editor.headline" = "新建日程";
 "event.editor.edit_headline" = "编辑日程";
-//"event.editor.start" = "Start";
-//"event.editor.end" = "End";
-//"event.editor.time_zone" = "Time Zone";
-//"event.editor.location" = "Location";
-//"event.editor.url" = "URL";
-//"event.editor.notes" = "Notes";
+"event.editor.start" = "开始";
+"event.editor.end" = "结束";
+"event.editor.time_zone" = "时区";
+"event.editor.location" = "地点";
+"event.editor.url" = "URL";
+"event.editor.notes" = "备注";
 
 //"event.editor.alert" = "Alert";
 //"event.editor.alert.default" = "Default";

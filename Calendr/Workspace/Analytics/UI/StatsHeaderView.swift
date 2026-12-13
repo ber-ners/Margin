@@ -17,14 +17,16 @@ final class StatsHeaderView: NSView {
 
     private let periodSelector: AnalyticsPeriodSelector
     private let dateFlip = DigitFlipView()
+    private let navContainer = NSView()
     private let prevButton: AnalyticsTextButton
     private let todayButton: AnalyticsTextButton
     private let nextButton: AnalyticsTextButton
     private let numberView: StatNumberView
 
     private var palette: AnalyticsPalette
-    private var plannedText = "计划 0m"
-    private var averageText = "日均 0m"
+    private var subtitleText = ""
+    private var plannedValue = "0m"
+    private var averageValue = "0m"
     private var isToday = false
 
     init(palette: AnalyticsPalette) {
@@ -37,13 +39,25 @@ final class StatsHeaderView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
 
-        dateFlip.font = .systemFont(ofSize: 22, weight: .semibold)
+        dateFlip.font = .monospacedDigitSystemFont(ofSize: 30, weight: .bold)
         dateFlip.textColor = palette.primaryText
+
+        navContainer.wantsLayer = true
+        navContainer.layer?.cornerRadius = 14
+        navContainer.layer?.borderWidth = 1
+        navContainer.layer?.backgroundColor = palette.segmentedBackground.cgColor
+        navContainer.layer?.borderColor = palette.hairline.cgColor
+
+        [prevButton, todayButton, nextButton].forEach {
+            $0.cornerRadius = 11
+            $0.font = .systemFont(ofSize: 12, weight: .medium)
+            navContainer.addSubview($0)
+        }
+        todayButton.font = .systemFont(ofSize: 11.5, weight: .medium)
+
         addSubview(dateFlip)
         addSubview(periodSelector)
-        addSubview(prevButton)
-        addSubview(todayButton)
-        addSubview(nextButton)
+        addSubview(navContainer)
         addSubview(numberView)
 
         periodSelector.onSelect = { [weak self] in self?.onPeriod?($0) }
@@ -65,6 +79,8 @@ final class StatsHeaderView: NSView {
         nextButton.palette = palette
         numberView.palette = palette
         dateFlip.textColor = palette.primaryText
+        navContainer.layer?.backgroundColor = palette.segmentedBackground.cgColor
+        navContainer.layer?.borderColor = palette.hairline.cgColor
         needsDisplay = true
     }
 
@@ -72,23 +88,30 @@ final class StatsHeaderView: NSView {
         snapshot: AnalyticsSnapshot,
         calendar: Calendar,
         isToday: Bool,
+        canStepForward: Bool,
         forward: Bool,
         animated: Bool
     ) {
         self.isToday = isToday
         periodSelector.select(snapshot.period, animated: animated)
-        dateFlip.display(dateTitle(snapshot: snapshot, calendar: calendar, isToday: isToday),
+        dateFlip.display(dateTitle(snapshot: snapshot, calendar: calendar),
                          forward: forward, animated: animated)
+        subtitleText = dateSubtitle(snapshot: snapshot, calendar: calendar, isToday: isToday)
         needsLayout = true
         numberView.setSeconds(snapshot.effectiveSeconds, animated: animated)
-        plannedText = "计划 \(AnalyticsFormat.compactDuration(snapshot.plannedSeconds))"
-        averageText = "日均 \(AnalyticsFormat.compactDuration(snapshot.dailyAverageSeconds))"
-        nextButton.isEnabled = !isToday
+        plannedValue = AnalyticsFormat.compactDuration(snapshot.plannedSeconds)
+        averageValue = AnalyticsFormat.compactDuration(snapshot.dailyAverageSeconds)
+        nextButton.isEnabled = canStepForward
         todayButton.isEnabled = !isToday
         needsDisplay = true
     }
 
-    private func dateTitle(snapshot: AnalyticsSnapshot, calendar: Calendar, isToday: Bool) -> String {
+    private func dateTitle(snapshot: AnalyticsSnapshot, calendar: Calendar) -> String {
+        let c = calendar.dateComponents([.year, .month], from: snapshot.selectedDate)
+        return String(format: "%04d.%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    private func dateSubtitle(snapshot: AnalyticsSnapshot, calendar: Calendar, isToday: Bool) -> String {
         switch snapshot.period {
         case .day:
             let c = calendar.dateComponents([.month, .day], from: snapshot.selectedDate)
@@ -96,44 +119,75 @@ final class StatsHeaderView: NSView {
             let wd = calendar.shortWeekdaySymbols[(calendar.component(.weekday, from: snapshot.selectedDate) - 1) % 7]
             return isToday ? "\(base) \(wd) · 今天" : "\(base) \(wd)"
         case .week:
-            let start = calendar.date(byAdding: .day,
-                value: -((calendar.component(.weekday, from: snapshot.range.start) - calendar.firstWeekday + 7) % 7),
-                to: snapshot.range.start) ?? snapshot.range.start
-            let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+            let start = snapshot.range.start
+            let end = calendar.date(byAdding: .day, value: -1, to: snapshot.range.end) ?? start
             let a = calendar.dateComponents([.month, .day], from: start)
             let b = calendar.dateComponents([.month, .day], from: end)
-            return "\(a.month ?? 0)月\(a.day ?? 0)日 – \(b.month ?? 0)月\(b.day ?? 0)日"
+            return String(format: "%02d.%02d – %02d.%02d", a.month ?? 0, a.day ?? 0, b.month ?? 0, b.day ?? 0)
         case .month:
-            let c = calendar.dateComponents([.year, .month], from: snapshot.selectedDate)
-            return "\(c.year ?? 0)年\(c.month ?? 0)月"
+            let start = snapshot.range.start
+            let end = calendar.date(byAdding: .day, value: -1, to: snapshot.range.end) ?? start
+            let a = calendar.dateComponents([.month, .day], from: start)
+            let b = calendar.dateComponents([.month, .day], from: end)
+            return String(format: "%02d.%02d – %02d.%02d", a.month ?? 0, a.day ?? 0, b.month ?? 0, b.day ?? 0)
         }
     }
 
     override func layout() {
         super.layout()
-        let navW: CGFloat = 30
-        periodSelector.frame = CGRect(x: 0, y: 0, width: min(220, bounds.width * 0.42), height: 28)
-
+        let navW: CGFloat = 108
         let right = bounds.maxX
-        nextButton.frame = CGRect(x: right - navW, y: 0, width: navW, height: 28)
-        todayButton.frame = CGRect(x: right - navW - 52, y: 0, width: 50, height: 28)
-        prevButton.frame = CGRect(x: right - navW - 52 - navW - 4, y: 0, width: navW, height: 28)
+        navContainer.frame = CGRect(x: right - navW, y: 4, width: navW, height: 28)
+        prevButton.frame = CGRect(x: 4, y: 3, width: 26, height: 22)
+        todayButton.frame = CGRect(x: 32, y: 3, width: 44, height: 22)
+        nextButton.frame = CGRect(x: 78, y: 3, width: 26, height: 22)
+
+        let selW: CGFloat = 156
+        periodSelector.frame = CGRect(x: navContainer.frame.minX - selW - 10, y: 4, width: selW, height: 28)
 
         let dw = dateFlip.intrinsicContentSize.width
         let dh = dateFlip.intrinsicContentSize.height
-        dateFlip.frame = CGRect(x: (bounds.width - dw) / 2, y: 38, width: dw, height: dh)
+        dateFlip.frame = CGRect(x: 0, y: 0, width: dw, height: dh)
 
-        numberView.frame = CGRect(x: 0, y: 70, width: bounds.width, height: 60)
+        numberView.frame = CGRect(x: 0, y: bounds.height - 38, width: min(260, bounds.width * 0.52), height: 38)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let y = bounds.height - 10
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .regular),
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: palette.secondaryText
         ]
-        let combined = "\(plannedText)   ·   \(averageText)"
-        AnalyticsDrawing.drawText(combined, at: NSPoint(x: bounds.midX, y: y),
-                                  attributes: attrs, align: .center)
+        AnalyticsDrawing.drawText(subtitleText, at: NSPoint(x: 0, y: dateFlip.frame.maxY + 8), attributes: subAttrs)
+
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: palette.subtleText
+        ]
+        let valueAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: palette.primaryText
+        ]
+
+        AnalyticsDrawing.drawText("有效专注", at: NSPoint(x: 0, y: bounds.height - 46), attributes: labelAttrs)
+
+        let planTitle = "计划时长"
+        let avgTitle = "日均专注"
+        let avgLabelW = (avgTitle as NSString).size(withAttributes: labelAttrs).width
+        let avgValW = (averageValue as NSString).size(withAttributes: valueAttrs).width
+        let avgColW = max(avgLabelW, avgValW, 60)
+
+        let planLabelW = (planTitle as NSString).size(withAttributes: labelAttrs).width
+        let planValW = (plannedValue as NSString).size(withAttributes: valueAttrs).width
+        let planColW = max(planLabelW, planValW, 60)
+
+        let avgX = bounds.width - avgColW
+        let planX = avgX - 28 - planColW
+        let labelY = bounds.height - 34
+        let valY = bounds.height - 13
+        AnalyticsDrawing.drawText(planTitle, at: NSPoint(x: planX, y: labelY), attributes: labelAttrs)
+        AnalyticsDrawing.drawText(plannedValue, at: NSPoint(x: planX, y: valY), attributes: valueAttrs)
+
+        AnalyticsDrawing.drawText(avgTitle, at: NSPoint(x: avgX, y: labelY), attributes: labelAttrs)
+        AnalyticsDrawing.drawText(averageValue, at: NSPoint(x: avgX, y: valY), attributes: valueAttrs)
     }
 }

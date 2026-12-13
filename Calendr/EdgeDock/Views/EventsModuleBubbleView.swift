@@ -253,8 +253,6 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         upNextCard.onPress = { [weak self] in
             self?.handleUpNextClick()
         }
-        let click = NSClickGestureRecognizer(target: self, action: #selector(handleUpNextClick))
-        upNextCard.addGestureRecognizer(click)
     }
 
     private func updateProgress(_ progress: Double) {
@@ -380,7 +378,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             upNextBadge.textColor = highlightedAccent
             upNextCountdown.textColor = highlightedAccent
-            upNextCard.layer?.backgroundColor = highlightedAccent.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
+            upNextCard.applyAppearance(isDark: isDark, accentColor: highlightedAccent)
             progressTrack.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
                 isDark: isDark,
                 alpha: isDark ? 0.14 : 0.10
@@ -395,10 +393,34 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         onOpenPrivacySettings?(.event)
     }
 
-    @objc private func handleUpNextClick() {
+    private func handleUpNextClick() {
         guard let highlightedEvent else { return }
-        onOpenEvent?(highlightedEvent)
+        if let onRevealEvent {
+            onRevealEvent(highlightedEvent)
+        } else {
+            onOpenEvent?(highlightedEvent)
+        }
     }
+}
+
+private func replaceHoverTrackingArea(in view: NSView, existing: inout NSTrackingArea?) {
+    if let existing {
+        view.removeTrackingArea(existing)
+    }
+    let area = NSTrackingArea(
+        rect: view.bounds,
+        options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+        owner: view,
+        userInfo: nil
+    )
+    view.addTrackingArea(area)
+    existing = area
+}
+
+private func isActivationKey(_ event: NSEvent) -> Bool {
+    event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76
+        || event.charactersIgnoringModifiers == " "
+        || event.charactersIgnoringModifiers == "\r"
 }
 
 private final class EventRowView: NSStackView {
@@ -406,6 +428,7 @@ private final class EventRowView: NSStackView {
     var onReveal: (() -> Void)?
     var accentColor: NSColor = .systemBlue
 
+    private var trackingArea: NSTrackingArea?
     private var isDark = false
     private var isHovering = false {
         didSet { applyHighlight() }
@@ -420,17 +443,6 @@ private final class EventRowView: NSStackView {
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
-
-        let click = NSClickGestureRecognizer(target: self, action: #selector(handleClick))
-        addGestureRecognizer(click)
-
-        let tracking = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(tracking)
     }
 
     @available(*, unavailable)
@@ -449,17 +461,44 @@ private final class EventRowView: NSStackView {
             : NSColor.clear.cgColor
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        replaceHoverTrackingArea(in: self, existing: &trackingArea)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, isHovering {
+            isHovering = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.pointingHand.set()
+    }
+
     override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
         isHovering = true
         NSCursor.pointingHand.set()
     }
 
     override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
         isHovering = false
         NSCursor.arrow.set()
     }
 
-    @objc private func handleClick() {
+    override func mouseDown(with event: NSEvent) {
+        isHovering = false
+        NSCursor.arrow.set()
         onReveal?()
     }
 
@@ -472,9 +511,7 @@ private final class EventRowView: NSStackView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76
-            || event.charactersIgnoringModifiers == " "
-            || event.charactersIgnoringModifiers == "\r" {
+        if isActivationKey(event) {
             onReveal?()
             return
         }
@@ -491,6 +528,66 @@ private final class UpNextCardView: EdgeDockFlippedView {
 
     var onPress: (() -> Void)?
 
+    private var trackingArea: NSTrackingArea?
+    private var isDark = false
+    private var accentColor: NSColor = .systemOrange
+    private var isHovering = false {
+        didSet { applyHighlight() }
+    }
+
+    func applyAppearance(isDark: Bool, accentColor: NSColor) {
+        self.isDark = isDark
+        self.accentColor = accentColor
+        applyHighlight()
+    }
+
+    private func applyHighlight() {
+        layer?.backgroundColor = accentColor.withAlphaComponent(
+            isHovering ? (isDark ? 0.26 : 0.18) : (isDark ? 0.18 : 0.12)
+        ).cgColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        replaceHoverTrackingArea(in: self, existing: &trackingArea)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, isHovering {
+            isHovering = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovering = true
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovering = false
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isHovering = false
+        NSCursor.arrow.set()
+        onPress?()
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     override var focusRingMaskBounds: NSRect { bounds }
@@ -500,9 +597,7 @@ private final class UpNextCardView: EdgeDockFlippedView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76
-            || event.charactersIgnoringModifiers == " "
-            || event.charactersIgnoringModifiers == "\r" {
+        if isActivationKey(event) {
             onPress?()
             return
         }

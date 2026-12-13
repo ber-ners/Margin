@@ -22,6 +22,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let sideDropdown = Dropdown()
     private let sizeLabel = Label(text: Strings.Settings.EdgeDock.dockSize)
     private let sizeDropdown = Dropdown()
+    private let opacitySlider = Slider.makeContinuous()
+    private let opacityValueLabel = Label(text: "78%")
 
     // Content
     private let showLunarCheckbox = Checkbox(title: Strings.Settings.Calendar.showLunarCalendar)
@@ -67,6 +69,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         sizeDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.dockSize)
         sizeDropdown.setAccessibilityIdentifier("settings.edgeDock.size")
 
+        opacitySlider.setAccessibilityLabel(Strings.Settings.Appearance.backgroundOpacity)
+        opacitySlider.setAccessibilityIdentifier("settings.edgeDock.glassOpacity")
+
         showLunarCheckbox.setAccessibilityIdentifier("settings.edgeDock.showLunar")
 
         dateModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Date.title)
@@ -81,7 +86,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         enabledCheckbox.nextKeyView = modeDropdown
         modeDropdown.nextKeyView = sideDropdown
         sideDropdown.nextKeyView = sizeDropdown
-        sizeDropdown.nextKeyView = showLunarCheckbox
+        sizeDropdown.nextKeyView = opacitySlider
+        opacitySlider.nextKeyView = showLunarCheckbox
         showLunarCheckbox.nextKeyView = dateModuleCheckbox
         dateModuleCheckbox.nextKeyView = tasksModuleCheckbox
         tasksModuleCheckbox.nextKeyView = eventsModuleCheckbox
@@ -101,19 +107,25 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         let modeRow = makeSettingRow([modeLabel, .spacer, modeDropdown])
         let sideRow = makeSettingRow([sideLabel, .spacer, sideDropdown])
         let sizeRow = makeSettingRow([sizeLabel, .spacer, sizeDropdown])
+        let opacityRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.backgroundOpacity,
+            slider: opacitySlider,
+            valueLabel: opacityValueLabel
+        )
 
         let stack = NSStackView(views: [
             enabledCheckbox,
             modeRow,
             sideRow,
             sizeRow,
+            opacityRow,
             showLunarCheckbox,
         ])
         .with(orientation: .vertical)
         .with(alignment: .leading)
         .with(spacing: 12)
 
-        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow])
+        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow, opacityRow])
         return stack
     }()
 
@@ -179,10 +191,19 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
         setUpModuleCheckboxes()
 
+        bindPercent(
+            control: opacitySlider,
+            valueLabel: opacityValueLabel,
+            observable: viewModel.edgeDockGlassOpacity,
+            observer: viewModel.edgeDockGlassOpacityObserver
+        )
+        .disposed(by: disposeBag)
+
         let dependentControls: [NSControl] = [
             modeDropdown,
             sideDropdown,
             sizeDropdown,
+            opacitySlider,
             showLunarCheckbox,
             dateModuleCheckbox,
             tasksModuleCheckbox,
@@ -194,6 +215,11 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
                 .bind(to: control.rx.isEnabled)
                 .disposed(by: disposeBag)
         }
+        viewModel.edgeDockEnabled
+            .bind { [weak self] enabled in
+                self?.opacityValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
+            }
+            .disposed(by: disposeBag)
     }
 
     private func setUpDropdown(

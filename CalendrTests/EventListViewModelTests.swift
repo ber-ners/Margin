@@ -720,6 +720,88 @@ class EventListViewModelTests {
 
         #expect(indices.isEmpty)
     }
+
+    @Test func testEventList_unscheduledTasks_appearInUnscheduledItemsEvenWhenAllDayHidden() {
+
+        var unscheduledItems: [EventListItemTest]?
+        viewModel.unscheduledItems
+            .bind { items in
+                unscheduledItems = items.map { item in
+                    switch item {
+                    case .event(let viewModel):
+                        return .event(viewModel.title)
+                    case .section(let text):
+                        return .section(text)
+                    case .interval(let viewModel):
+                        return .interval(viewModel.text.lastValue() ?? "")
+                    }
+                }
+            }
+            .disposed(by: disposeBag)
+
+        let now = dateProvider.now
+        let unscheduledTask = EventModel.make(
+            start: now,
+            title: "Quick Note",
+            isAllDay: true,
+            type: .reminder(completed: false),
+            calendar: .color(.blue),
+            isUndated: true
+        )
+        let allDayEvent = EventModel.make(
+            start: now,
+            title: "All day",
+            isAllDay: true,
+            calendar: .color(.red)
+        )
+        let timedEvent = EventModel.make(
+            start: now + 60,
+            end: now + 120,
+            title: "Timed",
+            isAllDay: false,
+            calendar: .color(.yellow)
+        )
+
+        eventsSubject.onNext([unscheduledTask, allDayEvent, timedEvent])
+
+        #expect(unscheduledItems == [
+            .section(Strings.EdgeDock.Tasks.unscheduledSection),
+            .event("Quick Note")
+        ])
+
+        #expect(eventListItems == [
+            .section("All day"),
+            .event("All day"),
+            .section("Today"),
+            .event("Timed")
+        ])
+
+        #expect(viewModel.summary.lastValue() == EventListSummary(
+            overdue: .init(colors: [], count: 0),
+            allday: .init(colors: [.red], count: 1),
+            today: .init(colors: [.yellow], count: 1)
+        ))
+
+        settings.toggleAllDayEvents.onNext(false)
+
+        #expect(unscheduledItems == [
+            .section(Strings.EdgeDock.Tasks.unscheduledSection),
+            .event("Quick Note")
+        ])
+
+        #expect(eventListItems == [
+            .section("Today"),
+            .event("Timed")
+        ])
+
+        eventsSubject.onNext([unscheduledTask])
+
+        #expect(unscheduledItems == [
+            .section(Strings.EdgeDock.Tasks.unscheduledSection),
+            .event("Quick Note")
+        ])
+        #expect(eventListItems == [])
+    }
 }
 
 private extension CalendarModel {

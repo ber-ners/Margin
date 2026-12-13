@@ -8,12 +8,7 @@
 
 import AppKit
 
-private let pomodoroMintColor = NSColor(
-    srgbRed: 62 / 255,
-    green: 184 / 255,
-    blue: 160 / 255,
-    alpha: 1
-)
+private let pomodoroMintColor = MarginTheme.pomodoroGreen
 
 /// Standalone bubble preview for the Pomodoro module.
 ///
@@ -24,26 +19,31 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
     var onPauseResume: (() -> Void)?
     var onReset: (() -> Void)?
+    var onStepDuration: ((Int) -> Void)?
 
-    private var remainingText = "18:42"
-    private var progress: Double = 0.75
-    private var isFocusing = true
-    private var hasSession = true
+    private var remainingSeconds: Int = 25 * 60
+    private var durationMinutes: Int = 25
+    private var progress: Double = 0
+    private var isFocusing = false
+    private var hasSession = false
     private var phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
-    private var todayFocusText = "2h 35m"
-    private var weekFocusText = "18h 20m"
-    private var monthFocusText = "76h 15m"
+    private var taskTitle: String?
+    private var todayFocusText = "0s"
+    private var weekFocusText = "0s"
+    private var monthFocusText = "0s"
 
     private let rootStack = NSStackView(.vertical)
-    private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.title)
+    private let taskLabel = NSTextField(labelWithString: "")
     private let statusBadgeContainer = EdgeDockFlippedView()
     private let statusBadge = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.focusing)
     private let progressTrack = PomodoroProgressTrackView()
     private let topSeparator = EdgeDockBubbleUI.makeSeparator()
-    private let countdownLabel = NSTextField(labelWithString: "18:42")
+    private let minusButton = CursorButton(cursor: .pointingHand)
+    private let flipClock = PomodoroFlipClockView()
+    private let plusButton = CursorButton(cursor: .pointingHand)
     private let phaseLabel = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.focusCycle)
     private let pauseResumeButton = EdgeDockBubbleUI.makePillButton(
-        title: Strings.EdgeDock.Pomodoro.pause,
+        title: Strings.EdgeDock.Pomodoro.start,
         fontSize: 11,
         weight: .semibold
     )
@@ -54,17 +54,16 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     )
     private let bottomSeparator = EdgeDockBubbleUI.makeSeparator()
     private let todayCaption = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.todayFocus)
-    private let todayValue = NSTextField(labelWithString: "2h 35m")
+    private let todayValue = NSTextField(labelWithString: "0s")
     private let weekCaption = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.weekFocus)
-    private let weekValue = NSTextField(labelWithString: "18h 20m")
+    private let weekValue = NSTextField(labelWithString: "0s")
     private let monthCaption = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.monthFocus)
-    private let monthValue = NSTextField(labelWithString: "76h 15m")
-    private let previewNoteLabel = NSTextField(wrappingLabelWithString: Strings.EdgeDock.Pomodoro.previewNote)
+    private let monthValue = NSTextField(labelWithString: "0s")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setupView()
-        applyState()
+        applyState(animated: false)
         applyAppearance()
     }
 
@@ -87,26 +86,31 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     }
 
     func configure(
-        remainingText: String = "18:42",
-        progress: Double = 0.75,
-        isFocusing: Bool = true,
-        hasSession: Bool = true,
+        remainingSeconds: Int = 25 * 60,
+        durationMinutes: Int = 25,
+        remainingText: String = "25:00",
+        progress: Double = 0,
+        isFocusing: Bool = false,
+        hasSession: Bool = false,
         phaseTitle: String = Strings.EdgeDock.Pomodoro.focusCycle,
-        todayFocusText: String = "2h 35m",
-        weekFocusText: String = "18h 20m",
-        monthFocusText: String = "76h 15m"
+        taskTitle: String? = nil,
+        todayFocusText: String = "0s",
+        weekFocusText: String = "0s",
+        monthFocusText: String = "0s"
     ) {
-        self.remainingText = remainingText
+        let shouldAnimate = window?.isVisible == true && !isHiddenOrHasHiddenAncestor
+        self.remainingSeconds = max(0, remainingSeconds)
+        self.durationMinutes = durationMinutes
         self.progress = progress
         self.isFocusing = isFocusing
         self.hasSession = hasSession
         self.phaseTitle = phaseTitle
+        self.taskTitle = taskTitle
         self.todayFocusText = todayFocusText
         self.weekFocusText = weekFocusText
         self.monthFocusText = monthFocusText
-        previewNoteLabel.isHidden = true
 
-        applyState()
+        applyState(animated: shouldAnimate)
         applyAppearance()
         invalidateIntrinsicContentSize()
     }
@@ -124,7 +128,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             .with(alignment: .leading)
             .with(distribution: .fill)
             .with(spacing: 8)
-            .with(insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16))
+            .with(insets: NSEdgeInsets(top: 12, left: 16, bottom: 14, right: 16))
 
         addSubview(rootStack)
         rootStack.translatesAutoresizingMaskIntoConstraints = false
@@ -137,8 +141,11 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             bottomConstraint
         ])
 
-        // Header row
-        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        // Header row (optional linked task on left, state badge on right — no title text)
+        taskLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        taskLabel.lineBreakMode = .byTruncatingTail
+        taskLabel.maximumNumberOfLines = 1
+        taskLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         statusBadgeContainer.wantsLayer = true
         statusBadgeContainer.layer?.cornerRadius = 6
@@ -151,20 +158,37 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         statusBadge.leading(equalTo: statusBadgeContainer.leadingAnchor, constant: 8)
         statusBadge.trailing(equalTo: statusBadgeContainer.trailingAnchor, constant: -8)
 
-        let headerRow = NSStackView(views: [titleLabel, NSView(), statusBadgeContainer])
+        let headerSpacer = NSView()
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let headerRow = NSStackView(views: [taskLabel, headerSpacer, statusBadgeContainer])
             .with(alignment: .centerY)
+            .with(spacing: 8)
 
         // Progress track
         progressTrack.heightAnchor.constraint(equalToConstant: 4).isActive = true
 
-        // Countdown
-        countdownLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .bold)
-        countdownLabel.alignment = .center
-        countdownLabel.setAccessibilityIdentifier("edgeDock.pomodoro.countdown")
+        // Flip clock + 5-min step buttons
+        configureStepButton(minusButton, symbolName: "minus", accessibility: "减少 5 分钟", action: #selector(handleMinusDuration))
+        configureStepButton(plusButton, symbolName: "plus", accessibility: "增加 5 分钟", action: #selector(handlePlusDuration))
+        minusButton.setAccessibilityIdentifier("edgeDock.pomodoro.minusDuration")
+        plusButton.setAccessibilityIdentifier("edgeDock.pomodoro.plusDuration")
+
+        flipClock.setAccessibilityIdentifier("edgeDock.pomodoro.countdown")
+        flipClock.onStepMinutes = { [weak self] delta in
+            self?.onStepDuration?(delta)
+        }
+
+        let clockLeftSpacer = NSView()
+        let clockRightSpacer = NSView()
+        let clockRow = NSStackView(views: [clockLeftSpacer, minusButton, flipClock, plusButton, clockRightSpacer])
+            .with(alignment: .centerY)
+            .with(spacing: 10)
+        clockLeftSpacer.width(equalTo: clockRightSpacer.widthAnchor)
+
         phaseLabel.font = .systemFont(ofSize: 11, weight: .medium)
         phaseLabel.alignment = .center
 
-        // Mock controls
+        // Controls
         let leftSpacer = NSView()
         let rightSpacer = NSView()
         pauseResumeButton.target = self
@@ -206,40 +230,85 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         .with(distribution: .fillEqually)
         .with(alignment: .top)
 
-        previewNoteLabel.font = .systemFont(ofSize: 9.5)
-        previewNoteLabel.alignment = .center
-        previewNoteLabel.maximumNumberOfLines = 2
-        previewNoteLabel.lineBreakMode = .byWordWrapping
-
         rootStack.addArrangedSubview(headerRow)
         rootStack.addArrangedSubview(progressTrack)
         rootStack.addArrangedSubview(topSeparator)
-        rootStack.addArrangedSubview(countdownLabel)
+        rootStack.addArrangedSubview(clockRow)
         rootStack.addArrangedSubview(phaseLabel)
         rootStack.addArrangedSubview(controlRow)
         rootStack.addArrangedSubview(bottomSeparator)
         rootStack.addArrangedSubview(statsRow)
-        rootStack.addArrangedSubview(previewNoteLabel)
 
         headerRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         progressTrack.width(equalTo: rootStack.widthAnchor, constant: -32)
         topSeparator.width(equalTo: rootStack.widthAnchor, constant: -32)
-        countdownLabel.width(equalTo: rootStack.widthAnchor, constant: -32)
+        clockRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         phaseLabel.width(equalTo: rootStack.widthAnchor, constant: -32)
         controlRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         bottomSeparator.width(equalTo: rootStack.widthAnchor, constant: -32)
         statsRow.width(equalTo: rootStack.widthAnchor, constant: -32)
-        previewNoteLabel.width(equalTo: rootStack.widthAnchor, constant: -32)
+    }
+
+    private func configureStepButton(
+        _ button: CursorButton,
+        symbolName: String,
+        accessibility: String,
+        action: Selector
+    ) {
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.imagePosition = .imageOnly
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 13
+        button.layer?.borderWidth = 1
+        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibility)?
+            .withSymbolConfiguration(cfg)
+        button.target = self
+        button.action = action
+        button.toolTip = accessibility
+        button.setAccessibilityLabel(accessibility)
+        button.size(equalTo: 26)
     }
 
     // MARK: - Appearance
 
-    private func applyState() {
-        statusBadge.stringValue = isFocusing
-            ? Strings.EdgeDock.Pomodoro.focusing
-            : Strings.EdgeDock.Pomodoro.paused
-        statusBadge.setAccessibilityValue(statusBadge.stringValue)
-        countdownLabel.stringValue = remainingText
+    private func applyState(animated: Bool) {
+        let readyLabel = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "待开始" : "Ready"
+        let badgeTitle: String
+        if isFocusing {
+            badgeTitle = Strings.EdgeDock.Pomodoro.focusing
+        } else if hasSession {
+            badgeTitle = Strings.EdgeDock.Pomodoro.paused
+        } else {
+            badgeTitle = readyLabel
+        }
+        statusBadge.stringValue = badgeTitle
+        statusBadge.setAccessibilityValue(badgeTitle)
+
+        if let taskTitle, !taskTitle.isEmpty {
+            taskLabel.stringValue = taskTitle
+            taskLabel.isHidden = false
+        } else {
+            taskLabel.stringValue = ""
+            taskLabel.isHidden = true
+        }
+
+        let minutes = remainingSeconds / 60
+        let seconds = remainingSeconds % 60
+        flipClock.isAdjustable = !hasSession
+        flipClock.display(minutes: minutes, seconds: seconds, animated: animated)
+
+        let canMinus = !hasSession && durationMinutes > PomodoroTimer.minDurationMinutes
+        let canPlus = !hasSession && durationMinutes < PomodoroTimer.maxDurationMinutes
+        minusButton.isEnabled = canMinus
+        minusButton.alphaValue = canMinus ? 1 : 0.28
+        plusButton.isEnabled = canPlus
+        plusButton.alphaValue = canPlus ? 1 : 0.28
+
+        resetButton.isEnabled = hasSession
+        resetButton.alphaValue = hasSession ? 1 : 0.4
+
         phaseLabel.stringValue = phaseTitle
         todayValue.stringValue = todayFocusText
         weekValue.stringValue = weekFocusText
@@ -253,19 +322,25 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             let isDark = EdgeDockTheme.isDark(effectiveAppearance)
             let primary = EdgeDockTheme.primaryTextColor(isDark: isDark)
             let muted = EdgeDockTheme.mutedTextColor(isDark: isDark)
-            let subtle = EdgeDockTheme.subtleTextColor(isDark: isDark)
 
-            titleLabel.textColor = primary
+            taskLabel.textColor = muted
             statusBadge.textColor = isFocusing ? pomodoroMintColor : muted
             statusBadgeContainer.layer?.backgroundColor = isFocusing
                 ? pomodoroMintColor.withAlphaComponent(isDark ? 0.18 : 0.12).cgColor
                 : EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.10 : 0.08).cgColor
 
-            countdownLabel.textColor = primary
+            let stepBg = EdgeDockTheme.elevatedOverlayColor(isDark: isDark, alpha: isDark ? 0.08 : 0.06).cgColor
+            let stepBorder = EdgeDockTheme.strokeColor(isDark: isDark).cgColor
+            [minusButton, plusButton].forEach {
+                $0.contentTintColor = primary
+                $0.layer?.backgroundColor = stepBg
+                $0.layer?.borderColor = stepBorder
+            }
+
+            flipClock.refreshAppearance()
             phaseLabel.textColor = muted
             [todayCaption, weekCaption, monthCaption].forEach { $0.textColor = muted }
             [todayValue, weekValue, monthValue].forEach { $0.textColor = primary }
-            previewNoteLabel.textColor = subtle
 
             let buttonFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
             let pauseResumeTitle = isFocusing
@@ -289,6 +364,14 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     }
 
     // MARK: - Actions
+
+    @objc private func handleMinusDuration() {
+        onStepDuration?(-PomodoroTimer.stepMinutes)
+    }
+
+    @objc private func handlePlusDuration() {
+        onStepDuration?(PomodoroTimer.stepMinutes)
+    }
 
     @objc private func handlePauseResume() {
         onPauseResume?()

@@ -20,7 +20,7 @@ struct LocalWorkspaceStoreTests {
         let store = try LocalWorkspaceStore(database: db)
         #expect(try db.rows("PRAGMA journal_mode") == ["wal"])
         #expect(try db.rows("PRAGMA foreign_keys") == ["1"])
-        #expect(try db.rows("PRAGMA user_version") == ["1"])
+        #expect(try db.rows("PRAGMA user_version") == ["2"])
         let initial = try store.collectionSnapshot()
         #expect(initial.count == 4)
         var first = try store.createTask(title: "One")

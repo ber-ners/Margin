@@ -51,12 +51,20 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     func events(from start: Date, to end: Date, calendars: [String]) -> Single<[EventModel]> {
         read {
             let selected = try self.selected(calendars)
+            let scheduledIDs = try self.scheduledTaskIDs()
             let reminders = try self.reminders(selected) { task in
-                guard let due = task.dueDate, let anchor = task.isCompleted ? task.completedAt : due else { return false }
+                guard !scheduledIDs.contains(task.id.uuidString),
+                      let due = task.dueDate,
+                      let anchor = task.isCompleted ? task.completedAt : due
+                else { return false }
                 return start <= anchor && anchor < end
             }
             return try (self.scheduled(start, end, selected) + reminders).sorted(by: chronological)
         }
+    }
+
+    private func scheduledTaskIDs() throws -> Set<String> {
+        Set(try store.database.rows("SELECT DISTINCT task_id FROM blocks"))
     }
 
     private func scheduled(_ start: Date, _ end: Date, _ calendars: [UUID: CalendarModel]) throws -> [EventModel] {
@@ -109,8 +117,9 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                     firstBlockByTask[block.taskId] = block
                 }
             }
+            let scheduledIDs = try self.scheduledTaskIDs()
             return try self.reminders(selected, scheduledBlocks: firstBlockByTask) { task in
-                guard let due = task.dueDate else { return false }
+                guard !scheduledIDs.contains(task.id.uuidString), let due = task.dueDate else { return false }
                 return due < day.end && (!task.isCompleted || due >= day.start)
             }
         }
@@ -120,9 +129,9 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         read {
             let selected = try self.selected(calendars)
             guard !selected.isEmpty else { return [] }
-            let scheduledTaskIDs = Set(try self.store.database.rows("SELECT DISTINCT task_id FROM blocks"))
+            let scheduledIDs = try self.scheduledTaskIDs()
             return try self.reminders(selected) {
-                $0.dueDate == nil && !$0.isCompleted && !scheduledTaskIDs.contains($0.id.uuidString)
+                $0.dueDate == nil && !$0.isCompleted && !scheduledIDs.contains($0.id.uuidString)
             }
         }
     }
@@ -131,8 +140,17 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         allDay ? dateProvider.calendar.startOfDay(for: date) : date
     }
 
-    func createReminder(title: String, calendar: String, date: Date, isAllDay: Bool, notes: String?) -> Completable {
-        write { _ = try self.store.createTask(title: title, collectionId: uuid(calendar), notes: notes, dueDate: self.dueDate(date, allDay: isAllDay), isAllDayDue: isAllDay) }
+    func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
+        write {
+            let dueDate = date.map { self.dueDate($0, allDay: isAllDay) }
+            _ = try self.store.createTask(
+                title: title,
+                collectionId: uuid(calendar),
+                notes: notes,
+                dueDate: dueDate,
+                isAllDayDue: dueDate != nil && isAllDay
+            )
+        }
     }
 
     func createUnscheduledTask(title: String, calendar: String) -> Completable {

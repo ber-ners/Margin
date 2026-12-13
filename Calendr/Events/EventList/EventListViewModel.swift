@@ -60,13 +60,15 @@ class EventListViewModel {
     private struct EventListGroups {
         let overdue: [EventListItem]
         let allday: [EventListItem]
+        let unscheduled: [EventListItem]
         let today: [EventListItem]
         let future: [EventListItem]
     }
 
-    private let groups = BehaviorSubject<EventListGroups>(value: .init(overdue: [], allday: [], today: [], future: []))
+    private let groups = BehaviorSubject<EventListGroups>(value: .init(overdue: [], allday: [], unscheduled: [], today: [], future: []))
 
     let items: Observable<[EventListItem]>
+    let unscheduledItems: Observable<[EventListItem]>
     let summary: Observable<EventListSummary>
     let indexToScroll: Observable<Int>
 
@@ -108,6 +110,8 @@ class EventListViewModel {
         items = groups.map {
             $0.overdue + $0.allday + $0.today + $0.future
         }.share(replay: 1)
+
+        unscheduledItems = groups.map(\.unscheduled).share(replay: 1)
 
         summary = groups.flatMapLatest { groups in
 
@@ -162,7 +166,7 @@ class EventListViewModel {
             guard !isShowingDetailsModal else { return nil }
 
             let isTodaySelected = dateProvider.calendar.isDate(dateEvents.date, inSameDayAs: dateProvider.now)
-            let events = showAllDay ? dateEvents.events : dateEvents.events.filter { !$0.isAllDay }
+            let events = showAllDay ? dateEvents.events : dateEvents.events.filter { !$0.isAllDay || $0.isUndated }
 
             return .init(
                 events: events,
@@ -228,6 +232,7 @@ class EventListViewModel {
             return items.firstIndex {
                 guard
                     case .event(let event) = $0,
+                    !event.isUndated,
                     !event.isAllDay,
                     dateProvider.isDateInToday(event.start),
                     let isFinished = event.isFaded.lastValue()
@@ -240,6 +245,7 @@ class EventListViewModel {
             ?? items.lastIndex {
                 guard
                     case .event(let event) = $0,
+                    !event.isUndated,
                     dateProvider.isDateInToday(event.start)
                 else {
                     return false
@@ -256,17 +262,18 @@ class EventListViewModel {
 
             if source == .menubar {
                 let items = props.events.map { EventListItem.event(self.makeEventViewModel($0, true)) }
-                return EventListGroups(overdue: [], allday: [], today: items, future: [])
+                return EventListGroups(overdue: [], allday: [], unscheduled: [], today: items, future: [])
             }
 
             let dateFormatter = DateFormatter(template: "EEEE d MMM", calendar: dateProvider.calendar)
 
             let overdue = overdueViewModels(props, dateFormatter)
             let allday = allDayViewModels(props)
+            let unscheduled = unscheduledViewModels(props)
             let today = todayViewModels(props, dateFormatter, withFuture: false)
             let future = todayViewModels(props, dateFormatter, withFuture: true)
 
-            return EventListGroups(overdue: overdue, allday: allday, today: today, future: future)
+            return EventListGroups(overdue: overdue, allday: allday, unscheduled: unscheduled, today: today, future: future)
         }
         .bind(to: groups)
         .disposed(by: disposeBag)
@@ -296,6 +303,7 @@ class EventListViewModel {
 
     private func isOverdue(_ event: EventModel, _ isTodaySelected: Bool) -> Bool {
         isTodaySelected &&
+        !event.isUndated &&
         event.type == .reminder(completed: false) &&
         dateProvider.calendar.isDate(event.start, lessThan: dateProvider.now, granularity: .day)
     }
@@ -337,6 +345,7 @@ class EventListViewModel {
         var viewModels: [EventListItem] = props.events
             .filter {
                 $0.isAllDay &&
+                !$0.isUndated &&
                 !isFuture($0, from: props.date) &&
                 !isOverdue($0, props.isTodaySelected)
             }
@@ -345,6 +354,18 @@ class EventListViewModel {
 
         if !viewModels.isEmpty {
             viewModels.insert(.section(Strings.Event.allDay), at: 0)
+        }
+        return viewModels
+    }
+
+    private func unscheduledViewModels(_ props: EventListProps) -> [EventListItem] {
+
+        var viewModels: [EventListItem] = props.events
+            .filter(\.isUndated)
+            .map { .event(makeEventViewModel($0, props.isTodaySelected)) }
+
+        if !viewModels.isEmpty {
+            viewModels.insert(.section(Strings.EdgeDock.Tasks.unscheduledSection), at: 0)
         }
         return viewModels
     }
@@ -358,6 +379,7 @@ class EventListViewModel {
 
         return props.events
             .filter {
+                guard !$0.isUndated else { return false }
                 let isFuture = isFuture($0, from: props.date)
                 return (
                     isFuture == withFuture &&

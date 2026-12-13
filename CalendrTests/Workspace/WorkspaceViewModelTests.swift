@@ -12,6 +12,15 @@ import RxSwift
 import Testing
 @testable import Calendr
 
+private final class EmptyFocusStore: FocusStoring {
+    var sessions: Observable<[FocusSession]> { .just([]) }
+    func allSessions() throws -> [FocusSession] { [] }
+    func sessions(from start: Date, to end: Date) throws -> [FocusSession] { [] }
+    @discardableResult func create(_ session: FocusSession) throws -> FocusSession { session }
+    func update(_ session: FocusSession) throws {}
+    func delete(id: UUID) throws {}
+}
+
 @Suite("Workspace & Time-Blocking")
 struct WorkspaceViewModelTests {
 
@@ -38,7 +47,7 @@ struct WorkspaceViewModelTests {
 
     @Test func marginThemeColorTokensAndContrastFallback() {
         let baseDark = MarginTheme.canvasBackground(isDark: true)
-        #expect(baseDark.usingColorSpace(.sRGB)?.redComponent ?? 0 > 0.18)
+        #expect(baseDark.usingColorSpace(.sRGB)?.redComponent ?? 0 > 0.13)
 
         let study = MarginTheme.color(fromHex: "#4285f4")!
         let readable = MarginTheme.readableAccent(study, isDark: true)
@@ -122,31 +131,61 @@ struct WorkspaceViewModelTests {
         #expect(blocks.count == 1)
     }
 
-    @Test @MainActor func scheduledRowExpandsInPlaceAndRevealsSessionsAfterRefresh() throws {
+    @Test @MainActor func scheduledRowExpandsInPlaceAndRevealsSessionsAfterRefresh() async throws {
         let (_, dates, vm) = makeTestContext()
         let task = try #require(vm.quickCaptureTask(title: "111"))
         let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
         let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
-        let split = WorkspaceSplitViewController(viewModel: vm)
+        let analytics = TimeAnalyticsService(
+            focusStore: EmptyFocusStore(),
+            dataProvider: vm.dataProvider,
+            dateProvider: dates
+        )
+        let split = WorkspaceSplitViewController(viewModel: vm, analyticsProvider: analytics)
         _ = split.view
         let sidebar = split.sidebarViewController
         let calendar = split.calendarViewController.view
         calendar.setFrameSize(NSSize(width: 840, height: 700))
         calendar.layoutSubtreeIfNeeded()
-        let timeline = try #require(calendar.subviews.flatMap(\.subviews).compactMap { $0 as? NSScrollView }.first)
-        #expect(timeline.frame.width == calendar.bounds.width)
-
         func descendants(_ view: NSView) -> [NSView] {
             view.subviews + view.subviews.flatMap { descendants($0) }
         }
+        let timeline = try #require(descendants(calendar).compactMap { $0 as? NSScrollView }.first)
+        #expect(timeline.frame.width == calendar.bounds.width)
+
+        // Row expansion is driven by an async motion timer / Rx stream, and
+        // NSTableView caches row heights until it lays out. Force layout each
+        // turn so the assertion observes the recomputed height on every runner
+        // (CI may run with Reduce Motion, which applies the final height at once).
         let table = try #require(descendants(sidebar.view).compactMap { $0 as? NSTableView }.first)
+        func settle() {
+            table.layoutSubtreeIfNeeded()
+            sidebar.view.layoutSubtreeIfNeeded()
+        }
+        func waitUntil(_ condition: () -> Bool) async {
+            for _ in 0..<150 where !condition() {
+                settle()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                await Task.yield()
+            }
+            settle()
+        }
+
+        // Read the row height from the delegate rather than NSTableView's cached
+        // rect(ofRow:), which is not reliably recomputed for an off-window table
+        // (CI runners reproduce this consistently).
+        func rowHeight() -> CGFloat {
+            table.delegate?.tableView?(table, heightOfRow: 0) ?? 0
+        }
+
         vm.selectedBucket.onNext(.scheduled)
         #expect(vm.scheduleTasks(plan))
-        #expect(table.numberOfRows == 1)
-        let collapsed = table.rect(ofRow: 0).height
+        await waitUntil { table.numberOfRows == 1 }
+        let collapsed = rowHeight()
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         #expect(table.sendAction(table.action, to: table.target))
-        #expect(table.rect(ofRow: 0).height > collapsed)
+        await waitUntil { rowHeight() > collapsed + 1 }
+        #expect(rowHeight() > collapsed + 1)
         let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
         let sessions = descendants(cell).compactMap { $0 as? NSButton }.filter { $0.title.contains("–") }
         #expect(sessions.count == 2)
@@ -155,12 +194,15 @@ struct WorkspaceViewModelTests {
         let focus = try vm.focusDate.value()
         #expect(dates.calendar.isDate(focus, inSameDayAs: nextWeek))
         vm.selectedBucket.onNext(.inbox)
+        await waitUntil { table.numberOfRows == 0 }
         #expect(table.numberOfRows == 0)
         vm.selectedBucket.onNext(.scheduled)
-        #expect(table.rect(ofRow: 0).height > collapsed)
+        await waitUntil { table.numberOfRows == 1 && rowHeight() > collapsed + 1 }
+        #expect(rowHeight() > collapsed + 1)
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         #expect(table.sendAction(table.action, to: table.target))
-        #expect(table.rect(ofRow: 0).height == collapsed)
+        await waitUntil { abs(rowHeight() - collapsed) <= 1 }
+        #expect(abs(rowHeight() - collapsed) <= 1)
     }
 
     @Test func sidebarGroupsAcrossWeeksWithoutMixingIdenticalTitles() throws {

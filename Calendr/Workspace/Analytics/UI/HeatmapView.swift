@@ -3,8 +3,8 @@
 //  Calendr
 //
 //  Layer 3 — real focus shown only where it happened. Transparent background,
-//  no empty cells, no grid. Rows follow the calendar's firstWeekday. Color
-//  intensity uses a fixed scale so weeks stay comparable.
+//  no empty cells, no grid. Rows cover the 7 days ending on the selected date.
+//  Color intensity uses a fixed scale so weeks stay comparable.
 //
 
 import AppKit
@@ -68,10 +68,7 @@ final class HeatmapView: NSView {
         tooltip.updatePalette(palette)
 
         let selDay = calendar.startOfDay(for: selectedDate)
-        let weekday = calendar.component(.weekday, from: selDay)
-        let back = (weekday - calendar.firstWeekday + 7) % 7
-        let start = calendar.date(byAdding: .day, value: -back, to: selDay) ?? selDay
-        let ordered = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let ordered = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0 - 6, to: selDay) }
         days = ordered
 
         var byDay: [Date: [Int: AnalyticsHourCell]] = [:]
@@ -120,6 +117,7 @@ final class HeatmapView: NSView {
         }
         hovered = nil
         tooltip.hide()
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -153,6 +151,16 @@ final class HeatmapView: NSView {
     }
 
     // MARK: - Interaction
+
+    override func resetCursorRects() {
+        let plot = plotRect()
+        guard !plot.isEmpty else { return }
+        for d in 0..<7 {
+            for h in 0..<24 where lookup[d][h] != nil {
+                addCursorRect(cellRect(day: d, hour: h, in: plot), cursor: .pointingHand)
+            }
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -201,6 +209,7 @@ final class HeatmapView: NSView {
     override func mouseExited(with event: NSEvent) {
         hovered = nil
         tooltip.hide()
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -224,6 +233,12 @@ final class HeatmapView: NSView {
         let rowH = plot.height / 7
         for (d, day) in days.enumerated() {
             let selected = calendar.isDate(day, inSameDayAs: selectedDate)
+            if selected {
+                let rowRect = CGRect(x: plot.minX, y: plot.minY + rowH * CGFloat(d) + 1,
+                                     width: plot.width, height: max(0, rowH - 2))
+                palette.todayColumn.setFill()
+                NSBezierPath(roundedRect: rowRect, xRadius: 4, yRadius: 4).fill()
+            }
             AnalyticsDrawing.drawText(dayLabel(day: d, short: true),
                 at: NSPoint(x: leftPad - 8, y: plot.minY + rowH * CGFloat(d) + rowH / 2),
                 attributes: [
@@ -232,27 +247,46 @@ final class HeatmapView: NSView {
                 ], align: .right)
         }
 
-        // Hour ticks — only the requested positions, no full grid.
+        // Hour ticks — only the requested positions, centered on their hour columns.
         for hour in [0, 3, 6, 9, 12, 15, 18, 21, 23] {
-            let x = plot.minX + plot.width * CGFloat(hour) / 24
+            let x = plot.minX + plot.width * (CGFloat(hour) + 0.5) / 24
             AnalyticsDrawing.drawText("\(hour)",
                 at: NSPoint(x: x, y: bounds.height - bottomPad / 2),
-                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.subtleText],
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+                             .foregroundColor: palette.subtleText],
                 align: .center)
         }
 
         // Real records only.
+        var hasRecord = false
+        var hasVisibleCell = false
         for d in 0..<7 {
             for h in 0..<24 {
+                if lookup[d][h] != nil { hasRecord = true }
                 let intensity = shownIntensity[d][h]
                 guard intensity > 0.001, let cat = categories[d][h] else { continue }
+                hasVisibleCell = true
                 let rect = cellRect(day: d, hour: h, in: plot)
                 let base = palette.categoryColor(cat.colorHex)
                 let emphasized = hovered?.day == d && hovered?.hour == h
                 let alpha = min(1, intensity + (emphasized ? 0.12 : 0))
+                let radius = min(3, rect.height / 2)
                 base.withAlphaComponent(alpha).setFill()
-                NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect, radius: min(3, rect.height / 2))).fill()
+                NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect, radius: radius)).fill()
+                if emphasized {
+                    palette.primaryText.withAlphaComponent(0.55).setStroke()
+                    let stroke = NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect.insetBy(dx: 0.5, dy: 0.5), radius: radius))
+                    stroke.lineWidth = 1
+                    stroke.stroke()
+                }
             }
+        }
+
+        if !hasRecord && !hasVisibleCell {
+            AnalyticsDrawing.drawText("近 7 天暂无专注记录",
+                at: NSPoint(x: plot.midX, y: plot.midY),
+                attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.subtleText],
+                align: .center)
         }
     }
 

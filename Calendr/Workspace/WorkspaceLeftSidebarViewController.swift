@@ -64,9 +64,11 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private let tintOverlay = NSView()
     private let calendarDivider = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
+    private var workspaceGlassOpacity: Int = 35
     private struct ThemeKey: Equatable {
         let isDark: Bool
         let appearance: WorkspaceAppearance
+        let glassOpacity: Int
     }
     private var lastThemeKey: ThemeKey?
     private let miniCalendar = SidebarMonthView()
@@ -353,6 +355,14 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
             }
             .disposed(by: disposeBag)
 
+        viewModel.workspaceGlassOpacity
+            .distinctUntilChanged()
+            .bind { [weak self] in
+                self?.workspaceGlassOpacity = $0
+                self?.applyTheme()
+            }
+            .disposed(by: disposeBag)
+
         Observable.combineLatest(
             viewModel.focusDate,
             viewModel.dateProvider.calendarUpdated.startWith(viewModel.dateProvider.calendar)
@@ -515,19 +525,24 @@ final class WorkspaceLeftSidebarViewController: NSViewController {
     private func applyTheme() {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         // Skip the expensive list/table rebuild when neither input changed.
-        let themeKey = ThemeKey(isDark: isDark, appearance: workspaceAppearance)
+        let themeKey = ThemeKey(isDark: isDark, appearance: workspaceAppearance, glassOpacity: workspaceGlassOpacity)
         guard themeKey != lastThemeKey else { return }
         lastThemeKey = themeKey
         view.wantsLayer = true
         let glass = workspaceAppearance == .glass
+        let backdropAlpha = MarginTheme.glassBackdropAlpha(workspaceGlassOpacity)
         view.layer?.backgroundColor = (glass ? NSColor.clear : MarginTheme.canvasBackground(isDark: isDark)).cgColor
-        backgroundView.isHidden = !glass
-        backgroundView.material = isDark ? .hudWindow : .contentBackground
+        backgroundView.isHidden = !glass || backdropAlpha <= 0
+        backgroundView.alphaValue = glass ? backdropAlpha : 0
+        backgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: workspaceGlassOpacity)
         let tint = glass
-            ? MarginTheme.sidebarGlassTint(isDark: isDark)
+            ? MarginTheme.sidebarGlassTint(isDark: isDark, opacity: workspaceGlassOpacity)
             : MarginTheme.sidebarBackground(isDark: isDark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         tintOverlay.layer?.backgroundColor = tint.cgColor
         tintOverlay.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        CATransaction.commit()
         calendarDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         miniCalendar.refresh()
 

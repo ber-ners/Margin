@@ -15,7 +15,12 @@ import AppKit
 private final class BottomSegmentedControl: NSView {
 
     var onSelect: ((AnalyticsBottomMode) -> Void)?
-    var palette: AnalyticsPalette { didSet { needsDisplay = true } }
+    var palette: AnalyticsPalette {
+        didSet {
+            indicator.layer?.backgroundColor = palette.activeSegment.cgColor
+            needsDisplay = true
+        }
+    }
 
     private let segments = AnalyticsBottomMode.allCases
     private var selected: AnalyticsBottomMode
@@ -27,6 +32,7 @@ private final class BottomSegmentedControl: NSView {
         self.palette = palette
         super.init(frame: .zero)
         wantsLayer = true
+        clipsToBounds = true
         indicator.wantsLayer = true
         indicator.layer?.zPosition = -1
         addSubview(indicator)
@@ -45,7 +51,7 @@ private final class BottomSegmentedControl: NSView {
     private func layoutIndicator(animated: Bool) {
         let w = bounds.width / CGFloat(segments.count)
         let idx = segments.firstIndex(of: selected) ?? 0
-        let rect = CGRect(x: w * CGFloat(idx) + 2, y: 2, width: w - 4, height: bounds.height - 4)
+        let rect = CGRect(x: w * CGFloat(idx) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
         if animated && window?.isVisible == true {
             MarginMotion.move(indicator.layer!, to: rect, animated: true)
         } else {
@@ -55,7 +61,11 @@ private final class BottomSegmentedControl: NSView {
             CATransaction.commit()
         }
         indicator.layer?.backgroundColor = palette.activeSegment.cgColor
-        indicator.layer?.cornerRadius = 6
+        indicator.layer?.cornerRadius = max(0, (bounds.height - 6) / 2)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
     }
 
     func select(_ mode: AnalyticsBottomMode, animated: Bool) {
@@ -97,10 +107,25 @@ private final class BottomSegmentedControl: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let capsuleRadius = bounds.height / 2
+        palette.segmentedBackground.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: capsuleRadius, yRadius: capsuleRadius).fill()
+
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: capsuleRadius, yRadius: capsuleRadius)
+        border.lineWidth = 1
+        palette.hairline.setStroke()
+        border.stroke()
+
         let labels = ["热力图", "当日折线"]
         let w = bounds.width / CGFloat(segments.count)
+        let pillRadius = max(0, (bounds.height - 6) / 2)
         for (i, label) in labels.enumerated() {
             let mode = segments[i]
+            if mode == hovered && mode != selected {
+                let hoverRect = CGRect(x: w * CGFloat(i) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
+                palette.nestedOverlay.setFill()
+                NSBezierPath(roundedRect: hoverRect, xRadius: pillRadius, yRadius: pillRadius).fill()
+            }
             AnalyticsDrawing.drawText(label,
                 at: NSPoint(x: w * CGFloat(i) + w / 2, y: bounds.midY),
                 attributes: [
@@ -123,13 +148,12 @@ final class BottomSwitcherView: NSView {
 
     private let runner = MotionRunner()
     private let segmented: BottomSegmentedControl
-    private let heatmapTitle = NSView()
     private var palette: AnalyticsPalette
     private var mode: AnalyticsBottomMode = .heatmap
     private var position: CGFloat = 0   // 0 = heatmap, 1 = daily line
     private var swipeAccum: CGFloat = 0
     private let slide: CGFloat = 36
-    private let headerHeight: CGFloat = 46
+    private let headerHeight: CGFloat = 38
 
     init(palette: AnalyticsPalette) {
         self.palette = palette
@@ -139,16 +163,15 @@ final class BottomSwitcherView: NSView {
         segmented = BottomSegmentedControl(selected: .heatmap, palette: palette)
         super.init(frame: .zero)
         wantsLayer = true
+        clipsToBounds = true
 
         addSubview(heatmapView)
         addSubview(dailyLineView)
-        addSubview(heatmapTitle)
         addSubview(dailyLineHeaderView)
         addSubview(segmented)
 
         segmented.onSelect = { [weak self] in self?.onModeChange?($0) }
         dailyLineHeaderView.isHidden = true
-        heatmapTitle.wantsLayer = true
         apply(position: 0)
     }
 
@@ -170,8 +193,6 @@ final class BottomSwitcherView: NSView {
         guard self.mode != mode else { return }
         self.mode = mode
         segmented.select(mode, animated: animated)
-        heatmapTitle.isHidden = mode == .dailyLine
-        dailyLineHeaderView.isHidden = mode == .heatmap
 
         let from = position
         let target: CGFloat = mode == .heatmap ? 0 : 1
@@ -192,6 +213,9 @@ final class BottomSwitcherView: NSView {
         let heatAlpha = 1 - p
         let lineAlpha = p
 
+        dailyLineHeaderView.alphaValue = lineAlpha
+        dailyLineHeaderView.isHidden = lineAlpha <= 0.01
+
         heatmapView.frame = area.offsetBy(dx: -slide * p, dy: 0)
         heatmapView.alphaValue = heatAlpha
         heatmapView.isHidden = heatAlpha <= 0.01
@@ -199,31 +223,27 @@ final class BottomSwitcherView: NSView {
         dailyLineView.frame = area.offsetBy(dx: slide * (1 - p), dy: 0)
         dailyLineView.alphaValue = lineAlpha
         dailyLineView.isHidden = lineAlpha <= 0.01
+
+        setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight))
     }
 
     override func layout() {
         super.layout()
-        let segW: CGFloat = 186
-        segmented.frame = CGRect(x: bounds.width - segW - 2, y: 6, width: segW, height: 28)
-        let leftW = max(0, bounds.width - segW - 16)
-        heatmapTitle.frame = CGRect(x: 4, y: 0, width: leftW, height: headerHeight)
-        dailyLineHeaderView.frame = CGRect(x: 4, y: 0, width: leftW, height: headerHeight)
+        let segW: CGFloat = 172
+        segmented.frame = CGRect(x: bounds.width - segW, y: (headerHeight - 28) / 2, width: segW, height: 28)
+        let leftW = max(0, bounds.width - segW - 12)
+        dailyLineHeaderView.frame = CGRect(x: 0, y: 0, width: leftW, height: headerHeight)
         apply(position: position)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if mode == .heatmap {
+        let titleAlpha = 1 - position
+        if titleAlpha > 0.01 {
             AnalyticsDrawing.drawText("专注热力 · 近 7 天",
-                at: NSPoint(x: 6, y: headerHeight / 2),
+                at: NSPoint(x: 2 - 12 * position, y: headerHeight / 2),
                 attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                             .foregroundColor: palette.secondaryText])
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.secondaryText, by: titleAlpha)])
         }
-        let sep = NSBezierPath()
-        sep.move(to: NSPoint(x: 0, y: headerHeight))
-        sep.line(to: NSPoint(x: bounds.width, y: headerHeight))
-        sep.lineWidth = 1
-        palette.gridLine.setStroke()
-        sep.stroke()
     }
 
     override func viewDidHide() {

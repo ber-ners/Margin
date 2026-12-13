@@ -82,6 +82,8 @@
 
 // MARK: - Edge Dock v2 (Tasks, Events & Pomodoro)
 "edge_dock.tasks.capture_placeholder" = "Add task or idea, press Return...";
+"edge_dock.tasks.quick_add_trigger" = "Add task or note";
+"edge_dock.tasks.quick_add_placeholder" = "Task or note, press Return...";
 "edge_dock.tasks.today_section" = "Today";
 "edge_dock.tasks.unscheduled_section" = "Unscheduled";
 "edge_dock.tasks.unschedule" = "Move to Unscheduled";
@@ -239,6 +241,8 @@
 "settings.appearance.window_background" = "Window Background";
 "settings.appearance.window_glass" = "Translucent";
 "settings.appearance.window_opaque" = "Solid";
+"settings.appearance.background_opacity" = "Background Opacity";
+"settings.appearance.edge_dock_opacity" = "Edge Dock Opacity";
 "settings.appearance.accessibility" = "Accessibility";
 
 "settings.keyboard.local_shortcuts.title" = "Local shortcuts";

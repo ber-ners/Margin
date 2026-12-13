@@ -516,7 +516,12 @@ final class TimelineCanvasView: NSView {
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
             defer { NSGraphicsContext.current?.cgContext.restoreGState() }
-            let rawAccent = listColors[item.listId] ?? NSColor.systemBlue
+            let rawAccent: NSColor
+            if item.isFocusSession {
+                rawAccent = MarginTheme.pomodoroGreen
+            } else {
+                rawAccent = listColors[item.listId] ?? NSColor.systemBlue
+            }
             let accent = MarginTheme.readableAccent(rawAccent, isDark: isDark)
             let isPreview: Bool
             if case .timeBlock(let block) = item {
@@ -527,6 +532,9 @@ final class TimelineCanvasView: NSView {
             var selected = selectionStrength[item.id] ?? 0
             if case .timeBlock(let block) = item {
                 selected = max(selected, linkedStrength[block.taskId] ?? 0)
+            }
+            if item.isActiveFocus {
+                selected = max(selected, 1.0)
             }
             let isHovered = item.id == hoveredItemId
 
@@ -739,7 +747,9 @@ final class TimelineCanvasView: NSView {
         }
 
         if let hit {
-            if abs(pt.y - hit.frame.minY) <= 5 || abs(pt.y - hit.frame.maxY) <= 5 {
+            if hit.item.isFocusSession {
+                NSCursor.pointingHand.set()
+            } else if abs(pt.y - hit.frame.minY) <= 5 || abs(pt.y - hit.frame.maxY) <= 5 {
                 NSCursor.resizeUpDown.set()
             } else {
                 NSCursor.openHand.set()
@@ -767,6 +777,13 @@ final class TimelineCanvasView: NSView {
 
             if showsCompletion(hit), completionHitRect(for: hit.frame).insetBy(dx: -3, dy: -3).contains(pt) {
                 onToggleCompletion?(hit.item)
+                return
+            }
+
+            if hit.item.isFocusSession {
+                if event.clickCount == 2 && !hit.item.isActiveFocus {
+                    onInspectItem?(hit.item, hit.frame)
+                }
                 return
             }
 
@@ -814,6 +831,8 @@ final class TimelineCanvasView: NSView {
             event.startDate = start
             event.endDate = end
             dragPreview = .event(event)
+        case .focusSession:
+            break
         }
     }
 

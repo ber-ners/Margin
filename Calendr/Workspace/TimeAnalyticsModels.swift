@@ -69,9 +69,9 @@ enum AnalyticsPeriod: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .day: return "Day"
-        case .week: return "Week"
-        case .month: return "Month"
+        case .day: return Strings.Workspace.View.day
+        case .week: return Strings.Workspace.View.week
+        case .month: return Strings.Workspace.View.month
         }
     }
 }
@@ -93,7 +93,7 @@ struct AnalyticsCategory: Equatable, Identifiable, Sendable {
 
     static let uncategorized = AnalyticsCategory(
         id: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
-        name: "Uncategorized",
+        name: Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "未分类" : "Uncategorized",
         colorHex: "#8A93A0"
     )
 }
@@ -237,6 +237,6 @@ enum AnalyticsFormat {
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         if hours == 0 { return "\(minutes)m" }
-        return minutes == 0 ? "\(hours)h" : "\(hours)h\(minutes)m"
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 }

@@ -28,7 +28,11 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
             case .task(let task):
                 return task.isUnscheduled ? Strings.Workspace.commandTaskUnscheduled : Strings.Workspace.commandTaskScheduled(WorkspaceViewModel.formattedDuration(task.scheduledDuration))
             case .calendarItem(let item):
-                return item.isTimeBlock ? Strings.Workspace.commandTimeBlock : Strings.Workspace.commandEvent
+                if item.isTimeBlock { return Strings.Workspace.commandTimeBlock }
+                if item.isFocusSession {
+                    return Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "专注记录" : "Focus Session"
+                }
+                return Strings.Workspace.commandEvent
             case .list:
                 return Strings.Workspace.commandFilterList
             }

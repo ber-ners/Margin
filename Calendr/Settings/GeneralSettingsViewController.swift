@@ -13,6 +13,7 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
     private let disposeBag = DisposeBag()
 
     private let viewModel: SettingsViewModel
+    private weak var mapBlackListViewController: MapBlackListViewController?
 
     // Menu Bar
     private let autoLaunchCheckbox = Checkbox(title: Strings.Settings.MenuBar.autoLaunch)
@@ -713,11 +714,16 @@ class GeneralSettingsViewController: NSViewController, SettingsUI {
         mapBlacklistButton.rx.tap.bind { [weak self] in
             guard let self else { return }
 
-            presentAsModalWindow(
-                MapBlackListViewController(
-                    viewModel: viewModel.mapBlackListViewModel()
-                )
+            if let existing = mapBlackListViewController {
+                existing.presentWindow()
+                return
+            }
+
+            let controller = MapBlackListViewController(
+                viewModel: viewModel.mapBlackListViewModel()
             )
+            mapBlackListViewController = controller
+            controller.presentWindow()
         }
         .disposed(by: disposeBag)
 

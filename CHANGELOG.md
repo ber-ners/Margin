@@ -11,6 +11,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
+- Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.
 - Prevent the sidebar list scrollbar from flashing during Quick Capture transitions.
 - Expand lists downward during Quick Capture, sliding the full-size month below the divider and scrolling once the list reaches the bottom.
 - Keep date flips, calendar columns and task disclosures continuous when navigation reverses. Preserve search focus, align overnight blocks with their hit areas, and show live timing during scheduling.
