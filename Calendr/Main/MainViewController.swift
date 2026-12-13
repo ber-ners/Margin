@@ -8,7 +8,6 @@
 import Cocoa
 import RxSwift
 import KeyboardShortcuts
-import SwiftUI
 
 class MainViewController: NSViewController {
 
@@ -77,10 +76,19 @@ class MainViewController: NSViewController {
         focusStore: focusStore,
         pomodoroTimer: pomodoroTimer
     )
-    private lazy var workspaceWindowController = WorkspaceWindowController(
-        viewModel: workspaceViewModel,
-        analyticsProvider: timeAnalyticsService
-    )
+    private lazy var workspaceWindowController: WorkspaceWindowController = {
+        let controller = WorkspaceWindowController(
+            viewModel: workspaceViewModel,
+            analyticsProvider: timeAnalyticsService
+        )
+        controller.onVisibilityChanged = { [weak self] isVisible in
+            self?.dockPolicyManager.setMainWindowVisible(isVisible)
+        }
+        controller.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+        return controller
+    }()
 
     // MARK: - Initalization
 
@@ -508,14 +516,6 @@ class MainViewController: NSViewController {
             .bind(to: titleLabel.rx.title)
             .disposed(by: disposeBag)
 
-        workspaceWindowController.onVisibilityChanged = { [weak self] isVisible in
-            self?.dockPolicyManager.setMainWindowVisible(isVisible)
-        }
-
-        workspaceWindowController.onOpenSettings = { [weak self] in
-            self?.openSettings()
-        }
-
         settingsViewModel.dockVisibilityMode
             .bind { [weak self] mode in
                 self?.dockPolicyManager.setMode(mode)
@@ -711,8 +711,12 @@ class MainViewController: NSViewController {
         return controller
     }
 
-    @objc private func terminate() {
+    @objc func terminate() {
         launchServices.terminate()
+    }
+
+    func terminateFromMenu() {
+        terminate()
     }
 
     @objc func openSettings() {
@@ -769,11 +773,6 @@ class MainViewController: NSViewController {
         }
 
         viewController.presentWindow()
-    }
-
-    private func hideSearchInput() {
-
-        mainViewModel.hideSearchInputObserver.onNext(())
     }
 
     private func setUpAndShow(_ popover: Popover, from button: NSStatusBarButton) {
@@ -986,6 +985,11 @@ class MainViewController: NSViewController {
         }
     }
 
+    func openWorkspaceWindowIfNeeded() {
+        guard !workspaceWindowController.isVisible else { return }
+        openWorkspaceWindow()
+    }
+
     private func setUpGlobalShortcuts() {
 
         KeyboardShortcuts.onKeyUp(for: .showMainPopover) { [weak self] in
@@ -1049,7 +1053,10 @@ class MainViewController: NSViewController {
             .disposed(by: disposeBag)
 
         mainViewModel.showMainPopover
-            .filter { [view] in view.window == nil }
+            .filter { [weak self] in
+                guard let self else { return false }
+                return viewIfLoaded?.window == nil && !workspaceWindowController.isVisible
+            }
             .bind(to: mainStatusItemClickHandler.leftClick)
             .disposed(by: disposeBag)
 

@@ -46,7 +46,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         setInitialStatusItemPositions(in: localStorage)
 
-        let launchServices = LaunchServiceProvider()
+        let launchServices: LaunchServiceProviding = LaunchServiceProvider()
         let autoLauncher = AutoLauncher(launchServices: launchServices, localStorage: localStorage)
         let dateProvider = DateProvider(notificationCenter: notificationCenter, localStorage: localStorage)
         let captureStore = CaptureStore(dateProvider: dateProvider)
@@ -61,7 +61,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             localWorkspaceStore = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
             try? localWorkspaceStore.migrateCaptureInboxIfNeeded(from: captureStore.storageURL)
         } catch {
-            fatalError("Failed to initialize local Margin workspace database: \(error)")
+            presentCriticalDatabaseError(error)
+            return
         }
 
         let calendarService = LocalCalendarServiceProvider(store: localWorkspaceStore, dateProvider: dateProvider)
@@ -143,6 +144,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         edgeDockController?.stop()
+        unregisterLaunchAgentOnTermination()
+    }
+
+    private func unregisterLaunchAgentOnTermination() {
+        let launchServices = self.launchServices
+        Task {
+            await launchServices.unregisterLaunchAgentBeforeTermination()
+        }
+    }
+
+    private func presentCriticalDatabaseError(_ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Margin cannot start"
+        alert.informativeText = "Failed to initialize the local Margin workspace database: \(error.localizedDescription)"
+        alert.addButton(withTitle: "Quit")
+        alert.runModal()
+        NSApp.terminate(nil)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -152,8 +171,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if let viewController, !hasVisibleWindows, !skipReopen.current {
-            viewController.openWorkspaceWindow()
+        if let viewController, !skipReopen.current {
+            viewController.openWorkspaceWindowIfNeeded()
         }
         skipReopen.onNext(false)
         return false

@@ -8,7 +8,10 @@
 import Sentry
 
 func startSentry() -> Span? {
-    guard let dsn = AppEnvironment.SENTRY_DSN else { return nil }
+    guard
+        let dsn = AppEnvironment.SENTRY_DSN,
+        !dsn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
 
     SentrySDK.start { options in
         options.dsn = dsn

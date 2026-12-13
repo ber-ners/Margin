@@ -12,7 +12,7 @@ import Testing
 struct DockPolicyManagerTests {
 
     @Test func automaticModeFollowsMainWindowVisibility() {
-        let app = MockApplicationActivationManager(initialPolicy: .regular)
+        let app = MockApplicationActivationManager(initialPolicy: .regular, isActive: true)
         let manager = DockPolicyManager(application: app)
 
         manager.update(mode: .automatic, isMainWindowVisible: false)
@@ -31,7 +31,7 @@ struct DockPolicyManagerTests {
     }
 
     @Test func alwaysShowUsesRegularPolicyRegardlessOfMainWindow() {
-        let app = MockApplicationActivationManager(initialPolicy: .accessory)
+        let app = MockApplicationActivationManager(initialPolicy: .accessory, isActive: true)
         let manager = DockPolicyManager(application: app)
 
         manager.update(mode: .alwaysShow, isMainWindowVisible: false)
@@ -62,7 +62,7 @@ struct DockPolicyManagerTests {
     }
 
     @Test func appliesTransitionsOnlyWhenDesiredPolicyChanges() {
-        let app = MockApplicationActivationManager(initialPolicy: .accessory)
+        let app = MockApplicationActivationManager(initialPolicy: .accessory, isActive: true)
         let manager = DockPolicyManager(application: app)
 
         // Already accessory: menuBarOnly, automatic with no window.
@@ -84,8 +84,18 @@ struct DockPolicyManagerTests {
         #expect(app.activationRequests == 1)
     }
 
+    @Test func backgroundPolicyChangeDoesNotActivateApp() {
+        let app = MockApplicationActivationManager(initialPolicy: .accessory, isActive: false)
+        let manager = DockPolicyManager(application: app)
+
+        manager.setMode(.alwaysShow)
+
+        #expect(app.activationPolicy == .regular)
+        #expect(app.activationRequests == 0)
+    }
+
     @Test func retryAfterFailedPolicyChange() {
-        let app = MockApplicationActivationManager(initialPolicy: .accessory)
+        let app = MockApplicationActivationManager(initialPolicy: .accessory, isActive: true)
         app.shouldSucceed = false
         let manager = DockPolicyManager(application: app)
 
@@ -118,10 +128,12 @@ private final class MockApplicationActivationManager: ApplicationActivationManag
     var activationPolicy: NSApplication.ActivationPolicy
     var shouldSucceed = true
     private(set) var policyChanges: [NSApplication.ActivationPolicy] = []
+    var isActive = false
     private(set) var activationRequests = 0
 
-    init(initialPolicy: NSApplication.ActivationPolicy = .accessory) {
+    init(initialPolicy: NSApplication.ActivationPolicy = .accessory, isActive: Bool = false) {
         activationPolicy = initialPolicy
+        self.isActive = isActive
     }
 
     func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
@@ -131,7 +143,7 @@ private final class MockApplicationActivationManager: ApplicationActivationManag
         return true
     }
 
-    func activate(ignoringOtherApps flag: Bool) {
+    func activate() {
         activationRequests += 1
     }
 }

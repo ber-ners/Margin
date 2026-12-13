@@ -15,6 +15,7 @@ protocol LaunchServiceProviding {
     @MainActor
     func relaunch(at url: URL) async throws
     func terminate()
+    func unregisterLaunchAgentBeforeTermination() async
 }
 
 protocol LaunchService {
@@ -30,49 +31,65 @@ protocol AppKiller {
     func terminate()
 }
 
+protocol ApplicationLaunching {
+    @discardableResult
+    func openApplication(at url: URL, configuration: NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication?
+}
+
 class LaunchServiceProvider: LaunchServiceProviding {
 
     let loginItem: LaunchService
     let launchAgent: LaunchService
 
     private let terminator: () -> Void
+    private let workspace: ApplicationLaunching
+    private var agentUnregistration: Task<Void, Never>?
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
         launchAgent: LaunchService = SMAppService.agent(plistName: "io.github.ber-ners.Margin.launcher.plist"),
-        terminator: @escaping () -> Void = { NSApp.terminate(nil) }
+        terminator: @escaping () -> Void = { NSApp.terminate(nil) },
+        workspace: ApplicationLaunching = NSWorkspace.shared
     ) {
         self.loginItem = loginItem
         self.launchAgent = launchAgent
         self.terminator = terminator
+        self.workspace = workspace
     }
 
     func relaunch(at url: URL) async throws {
-        try await terminate(relaunchUrl: url)
+        await terminate(relaunchUrl: url)
     }
 
     func terminate() {
         Task {
-            try? await terminate(relaunchUrl: nil)
+            await terminate(relaunchUrl: nil)
         }
     }
 
-    @MainActor
-    private func terminate(relaunchUrl: URL?) async throws {
+    func unregisterLaunchAgentBeforeTermination() async {
+        await unregisterLaunchAgent()
+    }
 
-        try? await launchAgent.unregister()
+    @MainActor
+    private func terminate(relaunchUrl: URL?) async {
+        await unregisterLaunchAgent()
 
         if let url = relaunchUrl {
-            let task = Process()
-            task.launchPath = "/usr/bin/open"
-            task.arguments = ["-n", url.path]
-            try task.run()
-            task.waitUntilExit()
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            _ = try? await workspace.openApplication(at: url, configuration: configuration)
         }
 
         terminator()
     }
+
+    private func unregisterLaunchAgent() async {
+        try? await launchAgent.unregister()
+    }
 }
+
+extension NSWorkspace: ApplicationLaunching { }
 
 extension SMAppService: LaunchService {
 

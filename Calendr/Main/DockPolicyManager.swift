@@ -3,8 +3,7 @@
 //  Calendr
 //
 //  Created for Margin's dynamic Dock icon policy.
-//  Public macOS APIs only. Not wired into AppDelegate / MainViewController yet —
-//  integration will own that wiring.
+//  Public macOS APIs only.
 //
 
 import AppKit
@@ -30,20 +29,22 @@ enum DockVisibilityMode: String, CaseIterable {
 /// Thin seam around `NSApp` activation-policy APIs so the Dock policy can be unit tested.
 protocol ApplicationActivationManaging: AnyObject {
     var activationPolicy: NSApplication.ActivationPolicy { get }
+    var isActive: Bool { get }
     func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool
-    func activate(ignoringOtherApps flag: Bool)
+    func activate()
 }
 
 /// Production implementation backed by `NSApp`.
 final class SystemApplicationActivationManager: ApplicationActivationManaging {
     var activationPolicy: NSApplication.ActivationPolicy { NSApp.activationPolicy() }
+    var isActive: Bool { NSApp.isActive }
 
     func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
         NSApp.setActivationPolicy(policy)
     }
 
-    func activate(ignoringOtherApps flag: Bool) {
-        NSApp.activate(ignoringOtherApps: flag)
+    func activate() {
+        NSApp.activate()
     }
 }
 
@@ -93,8 +94,8 @@ final class DockPolicyManager {
         let desired = desiredActivationPolicy
         guard application.activationPolicy != desired else { return }
         guard application.setActivationPolicy(desired) else { return }
-        if desired == .regular {
-            application.activate(ignoringOtherApps: true)
+        if desired == .regular, application.isActive {
+            application.activate()
         }
     }
 }
