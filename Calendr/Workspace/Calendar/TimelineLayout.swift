@@ -42,15 +42,22 @@ enum TimelineLayout {
     static let totalHours: Int = 24
     static let totalHeight: CGFloat = CGFloat(totalHours) * defaultHourHeight
 
-    // The running timer describes the scheduled task itself. Only independent
-    // timers and saved (editable) focus records need a separate card.
+    // A focus session that overlaps its scheduled task is drawn as a rail on
+    // that task instead of as a second card. This applies to both the running
+    // preview and saved segments, so a Pomodoro never squeezes its own plan.
+    static func linkedTimers(in items: [WorkspaceCalendarItem]) -> [WorkspaceFocusBlockItem] {
+        items.compactMap { item in
+            guard case .focusSession(let timer) = item, let taskId = timer.taskId else { return nil }
+            let isLinked = items.contains { other in
+                guard case .timeBlock(let block) = other else { return false }
+                return block.taskId == taskId && block.startDate < timer.endDate && block.endDate > timer.startDate
+            }
+            return isLinked ? timer : nil
+        }
+    }
+
     static func linkedTimer(in items: [WorkspaceCalendarItem]) -> WorkspaceFocusBlockItem? {
-        guard case .focusSession(let timer)? = items.first(where: { $0.isActiveFocus }),
-              let taskId = timer.taskId else { return nil }
-        return items.contains { item in
-            guard case .timeBlock(let block) = item else { return false }
-            return block.taskId == taskId && block.startDate < timer.endDate && block.endDate > timer.startDate
-        } ? timer : nil
+        linkedTimers(in: items).first(where: \.isActive)
     }
 
     static func cardFrame(column: CGRect, index: Int, count: Int, y: CGFloat, height: CGFloat) -> CGRect {
