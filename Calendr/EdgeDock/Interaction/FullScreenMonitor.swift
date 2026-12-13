@@ -79,10 +79,8 @@ final class FullScreenMonitor {
               visibleFrame.maxX <= screenFrame.maxX + tolerance,
               visibleFrame.minY >= screenFrame.minY - tolerance,
               visibleFrame.maxY <= screenFrame.maxY + tolerance else { return false }
-        let horizontalInset = max(0, screenFrame.minX - visibleFrame.minX)
-            + max(0, visibleFrame.maxX - screenFrame.maxX)
-        let verticalInset = max(0, screenFrame.minY - visibleFrame.minY)
-            + max(0, visibleFrame.maxY - screenFrame.maxY)
+        let horizontalInset = max(0, screenFrame.width - visibleFrame.width)
+        let verticalInset = max(0, screenFrame.height - visibleFrame.height)
         guard horizontalInset <= tolerance, verticalInset <= systemUIAllowance else { return false }
         return windows.contains { window in
             window.ownerPID != ownPID && window.layer == 0

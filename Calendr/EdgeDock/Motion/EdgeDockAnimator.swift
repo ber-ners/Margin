@@ -256,11 +256,12 @@ final class EdgeDockAnimator {
         }
     }
 
-    /// A panel parked beyond every display is still technically visible on macOS 15.
+    /// A parked panel keeps `isVisible == true` on macOS 15. Only the exact offscreen
+    /// position used by `parkOrOrderOut` counts as parked; arbitrary offscreen test
+    /// frames must still behave like visible panels.
     private static func isParked(_ panel: EdgeDockPanel) -> Bool {
-        guard panel.isVisible else { return false }
-        let frame = panel.frame
-        return !NSScreen.screens.contains { $0.frame.intersects(frame) }
+        guard panel.isVisible, let leftmost = NSScreen.screens.map(\.frame.minX).min() else { return false }
+        return abs(panel.frame.minX - (leftmost - panel.frame.width - 1)) <= 1
     }
 }
 

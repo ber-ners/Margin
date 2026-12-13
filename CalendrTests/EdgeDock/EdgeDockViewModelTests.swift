@@ -402,8 +402,9 @@ struct EdgeDockViewModelTests {
         fixture.subscribe()
         let snapshot = try #require(fixture.latest)
         #expect(snapshot.focusStats.todayText == "30m")
-        #expect(snapshot.focusStats.weekText == "1h 30m")
-        #expect(snapshot.focusStats.monthText == "1h 30m")
+        // Both hour-long sessions fall inside the same week/month; only the day is clipped.
+        #expect(snapshot.focusStats.weekText == "2h 0m")
+        #expect(snapshot.focusStats.monthText == "2h 0m")
         #expect(snapshot.pomodoro.hasSession == false)
     }
 }

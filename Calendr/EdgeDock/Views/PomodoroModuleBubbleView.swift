@@ -197,6 +197,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             button.isBordered = false
             button.imagePosition = .imageOnly
             button.title = ""
+            button.setAccessibilityRole(.button)
             button.refusesFirstResponder = false
             button.focusRingType = .default
             button.wantsLayer = true
@@ -287,6 +288,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         button.target = self
         button.action = action
         button.toolTip = accessibility
+        button.setAccessibilityRole(.button)
         button.setAccessibilityLabel(accessibility)
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.required, for: .vertical)

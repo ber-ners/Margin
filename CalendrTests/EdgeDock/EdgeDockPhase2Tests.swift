@@ -114,6 +114,8 @@ struct EdgeDockPhase2Tests {
         // Set only the keys this test asserts. Calling registerDefaultPrefs here
         // registers process-wide defaults and leaks into unrelated test cases.
         storage.edgeDockEnabled = true
+        storage.edgeDockSide = "left"
+        storage.edgeDockSize = "large"
         storage.edgeDockShowLunar = true
         storage.edgeDockShowUndatedReminders = false
         storage.edgeDockEnabledModules = ["date", "tasks", "events", "pomodoro"]
