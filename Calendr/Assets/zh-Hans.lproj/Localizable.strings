@@ -382,7 +382,8 @@
 "workspace.alert_hour_before" = "提前 1 小时";
 "workspace.kind_time_block" = "时间块 (关联任务)";
 "workspace.kind_event" = "独立日程";
-"workspace.notes_placeholder" = "备注...";
+"workspace.notes_placeholder" = "备注 · 可粘贴图片、文件或链接";
+"workspace.notes_limit" = "每条备注的附件总大小不能超过 20 MB。";
 "workspace.unschedule" = "取消排期";
 "workspace.delete_event" = "删除日程";
 "workspace.save" = "保存";

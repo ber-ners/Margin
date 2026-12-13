@@ -415,7 +415,7 @@ struct WorkspaceViewModelTests {
         let alertsBeforeUpdate = try store.upcomingAlerts(after: now, through: now.addingTimeInterval(7200))
         #expect(alertsBeforeUpdate.contains { $0.title == "开发 Margin" && $0.date == blockStart.addingTimeInterval(-900) })
 
-        vm.updateCalendarItemDetails(
+        try vm.updateCalendarItemDetails(
             .timeBlock(block),
             title: "开发 Margin v2",
             listId: block.listId,

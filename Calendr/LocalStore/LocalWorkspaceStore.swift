@@ -315,9 +315,14 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     @discardableResult
     func createEvent(_ value: LocalEvent) throws -> LocalEvent {
+        try createEvent(value, files: [])
+    }
+
+    func createEvent(_ value: LocalEvent, files: [NoteFile]) throws -> LocalEvent {
         try mutate {
             try validate(value.collectionId, kind: .calendar)
             try insert(value)
+            if !files.isEmpty { try database.saveNoteFiles(files, task: false, id: value.id) }
             return value
         }
     }

@@ -223,7 +223,25 @@ struct WorkspaceBucketCounts: Equatable, Sendable {
     let scheduled: Int
 }
 
+struct NoteFile: Codable, Equatable, Sendable {
+    let name: String
+    let data: Data
+    static let byteLimit = 20 * 1024 * 1024
+}
+
+struct CalendarItemEdit {
+    let title: String
+    let listId: UUID
+    let start: Date
+    let end: Date
+    let notes: String?
+    let alert: TimeInterval?
+    let files: [NoteFile]?
+}
+
 protocol WorkspaceDataProviding: AnyObject {
+    func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile]
+    func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws
     var lists: Observable<[WorkspaceListItem]> { get }
     var allCollectionColors: Observable<[UUID: NSColor]> { get }
     var tasks: Observable<[WorkspaceTaskItem]> { get }
@@ -248,7 +266,7 @@ protocol WorkspaceDataProviding: AnyObject {
     func deleteTimeBlock(id: UUID)
 
     @discardableResult func createEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) -> WorkspaceCalendarEventItem
-    func restoreEvent(_ event: WorkspaceCalendarEventItem)
+    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile])
     func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??)
     func deleteEvent(id: UUID)
 
@@ -273,6 +291,33 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     private let timeBlocksSubject: BehaviorSubject<[WorkspaceTimeBlockItem]>
     private let eventsSubject: BehaviorSubject<[WorkspaceCalendarEventItem]>
     private let lock = NSLock()
+    private var taskFiles: [UUID: [NoteFile]] = [:]
+    private var eventFiles: [UUID: [NoteFile]] = [:]
+
+    func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] {
+        lock.withLock {
+            switch item {
+            case .timeBlock(let block): return taskFiles[block.taskId] ?? []
+            case .event(let event): return eventFiles[event.id] ?? []
+            case .focusSession: return []
+            }
+        }
+    }
+
+    func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
+        switch item {
+        case .timeBlock(let block):
+            if let files = edit.files { lock.withLock { taskFiles[block.taskId] = files } }
+            updateTask(id: block.taskId, title: edit.title, notes: edit.notes ?? "", listId: edit.listId, dueDate: nil)
+            moveOrResizeTimeBlock(id: block.id, startDate: edit.start, endDate: edit.end)
+            updateTimeBlockAlert(id: block.id, alertOffset: edit.alert)
+        case .event(let event):
+            if let files = edit.files { lock.withLock { eventFiles[event.id] = files } }
+            updateEvent(id: event.id, title: edit.title, listId: edit.listId, startDate: edit.start,
+                        endDate: edit.end, notes: edit.notes ?? "", alertOffset: .some(edit.alert))
+        case .focusSession: throw LocalStoreError.unsupportedEdit
+        }
+    }
 
     var lists: Observable<[WorkspaceListItem]> { listsSubject.asObservable() }
     var tasks: Observable<[WorkspaceTaskItem]> { tasksSubject.asObservable() }
@@ -438,6 +483,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     func deleteTask(id: UUID) {
         lock.withLock {
             var currentTasks = (try? tasksSubject.value()) ?? []
+            taskFiles[id] = nil
             currentTasks.removeAll { $0.id == id }
             tasksSubject.onNext(currentTasks)
 
@@ -545,10 +591,11 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func restoreEvent(_ event: WorkspaceCalendarEventItem) {
+    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
         lock.withLock {
             var current = (try? eventsSubject.value()) ?? []
             guard !current.contains(where: { $0.id == event.id }) else { return }
+            eventFiles[event.id] = files
             current.append(event)
             eventsSubject.onNext(current)
         }
@@ -578,6 +625,7 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
 
     func deleteEvent(id: UUID) {
         lock.withLock {
+            eventFiles[id] = nil
             var current = (try? eventsSubject.value()) ?? []
             current.removeAll { $0.id == id }
             eventsSubject.onNext(current)

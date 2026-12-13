@@ -382,7 +382,8 @@
 "workspace.alert_hour_before" = "1 hour before";
 "workspace.kind_time_block" = "Time block (linked task)";
 "workspace.kind_event" = "Standalone event";
-"workspace.notes_placeholder" = "Notes...";
+"workspace.notes_placeholder" = "Notes · Paste images, files or links";
+"workspace.notes_limit" = "Attachments must total 20 MB or less.";
 "workspace.unschedule" = "Unschedule";
 "workspace.delete_event" = "Delete event";
 "workspace.save" = "Save";

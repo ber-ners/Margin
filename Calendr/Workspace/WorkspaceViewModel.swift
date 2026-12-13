@@ -615,10 +615,11 @@ final class WorkspaceViewModel {
         case .timeBlock(let block):
             unscheduleTimeBlock(blockId: block.id)
         case .event(let event):
+            guard let files = try? dataProvider.noteFiles(for: item) else { return }
             dataProvider.deleteEvent(id: event.id)
             withUndoStep(named: "Delete Event") {
                 undoManager.registerUndo(withTarget: self) { target in
-                    target.restoreEventWithUndo(event)
+                    target.restoreEventWithUndo(event, files: files)
                 }
             }
         case .focusSession(let focus):
@@ -648,25 +649,16 @@ final class WorkspaceViewModel {
         startDate: Date,
         endDate: Date,
         notes: String?,
-        alertOffset: TimeInterval? = nil
-    ) {
+        alertOffset: TimeInterval? = nil,
+        files: [NoteFile]? = nil
+    ) throws {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { throw LocalStoreError.unsupportedEdit }
         switch item {
-        case .timeBlock(let block):
-            dataProvider.updateTask(id: block.taskId, title: trimmed, notes: notes, listId: listId, dueDate: nil)
-            dataProvider.moveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate)
-            dataProvider.updateTimeBlockAlert(id: block.id, alertOffset: alertOffset)
-        case .event(let event):
-            dataProvider.updateEvent(
-                id: event.id,
-                title: trimmed,
-                listId: listId,
-                startDate: startDate,
-                endDate: endDate,
-                notes: notes,
-                alertOffset: .some(alertOffset)
-            )
+        case .timeBlock, .event:
+            let edit = CalendarItemEdit(title: trimmed, listId: listId, start: startDate, end: endDate,
+                                        notes: notes, alert: alertOffset, files: files)
+            try dataProvider.saveDetails(edit, for: item)
         case .focusSession(let focus):
             guard !focus.isActive,
                   var existing = try? focusStore?.allSessions().first(where: { $0.id == focus.id })
@@ -676,7 +668,7 @@ final class WorkspaceViewModel {
             existing.startDate = startDate
             existing.endDate = endDate
             existing.updatedAt = dateProvider.now
-            try? focusStore?.update(existing)
+            try focusStore?.update(existing)
         }
     }
 
@@ -694,16 +686,17 @@ final class WorkspaceViewModel {
 
     private func registerUndoCreateEvent(_ event: WorkspaceCalendarEventItem) {
         undoManager.registerUndo(withTarget: self) { target in
+            guard let files = try? target.dataProvider.noteFiles(for: .event(event)) else { return }
             target.dataProvider.deleteEvent(id: event.id)
             target.undoManager.registerUndo(withTarget: target) { inner in
-                inner.restoreEventWithUndo(event)
+                inner.restoreEventWithUndo(event, files: files)
             }
         }
         undoManager.setActionName("Create Event")
     }
 
-    private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem) {
-        dataProvider.restoreEvent(event)
+    private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
+        dataProvider.restoreEvent(event, files: files)
         registerUndoCreateEvent(event)
     }
 

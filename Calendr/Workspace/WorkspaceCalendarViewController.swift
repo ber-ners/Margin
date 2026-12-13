@@ -744,19 +744,28 @@ final class WorkspaceCalendarViewController: NSViewController {
     private func showItemInspectorPopover(for item: WorkspaceCalendarItem, anchorRect: NSRect) {
         let popover = NSPopover()
         popover.behavior = .transient
+        let files: [NoteFile]
+        do {
+            files = try viewModel.dataProvider.noteFiles(for: item)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
         let vc = CalendarItemInspectorViewController(
             item: item,
+            files: files,
             lists: currentLists,
             calendar: viewModel.dateProvider.calendar,
-            onSave: { [weak self, weak popover] title, listId, start, end, notes, alertOffset in
-                self?.viewModel.updateCalendarItemDetails(
+            onSave: { [weak self, weak popover] title, listId, start, end, notes, alertOffset, files in
+                try self?.viewModel.updateCalendarItemDetails(
                     item,
                     title: title,
                     listId: listId,
                     startDate: start,
                     endDate: end,
                     notes: notes,
-                    alertOffset: alertOffset
+                    alertOffset: alertOffset,
+                    files: files
                 )
                 popover?.close()
             },
@@ -1131,7 +1140,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
     private let item: WorkspaceCalendarItem
     private let lists: [WorkspaceListItem]
     private let calendar: Calendar
-    private let onSave: (String, UUID, Date, Date, String?, TimeInterval?) -> Void
+    private let onSave: (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void
     private let onDelete: () -> Void
 
     private let titleField = NSTextField()
@@ -1139,16 +1148,18 @@ private final class CalendarItemInspectorViewController: NSViewController {
     private let startPicker = NSDatePicker()
     private let endPicker = NSDatePicker()
     private let alertPopup = NSPopUpButton()
-    private let notesField = NSTextField()
+    private let notesField: WorkspaceNotesEditor
 
     init(
         item: WorkspaceCalendarItem,
+        files: [NoteFile],
         lists: [WorkspaceListItem],
         calendar: Calendar,
-        onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?) -> Void,
+        onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void,
         onDelete: @escaping () -> Void
     ) {
         self.item = item
+        notesField = WorkspaceNotesEditor(notes: item.notes, files: files)
         self.lists = lists
         self.calendar = calendar
         self.onSave = onSave
@@ -1197,8 +1208,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
 
         WorkspaceAlertPreset.populate(alertPopup, selectedOffset: item.alertOffset)
 
-        notesField.stringValue = item.notes ?? ""
-        notesField.placeholderString = Strings.Workspace.notesPlaceholder
+        notesField.isHidden = item.isFocusSession
 
         let deleteTitle: String
         if item.isTimeBlock {
@@ -1222,6 +1232,13 @@ private final class CalendarItemInspectorViewController: NSViewController {
             .with(spacing: 8)
         view.addSubview(stack)
         stack.edges(equalTo: view, margins: .init(horizontal: 14, vertical: 14))
+        notesField.onResize = { [weak self, weak stack] in
+            guard let self, let stack else { return }
+            let size = NSSize(width: 306, height: stack.fittingSize.height + 28)
+            self.view.setFrameSize(size)
+            self.preferredContentSize = size
+        }
+        notesField.onResize?()
     }
 
     @objc private func handleSave() {
@@ -1229,9 +1246,19 @@ private final class CalendarItemInspectorViewController: NSViewController {
         let listId = lists.indices.contains(selectedIdx) ? lists[selectedIdx].id : item.listId
         let start = startPicker.dateValue
         let end = max(start.addingTimeInterval(300), endPicker.dateValue)
-        let notes = notesField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = notesField.editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let alertOffset = WorkspaceAlertPreset.selectedOffset(in: alertPopup)
-        onSave(titleField.stringValue, listId, start, end, notes.isEmpty ? nil : notes, alertOffset)
+        guard !titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            view.window?.makeFirstResponder(titleField)
+            NSSound.beep()
+            return
+        }
+        do {
+            try onSave(titleField.stringValue, listId, start, end, notes.isEmpty ? nil : notes, alertOffset,
+                       notesField.changedFiles)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     @objc private func handleDelete() {

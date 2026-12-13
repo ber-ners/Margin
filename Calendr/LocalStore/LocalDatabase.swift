@@ -33,11 +33,20 @@ final class LocalDatabase {
         try execute("PRAGMA foreign_keys = ON")
         try inTransaction { db in
             switch try db.rows("PRAGMA user_version").first {
-            case "2": return
+            case "2": break
             case "1": try db.migrateFocusSessions()
             case "0": try db.migrate()
             default: throw LocalStoreError.unsupportedSchema
             }
+            // Additive to v2. Keep binary note data out of calendar range queries.
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS note_files (
+                    task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+                    event_id TEXT UNIQUE REFERENCES events(id) ON DELETE CASCADE,
+                    contents BLOB NOT NULL,
+                    CHECK ((task_id IS NULL) != (event_id IS NULL))
+                )
+                """)
         }
     }
 
@@ -110,20 +119,54 @@ final class LocalDatabase {
     }
 
     func rows(_ sql: String, _ values: [String] = []) throws -> [String] {
+        try query(sql, values) { sqlite3_column_text($0, 0).map { String(cString: $0) } }
+    }
+
+    func noteFiles(task: Bool, id: UUID) throws -> [NoteFile] {
+        let column = task ? "task_id" : "event_id"
+        let data: [Data] = try query("SELECT contents FROM note_files WHERE \(column)=?", [id.uuidString]) {
+            guard let bytes = sqlite3_column_blob($0, 0) else { throw LocalStoreError.unsupportedEdit }
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes($0, 0)))
+        }
+        guard let contents = data.first else { return [] }
+        return try PropertyListDecoder().decode([NoteFile].self, from: contents)
+    }
+
+    // Called inside the same transaction as the owning record.
+    func saveNoteFiles(_ files: [NoteFile], task: Bool, id: UUID) throws {
+        let column = task ? "task_id" : "event_id"
+        if files.isEmpty {
+            try execute("DELETE FROM note_files WHERE \(column)=?", [id.uuidString])
+        } else {
+            let data = try PropertyListEncoder().encode(files)
+            let _: [String] = try query("INSERT OR REPLACE INTO note_files(\(column),contents) VALUES (?,?)",
+                                        [id.uuidString], blob: data) { _ in nil }
+        }
+    }
+
+    private func query<T>(_ sql: String, _ values: [String], blob: Data? = nil,
+                          read: (OpaquePointer) throws -> T?) throws -> [T] {
         try lock.withLock {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             func failure() -> LocalStoreError { .database(String(cString: sqlite3_errmsg(handle))) }
-            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { throw failure() }
+            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
             for (offset, value) in values.enumerated() {
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
                 guard sqlite3_bind_text(statement, Int32(offset + 1), value, -1, transient) == SQLITE_OK else { throw failure() }
             }
-            var result: [String] = []
+            if let blob {
+                let status = blob.withUnsafeBytes {
+                    sqlite3_bind_blob(statement, Int32(values.count + 1), $0.baseAddress, Int32($0.count),
+                                      unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                }
+                guard status == SQLITE_OK else { throw failure() }
+            }
+            var result: [T] = []
             while true {
                 switch sqlite3_step(statement) {
                 case SQLITE_ROW:
-                    if let text = sqlite3_column_text(statement, 0) { result.append(String(cString: text)) }
+                    if let value = try read(statement) { result.append(value) }
                 case SQLITE_DONE: return result
                 default: throw failure()
                 }
