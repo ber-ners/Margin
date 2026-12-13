@@ -432,7 +432,7 @@ final class TimelineCanvasView: NSView {
 
         for hour in 0...TimelineLayout.totalHours {
             let y = CGFloat(hour) * hourHeight
-            MarginTheme.gridLineColor(isDark: isDark, major: true).setStroke()
+            MarginTheme.gridLineColor(isDark: isDark, major: true).withAlphaComponent(0.08).setStroke()
             let line = NSBezierPath()
             line.lineWidth = 1
             line.move(to: NSPoint(x: TimelineLayout.rulerWidth, y: y + 0.5))
@@ -454,7 +454,7 @@ final class TimelineCanvasView: NSView {
     }
 
     private func drawDayDividers(isDark: Bool, columnFrames: [CGRect]) {
-        MarginTheme.gridLineColor(isDark: isDark, major: true).setStroke()
+        MarginTheme.gridLineColor(isDark: isDark, major: false).setStroke()
         let boundaries = [TimelineLayout.rulerWidth] + columnFrames.filter { $0.width > 0 }.map(\.maxX)
         for x in boundaries {
             let path = NSBezierPath()
