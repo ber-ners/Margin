@@ -57,7 +57,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             dataProvider.lists,
             calendar
         )
-        .map { state, sessions, blocks, lists, cal in
+        .map { [dateProvider] state, sessions, blocks, lists, cal in
             Self.makeSnapshot(
                 period: state.0,
                 selected: state.1,
@@ -65,7 +65,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 sessions: sessions,
                 blocks: blocks,
                 lists: lists,
-                now: self.dateProvider.now,
+                now: dateProvider.now,
                 calendar: cal
             )
         }
@@ -114,6 +114,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         now: Date,
         calendar: Calendar
     ) -> AnalyticsSnapshot {
+        let sessions = sessions + completedTaskSessions(blocks: blocks, sessions: sessions, now: now)
         let range = self.range(for: period, selected: selected, calendar: calendar)
         let categories = self.categories(from: lists)
         let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
@@ -266,6 +267,29 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             heatmap: heatmap,
             daily: daily
         )
+    }
+
+    /// Completed scheduled tasks count as effective time even when no Pomodoro
+    /// ran. They are derived on the fly (never persisted), clipped to `now`, and
+    /// skipped when a real focus session for the same task already covers them,
+    /// so the same work is not counted twice.
+    private static func completedTaskSessions(
+        blocks: [WorkspaceTimeBlockItem], sessions: [FocusSession], now: Date
+    ) -> [FocusSession] {
+        blocks.compactMap { block in
+            guard block.isCompleted else { return nil }
+            let end = min(block.endDate, now)
+            guard end > block.startDate else { return nil }
+            let covered = sessions.contains {
+                $0.taskId == block.taskId && $0.endDate > block.startDate && $0.startDate < end
+            }
+            guard !covered else { return nil }
+            return FocusSession(
+                id: block.id, taskId: block.taskId, listId: block.listId,
+                taskTitle: block.title, startDate: block.startDate, endDate: end,
+                source: .manual, createdAt: block.startDate, updatedAt: block.startDate
+            )
+        }
     }
 
     private static func overlap(
