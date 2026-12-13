@@ -128,15 +128,7 @@ final class EdgeDockController: NSObject {
         pointerTracker.onRailClick = { [weak self] point in self?.clickRail(at: point) }
         pointerTracker.onRailDrag = { [weak self] start, point, ended in self?.dragRail(from: start, to: point, ended: ended) }
         railPanel.railView.onSelectModule = { [weak self] index in self?.selectCell(index) }
-        railPanel.railView.onSelectStat = { [weak self] kind in
-            let period: AnalyticsPeriod
-            switch kind {
-            case .todayFocus: period = .day
-            case .weekFocus: period = .week
-            case .monthFocus: period = .month
-            }
-            self?.onOpenAnalytics?(period)
-        }
+        railPanel.railView.onSelectStat = { [weak self] kind in self?.selectStat(kind) }
 
         fullScreenMonitor.screen = { [weak self] in self?.activeScreen }
         fullScreenMonitor.onSample = { [weak self] isFullScreen in self?.fullScreenDidChange(isFullScreen) }
@@ -822,8 +814,30 @@ final class EdgeDockController: NSObject {
         let local = ScreenPlacement.convertToTopLeft(point, relativeTo: screen.frame)
         let relative = CGPoint(x: local.x - layout.rail.frame.minX, y: local.y - layout.rail.frame.minY)
         guard layout.railPath.contains(relative),
-              let index = EdgeDockGeometry.cellAt(point: local, railBounds: layout.rail, cellCount: modules.count, metrics: metrics) else { return }
-        selectCell(index)
+              let index = EdgeDockGeometry.cellAt(
+                  point: local, railBounds: layout.rail,
+                  cellCount: layout.rail.cells.kinds.count, metrics: metrics
+              ) else { return }
+        if modules.indices.contains(index) {
+            selectCell(index)
+        } else if let kind = statKind(at: index) {
+            selectStat(kind)
+        }
+    }
+
+    /// Maps a rail cell index past the module cells to its focus stat kind.
+    private func statKind(at index: Int) -> EdgeDockStatKind? {
+        EdgeDockStatKind.at(railIndex: index, moduleCount: modules.count)
+    }
+
+    private func selectStat(_ kind: EdgeDockStatKind) {
+        let period: AnalyticsPeriod
+        switch kind {
+        case .todayFocus: period = .day
+        case .weekFocus: period = .week
+        case .monthFocus: period = .month
+        }
+        onOpenAnalytics?(period)
     }
 
     private func dragRail(from start: CGPoint, to point: CGPoint, ended: Bool) {

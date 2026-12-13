@@ -24,6 +24,12 @@ enum EdgeDockStatKind: String, CaseIterable, Equatable, Sendable {
     case todayFocus
     case weekFocus
     case monthFocus
+
+    /// Resolves a rail cell index that follows `moduleCount` module cells to its stat kind.
+    /// Indices inside the module range return nil so callers never turn a module into a stat.
+    static func at(railIndex: Int, moduleCount: Int) -> EdgeDockStatKind? {
+        allCases[safe: railIndex - moduleCount]
+    }
 }
 
 struct EdgeDockStatItem: Identifiable, Equatable {
