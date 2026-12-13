@@ -7,6 +7,7 @@
 //  Public macOS APIs only.
 //
 
+import AppKit
 import Foundation
 import RxSwift
 
@@ -27,6 +28,20 @@ struct PomodoroSnapshot: Equatable {
     let plannedEndDate: Date?
 }
 
+/// Minimal seam for timer scheduling so tests can fire ticks deterministically.
+protocol PomodoroScheduling: AnyObject {
+    func schedule(interval: TimeInterval, repeats: Bool, with fire: @escaping (Timer) -> Void) -> Timer
+}
+
+final class RunLoopPomodoroScheduler: PomodoroScheduling {
+    func schedule(interval: TimeInterval, repeats: Bool, with fire: @escaping (Timer) -> Void) -> Timer {
+        let timer = Timer(timeInterval: interval, repeats: repeats, block: fire)
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+}
+
 final class PomodoroTimer {
 
     static let minDurationMinutes = 5
@@ -40,7 +55,12 @@ final class PomodoroTimer {
 
     private let recorder: FocusRecording
     private let now: () -> Date
+    private let defaults: UserDefaults
+    private let notificationCenter: NotificationCenter
+    private let workspace: NSWorkspace
+    private let timerScheduler: PomodoroScheduling
     private let subject: BehaviorSubject<PomodoroSnapshot>
+    private let disposeBag = DisposeBag()
     private var timer: Timer?
     private var deadline: Date?
     private var segmentStartDate: Date?
@@ -54,15 +74,23 @@ final class PomodoroTimer {
     init(
         recorder: FocusRecording,
         focusDuration: TimeInterval? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default,
+        workspace: NSWorkspace = .shared,
+        timerScheduler: PomodoroScheduling = RunLoopPomodoroScheduler()
     ) {
         self.recorder = recorder
         self.now = now
+        self.defaults = defaults
+        self.notificationCenter = notificationCenter
+        self.workspace = workspace
+        self.timerScheduler = timerScheduler
         let resolvedDuration: TimeInterval
         if let focusDuration {
             resolvedDuration = max(60, focusDuration)
         } else {
-            let saved = UserDefaults.standard.integer(forKey: Self.durationDefaultsKey)
+            let saved = defaults.integer(forKey: Self.durationDefaultsKey)
             let minutes = saved > 0 ? Self.clampedDurationMinutes(saved) : Self.defaultDurationMinutes
             resolvedDuration = TimeInterval(minutes * 60)
         }
@@ -70,10 +98,54 @@ final class PomodoroTimer {
         self.remaining = resolvedDuration
         self.subject = BehaviorSubject(value: Self.idleSnapshot(duration: resolvedDuration))
         state = subject.asObservable()
+        observeLifecycle()
     }
 
     deinit {
         timer?.invalidate()
+    }
+
+    // MARK: - Lifecycle
+
+    private func observeLifecycle() {
+        notificationCenter.rx.notification(NSWorkspace.willSleepNotification)
+            .subscribe(onNext: { [weak self] _ in self?.pause(at: self?.now()) })
+            .disposed(by: disposeBag)
+        notificationCenter.rx.notification(NSWorkspace.didWakeNotification)
+            .subscribe(onNext: { [weak self] _ in self?.reconcileAfterWake() })
+            .disposed(by: disposeBag)
+        notificationCenter.rx.notification(NSApplication.willTerminateNotification)
+            .subscribe(onNext: { [weak self] _ in self?.flushOnTermination() })
+            .disposed(by: disposeBag)
+    }
+
+    private func pause(at date: Date?) {
+        guard let date, let sessionId, let deadline else { return }
+        let end = min(date, deadline)
+        remaining = max(0, deadline.timeIntervalSince(end))
+        if timer != nil { recorder.pause(sessionId: sessionId, at: end) }
+        segmentStartDate = nil
+        self.deadline = nil
+        stopTicking()
+        publish()
+    }
+
+    private func reconcileAfterWake() {
+        // Sleep pauses the segment at the sleep timestamp; a late wake tick
+        // must never turn the sleeping interval into focus time.
+        guard deadline == nil, sessionId != nil, timer == nil, remaining > 0 else { return }
+        segmentStartDate = nil
+        publish()
+    }
+
+    private func flushOnTermination() {
+        guard let sessionId else { return }
+        let date = now()
+        let end = deadline.map { min(date, $0) } ?? date
+        if timer != nil || (segmentStartDate != nil && end > segmentStartDate!) {
+            recorder.stop(sessionId: sessionId, at: end)
+        }
+        clearSession()
     }
 
     // MARK: - Controls
@@ -83,7 +155,7 @@ final class PomodoroTimer {
         let clamped = Self.clampedDurationMinutes(minutes)
         focusDuration = TimeInterval(clamped * 60)
         remaining = focusDuration
-        UserDefaults.standard.set(clamped, forKey: Self.durationDefaultsKey)
+        defaults.set(clamped, forKey: Self.durationDefaultsKey)
         publish()
     }
 
@@ -107,14 +179,8 @@ final class PomodoroTimer {
     }
 
     func pause() {
-        guard let sessionId, let deadline, timer != nil else { return }
-        let date = now()
-        remaining = max(0, deadline.timeIntervalSince(date))
-        recorder.pause(sessionId: sessionId, at: date)
-        self.segmentStartDate = nil
-        self.deadline = nil
-        stopTicking()
-        publish()
+        guard sessionId != nil, deadline != nil else { return }
+        pause(at: now())
     }
 
     func resume() {
@@ -130,14 +196,11 @@ final class PomodoroTimer {
 
     func reset() {
         if let sessionId, timer != nil || remaining < focusDuration {
-            recorder.stop(sessionId: sessionId, at: now())
+            let date = now()
+            recorder.stop(sessionId: sessionId, at: deadline.map { min(date, $0) } ?? date)
         }
         stopTicking()
-        sessionId = nil
-        taskId = nil
-        listId = nil
-        taskTitle = nil
-        segmentStartDate = nil
+        clearSession()
         remaining = focusDuration
         deadline = nil
         publish()
@@ -156,13 +219,10 @@ final class PomodoroTimer {
     // MARK: - Ticking
 
     private func startTicking() {
-        timer?.invalidate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        stopTicking()
+        timer = timerScheduler.schedule(interval: 1, repeats: true) { [weak self] _ in
             self?.tick()
         }
-        timer.tolerance = 0.05
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     private func stopTicking() {
@@ -170,23 +230,30 @@ final class PomodoroTimer {
         timer = nil
     }
 
-    @objc private func tick() {
+    @objc func tick() {
         guard let deadline else { return }
-        let left = deadline.timeIntervalSince(now())
+        let current = now()
+        let left = deadline.timeIntervalSince(current)
         if left <= 0 {
-            if let sessionId { recorder.stop(sessionId: sessionId, at: now()) }
+            // Late ticks must never persist time beyond the planned deadline.
+            if let sessionId { recorder.stop(sessionId: sessionId, at: deadline) }
             stopTicking()
-            self.sessionId = nil
-            self.taskId = nil
-            self.listId = nil
-            self.taskTitle = nil
-            self.segmentStartDate = nil
-            self.deadline = nil
-            self.remaining = focusDuration
+            clearSession()
+            remaining = focusDuration
         } else {
             remaining = left
         }
         publish()
+    }
+
+    private func clearSession() {
+        stopTicking()
+        sessionId = nil
+        taskId = nil
+        listId = nil
+        taskTitle = nil
+        segmentStartDate = nil
+        deadline = nil
     }
 
     private func publish() {

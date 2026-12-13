@@ -13,20 +13,31 @@ import RxSwift
 final class FocusStore: FocusStoring, FocusRecording {
 
     private let store: LocalWorkspaceStore
+    private let disposeBag = DisposeBag()
+    private let sessionsSubject = BehaviorSubject<[FocusSession]>(value: [])
 
     init(store: LocalWorkspaceStore) {
         self.store = store
+        bindSessions()
+    }
+
+    private func bindSessions() {
+        store.focusSessions
+            .map { $0.map(\.asFocusSession) }
+            .distinctUntilChanged()
+            .catch { error in
+                NSLog("Margin focus session stream failed: %@", error.localizedDescription)
+                return .just([])
+            }
+            .observe(on: MainScheduler.instance)
+            .share(replay: 1)
+            .subscribe(onNext: { [weak self] in self?.sessionsSubject.onNext($0) })
+            .disposed(by: disposeBag)
     }
 
     // MARK: - FocusStoring
 
-    var sessions: Observable<[FocusSession]> {
-        store.focusSessions
-            .map { $0.map(\.asFocusSession) }
-            .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
-            .share(replay: 1)
-    }
+    var sessions: Observable<[FocusSession]> { sessionsSubject.asObservable() }
 
     func allSessions() throws -> [FocusSession] {
         try store.allFocusSessions().map(\.asFocusSession)
@@ -54,16 +65,18 @@ final class FocusStore: FocusStoring, FocusRecording {
     }
 
     func update(_ session: FocusSession) throws {
-        let existing = try store.record(LocalFocusSession.self, session.id)
-        var local = existing
-        local.taskId = session.taskId
-        local.listId = session.listId
-        local.taskTitle = session.taskTitle
-        local.startDate = session.startDate
-        local.endDate = session.endDate
-        local.source = session.source
-        local.updatedAt = session.updatedAt
-        try store.updateFocusSession(local)
+        try store.mutate {
+            let existing = try store.record(LocalFocusSession.self, session.id)
+            var local = existing
+            local.taskId = session.taskId
+            local.listId = session.listId
+            local.taskTitle = session.taskTitle
+            local.startDate = session.startDate
+            local.endDate = session.endDate
+            local.source = session.source
+            local.updatedAt = session.updatedAt
+            try store.updateFocusSession(local)
+        }
     }
 
     func delete(id: UUID) throws {
@@ -86,7 +99,8 @@ final class FocusStore: FocusStoring, FocusRecording {
             createdAt: date,
             updatedAt: date
         )
-        try? store.createFocusSession(segment)
+        do { try store.createFocusSession(segment) }
+        catch { logWriteFailure(error) }
         return groupId
     }
 
@@ -107,7 +121,14 @@ final class FocusStore: FocusStoring, FocusRecording {
             createdAt: date,
             updatedAt: date
         )
-        try? store.createFocusSession(segment)
+        do {
+            try store.mutate {
+                let existing = try store.focusSessions(groupId: sessionId)
+                guard existing.contains(where: { $0.id == template.id }),
+                      !existing.contains(where: { $0.endDate == $0.startDate }) else { return }
+                try store.createFocusSession(segment)
+            }
+        } catch { logWriteFailure(error) }
     }
 
     func stop(sessionId: UUID, at date: Date) {
@@ -134,27 +155,45 @@ final class FocusStore: FocusStoring, FocusRecording {
             createdAt: max(start, end),
             updatedAt: max(start, end)
         )
-        try? store.createFocusSession(segment)
+        do { try store.createFocusSession(segment) }
+        catch { logWriteFailure(error) }
         return groupId
     }
 
     // MARK: - Segment helpers
 
     private func segments(groupId: UUID) -> [LocalFocusSession] {
-        ((try? store.allFocusSessions()) ?? []).filter { $0.groupId == groupId }
+        do { return try store.focusSessions(groupId: groupId) }
+        catch {
+            logWriteFailure(error)
+            return []
+        }
     }
 
     private func closeOpenSegment(groupId: UUID, at date: Date) {
-        guard var open = segments(groupId: groupId)
-            .filter({ $0.endDate == $0.startDate })
-            .max(by: { $0.startDate < $1.startDate })
-        else { return }
-        open.endDate = max(open.startDate, date)
-        open.updatedAt = date
-        try? store.updateFocusSession(open)
+        do {
+            try store.mutate {
+                guard let open = try store.focusSessions(groupId: groupId)
+                    .filter({ $0.endDate == $0.startDate })
+                    .max(by: { $0.startDate < $1.startDate }) else { return }
+                let end = max(open.startDate, date)
+                if end > open.startDate {
+                    var updated = open
+                    updated.endDate = end
+                    updated.updatedAt = date
+                    try store.updateFocusSession(updated)
+                } else {
+                    try store.deleteFocusSession(id: open.id)
+                }
+            }
+        } catch { logWriteFailure(error) }
     }
 
     private func lastSegment(groupId: UUID) -> LocalFocusSession? {
         segments(groupId: groupId).max { $0.startDate < $1.startDate }
+    }
+
+    private func logWriteFailure(_ error: Error) {
+        NSLog("Margin focus session write failed: %@", error.localizedDescription)
     }
 }
