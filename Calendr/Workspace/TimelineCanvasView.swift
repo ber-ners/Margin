@@ -37,6 +37,9 @@ final class TimelineCanvasView: NSView {
 
     private var days: [Date] = []
     private var items: [WorkspaceCalendarItem] = []
+    private var linkedTimer: WorkspaceFocusBlockItem?
+    // Invalidate both the old and new selection shadows on every reflow frame.
+    private static let drawingOutset: CGFloat = 14
 
     func configure(days: [Date], items: [WorkspaceCalendarItem], calendar: Calendar, weights: [CGFloat]) {
         let geometryChanged = self.days != days || self.calendar != calendar || columnWeights != weights
@@ -294,6 +297,8 @@ final class TimelineCanvasView: NSView {
             projected.append(dragPreview)
         }
         projected.append(contentsOf: dropPlan.map(WorkspaceCalendarItem.timeBlock))
+        linkedTimer = TimelineLayout.linkedTimer(in: projected)
+        if linkedTimer != nil { projected.removeAll { $0.isActiveFocus } }
         let positionedItems = TimelineLayout.layout(
             items: projected,
             days: days,
@@ -347,7 +352,7 @@ final class TimelineCanvasView: NSView {
                 let dirty = (displayedFrames[id] ?? frame).union(frame)
                 displayedFrames[id] = frame
                 displayedAlpha[id] = MarginMotion.lerp(alphas[id] ?? 0, targets[id] == nil ? 0 : 1, t)
-                setNeedsDisplay(dirty.offsetBy(dx: contentOffsetX, dy: 0).insetBy(dx: -2, dy: -2))
+                setNeedsDisplay(dirty.offsetBy(dx: contentOffsetX, dy: 0).insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset))
             }
         }, completion: { [weak self] in
             guard let self else { return }
@@ -373,6 +378,8 @@ final class TimelineCanvasView: NSView {
         if workspaceAppearance == .opaque {
             MarginTheme.canvasBackground(isDark: isDark).setFill()
             dirtyRect.fill()
+        } else {
+            NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         }
 
         let columnFrames = TimelineLayout.dayColumnFrames(
@@ -393,6 +400,9 @@ final class TimelineCanvasView: NSView {
         let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight)
         drawHourGrid(isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
         drawDayDividers(isDark: isDark, columnFrames: columnFrames)
+        if let todayIndex, columnFrames.indices.contains(todayIndex) {
+            drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
+        }
         let context = NSGraphicsContext.current?.cgContext
         context?.saveGState()
         context?.clip(to: CGRect(x: TimelineLayout.rulerWidth, y: 0,
@@ -401,13 +411,13 @@ final class TimelineCanvasView: NSView {
         context?.setAlpha(contentAlpha)
 
         drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0))
+        if let linkedTimer {
+            drawTimerRail(linkedTimer, columns: columnFrames)
+        }
         if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
             drawDragTime(preview, isDark: isDark)
         }
         context?.restoreGState()
-        if let todayIndex, columnFrames.indices.contains(todayIndex) {
-            drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
-        }
 
         if let preview = selectionPreview {
             drawPreview(preview, isDark: isDark, hourHeight: hourHeight, columnFrames: columnFrames)
@@ -452,6 +462,20 @@ final class TimelineCanvasView: NSView {
             path.move(to: NSPoint(x: x + 0.5, y: 0))
             path.line(to: NSPoint(x: x + 0.5, y: bounds.height))
             path.stroke()
+        }
+    }
+
+    // Keep the entire interval visible, including overtime past the task or midnight.
+    private func drawTimerRail(_ timer: WorkspaceFocusBlockItem, columns: [CGRect]) {
+        for (index, date) in days.enumerated() where columns.indices.contains(index) {
+            let column = columns[index]
+            guard column.width >= 10, let day = calendar.dateInterval(of: .day, for: date),
+                  timer.startDate < day.end, timer.endDate > day.start else { continue }
+            let y = TimelineLayout.yOffset(for: max(timer.startDate, day.start), dayStart: day.start)
+            let end = TimelineLayout.yOffset(for: min(timer.endDate, day.end), dayStart: day.start)
+            let rail = CGRect(x: column.maxX - 7, y: y, width: 5, height: max(3, end - y))
+            MarginTheme.pomodoroGreen.setFill()
+            NSBezierPath(roundedRect: rail, xRadius: 2.5, yRadius: 2.5).fill()
         }
     }
 
@@ -502,7 +526,7 @@ final class TimelineCanvasView: NSView {
             guard let self else { return }
             lift = 1 - t
             for (key, item) in renderedItems where ids.contains(item.id) {
-                if let rect = displayedFrames[key] { setNeedsDisplay(rect.insetBy(dx: -9, dy: -9)) }
+                if let rect = displayedFrames[key] { setNeedsDisplay(rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset)) }
             }
         }, completion: { [weak self] in self?.settling.removeAll() })
     }
@@ -512,7 +536,7 @@ final class TimelineCanvasView: NSView {
         for id in renderOrder {
             guard let item = renderedItems[id], let rect = displayedFrames[id] else { continue }
             let alpha = (displayedAlpha[id] ?? 1) * contentAlpha * min(1, rect.width / 16)
-            guard alpha > 0.01, rect.insetBy(dx: -9, dy: -9).intersects(dirtyRect) else { continue }
+            guard alpha > 0.01, rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset).intersects(dirtyRect) else { continue }
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
             defer { NSGraphicsContext.current?.cgContext.restoreGState() }

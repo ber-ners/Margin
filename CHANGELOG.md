@@ -12,6 +12,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 ## [Unreleased]
 
 - Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.
+- Show overlapping live Pomodoro sessions as a green rail beside their scheduled task and repaint the full selection glow during calendar reflow.
 - Color Time Analytics trend plan bars with each list's own color and render actual focus as one green bar, so scheduled work and real focus are visually distinct.
 - Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
 - Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.

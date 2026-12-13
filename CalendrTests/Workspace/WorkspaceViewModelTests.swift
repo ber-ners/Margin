@@ -91,6 +91,32 @@ struct WorkspaceViewModelTests {
         #expect(rows.first?.sessions.first?.id == block.id)
     }
 
+    @Test @MainActor func liveFocusKeepsItsOwnTaskFullWidth() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now, duration: 5400))
+        let item = WorkspaceCalendarItem.timeBlock(block)
+        var timer = WorkspaceFocusBlockItem(id: UUID(), listId: task.listId, taskId: task.id,
+                                            title: task.title, startDate: dates.now.addingTimeInterval(1500),
+                                            endDate: dates.now.addingTimeInterval(3000), isActive: true, notes: nil)
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 180, height: 1440))
+        func width(_ items: [WorkspaceCalendarItem]) throws -> CGFloat {
+            canvas.configure(days: [dates.now], items: items, calendar: dates.calendar, weights: [1])
+            return try #require(canvas.frame(forItemId: item.id)).width
+        }
+        let original = try width([item])
+        #expect(try width([item, .focusSession(timer)]) == original)
+        timer.isActive = false
+        #expect(try width([item, .focusSession(timer)]) < original)
+        timer.isActive = true
+        timer.taskId = UUID()
+        #expect(try width([item, .focusSession(timer)]) < original)
+        timer.taskId = task.id
+        timer.startDate = block.endDate
+        timer.endDate = block.endDate.addingTimeInterval(1500)
+        #expect(TimelineLayout.linkedTimer(in: [item, .focusSession(timer)]) == nil)
+    }
+
     @Test func quickCaptureAndMultipleTimeBlocksPerTask() throws {
         let (provider, dateProvider, vm) = makeTestContext()
 

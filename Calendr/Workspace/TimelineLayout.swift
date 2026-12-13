@@ -42,6 +42,17 @@ enum TimelineLayout {
     static let totalHours: Int = 24
     static let totalHeight: CGFloat = CGFloat(totalHours) * defaultHourHeight
 
+    // The running timer describes the scheduled task itself. Only independent
+    // timers and saved (editable) focus records need a separate card.
+    static func linkedTimer(in items: [WorkspaceCalendarItem]) -> WorkspaceFocusBlockItem? {
+        guard case .focusSession(let timer)? = items.first(where: { $0.isActiveFocus }),
+              let taskId = timer.taskId else { return nil }
+        return items.contains { item in
+            guard case .timeBlock(let block) = item else { return false }
+            return block.taskId == taskId && block.startDate < timer.endDate && block.endDate > timer.startDate
+        } ? timer : nil
+    }
+
     static func cardFrame(column: CGRect, index: Int, count: Int, y: CGFloat, height: CGFloat) -> CGRect {
         let padding = min(4, column.width * 0.05)
         let gap = min(3, column.width / CGFloat(count) * 0.08)
