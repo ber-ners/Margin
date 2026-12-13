@@ -18,9 +18,12 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
     private let root = AppearanceObservingView()
     private let statsHeader: StatsHeaderView
+    private let divider1 = NSView()
     private let middle = NSView()
     private let trend: TrendChartView
+    private let midDivider = NSView()
     private let distribution: DistributionView
+    private let divider2 = NSView()
     private let bottom: BottomSwitcherView
 
     private let disposeBag = DisposeBag()
@@ -75,22 +78,60 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     // MARK: - Layout
 
     private func buildLayout() {
+        let initialDivider = AnalyticsPalette(isDark: MarginTheme.isDark()).hairline.cgColor
+        [divider1, midDivider, divider2].forEach {
+            $0.wantsLayer = true
+            $0.layer?.backgroundColor = initialDivider
+        }
         root.addSubview(statsHeader)
+        root.addSubview(divider1)
         root.addSubview(middle)
+        root.addSubview(divider2)
         root.addSubview(bottom)
         middle.addSubview(trend)
+        middle.addSubview(midDivider)
         middle.addSubview(distribution)
 
-        statsHeader.onPeriod = { [weak self] in self?.provider.setPeriod($0) }
-        statsHeader.onStep = { [weak self] in self?.provider.stepDay($0) }
-        statsHeader.onToday = { [weak self] in self?.provider.goToday() }
+        statsHeader.onPeriod = { [weak self] in
+            self?.highlightHour = nil
+            self?.provider.setPeriod($0)
+        }
+        statsHeader.onStep = { [weak self] delta in
+            guard let self else { return }
+            self.highlightHour = nil
+            self.stepByPeriod(delta)
+        }
+        statsHeader.onToday = { [weak self] in
+            guard let self else { return }
+            self.highlightHour = nil
+            self.provider.goToday()
+            if self.currentMode == .dailyLine {
+                self.bottom.dailyLineView.flashCurrentTime()
+            }
+        }
 
-        trend.onSelectDate = { [weak self] in self?.provider.selectDate($0) }
+        trend.onSelectDate = { [weak self] in
+            self?.highlightHour = nil
+            self?.provider.selectDate($0)
+        }
         distribution.onSelectCategory = { [weak self] in self?.provider.selectCategory($0) }
 
-        bottom.onModeChange = { [weak self] in self?.provider.setBottomMode($0) }
-        bottom.dailyLineHeaderView.onStep = { [weak self] in self?.provider.stepDay($0) }
-        bottom.dailyLineHeaderView.onToday = { [weak self] in self?.provider.goToday() }
+        bottom.onModeChange = { [weak self] mode in
+            if mode == .heatmap { self?.highlightHour = nil }
+            self?.provider.setBottomMode(mode)
+        }
+        bottom.dailyLineHeaderView.onStep = { [weak self] in
+            self?.highlightHour = nil
+            self?.provider.stepDay($0)
+        }
+        bottom.dailyLineHeaderView.onToday = { [weak self] in
+            guard let self else { return }
+            self.highlightHour = nil
+            self.provider.goToday()
+            if self.currentMode == .dailyLine {
+                self.bottom.dailyLineView.flashCurrentTime()
+            }
+        }
         bottom.heatmapView.onSelect = { [weak self] date, hour in
             guard let self else { return }
             self.highlightHour = hour
@@ -103,21 +144,28 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         super.viewDidLayout()
         let w = root.bounds.width
         let h = root.bounds.height
-        let inset: CGFloat = 12
+        let inset: CGFloat = 18
         let contentW = max(0, w - inset * 2)
 
-        let statsH: CGFloat = 150
-        let midH = min(178, max(118, h * 0.32))
-        let bottomY = statsH + midH + 10
-        let bottomH = max(0, h - bottomY - 6)
+        let statsH: CGFloat = 122
+        let midH = min(210, max(148, h * 0.34))
+        let statsY = max(0, h - statsH)
+        let div1Y = max(0, statsY - 12)
+        let midY = max(0, div1Y - 12 - midH)
+        let div2Y = max(0, midY - 12)
+        let bottomY: CGFloat = 12
+        let bottomH = max(0, div2Y - 12 - bottomY)
 
-        statsHeader.frame = NSRect(x: inset, y: 2, width: contentW, height: statsH)
-        middle.frame = NSRect(x: inset, y: statsH + 4, width: contentW, height: midH)
+        statsHeader.frame = NSRect(x: inset, y: statsY, width: contentW, height: statsH)
+        divider1.frame = NSRect(x: inset, y: div1Y, width: contentW, height: 1)
+        middle.frame = NSRect(x: inset, y: midY, width: contentW, height: midH)
+        divider2.frame = NSRect(x: inset, y: div2Y, width: contentW, height: 1)
         bottom.frame = NSRect(x: inset, y: bottomY, width: contentW, height: bottomH)
 
-        let gap: CGFloat = 16
-        let split = (contentW - gap) * 0.65
+        let gap: CGFloat = 24
+        let split = (contentW - gap) * 0.62
         trend.frame = NSRect(x: 0, y: 0, width: split, height: midH)
+        midDivider.frame = NSRect(x: split + gap / 2, y: 4, width: 1, height: max(0, midH - 8))
         distribution.frame = NSRect(x: split + gap, y: 0, width: max(0, contentW - split - gap), height: midH)
     }
 
@@ -133,31 +181,6 @@ final class AnalyticsWorkspaceViewController: NSViewController {
                 self.currentSelectedDate = s.selectedDate
                 self.currentFilter = s.filterCategoryId
                 self.render(animated: true)
-            })
-            .disposed(by: disposeBag)
-
-        provider.period
-            .subscribe(onNext: { [weak self] in
-                guard let self else { return }
-                self.currentPeriod = $0
-                self.render(animated: false)
-            })
-            .disposed(by: disposeBag)
-
-        provider.selectedDate
-            .subscribe(onNext: { [weak self] in
-                guard let self else { return }
-                self.updateDirection(for: $0)
-                self.currentSelectedDate = $0
-                self.render(animated: false)
-            })
-            .disposed(by: disposeBag)
-
-        provider.filterCategoryId
-            .subscribe(onNext: { [weak self] in
-                guard let self else { return }
-                self.currentFilter = $0
-                self.render(animated: false)
             })
             .disposed(by: disposeBag)
 
@@ -186,12 +209,29 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         // Keep the current-time marker fresh without replaying any data animation.
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard let self, self.currentMode == .dailyLine else { return }
-            self.bottom.dailyLineView.setNeedsDisplay(self.bottom.dailyLineView.bounds)
+            self.bottom.dailyLineView.updateNow(self.dateProvider.now)
         }
         RunLoop.main.add(timer!, forMode: .common)
     }
 
     // MARK: - Rendering
+
+    private func stepByPeriod(_ delta: Int) {
+        let calendar = dateProvider.calendar
+        let target: Date?
+        switch currentPeriod {
+        case .day:
+            target = calendar.date(byAdding: .day, value: delta, to: currentSelectedDate)
+        case .week:
+            target = calendar.date(byAdding: .day, value: delta * 7, to: currentSelectedDate)
+        case .month:
+            target = calendar.date(byAdding: .month, value: delta, to: currentSelectedDate)
+        }
+        guard let next = target else { return }
+        let todayStart = calendar.startOfDay(for: dateProvider.now)
+        let clamped = delta > 0 && next > todayStart ? todayStart : next
+        provider.selectDate(clamped)
+    }
 
     private func updateDirection(for date: Date) {
         if let last = lastDateForDirection {
@@ -203,13 +243,24 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     private func render(animated: Bool) {
         guard let s = snapshot, isViewLoaded else { return }
         MarginTheme.workspaceAppearance = currentAppearance
-        let palette = AnalyticsPalette(isDark: MarginTheme.isDark())
-        let isToday = dateProvider.isDateInToday(currentSelectedDate)
+        let palette = AnalyticsPalette(isDark: MarginTheme.isDark(view.effectiveAppearance))
+        let dividerColor = palette.hairline.cgColor
+        divider1.layer?.backgroundColor = dividerColor
+        midDivider.layer?.backgroundColor = dividerColor
+        divider2.layer?.backgroundColor = dividerColor
         let calendar = dateProvider.calendar
+        let isToday = dateProvider.isDateInToday(currentSelectedDate)
+        let todayStart = calendar.startOfDay(for: dateProvider.now)
+        let canStepForward: Bool = {
+            switch s.period {
+            case .day: return !isToday
+            case .week, .month: return s.range.end <= todayStart
+            }
+        }()
 
         statsHeader.updatePalette(palette)
         statsHeader.configure(snapshot: s, calendar: calendar, isToday: isToday,
-                              forward: forward, animated: animated)
+                              canStepForward: canStepForward, forward: forward, animated: animated)
         trend.configure(points: s.trend, period: currentPeriod, selectedDate: currentSelectedDate,
                         palette: palette, calendar: calendar, animated: animated)
         distribution.configure(distribution: s.distribution, filterCategoryId: currentFilter,

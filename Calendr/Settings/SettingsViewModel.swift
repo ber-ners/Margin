@@ -55,6 +55,7 @@ protocol CalendarSettings {
 protocol AppearanceSettings {
     var appearanceMode: Observable<AppearanceMode> { get }
     var workspaceAppearance: Observable<WorkspaceAppearance> { get }
+    var workspaceGlassOpacity: Observable<Int> { get }
     var popoverMaterial: Observable<PopoverMaterial> { get }
     var textScaling: Observable<Double> { get }
 }
@@ -63,6 +64,7 @@ protocol EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { get }
     var edgeDockShowLunar: Observable<Bool> { get }
     var edgeDockShowUndatedReminders: Observable<Bool> { get }
+    var edgeDockGlassOpacity: Observable<Int> { get }
 }
 
 /// General app settings for the dynamic Dock icon policy.
@@ -181,6 +183,7 @@ class SettingsViewModel:
     let eventDotsStyleObserver: AnyObserver<EventDotsStyle>
     let appearanceModeObserver: AnyObserver<AppearanceMode>
     let workspaceAppearanceObserver: AnyObserver<WorkspaceAppearance>
+    let workspaceGlassOpacityObserver: AnyObserver<Int>
     let toggleAutoCheckForUpdates: AnyObserver<Bool>
     let toggleIsPresented: AnyObserver<Bool>
     let toggleEdgeDockEnabled: AnyObserver<Bool>
@@ -191,6 +194,7 @@ class SettingsViewModel:
     let toggleEdgeDockShowLunar: AnyObserver<Bool>
     let toggleEdgeDockShowUndatedReminders: AnyObserver<Bool>
     let edgeDockEnabledModulesObserver: AnyObserver<[String]>
+    let edgeDockGlassOpacityObserver: AnyObserver<Int>
 
     // Observables
     let autoLaunch: Observable<Bool>
@@ -239,6 +243,7 @@ class SettingsViewModel:
     let edgeDockShowLunar: Observable<Bool>
     let edgeDockShowUndatedReminders: Observable<Bool>
     let edgeDockEnabledModules: Observable<[String]>
+    let edgeDockGlassOpacity: Observable<Int>
     let holidayCalendars: Observable<[String]>
     let showDeclinedEvents: Observable<Bool>
     let preserveSelectedDate: Observable<Bool>
@@ -262,6 +267,7 @@ class SettingsViewModel:
     let eventDotsStyle: Observable<EventDotsStyle>
     let appearanceMode: Observable<AppearanceMode>
     let workspaceAppearance: Observable<WorkspaceAppearance>
+    let workspaceGlassOpacity: Observable<Int>
     let autoCheckForUpdates: Observable<Bool>
     let isPresented: Observable<Bool>
 
@@ -346,6 +352,7 @@ class SettingsViewModel:
         eventDotsStyleObserver = localStorage.rx.observer(for: \.eventDotsStyle).mapObserver(\.rawValue)
         appearanceModeObserver = localStorage.rx.observer(for: \.appearanceMode).mapObserver(\.rawValue)
         workspaceAppearanceObserver = localStorage.rx.observer(for: \.workspaceAppearance).mapObserver(\.rawValue)
+        workspaceGlassOpacityObserver = localStorage.rx.observer(for: \.workspaceGlassOpacity)
         toggleAutoCheckForUpdates = localStorage.rx.observer(for: \.autoCheckForUpdates)
         toggleEdgeDockEnabled = localStorage.rx.observer(for: \.edgeDockEnabled)
         dockVisibilityModeObserver = localStorage.rx.observer(for: \.dockVisibilityMode).mapObserver(\.rawValue)
@@ -355,6 +362,7 @@ class SettingsViewModel:
         toggleEdgeDockShowLunar = localStorage.rx.observer(for: \.edgeDockShowLunar)
         toggleEdgeDockShowUndatedReminders = localStorage.rx.observer(for: \.edgeDockShowUndatedReminders)
         edgeDockEnabledModulesObserver = localStorage.rx.observer(for: \.edgeDockEnabledModules)
+        edgeDockGlassOpacityObserver = localStorage.rx.observer(for: \.edgeDockGlassOpacity)
 
         // MARK: - Observables
 
@@ -398,6 +406,7 @@ class SettingsViewModel:
         edgeDockShowLunar = localStorage.rx.observe(\.edgeDockShowLunar)
         edgeDockShowUndatedReminders = localStorage.rx.observe(\.edgeDockShowUndatedReminders)
         edgeDockEnabledModules = localStorage.rx.observe(\.edgeDockEnabledModules)
+        edgeDockGlassOpacity = localStorage.rx.observe(\.edgeDockGlassOpacity).map { max(0, min(100, $0)) }
         holidayCalendars = localStorage.rx.observe(\.holidayCalendars)
         showDeclinedEvents = localStorage.rx.observe(\.showDeclinedEvents)
         preserveSelectedDate = localStorage.rx.observe(\.preserveSelectedDate)
@@ -419,6 +428,7 @@ class SettingsViewModel:
         eventDotsStyle = localStorage.rx.observe(\.eventDotsStyle).map { .init(rawValue: $0) ?? .none }
         appearanceMode = localStorage.rx.observe(\.appearanceMode).map { .init(rawValue: $0) ?? .automatic }
         workspaceAppearance = localStorage.rx.observe(\.workspaceAppearance).map { .init(rawValue: $0) ?? .glass }
+        workspaceGlassOpacity = localStorage.rx.observe(\.workspaceGlassOpacity).map { max(0, min(100, $0)) }
         autoCheckForUpdates = localStorage.rx.observe(\.autoCheckForUpdates)
 
         let localeChangeObservable = notificationCenter.rx

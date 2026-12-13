@@ -14,6 +14,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
 
     var onFocusRequest: ((NSResponder) -> Void)?
     var onEscape: (() -> Void)?
+    var onQuickAddEndFocus: (() -> Void)?
     var onSelectDate: ((Date) -> Void)?
     var onOpenCalendarApp: (() -> Void)?
     var onToggleReminder: ((String, Bool) -> Void)?
@@ -42,6 +43,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onInboxLayoutChange: (() -> Void)?
     var onPomodoroPauseResume: (() -> Void)?
     var onPomodoroReset: (() -> Void)?
+    var onPomodoroStepDuration: ((Int) -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
     private var latestSnapshot: EdgeDockDashboardSnapshot?
@@ -89,6 +91,9 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     }
 
     func configure(kind: EdgeDockModuleKind, snapshot: EdgeDockDashboardSnapshot?, calendar: Calendar = .current) {
+        if currentKind == .tasks, kind != .tasks {
+            tasksView.endQuickAdd(clearText: true)
+        }
         currentKind = kind
         latestSnapshot = snapshot
 
@@ -122,11 +127,14 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
             let pomodoro = snapshot?.pomodoro ?? .mockPreview
             let stats = snapshot?.focusStats ?? .mockPreview
             pomodoroView.configure(
+                remainingSeconds: pomodoro.remainingSeconds,
+                durationMinutes: pomodoro.durationMinutes,
                 remainingText: pomodoro.remainingText,
                 progress: pomodoro.progress,
                 isFocusing: pomodoro.isRunning,
                 hasSession: pomodoro.hasSession,
                 phaseTitle: pomodoro.phaseTitle,
+                taskTitle: pomodoro.taskTitle,
                 todayFocusText: stats.todayText,
                 weekFocusText: stats.weekText,
                 monthFocusText: stats.monthText
@@ -142,6 +150,14 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     /// Inbox was removed from the Bubble host in Wave 2; callers keep invoking this
     /// during dismissal, so it remains as a harmless no-op.
     func endInboxEditing() {}
+
+    func beginTasksQuickAdd() {
+        tasksView.beginQuickAdd()
+    }
+
+    func endTasksQuickAdd() {
+        tasksView.endQuickAdd(clearText: true)
+    }
 
     func refreshAppearance() {
         dateView.refreshAppearance()
@@ -189,6 +205,9 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         tasksView.onEscape = { [weak self] in
             self?.onEscape?()
+        }
+        tasksView.onQuickAddEndFocus = { [weak self] in
+            self?.onQuickAddEndFocus?()
         }
         tasksView.onToggleReminder = { [weak self] id, complete in
             self?.onToggleReminder?(id, complete)
@@ -238,6 +257,9 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         pomodoroView.onReset = { [weak self] in
             self?.onPomodoroReset?()
+        }
+        pomodoroView.onStepDuration = { [weak self] delta in
+            self?.onPomodoroStepDuration?(delta)
         }
     }
 

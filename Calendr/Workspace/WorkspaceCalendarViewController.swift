@@ -14,6 +14,7 @@ import RxSwift
 final class WorkspaceCalendarViewController: NSViewController {
 
     var onOpenSettings: (() -> Void)?
+    var onToggleAnalytics: (() -> Void)?
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
@@ -21,7 +22,10 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let backgroundView = NSVisualEffectView()
     private let tintOverlay = NSView()
     private let foregroundContainer = NSView()
+    private let calendarContentView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
+    private var isAnalyticsActive = false
+    private var workspaceGlassOpacity: Int = 35
 
     // Top Header
     private let navigationContainer = NSView()
@@ -104,7 +108,24 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
         if !hasScrolledToInitialHour {
             hasScrolledToInitialHour = true
-            scrollToInitialHour()
+            if let itemId = try? viewModel.selectedCalendarItemId.value(),
+               let item = viewModel.dataProvider.calendarItem(id: itemId) {
+                let rawY = TimelineLayout.yOffset(
+                    for: item.startDate,
+                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)
+                ) - 40
+                let clip = timelineScrollView.contentView
+                let y: CGFloat
+                if timelineCanvas.bounds.height > clip.bounds.height {
+                    y = min(max(0, rawY), timelineCanvas.bounds.height - clip.bounds.height)
+                } else {
+                    y = max(0, rawY)
+                }
+                clip.scroll(to: NSPoint(x: 0, y: y))
+                timelineScrollView.reflectScrolledClipView(clip)
+            } else {
+                scrollToInitialHour()
+            }
         }
     }
 
@@ -116,13 +137,10 @@ final class WorkspaceCalendarViewController: NSViewController {
         backgroundView.material = .hudWindow
         backgroundView.blendingMode = .behindWindow
         backgroundView.state = .active
-        backgroundView.wantsLayer = true
-        backgroundView.layer?.zPosition = -20
         view.addSubview(backgroundView)
         backgroundView.edges(equalTo: view)
 
         tintOverlay.wantsLayer = true
-        tintOverlay.layer?.zPosition = -10
         view.addSubview(tintOverlay)
         tintOverlay.edges(equalTo: view)
 
@@ -130,6 +148,10 @@ final class WorkspaceCalendarViewController: NSViewController {
         foregroundContainer.layer?.zPosition = 10
         view.addSubview(foregroundContainer)
         foregroundContainer.edges(equalTo: view)
+
+        calendarContentView.wantsLayer = true
+        foregroundContainer.addSubview(calendarContentView)
+        calendarContentView.edges(equalTo: foregroundContainer)
 
         // Top Bar
         configureNavButton(prevButton, symbol: "chevron.left", pointSize: 11, accessibility: Strings.Tooltips.Navigation.prevMonth, action: #selector(handlePrev))
@@ -147,11 +169,11 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         configureCircleIconButton(
             schedulingButton,
-            image: NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Overview")?
+            image: NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Time Analytics")?
                 .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)),
-            tooltip: nil,
-            accessibilityLabel: "Overview",
-            action: nil
+            tooltip: "Time Analytics",
+            accessibilityLabel: "Time Analytics",
+            action: #selector(handleToggleAnalytics)
         )
         let defaults = UserDefaults.standard
         let minutes = defaults.integer(forKey: "workspace.dropMinutes")
@@ -287,39 +309,40 @@ final class WorkspaceCalendarViewController: NSViewController {
             self?.viewModel.navigate(date: date, mode: .day)
         }
 
-        for child in [modeSegmentContainer, tools, heading, navigationContainer, dayHeaderView,
+        for child in [modeSegmentContainer, heading, navigationContainer, dayHeaderView,
                       dayHeaderDivider, timelineScrollView, monthGridView] {
-            foregroundContainer.addSubview(child)
+            calendarContentView.addSubview(child)
         }
-        modeSegmentContainer.top(equalTo: foregroundContainer, constant: 11)
+        foregroundContainer.addSubview(tools)
+        modeSegmentContainer.top(equalTo: calendarContentView, constant: 11)
         // Stay centered until the trailing tools need the space, then yield
         // just enough to preserve the gap at the minimum window width.
-        let centered = modeSegmentContainer.centerXAnchor.constraint(equalTo: foregroundContainer.centerXAnchor)
+        let centered = modeSegmentContainer.centerXAnchor.constraint(equalTo: calendarContentView.centerXAnchor)
         centered.priority = .defaultHigh
         centered.isActive = true
         modeSegmentContainer.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -12).isActive = true
         tools.trailing(equalTo: foregroundContainer, constant: -18)
         tools.center(in: modeSegmentContainer, orientation: .vertical)
-        heading.leading(equalTo: foregroundContainer, constant: 18)
+        heading.leading(equalTo: calendarContentView, constant: 18)
         heading.top(equalTo: modeSegmentContainer.bottomAnchor, constant: 10)
-        navigationContainer.trailing(equalTo: foregroundContainer, constant: -18)
+        navigationContainer.trailing(equalTo: calendarContentView, constant: -18)
         navigationContainer.center(in: heading, orientation: .vertical)
         heading.trailing(lessThanOrEqualTo: navigationContainer.leadingAnchor, constant: -8)
 
         dayHeaderView.wantsLayer = true
         dayHeaderView.clipsToBounds = true
         dayHeaderView.top(equalTo: heading.bottomAnchor, constant: 8)
-        dayHeaderView.leading(equalTo: foregroundContainer)
-        dayHeaderView.trailing(equalTo: foregroundContainer)
+        dayHeaderView.leading(equalTo: calendarContentView)
+        dayHeaderView.trailing(equalTo: calendarContentView)
 
         dayHeaderDivider.top(equalTo: dayHeaderView.bottomAnchor)
-        dayHeaderDivider.leading(equalTo: foregroundContainer)
-        dayHeaderDivider.trailing(equalTo: foregroundContainer)
+        dayHeaderDivider.leading(equalTo: calendarContentView)
+        dayHeaderDivider.trailing(equalTo: calendarContentView)
 
         timelineScrollView.top(equalTo: dayHeaderDivider.bottomAnchor)
-        timelineScrollView.leading(equalTo: foregroundContainer)
-        timelineScrollView.trailing(equalTo: foregroundContainer)
-        timelineScrollView.bottom(equalTo: foregroundContainer)
+        timelineScrollView.leading(equalTo: calendarContentView)
+        timelineScrollView.trailing(equalTo: calendarContentView)
+        timelineScrollView.bottom(equalTo: calendarContentView)
 
         NSLayoutConstraint.activate([
             timelineCanvas.topAnchor.constraint(equalTo: timelineScrollView.contentView.topAnchor),
@@ -331,9 +354,9 @@ final class WorkspaceCalendarViewController: NSViewController {
         monthGridView.wantsLayer = true
         monthGridView.clipsToBounds = true
         monthGridView.top(equalTo: heading.bottomAnchor, constant: 8)
-        monthGridView.leading(equalTo: foregroundContainer)
-        monthGridView.trailing(equalTo: foregroundContainer)
-        monthGridView.bottom(equalTo: foregroundContainer)
+        monthGridView.leading(equalTo: calendarContentView)
+        monthGridView.trailing(equalTo: calendarContentView)
+        monthGridView.bottom(equalTo: calendarContentView)
     }
 
     private func setUpBindings() {
@@ -344,6 +367,15 @@ final class WorkspaceCalendarViewController: NSViewController {
                 MarginTheme.workspaceAppearance = $0
                 self.workspaceAppearance = $0
                 self.timelineCanvas.workspaceAppearance = $0
+                self.applyTheme()
+            }
+            .disposed(by: disposeBag)
+
+        viewModel.workspaceGlassOpacity
+            .distinctUntilChanged()
+            .bind { [weak self] in
+                guard let self else { return }
+                self.workspaceGlassOpacity = $0
                 self.applyTheme()
             }
             .disposed(by: disposeBag)
@@ -368,9 +400,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             .bind { [weak self] mode in
                 guard let self else { return }
                 currentMode = mode
-                let isMonth = mode == .month
-                schedulingButton.isHidden = isMonth
-                weekendToggleButton.isHidden = mode != .week
+                weekendToggleButton.isHidden = calendarContentView.isHidden || mode != .week
                 updateModeSelectionPill(animated: true)
                 applyTheme(moveModePill: false)
             }
@@ -461,12 +491,17 @@ final class WorkspaceCalendarViewController: NSViewController {
     private func applyTheme(moveModePill: Bool = true) {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         let glass = workspaceAppearance == .glass
-        backgroundView.isHidden = !glass
-        backgroundView.material = isDark ? .hudWindow : .contentBackground
+        let backdropAlpha = MarginTheme.glassBackdropAlpha(workspaceGlassOpacity)
+        backgroundView.isHidden = !glass || backdropAlpha <= 0
+        backgroundView.alphaValue = glass ? backdropAlpha : 0
+        backgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: workspaceGlassOpacity)
         let tint = glass
-            ? MarginTheme.canvasGlassTint(isDark: isDark)
+            ? MarginTheme.canvasGlassTint(isDark: isDark, opacity: workspaceGlassOpacity)
             : MarginTheme.canvasBackground(isDark: isDark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         tintOverlay.layer?.backgroundColor = tint.cgColor
+        CATransaction.commit()
 
         navigationContainer.layer?.backgroundColor = MarginTheme.segmentedBackground(isDark: isDark).cgColor
         navigationContainer.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
@@ -476,7 +511,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         nextButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
 
         stylePillButton(weekendToggleButton, isDark: isDark)
-        styleCircleIconButton(schedulingButton, isDark: isDark)
+        styleCircleIconButton(schedulingButton, isDark: isDark, active: isAnalyticsActive)
         styleCircleIconButton(settingsButton, isDark: isDark)
         searchCapsule.applyTheme(isDark: isDark)
 
@@ -552,10 +587,17 @@ final class WorkspaceCalendarViewController: NSViewController {
         button.size(equalTo: 32)
     }
 
-    private func styleCircleIconButton(_ button: NSButton, isDark: Bool) {
-        button.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06).cgColor
-        button.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
-        button.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+    private func styleCircleIconButton(_ button: NSButton, isDark: Bool, active: Bool = false, animated: Bool = false) {
+        let fill = active
+            ? MarginTheme.activeSegmentBackground(isDark: isDark)
+            : MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06)
+        if animated {
+            MarginMotion.fill(button.layer, with: fill, timing: MarginMotion.hover)
+        } else {
+            button.layer?.backgroundColor = fill.cgColor
+        }
+        button.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: active).cgColor
+        button.contentTintColor = active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark)
     }
 
     private func configureNavButton(_ button: NSButton, symbol: String, pointSize: CGFloat, accessibility: String, action: Selector) {
@@ -658,7 +700,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             rect.origin.x += TimelineLayout.rulerWidth
             rect.size.width -= TimelineLayout.rulerWidth
         }
-        let snapshot = animated ? CalendarSnapshot.capture(foregroundContainer, rect: rect) : nil
+        let snapshot = animated ? CalendarSnapshot.capture(calendarContentView, rect: rect) : nil
         outgoing?.removeFromSuperview()
         outgoing = snapshot
         for child in timeline + [monthGridView] {
@@ -683,7 +725,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             setProgress(1)
             return
         }
-        foregroundContainer.addSubview(snapshot)
+        calendarContentView.addSubview(snapshot)
         setProgress(0)
         motionRunner.run("navigation.slide", timing: MarginMotion.navigation, update: { [weak self] t in
             guard self != nil else { return }
@@ -807,7 +849,21 @@ final class WorkspaceCalendarViewController: NSViewController {
         })
     }
 
+    func setAnalyticsActive(_ active: Bool, animated: Bool) {
+        isAnalyticsActive = active
+        styleCircleIconButton(schedulingButton, isDark: MarginTheme.isDark(view.effectiveAppearance),
+                              active: active, animated: animated)
+    }
+
+    func setCalendarOpacity(_ opacity: CGFloat) {
+        calendarContentView.alphaValue = opacity
+        calendarContentView.isHidden = opacity == 0
+        weekendToggleButton.alphaValue = opacity
+        weekendToggleButton.isHidden = opacity == 0 || currentMode != .week
+    }
+
     @objc private func handleToggleWeekend() { viewModel.toggleWeekend() }
+    @objc private func handleToggleAnalytics() { onToggleAnalytics?() }
     @objc private func handleOpenSettings() { onOpenSettings?() }
 
     @objc private func handleSelectMode(_ sender: NSButton) {
@@ -1006,7 +1062,13 @@ private final class WorkspaceMonthGridView: NSView {
                 let chipY = rect.minY + 26 + CGFloat(chipIdx) * 18
                 guard chipY + 15 <= rect.maxY - 4 else { break }
                 let chipRect = NSRect(x: rect.minX + 6, y: chipY, width: rect.width - 12, height: 15)
-                let accent = MarginTheme.readableAccent(listColors[item.listId] ?? .systemBlue, isDark: isDark)
+                let rawAccent: NSColor
+                if item.isFocusSession {
+                    rawAccent = MarginTheme.pomodoroGreen
+                } else {
+                    rawAccent = listColors[item.listId] ?? .systemBlue
+                }
+                let accent = MarginTheme.readableAccent(rawAccent, isDark: isDark)
                 MarginTheme.blockFill(accent: accent, isDark: isDark).setFill()
                 NSBezierPath(roundedRect: chipRect, xRadius: 4, yRadius: 4).fill()
                 (item.title as NSString).draw(
@@ -1102,7 +1164,16 @@ private final class CalendarItemInspectorViewController: NSViewController {
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 256))
 
-        let kindLabel = NSTextField(labelWithString: item.isTimeBlock ? Strings.Workspace.kindTimeBlock : Strings.Workspace.kindEvent)
+        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let kindText: String
+        if item.isTimeBlock {
+            kindText = Strings.Workspace.kindTimeBlock
+        } else if item.isFocusSession {
+            kindText = isZh ? "专注记录" : "Focus Session"
+        } else {
+            kindText = Strings.Workspace.kindEvent
+        }
+        let kindLabel = NSTextField(labelWithString: kindText)
         kindLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         kindLabel.textColor = .secondaryLabelColor
 
@@ -1129,7 +1200,14 @@ private final class CalendarItemInspectorViewController: NSViewController {
         notesField.stringValue = item.notes ?? ""
         notesField.placeholderString = Strings.Workspace.notesPlaceholder
 
-        let deleteTitle = item.isTimeBlock ? Strings.Workspace.unschedule : Strings.Workspace.deleteEvent
+        let deleteTitle: String
+        if item.isTimeBlock {
+            deleteTitle = Strings.Workspace.unschedule
+        } else if item.isFocusSession {
+            deleteTitle = isZh ? "删除记录" : "Delete"
+        } else {
+            deleteTitle = Strings.Workspace.deleteEvent
+        }
         let deleteButton = NSButton(title: deleteTitle, target: self, action: #selector(handleDelete))
         deleteButton.bezelStyle = .rounded
 

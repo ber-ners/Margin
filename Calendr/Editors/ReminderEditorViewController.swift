@@ -47,33 +47,6 @@ struct ReminderEditorView: ViewModelView {
             }
 
             EditorSection {
-                EditorRow(title: Strings.Event.allDay, systemImage: "sun.max") {
-                    Toggle("", isOn: $viewModel.isAllDay)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                        .disabled(!viewModel.hasDueDate)
-                }
-                EditorDivider()
-                HStack(spacing: 8) {
-                    EditorIcon(systemImage: "calendar")
-
-                    if viewModel.isEditing {
-                        Toggle(Strings.Reminder.Options.remind("").trimmed, isOn: $viewModel.hasDueDate)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                    }
-
-                    DateTimeInput(date: $viewModel.dueDate, showTime: !viewModel.isAllDay)
-                        .disabled(!viewModel.hasDueDate)
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, EditorMetrics.horizontalPadding)
-                .frame(minHeight: EditorMetrics.rowHeight)
-            }
-
-            EditorSection {
                 EditorNotesRow(placeholder: Strings.Event.Editor.notes, text: $viewModel.notes)
             }
 

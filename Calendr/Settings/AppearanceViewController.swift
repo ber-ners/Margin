@@ -16,6 +16,10 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
     // Transparency
     private let transparencySlider = Slider.make(minValue: 0, maxValue: 5, numberOfTickMarks: 6)
+    private let workspaceOpacitySlider = Slider.makeContinuous()
+    private let workspaceOpacityLabel = Label(text: "35%")
+    private let edgeDockOpacitySlider = Slider.makeContinuous()
+    private let edgeDockOpacityLabel = Label(text: "78%")
 
     // Accessibility
     private let textScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
@@ -26,14 +30,6 @@ class AppearanceViewController: NSViewController, SettingsUI {
     // Calendar
     private let calendarScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
     private let calendarTextScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
-
-    // Next Event
-    private let nextEventTextScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
-    private let nextEventLengthSlider = Slider.make(minValue: 10, maxValue: 50, numberOfTickMarks: 13)
-
-    // Notch
-    private let nextEventDetectNotchCheckbox = Checkbox(title: Strings.Settings.NextEvent.detectNotch)
-    private let nextEventNotchLengthSlider = Slider.make(minValue: 0, step: 2, numberOfTickMarks: 13)
 
     init(viewModel: SettingsViewModel) {
 
@@ -50,12 +46,11 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
         installSections([
             makeCard(themeButtons()),
-            makeSection(title: Strings.Settings.Appearance.windowBackground, content: workspaceAppearanceButtons()),
+            makeSection(title: Strings.Settings.Appearance.windowBackground, content: windowBackgroundContent),
             makeSection(title: Strings.Settings.Appearance.accessibility, content: accessibilityContent),
             makeSection(title: Strings.Settings.Appearance.transparency, content: transparencyContent),
             makeSection(title: Strings.Settings.Appearance.menuBar, content: menuBarContent),
-            makeSection(title: Strings.Settings.Appearance.calendar, content: calendarContent),
-            makeSection(title: Strings.Settings.Appearance.nextEvent, content: nextEventContent)
+            makeSection(title: Strings.Settings.Appearance.calendar, content: calendarContent)
         ])
     }
 
@@ -87,6 +82,21 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
         return btnStack
     }
+
+    private lazy var windowBackgroundContent: NSView = {
+        let buttons = workspaceAppearanceButtons()
+        let workspaceRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.backgroundOpacity,
+            slider: workspaceOpacitySlider,
+            valueLabel: workspaceOpacityLabel
+        )
+        let edgeDockRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.edgeDockOpacity,
+            slider: edgeDockOpacitySlider,
+            valueLabel: edgeDockOpacityLabel
+        )
+        return makeFullWidthStack([buttons, workspaceRow, edgeDockRow], spacing: 12)
+    }()
 
     private func workspaceAppearanceButtons() -> NSView {
         let btnStack = NSStackView(.horizontal)
@@ -168,56 +178,6 @@ class AppearanceViewController: NSViewController, SettingsUI {
         return makeFullWidthStack([zoomRow, textRow], spacing: 10)
     }()
 
-    private lazy var nextEventContent: NSView = {
-
-        // Next event length
-
-        let nextEventLengthView = NSStackView(views: [
-            makeIcon(Icons.Settings.length_small, .large),
-            nextEventLengthSlider,
-            makeIcon(Icons.Settings.length_big, .large),
-        ])
-        .with(alignment: .centerY)
-        .with(spacing: 10)
-
-        nextEventDetectNotchCheckbox.font = .systemFont(ofSize: 11, weight: .light)
-
-        // Next event text scaling
-
-        let textScalingView = NSStackView(views: [
-            makeIcon(Icons.Settings.textSmall, .large),
-            nextEventTextScalingSlider,
-            makeIcon(Icons.Settings.textLarge, .large)
-        ])
-        .with(alignment: .centerY)
-        .with(spacing: 10)
-
-        // Next event notch length
-
-        let nextEventNotchLengthView = NSStackView(views: [
-            makeIcon(Icons.Settings.length_small, .large),
-            nextEventNotchLengthSlider,
-            makeIcon(Icons.Settings.length_big, .large),
-        ])
-        .with(alignment: .centerY)
-        .with(spacing: 10)
-
-        // Next event stack view
-
-        let stack = NSStackView(views: [
-            textScalingView,
-            nextEventLengthView,
-            nextEventDetectNotchCheckbox,
-            nextEventNotchLengthView,
-        ])
-        .with(orientation: .vertical)
-        .with(alignment: .leading)
-        .with(spacing: 10)
-
-        stretchArrangedSubviews(in: stack, matching: [textScalingView, nextEventLengthView, nextEventNotchLengthView])
-        return stack
-    }()
-
     private func setUpBindings() {
 
         bind(
@@ -226,6 +186,37 @@ class AppearanceViewController: NSViewController, SettingsUI {
             observer: viewModel.transparencyObserver
         )
         .disposed(by: disposeBag)
+
+        bindPercent(
+            control: workspaceOpacitySlider,
+            valueLabel: workspaceOpacityLabel,
+            observable: viewModel.workspaceGlassOpacity,
+            observer: viewModel.workspaceGlassOpacityObserver
+        )
+        .disposed(by: disposeBag)
+
+        viewModel.workspaceAppearance
+            .map { $0 == .glass }
+            .bind { [weak self] isGlass in
+                self?.workspaceOpacitySlider.isEnabled = isGlass
+                self?.workspaceOpacityLabel.textColor = isGlass ? .secondaryLabelColor : .tertiaryLabelColor
+            }
+            .disposed(by: disposeBag)
+
+        bindPercent(
+            control: edgeDockOpacitySlider,
+            valueLabel: edgeDockOpacityLabel,
+            observable: viewModel.edgeDockGlassOpacity,
+            observer: viewModel.edgeDockGlassOpacityObserver
+        )
+        .disposed(by: disposeBag)
+
+        viewModel.edgeDockEnabled
+            .bind { [weak self] enabled in
+                self?.edgeDockOpacitySlider.isEnabled = enabled
+                self?.edgeDockOpacityLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
+            }
+            .disposed(by: disposeBag)
 
         bind(
             control: menuBarTextScalingSlider,
@@ -254,38 +245,6 @@ class AppearanceViewController: NSViewController, SettingsUI {
             observer: viewModel.calendarTextScalingObserver
         )
         .disposed(by: disposeBag)
-
-        bind(
-            control: nextEventTextScalingSlider,
-            observable: viewModel.eventStatusItemTextScaling,
-            observer: viewModel.eventStatusItemTextScalingObserver
-        )
-        .disposed(by: disposeBag)
-
-        bind(
-            control: nextEventLengthSlider,
-            observable: viewModel.eventStatusItemLength,
-            observer: viewModel.eventStatusItemLengthObserver
-        )
-        .disposed(by: disposeBag)
-
-        bind(
-            control: nextEventDetectNotchCheckbox,
-            observable: viewModel.eventStatusItemDetectNotch,
-            observer: viewModel.toggleEventStatusItemDetectNotch
-        )
-        .disposed(by: disposeBag)
-
-        bind(
-            control: nextEventNotchLengthSlider,
-            observable: viewModel.eventStatusItemNotchLength,
-            observer: viewModel.eventStatusItemNotchLengthObserver
-        )
-        .disposed(by: disposeBag)
-
-        viewModel.eventStatusItemDetectNotch
-            .bind(to: nextEventNotchLengthSlider.rx.isEnabled)
-            .disposed(by: disposeBag)
     }
 
     required init?(coder: NSCoder) {
@@ -301,7 +260,6 @@ private extension Strings.Settings.Appearance {
 
     static let menuBar = Strings.Settings.menuBar
     static let calendar = Strings.Settings.calendar
-    static let nextEvent = Strings.Settings.nextEvent
 }
 
 private extension WorkspaceAppearance {

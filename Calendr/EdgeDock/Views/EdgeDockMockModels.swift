@@ -38,20 +38,48 @@ struct EdgeDockPomodoroState: Equatable {
     let hasSession: Bool
     let remainingSeconds: Int
     let totalSeconds: Int
+    let durationMinutes: Int
     let remainingText: String
     let progress: Double
     let phaseTitle: String
     let statusText: String
+    let taskTitle: String?
+
+    init(
+        isRunning: Bool,
+        hasSession: Bool,
+        remainingSeconds: Int,
+        totalSeconds: Int,
+        durationMinutes: Int = 25,
+        remainingText: String,
+        progress: Double,
+        phaseTitle: String,
+        statusText: String,
+        taskTitle: String? = nil
+    ) {
+        self.isRunning = isRunning
+        self.hasSession = hasSession
+        self.remainingSeconds = remainingSeconds
+        self.totalSeconds = totalSeconds
+        self.durationMinutes = durationMinutes
+        self.remainingText = remainingText
+        self.progress = progress
+        self.phaseTitle = phaseTitle
+        self.statusText = statusText
+        self.taskTitle = taskTitle
+    }
 
     static let mockPreview = Self(
-        isRunning: true,
-        hasSession: true,
-        remainingSeconds: 18 * 60 + 42,
+        isRunning: false,
+        hasSession: false,
+        remainingSeconds: 25 * 60,
         totalSeconds: 25 * 60,
-        remainingText: "18:42",
-        progress: 0.75,
-        phaseTitle: "25 分钟专注周期",
-        statusText: "专注中"
+        durationMinutes: 25,
+        remainingText: "25:00",
+        progress: 0,
+        phaseTitle: "25 分钟专注",
+        statusText: "待开始",
+        taskTitle: nil
     )
 }
 

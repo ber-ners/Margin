@@ -13,6 +13,7 @@ class MockAppearanceSettings: AppearanceSettings {
 
     let appearanceMode: Observable<AppearanceMode>
     let workspaceAppearance: Observable<WorkspaceAppearance>
+    let workspaceGlassOpacity: Observable<Int>
     let popoverMaterial: Observable<PopoverMaterial>
     let textScaling: Observable<Double>
     let calendarTextScaling: Observable<Double>
@@ -20,12 +21,14 @@ class MockAppearanceSettings: AppearanceSettings {
     init(
         appearanceMode: Observable<AppearanceMode> = .just(.automatic),
         workspaceAppearance: Observable<WorkspaceAppearance> = .just(.glass),
+        workspaceGlassOpacity: Observable<Int> = .just(35),
         popoverMaterial: Observable<PopoverMaterial> = .just(.popover),
         textScaling: Observable<Double> = .just(1),
         calendarTextScaling: Observable<Double> = .just(1)
     ) {
         self.appearanceMode = appearanceMode
         self.workspaceAppearance = workspaceAppearance
+        self.workspaceGlassOpacity = workspaceGlassOpacity
         self.popoverMaterial = popoverMaterial
         self.textScaling = textScaling
         self.calendarTextScaling = calendarTextScaling

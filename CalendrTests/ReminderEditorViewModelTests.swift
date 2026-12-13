@@ -69,12 +69,12 @@ class ReminderEditorViewModelTests {
 
         #expect(lastValue?.title == "valid")
         #expect(lastValue?.calendar == "cal-1")
-        #expect(lastValue?.date == dueDate)
+        #expect(lastValue?.date == nil)
         #expect(lastValue?.isAllDay == false)
         #expect(lastValue?.notes == "Remember to bring the report")
     }
 
-    @Test func testViewModel_saveReminder_allDay() {
+    @Test func testViewModel_saveReminder_createsUnscheduledTask() {
 
         let calendarService = MockCalendarServiceProvider()
         calendarService.m_calendars = [.make(id: "cal-1")]
@@ -86,13 +86,12 @@ class ReminderEditorViewModelTests {
         _ = calendarService.spyCreateReminderObservable.bind { lastValue = $0 }
 
         viewModel.title = "valid"
-        viewModel.isAllDay = true
         viewModel.saveReminder()
 
         #expect(lastValue?.title == "valid")
         #expect(lastValue?.calendar == "cal-1")
-        #expect(lastValue?.date == dueDate)
-        #expect(lastValue?.isAllDay == true)
+        #expect(lastValue?.date == nil)
+        #expect(lastValue?.isAllDay == false)
         #expect(lastValue?.notes == nil)
     }
 
@@ -388,7 +387,7 @@ class ReminderEditorViewModelTests {
 
         #expect(lastValue?.title == "My Reminder")
         #expect(lastValue?.calendar == "cal-2")
-        #expect(lastValue?.date == dueDate)
+        #expect(lastValue?.date == nil)
         #expect(lastValue?.isAllDay == false)
         #expect(lastValue?.notes == nil)
     }
@@ -494,7 +493,7 @@ class ReminderEditorViewModelTests {
 
 private class FailingCalendarService: MockCalendarServiceProvider {
 
-    override func createReminder(title: String, calendar: String, date: Date, isAllDay: Bool, notes: String?) -> Completable {
+    override func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
         return .error(.unexpected("Creation failed"))
     }
 }

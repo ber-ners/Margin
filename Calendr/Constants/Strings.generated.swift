@@ -259,6 +259,10 @@ internal enum Strings {
       internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
       /// Add task or idea, press Return...
       internal static let capturePlaceholder = Strings.tr("Localizable", "edge_dock.tasks.capture_placeholder", fallback: "Add task or idea, press Return...")
+      /// Add task or note
+      internal static let quickAddTrigger = Strings.tr("Localizable", "edge_dock.tasks.quick_add_trigger", fallback: "Add task or note")
+      /// Task or note, press Return...
+      internal static let quickAddPlaceholder = Strings.tr("Localizable", "edge_dock.tasks.quick_add_placeholder", fallback: "Task or note, press Return...")
       /// Today
       internal static let todaySection = Strings.tr("Localizable", "edge_dock.tasks.today_section", fallback: "Today")
       /// Unscheduled
@@ -601,6 +605,10 @@ internal enum Strings {
       internal static let windowGlass = Strings.tr("Localizable", "settings.appearance.window_glass", fallback: "Translucent")
       /// Solid
       internal static let windowOpaque = Strings.tr("Localizable", "settings.appearance.window_opaque", fallback: "Solid")
+      /// Background Opacity
+      internal static let backgroundOpacity = Strings.tr("Localizable", "settings.appearance.background_opacity", fallback: "Background Opacity")
+      /// Edge Dock Opacity
+      internal static let edgeDockOpacity = Strings.tr("Localizable", "settings.appearance.edge_dock_opacity", fallback: "Edge Dock Opacity")
     }
     internal enum Calendar {
       /// Calendar app view

@@ -14,7 +14,10 @@ final class AnalyticsPeriodSelector: NSView {
 
     var onSelect: ((AnalyticsPeriod) -> Void)?
     var palette: AnalyticsPalette {
-        didSet { needsDisplay = true }
+        didSet {
+            indicator.layer?.backgroundColor = palette.activeSegment.cgColor
+            needsDisplay = true
+        }
     }
 
     private let segments = AnalyticsPeriod.allCases
@@ -54,7 +57,7 @@ final class AnalyticsPeriodSelector: NSView {
     private func updateIndicator(animated: Bool) {
         let w = bounds.width / CGFloat(segments.count)
         let idx = segments.firstIndex(of: selected) ?? 0
-        let rect = CGRect(x: w * CGFloat(idx) + 2, y: 2, width: w - 4, height: bounds.height - 4)
+        let rect = CGRect(x: w * CGFloat(idx) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
         if animated && window?.isVisible == true {
             MarginMotion.move(indicator.layer!, to: rect, animated: true)
         } else {
@@ -64,7 +67,11 @@ final class AnalyticsPeriodSelector: NSView {
             CATransaction.commit()
         }
         indicator.layer?.backgroundColor = palette.activeSegment.cgColor
-        indicator.layer?.cornerRadius = 6
+        indicator.layer?.cornerRadius = max(0, (bounds.height - 6) / 2)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
     }
 
     override func updateTrackingAreas() {
@@ -98,8 +105,23 @@ final class AnalyticsPeriodSelector: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let capsuleRadius = bounds.height / 2
+        palette.segmentedBackground.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: capsuleRadius, yRadius: capsuleRadius).fill()
+
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: capsuleRadius, yRadius: capsuleRadius)
+        border.lineWidth = 1
+        palette.hairline.setStroke()
+        border.stroke()
+
         let w = bounds.width / CGFloat(segments.count)
+        let pillRadius = max(0, (bounds.height - 6) / 2)
         for (i, period) in segments.enumerated() {
+            if period == hovered && period != selected {
+                let hoverRect = CGRect(x: w * CGFloat(i) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
+                palette.nestedOverlay.setFill()
+                NSBezierPath(roundedRect: hoverRect, xRadius: pillRadius, yRadius: pillRadius).fill()
+            }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: period == selected ? .semibold : .medium),
                 .foregroundColor: period == selected ? palette.primaryText : palette.secondaryText
@@ -117,11 +139,29 @@ final class AnalyticsTextButton: NSView {
 
     var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var onTap: (() -> Void)?
-    var isEnabled: Bool { didSet { needsDisplay = true } }
+    var cornerRadius: CGFloat = 6 { didSet { needsDisplay = true } }
+    var font: NSFont = .systemFont(ofSize: 12, weight: .medium) {
+        didSet { invalidateIntrinsicContentSize(); needsDisplay = true }
+    }
+    var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                runner.cancel("btn.hover")
+                hovered = false
+                pressed = false
+                hoverProgress = 0
+            }
+            updateTrackingAreas()
+            window?.invalidateCursorRects(for: self)
+            needsDisplay = true
+        }
+    }
     var palette: AnalyticsPalette { didSet { needsDisplay = true } }
 
+    private let runner = MotionRunner()
     private var hovered = false
     private var pressed = false
+    private var hoverProgress: CGFloat = 0
 
     init(title: String, palette: AnalyticsPalette, isEnabled: Bool = true) {
         self.title = title
@@ -136,8 +176,14 @@ final class AnalyticsTextButton: NSView {
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width + 16,
+        NSSize(width: (title as NSString).size(withAttributes: [.font: font]).width + 16,
                height: 26)
+    }
+
+    override func resetCursorRects() {
+        if isEnabled {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -150,13 +196,16 @@ final class AnalyticsTextButton: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        hovered = bounds.contains(convert(event.locationInWindow, from: nil))
-        needsDisplay = true
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        guard inside != hovered else { return }
+        hovered = inside
+        animateHover(to: inside ? 1 : 0)
     }
 
     override func mouseExited(with event: NSEvent) {
         hovered = false
         pressed = false
+        animateHover(to: 0)
         needsDisplay = true
     }
 
@@ -174,18 +223,35 @@ final class AnalyticsTextButton: NSView {
         if inside { onTap?() }
     }
 
+    private func animateHover(to target: CGFloat) {
+        let from = hoverProgress
+        runner.run("btn.hover", timing: MarginMotion.hover, update: { [weak self] t in
+            guard let self else { return }
+            self.hoverProgress = MarginMotion.lerp(from, target, t)
+            self.needsDisplay = true
+        })
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        runner.finishAll()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if hovered || pressed {
-            let bg = pressed ? palette.activeSegment : palette.nestedOverlay
-            bg.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        let r = min(cornerRadius, bounds.height / 2)
+        if pressed {
+            palette.activeSegment.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        } else if hoverProgress > 0.001 {
+            AnalyticsDrawing.scalingAlpha(of: palette.nestedOverlay, by: hoverProgress).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         }
         let color: NSColor = isEnabled
             ? (hovered || pressed ? palette.primaryText : palette.secondaryText)
             : palette.subtleText
         AnalyticsDrawing.drawText(title,
             at: NSPoint(x: bounds.midX, y: bounds.midY),
-            attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: color],
+            attributes: [.font: font, .foregroundColor: color],
             align: .center)
     }
 }
@@ -210,7 +276,7 @@ final class StatNumberView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 260, height: 60) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 220, height: 38) }
 
     /// Numeric transition: retargetable, so rapid data refreshes never queue.
     func setSeconds(_ seconds: TimeInterval, animated: Bool) {
@@ -235,7 +301,7 @@ final class StatNumberView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let total = Int(displayed.rounded(.down))
+        let total = Int(displayed.rounded())
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60
@@ -243,30 +309,29 @@ final class StatNumberView: NSView {
         let attr = NSMutableAttributedString()
         func append(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) {
             attr.append(NSAttributedString(string: text, attributes: [
-                .font: NSFont.systemFont(ofSize: size, weight: weight),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
                 .foregroundColor: color
             ]))
         }
         if hours > 0 {
-            append("\(hours)", 46, .bold, palette.primaryText)
-            append("h ", 19, .medium, palette.secondaryText)
-            append(String(format: "%02d", minutes), 30, .semibold, palette.primaryText)
-            append("m", 16, .medium, palette.secondaryText)
+            append("\(hours)", 30, .bold, palette.primaryText)
+            append("h ", 16, .semibold, palette.secondaryText)
+            append(String(format: "%02d", minutes), 26, .bold, palette.primaryText)
+            append("m", 16, .semibold, palette.secondaryText)
         } else if minutes > 0 {
-            append("\(minutes)", 46, .bold, palette.primaryText)
-            append("m ", 19, .medium, palette.secondaryText)
-            append(String(format: "%02d", seconds), 26, .semibold, palette.secondaryText)
-            append("s", 15, .medium, palette.secondaryText)
+            append("\(minutes)", 30, .bold, palette.primaryText)
+            append("m ", 16, .semibold, palette.secondaryText)
+            append(String(format: "%02d", seconds), 24, .semibold, palette.secondaryText)
+            append("s", 16, .semibold, palette.secondaryText)
         } else {
-            append("\(seconds)", 46, .bold, palette.primaryText)
-            append("s", 19, .medium, palette.secondaryText)
+            append("\(seconds)", 30, .bold, palette.primaryText)
+            append("s", 16, .semibold, palette.secondaryText)
         }
 
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let line = CTLineCreateWithAttributedString(attr)
         let imageBounds = CTLineGetImageBounds(line, nil)
-        let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
-        let x = (bounds.width - CGFloat(advance)) / 2 - imageBounds.minX
+        let x = -imageBounds.minX
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = CGPoint(x: x, y: bounds.midY + imageBounds.midY)

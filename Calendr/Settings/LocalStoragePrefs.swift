@@ -65,6 +65,7 @@ enum Prefs {
     static let edgeDockShowLunar = "edge_dock_show_lunar"
     static let edgeDockShowUndatedReminders = "edge_dock_show_undated_reminders"
     static let edgeDockEnabledModules = "edge_dock_enabled_modules"
+    static let edgeDockGlassOpacity = "edge_dock_glass_opacity"
 
     // Event Details
     static let showMap = "show_map"
@@ -86,6 +87,7 @@ enum Prefs {
     // Appearance
     static let appearanceMode = "appearance_mode"
     static let workspaceAppearance = "workspace_appearance"
+    static let workspaceGlassOpacity = "workspace_glass_opacity"
     static let transparencyLevel = "transparency_level"
     static let textScaling = "text_scaling"
 
@@ -166,6 +168,7 @@ func registerDefaultPrefs(
         Prefs.edgeDockShowLunar: ChineseCalendarSupport.isSupported(preferredLocalizations),
         Prefs.edgeDockShowUndatedReminders: false,
         Prefs.edgeDockEnabledModules: EdgeDockModuleKind.activeDockCases.map(\.rawValue),
+        Prefs.edgeDockGlassOpacity: 78,
 
         // Event Details
         Prefs.showMap: true,
@@ -192,6 +195,7 @@ func registerDefaultPrefs(
         // Appearance
         Prefs.appearanceMode: 0,
         Prefs.workspaceAppearance: WorkspaceAppearance.glass.rawValue,
+        Prefs.workspaceGlassOpacity: 35,
         Prefs.transparencyLevel: 2,
         Prefs.textScaling: 1,
 
@@ -490,6 +494,11 @@ extension LocalStorageProvider {
         set { set(newValue, forKey: Prefs.edgeDockEnabledModules) }
     }
 
+    @objc dynamic var edgeDockGlassOpacity: Int {
+        get { integer(forKey: Prefs.edgeDockGlassOpacity) }
+        set { set(newValue, forKey: Prefs.edgeDockGlassOpacity) }
+    }
+
     // Event Details
 
     @objc dynamic var showMap: Bool {
@@ -569,6 +578,11 @@ extension LocalStorageProvider {
     @objc dynamic var workspaceAppearance: Int {
         get { integer(forKey: Prefs.workspaceAppearance) }
         set { set(newValue, forKey: Prefs.workspaceAppearance) }
+    }
+
+    @objc dynamic var workspaceGlassOpacity: Int {
+        get { integer(forKey: Prefs.workspaceGlassOpacity) }
+        set { set(newValue, forKey: Prefs.workspaceGlassOpacity) }
     }
 
     @objc dynamic var transparencyLevel: Int {

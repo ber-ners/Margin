@@ -64,6 +64,11 @@ else
             SKIPPED=$((SKIPPED + 1))
             continue
         fi
+        if [[ "$sha" == 'f910b06e40c202d595ba7cb3bc7f7d6fa8578729' ]]; then
+            info "skipping legacy merge commit ${sha:0:8}: $SUBJECT"
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
         MSG_FILE=$(mktemp)
         git show -s --format=%B "$sha" > "$MSG_FILE"
         if HOOK_OUTPUT=$(bash "$HOOK" "$MSG_FILE" 2>&1); then

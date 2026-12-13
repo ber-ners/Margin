@@ -66,18 +66,38 @@ enum MarginTheme {
             : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: 0.96)
     }
 
-    /// Thin color cast laid over the window's frosted glass so the wallpaper
-    /// remains visible while the slate/white branding and text stay legible.
-    static func sidebarGlassTint(isDark: Bool) -> NSColor {
-        isDark
-            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 55 / 255, alpha: 0.14)
-            : NSColor(srgbRed: 244 / 255, green: 246 / 255, blue: 248 / 255, alpha: 0.16)
+    static func clampedGlassAlpha(_ opacity: Int) -> CGFloat {
+        CGFloat(max(0, min(100, opacity))) / 100.0
     }
 
-    static func canvasGlassTint(isDark: Bool) -> NSColor {
-        isDark
-            ? NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 40 / 255, alpha: 0.12)
-            : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: 0.14)
+    /// Scales the underlying `NSVisualEffectView` alpha so low slider values
+    /// genuinely become more transparent instead of staying capped by `.hudWindow`.
+    static func glassBackdropAlpha(_ opacity: Int) -> CGFloat {
+        let clamped = clampedGlassAlpha(opacity)
+        if clamped >= 1.0 { return 0 }
+        return min(1.0, 0.15 + (clamped / 0.45) * 0.85)
+    }
+
+    static func workspaceMaterial(isDark: Bool, opacity: Int) -> NSVisualEffectView.Material {
+        if !isDark { return .contentBackground }
+        return opacity < 25 ? .underWindowBackground : .hudWindow
+    }
+
+    /// Color cast laid over the window's frosted glass so the wallpaper
+    /// remains visible while the slate/white branding and text stay legible.
+    static func sidebarGlassTint(isDark: Bool, opacity: Int = 35) -> NSColor {
+        let baseAlpha = clampedGlassAlpha(opacity)
+        let alpha = opacity <= 0 ? 0 : min(1, baseAlpha + 0.04)
+        return isDark
+            ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 55 / 255, alpha: alpha)
+            : NSColor(srgbRed: 244 / 255, green: 246 / 255, blue: 248 / 255, alpha: alpha)
+    }
+
+    static func canvasGlassTint(isDark: Bool, opacity: Int = 35) -> NSColor {
+        let alpha = clampedGlassAlpha(opacity)
+        return isDark
+            ? NSColor(srgbRed: 36 / 255, green: 38 / 255, blue: 40 / 255, alpha: alpha)
+            : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: alpha)
     }
 
     static func popoverBackground(isDark: Bool) -> NSColor {
@@ -222,6 +242,7 @@ enum MarginTheme {
 
     static let warningOrange = NSColor(srgbRed: 244 / 255, green: 160 / 255, blue: 115 / 255, alpha: 1) // #f4a073
     static let currentTimeRed = NSColor(srgbRed: 244 / 255, green: 119 / 255, blue: 136 / 255, alpha: 1) // #f47788
+    static let pomodoroGreen = NSColor(srgbRed: 62 / 255, green: 184 / 255, blue: 160 / 255, alpha: 1) // #3eb8a0
     static let todayBadgeFill = NSColor(srgbRed: 238 / 255, green: 245 / 255, blue: 251 / 255, alpha: 1)
 
     // MARK: - Hex & Contrast Helpers

@@ -24,6 +24,10 @@ final class AnalyticsTooltipView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.zPosition = 100
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = palette.isDark ? 0.35 : 0.16
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
         alphaValue = 0
     }
 
@@ -34,6 +38,7 @@ final class AnalyticsTooltipView: NSView {
 
     func updatePalette(_ palette: AnalyticsPalette) {
         self.palette = palette
+        layer?.shadowOpacity = palette.isDark ? 0.35 : 0.16
         needsDisplay = true
     }
 
@@ -50,33 +55,46 @@ final class AnalyticsTooltipView: NSView {
         if origin.x < parentBounds.minX + 4 { origin.x = parentBounds.minX + 4 }
         if origin.y < parentBounds.minY + 4 { origin.y = anchor.y + 14 }
         if origin.y + height > parentBounds.maxY - 4 { origin.y = parentBounds.maxY - height - 4 }
-        setFrameOrigin(origin)
+        let wasVisible = !isHidden && reveal > 0.05
+        let fromOrigin = frame.origin
         setFrameSize(NSSize(width: width, height: height))
         invalidateIntrinsicContentSize()
+        needsDisplay = true
         isHidden = false
 
+        if wasVisible && window?.isVisible == true {
+            runner.run("tooltip.move", timing: MarginMotion.hover, update: { [weak self] t in
+                guard let self else { return }
+                self.setFrameOrigin(MarginMotion.lerp(fromOrigin, origin, t))
+            })
+        } else {
+            runner.cancel("tooltip.move")
+            setFrameOrigin(origin)
+        }
+
         let from = reveal
-        let revealTiming = MarginMotion.Timing(duration: 0.15, easing: MarginMotion.easeOutCubic)
-        runner.run("tooltip.reveal", timing: revealTiming, update: { [weak self] t in
+        runner.run("tooltip.reveal", timing: MarginMotion.hover, update: { [weak self] t in
             guard let self else { return }
             self.reveal = MarginMotion.lerp(from, 1, t)
             self.alphaValue = self.reveal
-            let scale = 0.96 + 0.04 * self.reveal
+            let scale = MarginMotion.lerp(0.96, 1, self.reveal)
             self.layer?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
-            self.needsDisplay = true
         })
     }
 
     func hide() {
+        runner.cancel("tooltip.move")
         let from = reveal
-        let revealTiming = MarginMotion.Timing(duration: 0.15, easing: MarginMotion.easeOutCubic)
-        runner.run("tooltip.reveal", timing: revealTiming, update: { [weak self] t in
+        runner.run("tooltip.reveal", timing: MarginMotion.hover, update: { [weak self] t in
             guard let self else { return }
             self.reveal = MarginMotion.lerp(from, 0, t)
             self.alphaValue = self.reveal
+            let scale = MarginMotion.lerp(0.96, 1, self.reveal)
+            self.layer?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
             if self.reveal <= 0.001 { self.isHidden = true }
         }, completion: { [weak self] in
             self?.isHidden = true
+            self?.layer?.setAffineTransform(.identity)
         })
     }
 

@@ -17,26 +17,37 @@ final class DailyLineHeaderView: NSView {
     var onToday: (() -> Void)?
 
     private var palette: AnalyticsPalette
-    private let prev = AnalyticsTextButton(title: "‹", palette: AnalyticsPalette(isDark: true))
-    private let next = AnalyticsTextButton(title: "›", palette: AnalyticsPalette(isDark: true))
-    private let today = AnalyticsTextButton(title: "今天", palette: AnalyticsPalette(isDark: true))
-    private var dateText = ""
+    private let navContainer = NSView()
+    private let prev: AnalyticsTextButton
+    private let next: AnalyticsTextButton
+    private let today: AnalyticsTextButton
     private var summaryText = ""
     private var isToday = true
 
     init(palette: AnalyticsPalette) {
         self.palette = palette
+        self.prev = AnalyticsTextButton(title: "‹", palette: palette)
+        self.today = AnalyticsTextButton(title: "今天", palette: palette)
+        self.next = AnalyticsTextButton(title: "›", palette: palette)
         super.init(frame: .zero)
         wantsLayer = true
-        prev.palette = palette
-        next.palette = palette
-        today.palette = palette
+
+        navContainer.wantsLayer = true
+        navContainer.layer?.cornerRadius = 11
+        navContainer.layer?.borderWidth = 1
+        navContainer.layer?.backgroundColor = palette.segmentedBackground.cgColor
+        navContainer.layer?.borderColor = palette.hairline.cgColor
+
+        [prev, today, next].forEach {
+            $0.cornerRadius = 9
+            $0.font = .systemFont(ofSize: 11, weight: .medium)
+            navContainer.addSubview($0)
+        }
+
         prev.onTap = { [weak self] in self?.onStep?(-1) }
         next.onTap = { [weak self] in self?.onStep?(1) }
         today.onTap = { [weak self] in self?.onToday?() }
-        addSubview(prev)
-        addSubview(next)
-        addSubview(today)
+        addSubview(navContainer)
     }
 
     @available(*, unavailable)
@@ -49,19 +60,18 @@ final class DailyLineHeaderView: NSView {
         prev.palette = palette
         next.palette = palette
         today.palette = palette
+        navContainer.layer?.backgroundColor = palette.segmentedBackground.cgColor
+        navContainer.layer?.borderColor = palette.hairline.cgColor
         needsDisplay = true
     }
 
     func configure(detail: AnalyticsDailyDetail, calendar: Calendar, isToday: Bool, palette: AnalyticsPalette) {
         self.isToday = isToday
-        self.palette = palette
         updatePalette(palette)
         let c = calendar.dateComponents([.month, .day], from: detail.date)
-        let wd = calendar.shortWeekdaySymbols[(calendar.component(.weekday, from: detail.date) - 1) % 7]
-        dateText = "\(c.month ?? 0)月\(c.day ?? 0)日 \(wd)"
-        var summary = "当日累计 \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
+        var summary = "\(c.month ?? 0)月\(c.day ?? 0)日 · 累计 \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
         if let peak = detail.peakHour, detail.peakSeconds > 0 {
-            summary += "   ·   峰值 \(String(format: "%02d:00", peak))（\(AnalyticsFormat.compactDuration(detail.peakSeconds))）"
+            summary += " · 峰值 \(String(format: "%02d:00", peak))"
         }
         summaryText = summary
         next.isEnabled = !isToday
@@ -71,30 +81,18 @@ final class DailyLineHeaderView: NSView {
 
     override func layout() {
         super.layout()
-        prev.frame = CGRect(x: 0, y: 0, width: 26, height: 22)
-        today.frame = CGRect(x: 30, y: 0, width: 44, height: 22)
-        next.frame = CGRect(x: 78, y: 0, width: 26, height: 22)
+        let y = (bounds.height - 22) / 2
+        navContainer.frame = CGRect(x: 0, y: y, width: 88, height: 22)
+        prev.frame = CGRect(x: 3, y: 2, width: 22, height: 18)
+        today.frame = CGRect(x: 25, y: 2, width: 38, height: 18)
+        next.frame = CGRect(x: 63, y: 2, width: 22, height: 18)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        AnalyticsDrawing.drawText(dateText,
-            at: NSPoint(x: 112, y: 11),
-            attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                         .foregroundColor: palette.primaryText])
-        if isToday {
-            let badge = NSString(string: "今天")
-            let w = badge.size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]).width + 10
-            let rect = NSRect(x: 112 + (dateText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width + 8,
-                              y: 4, width: w, height: 15)
-            palette.activeSegment.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
-            AnalyticsDrawing.drawText("今天", at: NSPoint(x: rect.midX, y: rect.midY),
-                attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium),
-                             .foregroundColor: palette.primaryText], align: .center)
-        }
         AnalyticsDrawing.drawText(summaryText,
-            at: NSPoint(x: 0, y: 32),
-            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: palette.secondaryText])
+            at: NSPoint(x: 96, y: bounds.midY),
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                         .foregroundColor: palette.secondaryText])
     }
 }
 
@@ -116,6 +114,7 @@ final class DailyLineView: NSView {
     private var shownSeconds: [CGFloat] = Array(repeating: 0, count: 24)
     private var targetSeconds: [CGFloat] = Array(repeating: 0, count: 24)
     private var hoveredHour: Int?
+    private var timePulse: CGFloat = 0
 
     private let leftPad: CGFloat = 40
     private let rightPad: CGFloat = 12
@@ -194,10 +193,18 @@ final class DailyLineView: NSView {
         needsDisplay = true
     }
 
+    func updateNow(_ now: Date) {
+        self.now = now
+        needsDisplay = true
+    }
+
     func flashCurrentTime() {
         guard !MarginMotion.reduceMotionEnabled else { return }
-        runner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] _ in
-            self?.needsDisplay = true
+        timePulse = 1
+        runner.run("time.flash", timing: MarginMotion.reveal, update: { [weak self] t in
+            guard let self else { return }
+            self.timePulse = 1 - t
+            self.needsDisplay = true
         })
     }
 
@@ -220,37 +227,14 @@ final class DailyLineView: NSView {
                height: max(0, bounds.height - topPad - bottomPad))
     }
 
-    private func xForHour(_ hour: Int, in plot: CGRect, fraction: CGFloat = 0) -> CGFloat {
-        plot.minX + plot.width * (CGFloat(hour) + fraction) / 24
+    private func xForHour(_ hour: Int, in plot: CGRect) -> CGFloat {
+        plot.minX + plot.width * CGFloat(hour) / 23
     }
 
-    private var scaleMax: CGFloat {
-        let peak = shownSeconds.filter { $0 >= 0 }.max() ?? 0
-        return max(niceCeil(max(peak, 1)), 60)  // at least a minute scale
-    }
-
-    private func niceCeil(_ value: CGFloat) -> CGFloat {
-        guard value > 0 else { return 1 }
-        let exp = pow(10, floor(log10(value)))
-        let n = value / exp
-        let step: CGFloat = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10
-        return step * exp
-    }
-
-    private enum Unit { case seconds, minutes, hours }
-    private func axisUnit() -> Unit {
-        let m = scaleMax
-        if m >= 3600 { return .hours }
-        if m >= 60 { return .minutes }
-        return .seconds
-    }
-    private func axisLabel(_ v: CGFloat) -> String {
-        let i = Int(v.rounded())
-        switch axisUnit() {
-        case .hours: return "\(i)h"
-        case .minutes: return "\(i)m"
-        case .seconds: return "\(i)s"
-        }
+    private var axisScale: AnalyticsDrawing.AxisScale {
+        let shownPeak = shownSeconds.filter { $0 >= 0 }.max() ?? 0
+        let targetPeak = targetSeconds.filter { $0 >= 0 }.max() ?? 0
+        return AnalyticsDrawing.axisScale(forPeakSeconds: max(shownPeak, targetPeak), defaultEmptySeconds: 1800)
     }
 
     // MARK: - Interaction
@@ -264,9 +248,9 @@ final class DailyLineView: NSView {
 
     private func hitHour(_ p: NSPoint) -> Int? {
         let plot = plotRect()
-        guard plot.contains(p), let detail else { return nil }
-        let hour = Int((p.x - plot.minX) / (plot.width / 24))
-        guard (0..<24).contains(hour), let point = detail.points.first(where: { $0.hour == hour }),
+        guard plot.width > 0, plot.insetBy(dx: -6, dy: -4).contains(p), let detail else { return nil }
+        let hour = min(23, max(0, Int(((p.x - plot.minX) / (plot.width / 23)).rounded())))
+        guard let point = detail.points.first(where: { $0.hour == hour }),
               !point.isFuture else { return nil }
         return hour
     }
@@ -302,12 +286,15 @@ final class DailyLineView: NSView {
         guard !plot.isEmpty else { return }
 
         // Horizontal guides.
-        for i in 0...4 {
-            let frac = CGFloat(i) / 4
+        let scale = axisScale
+        let steps = max(1, scale.steps)
+        for i in 0...steps {
+            let frac = CGFloat(i) / CGFloat(steps)
             let y = plot.maxY - plot.height * frac
-            AnalyticsDrawing.drawText(axisLabel(scaleMax * frac),
+            AnalyticsDrawing.drawText(AnalyticsDrawing.axisLabel(forSeconds: scale.maxSeconds * frac, unit: scale.unit),
                 at: NSPoint(x: leftPad - 8, y: y),
-                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.subtleText],
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+                             .foregroundColor: palette.subtleText],
                 align: .right)
             let line = NSBezierPath()
             line.move(to: NSPoint(x: leftPad, y: y))
@@ -321,17 +308,27 @@ final class DailyLineView: NSView {
         for hour in [0, 3, 6, 9, 12, 15, 18, 21, 23] {
             AnalyticsDrawing.drawText("\(hour)",
                 at: NSPoint(x: xForHour(hour, in: plot), y: bounds.height - bottomPad / 2),
-                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: palette.subtleText],
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+                             .foregroundColor: palette.subtleText],
                 align: .center)
         }
 
-        // Hidden highlight band from a heatmap click.
+        // Highlight band from a heatmap click.
         if let h = highlightHour {
-            let bandX = xForHour(h, in: plot)
-            let step = plot.width / 24
-            palette.nestedOverlay.withAlphaComponent(0.9).setFill()
-            NSBezierPath(roundedRect: CGRect(x: bandX + 0.5, y: plot.minY, width: step - 1, height: plot.height),
-                         xRadius: 3, yRadius: 3).fill()
+            let hx = xForHour(h, in: plot)
+            let step = plot.width / 23
+            let left = max(plot.minX, hx - step / 2)
+            let right = min(plot.maxX, hx + step / 2)
+            let bandRect = CGRect(x: left, y: plot.minY, width: max(0, right - left), height: plot.height)
+            accent.withAlphaComponent(0.14).setFill()
+            NSBezierPath(roundedRect: bandRect, xRadius: 3, yRadius: 3).fill()
+
+            let guide = NSBezierPath()
+            guide.move(to: NSPoint(x: hx, y: plot.minY))
+            guide.line(to: NSPoint(x: hx, y: plot.maxY))
+            guide.lineWidth = 1
+            accent.withAlphaComponent(0.45).setStroke()
+            guide.stroke()
         }
 
         // Collect drawn points: skip future hours entirely.
@@ -341,18 +338,32 @@ final class DailyLineView: NSView {
         }
 
         // Area fill.
-        if sampled.count > 1 {
+        if sampled.count > 1, let ctx = NSGraphicsContext.current?.cgContext {
             let area = CGMutablePath()
-            area.move(to: CGPoint(x: xForHour(sampled[0].hour, in: plot), y: plot.minY))
+            var minY = plot.maxY
+            area.move(to: CGPoint(x: xForHour(sampled[0].hour, in: plot), y: plot.maxY))
             for s in sampled {
-                area.addLine(to: CGPoint(x: xForHour(s.hour, in: plot),
-                                         y: plot.minY + plot.height * min(1, s.value / scaleMax)))
+                let py = plot.maxY - plot.height * min(1, s.value / scale.maxSeconds)
+                minY = min(minY, py)
+                area.addLine(to: CGPoint(x: xForHour(s.hour, in: plot), y: py))
             }
-            area.addLine(to: CGPoint(x: xForHour(sampled.last!.hour, in: plot), y: plot.minY))
+            area.addLine(to: CGPoint(x: xForHour(sampled.last!.hour, in: plot), y: plot.maxY))
             area.closeSubpath()
-            if let grad = NSGradient(starting: accent.withAlphaComponent(0.26),
-                                     ending: accent.withAlphaComponent(0.01)) {
-                grad.draw(in: NSBezierPath(cgPath: area), angle: 90)
+            let colors = [
+                accent.withAlphaComponent(0.24).cgColor,
+                accent.withAlphaComponent(0.01).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.saveGState()
+                ctx.addPath(area)
+                ctx.clip()
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: minY),
+                    end: CGPoint(x: 0, y: plot.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+                ctx.restoreGState()
             }
         }
 
@@ -361,7 +372,7 @@ final class DailyLineView: NSView {
             let path = NSBezierPath()
             for (i, s) in sampled.enumerated() {
                 let p = NSPoint(x: xForHour(s.hour, in: plot),
-                                y: plot.minY + plot.height * min(1, s.value / scaleMax))
+                                y: plot.maxY - plot.height * min(1, s.value / scale.maxSeconds))
                 if i == 0 { path.move(to: p) } else { path.line(to: p) }
             }
             path.lineWidth = 2
@@ -371,20 +382,21 @@ final class DailyLineView: NSView {
             path.stroke()
         }
 
-        // Nodes.
+        // Nodes — only active hours or hovered/highlighted points.
         for s in sampled {
-            let p = NSPoint(x: xForHour(s.hour, in: plot),
-                            y: plot.minY + plot.height * min(1, s.value / scaleMax))
             let emphasized = hoveredHour == s.hour || highlightHour == s.hour
-            let r: CGFloat = emphasized ? 4 : (s.value > 0 ? 2.6 : 1.8)
+            guard s.value > 0 || emphasized else { continue }
+            let p = NSPoint(x: xForHour(s.hour, in: plot),
+                            y: plot.maxY - plot.height * min(1, s.value / scale.maxSeconds))
+            let r: CGFloat = emphasized ? 4.5 : 3.2
             let dot = NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
-            accent.withAlphaComponent(s.value > 0 || emphasized ? 1 : 0.5).setFill()
+            accent.setFill()
             NSBezierPath(roundedRect: dot, xRadius: r, yRadius: r).fill()
             if emphasized {
-                let ring = NSRect(x: p.x - r - 2, y: p.y - r - 2, width: (r + 2) * 2, height: (r + 2) * 2)
+                let ring = NSRect(x: p.x - r - 2.5, y: p.y - r - 2.5, width: (r + 2.5) * 2, height: (r + 2.5) * 2)
                 accent.withAlphaComponent(0.35).setStroke()
-                let ringPath = NSBezierPath(roundedRect: ring, xRadius: r + 2, yRadius: r + 2)
-                ringPath.lineWidth = 1
+                let ringPath = NSBezierPath(roundedRect: ring, xRadius: r + 2.5, yRadius: r + 2.5)
+                ringPath.lineWidth = 1.5
                 ringPath.stroke()
             }
         }
@@ -403,7 +415,7 @@ final class DailyLineView: NSView {
         // Current-time line (today only, during the elapsed part of the day).
         if calendar.isDateInToday(selectedDate) {
             let comps = calendar.dateComponents([.hour, .minute], from: now)
-            let fraction = (CGFloat(comps.hour ?? 0) + CGFloat(comps.minute ?? 0) / 60) / 24
+            let fraction = (CGFloat(comps.hour ?? 0) + CGFloat(comps.minute ?? 0) / 60) / 23
             let x = plot.minX + plot.width * min(1, max(0, fraction))
             let line = NSBezierPath()
             line.move(to: NSPoint(x: x, y: plot.minY))
@@ -411,8 +423,26 @@ final class DailyLineView: NSView {
             line.lineWidth = 1
             palette.currentTimeRed.withAlphaComponent(0.8).setStroke()
             line.stroke()
-            AnalyticsDrawing.drawText("现在", at: NSPoint(x: x + 4, y: plot.minY + 8),
-                attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: palette.currentTimeRed])
+
+            let capRect = NSRect(x: x - 2.5, y: plot.minY - 2.5, width: 5, height: 5)
+            palette.currentTimeRed.setFill()
+            NSBezierPath(roundedRect: capRect, xRadius: 2.5, yRadius: 2.5).fill()
+
+            if timePulse > 0.001 {
+                let pulseR = 2.5 + 6 * (1 - timePulse)
+                let pulseRect = NSRect(x: x - pulseR, y: plot.minY - pulseR, width: pulseR * 2, height: pulseR * 2)
+                palette.currentTimeRed.withAlphaComponent(0.45 * timePulse).setStroke()
+                let pulsePath = NSBezierPath(roundedRect: pulseRect, xRadius: pulseR, yRadius: pulseR)
+                pulsePath.lineWidth = 1.5
+                pulsePath.stroke()
+            }
+
+            let nearRight = x + 28 > plot.maxX
+            AnalyticsDrawing.drawText("现在",
+                at: NSPoint(x: nearRight ? x - 5 : x + 5, y: plot.minY + 8),
+                attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
+                             .foregroundColor: palette.currentTimeRed],
+                align: nearRight ? .right : .left)
         }
 
         if sampled.isEmpty {

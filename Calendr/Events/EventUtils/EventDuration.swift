@@ -38,6 +38,10 @@ enum EventDuration {
         forceLocalTimeZone: Bool
     ) -> String {
 
+        if event.isUndated {
+            return Strings.EdgeDock.Tasks.unscheduledSection
+        }
+
         let formatter = DateIntervalFormatter()
         formatter.dateStyle = preferredDateStyle
         formatter.calendar = dateProvider.calendar

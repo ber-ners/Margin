@@ -52,13 +52,6 @@ struct EventEditorView: ViewModelView {
             }
 
             EditorSection {
-                EditorRow(title: Strings.Event.allDay, systemImage: "sun.max") {
-                    Toggle("", isOn: $viewModel.isAllDay)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                }
-                EditorDivider()
                 EditorRow(title: Strings.Event.Editor.start, systemImage: "clock") {
                     DateTimeInput(
                         date: $viewModel.startDate,

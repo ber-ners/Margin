@@ -181,7 +181,7 @@ private final class CaptureCalendarService: MockCalendarServiceProvider {
     private(set) var reminderWrites = 0
     private(set) var reminderArgs: CreateReminderArgs?
 
-    override func createReminder(title: String, calendar: String, date: Date, isAllDay: Bool, notes: String?) -> Completable {
+    override func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
         reminderWrites += 1
         reminderArgs = (title, calendar, date, isAllDay, notes)
         return reminderResult

@@ -13,12 +13,18 @@ class EventListView: NSView {
     private let disposeBag = DisposeBag()
 
     private let viewModel: EventListViewModel
+    private let items: Observable<[EventListItem]>
 
     private let contentStackView = NSStackView(.vertical)
 
-    init(viewModel: EventListViewModel, padding: NSEdgeInsets = .init(horizontal: 4)) {
+    init(
+        viewModel: EventListViewModel,
+        items: Observable<[EventListItem]>? = nil,
+        padding: NSEdgeInsets = .init(horizontal: 4)
+    ) {
 
         self.viewModel = viewModel
+        self.items = items ?? viewModel.items
 
         super.init(frame: .zero)
 
@@ -49,7 +55,7 @@ class EventListView: NSView {
 
     private func setUpBindings() {
 
-        viewModel.items
+        items
             .observe(on: MainScheduler.instance)
             .withUnretained(self)
             .map { view, items in
@@ -69,7 +75,7 @@ class EventListView: NSView {
             .bind(to: contentStackView.rx.arrangedSubviews)
             .disposed(by: disposeBag)
 
-        viewModel.items
+        items
             .observe(on: MainScheduler.instance)
             .map(\.isEmpty)
             .bind(to: rx.isHidden)

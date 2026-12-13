@@ -21,7 +21,9 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     var onQuickCreateUnscheduledTask: ((String) -> Void)?
     var onUpdateTaskTitle: ((EventModel, String) -> Void)?
     var onDeleteTask: ((String) -> Void)?
+    var onQuickAddEndFocus: (() -> Void)?
 
+    private(set) var isQuickAddActive = false
     private var hasReminderAccess = true
     private var state: EdgeDockTasksState?
     private var referenceDate: Date = Date()
@@ -58,12 +60,40 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private let listDocumentView = EdgeDockFlippedView()
     private let sectionsStack = NSStackView(.vertical)
     private lazy var scrollContainer = EdgeDockBubbleUI.makeScrollContainer(documentView: listDocumentView, maxHeight: 220)
+    private let quickCaptureSlot = EdgeDockFlippedView()
+    private let quickAddTrigger = QuickAddTriggerView()
+    private let quickAddInputBox = QuickAddInputBoxView()
+    private let quickAddIcon = NSImageView()
     private let quickAddField = EdgeDockBubbleTextField()
+    private let quickAddActionButton = FirstMouseSymbolButton(cursor: .pointingHand)
 
     /// Quick capture is local-first, so the input stays focusable even when system
     /// Reminders access is unavailable.
     var textInputResponder: NSResponder? {
-        quickAddField
+        isQuickAddActive ? quickAddField : nil
+    }
+
+    func beginQuickAdd(requestFocus: Bool = true) {
+        isQuickAddActive = true
+        quickAddTrigger.isHidden = true
+        quickAddInputBox.isHidden = false
+        updateQuickAddActionButton()
+        applyAppearance()
+        quickCaptureSlot.layoutSubtreeIfNeeded()
+        if requestFocus {
+            onFocusRequest?(quickAddField)
+        }
+    }
+
+    func endQuickAdd(clearText: Bool = true) {
+        if clearText {
+            quickAddField.stringValue = ""
+        }
+        isQuickAddActive = false
+        quickAddInputBox.isHidden = true
+        quickAddTrigger.isHidden = false
+        updateQuickAddActionButton()
+        applyAppearance()
     }
 
     override init(frame frameRect: NSRect) {
@@ -114,7 +144,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         progressTrack.isHidden = !hasReminderAccess
         scrollContainer.scrollView.isHidden = !hasReminderAccess
         // Local capture remains available in all access states.
-        quickAddField.isHidden = false
+        quickCaptureSlot.isHidden = false
 
         if hasReminderAccess {
             rebuildSections(for: state)
@@ -147,21 +177,22 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         }
     }
 
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, field === quickAddField else { return }
+        updateQuickAddActionButton()
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if control === quickAddField {
+            guard !textView.hasMarkedText() else { return false }
+
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                let trimmed = quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return true }
-                quickAddField.stringValue = ""
-                if let onQuickCreateUnscheduledTask {
-                    onQuickCreateUnscheduledTask(trimmed)
-                } else {
-                    onQuickCreateReminder?(trimmed)
-                }
+                submitQuickAdd()
                 return true
             }
 
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                endQuickAdd(clearText: true)
                 onEscape?()
                 return true
             }
@@ -188,7 +219,14 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, let index = titleFieldIndices[field] else { return }
+        guard let field = obj.object as? NSTextField else { return }
+        if field === quickAddField {
+            if quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                endQuickAdd(clearText: true)
+            }
+            return
+        }
+        guard let index = titleFieldIndices[field] else { return }
         if endEditHandledField === field {
             endEditHandledField = nil
             applyAppearance()
@@ -196,6 +234,18 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         }
         commitTitle(for: field, at: index)
         applyAppearance()
+    }
+
+    private func submitQuickAdd() {
+        let trimmed = quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        quickAddField.stringValue = ""
+        updateQuickAddActionButton()
+        if let onQuickCreateUnscheduledTask {
+            onQuickCreateUnscheduledTask(trimmed)
+        } else {
+            onQuickCreateReminder?(trimmed)
+        }
     }
 
     private func commitTitle(for field: NSTextField, at index: Int) {
@@ -259,33 +309,85 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         listDocumentView.addSubview(sectionsStack)
         sectionsStack.edges(equalTo: listDocumentView)
 
+        quickCaptureSlot.translatesAutoresizingMaskIntoConstraints = false
+        quickCaptureSlot.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
+        quickAddTrigger.onPress = { [weak self] in
+            self?.beginQuickAdd()
+        }
+
+        quickAddInputBox.wantsLayer = true
+        quickAddInputBox.layer?.cornerRadius = 8
+        quickAddInputBox.layer?.borderWidth = 1
+        quickAddInputBox.layer?.masksToBounds = true
+        quickAddInputBox.isHidden = true
+        quickAddInputBox.onBoxClick = { [weak self] in
+            guard let self else { return }
+            self.onFocusRequest?(self.quickAddField)
+        }
+
+        quickAddIcon.image = NSImage(
+            systemSymbolName: "plus",
+            accessibilityDescription: Strings.EdgeDock.Tasks.quickAddTrigger
+        )?.withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
+        quickAddIcon.setContentHuggingPriority(.required, for: .horizontal)
+
         quickAddField.delegate = self
+        quickAddField.isBordered = false
         quickAddField.isBezeled = false
-        quickAddField.drawsBackground = true
-        quickAddField.bezelStyle = .roundedBezel
+        quickAddField.drawsBackground = false
+        quickAddField.backgroundColor = .clear
+        quickAddField.focusRingType = .none
+        quickAddField.usesSingleLineMode = true
+        quickAddField.lineBreakMode = .byTruncatingTail
         quickAddField.font = .systemFont(ofSize: 12)
-        quickAddField.focusRingType = .default
-        quickAddField.setAccessibilityLabel(Strings.EdgeDock.Tasks.capturePlaceholder)
-        quickAddField.setAccessibilityHelp("Type a task or idea and press Return to capture it")
+        quickAddField.placeholderString = Strings.EdgeDock.Tasks.quickAddPlaceholder
+        quickAddField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        quickAddField.setAccessibilityLabel(Strings.EdgeDock.Tasks.quickAddTrigger)
+        quickAddField.setAccessibilityHelp(Strings.EdgeDock.Tasks.quickAddPlaceholder)
         quickAddField.setAccessibilityIdentifier("edgeDock.tasks.quickAddField")
         quickAddField.onMouseDownFocusRequest = { [weak self] responder in
             self?.onFocusRequest?(responder)
         }
 
+        quickAddActionButton.isBordered = false
+        quickAddActionButton.bezelStyle = .regularSquare
+        quickAddActionButton.imagePosition = .imageOnly
+        quickAddActionButton.refusesFirstResponder = false
+        quickAddActionButton.focusRingType = .default
+        quickAddActionButton.target = self
+        quickAddActionButton.action = #selector(handleQuickAddAction)
+        quickAddActionButton.size(equalTo: 16)
+
+        let inputRow = NSStackView(views: [quickAddIcon, quickAddField, quickAddActionButton])
+            .with(alignment: .centerY)
+            .with(spacing: 6)
+            .with(insets: NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 6))
+        quickAddInputBox.addSubview(inputRow)
+        inputRow.edges(equalTo: quickAddInputBox)
+
+        quickCaptureSlot.addSubview(quickAddTrigger)
+        quickCaptureSlot.addSubview(quickAddInputBox)
+        quickAddTrigger.edges(equalTo: quickCaptureSlot)
+        quickAddInputBox.edges(equalTo: quickCaptureSlot)
+
         rootStack.addArrangedSubview(headerRow)
         rootStack.addArrangedSubview(progressTrack)
-        rootStack.addArrangedSubview(quickAddField)
+        rootStack.addArrangedSubview(quickCaptureSlot)
         rootStack.addArrangedSubview(separator)
         rootStack.addArrangedSubview(permissionCard)
         rootStack.addArrangedSubview(scrollContainer.scrollView)
 
         headerRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         progressTrack.width(equalTo: rootStack.widthAnchor, constant: -32)
-        quickAddField.width(equalTo: rootStack.widthAnchor, constant: -32)
+        quickCaptureSlot.width(equalTo: rootStack.widthAnchor, constant: -32)
         separator.width(equalTo: rootStack.widthAnchor, constant: -32)
         permissionCard.width(equalTo: rootStack.widthAnchor, constant: -32)
         scrollContainer.scrollView.width(equalTo: rootStack.widthAnchor, constant: -32)
         listDocumentView.width(equalTo: scrollContainer.scrollView.widthAnchor)
+
+        updateQuickAddActionButton()
+        applyAppearance()
     }
 
     private func updateProgressBar(_ progress: Double) {
@@ -495,11 +597,65 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
                 alpha: isDark ? 0.14 : 0.10
             ).cgColor
             progressFill.refreshColor(.systemBlue)
-            quickAddField.applyBubbleAppearance(isDark: isDark)
+            quickAddTrigger.applyAppearance(isDark: isDark)
+            quickAddInputBox.layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+                isDark: isDark,
+                alpha: isDark ? 0.12 : 0.08
+            ).cgColor
+            quickAddInputBox.layer?.borderColor = NSColor.controlAccentColor
+                .withAlphaComponent(isDark ? 0.65 : 0.55)
+                .cgColor
+            quickAddIcon.contentTintColor = .controlAccentColor
+            quickAddField.textColor = primary
+            quickAddField.placeholderAttributedString = NSAttributedString(
+                string: Strings.EdgeDock.Tasks.quickAddPlaceholder,
+                attributes: [
+                    .foregroundColor: muted,
+                    .font: NSFont.systemFont(ofSize: 12)
+                ]
+            )
+            updateQuickAddActionButton()
+        }
+    }
+
+    private func updateQuickAddActionButton() {
+        let isDark = EdgeDockTheme.isDark(effectiveAppearance)
+        let hasContent = !quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasContent {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            quickAddActionButton.image = NSImage(
+                systemSymbolName: "arrow.up.circle.fill",
+                accessibilityDescription: Strings.EdgeDock.QuickAdd.short
+            )?.withSymbolConfiguration(config)
+            quickAddActionButton.contentTintColor = .controlAccentColor
+            quickAddActionButton.toolTip = Strings.EdgeDock.QuickAdd.short
+            quickAddActionButton.setAccessibilityLabel(Strings.EdgeDock.QuickAdd.short)
+            quickAddActionButton.setAccessibilityIdentifier("edgeDock.tasks.quickAddSubmit")
+        } else {
+            let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+            quickAddActionButton.image = NSImage(
+                systemSymbolName: "xmark.circle.fill",
+                accessibilityDescription: Strings.AccessRequired.cancel
+            )?.withSymbolConfiguration(config)
+            quickAddActionButton.contentTintColor = EdgeDockTheme.subtleTextColor(isDark: isDark)
+            quickAddActionButton.toolTip = Strings.AccessRequired.cancel
+            quickAddActionButton.setAccessibilityLabel(Strings.AccessRequired.cancel)
+            quickAddActionButton.setAccessibilityIdentifier("edgeDock.tasks.quickAddCancel")
         }
     }
 
     // MARK: - Actions
+
+    @objc private func handleQuickAddAction() {
+        let trimmed = quickAddField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            submitQuickAdd()
+            onFocusRequest?(quickAddField)
+        } else {
+            endQuickAdd(clearText: true)
+            onQuickAddEndFocus?()
+        }
+    }
 
     @objc private func handleGrantAccess() {
         onOpenPrivacySettings?(.reminder)
@@ -514,5 +670,167 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     @objc private func handleDeleteMenu(_ sender: NSMenuItem) {
         guard let item = rowItems[safe: sender.tag] else { return }
         onDeleteTask?(item.id)
+    }
+}
+
+private final class FirstMouseSymbolButton: CursorButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class QuickAddInputBoxView: EdgeDockFlippedView {
+    var onBoxClick: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        onBoxClick?()
+    }
+}
+
+private final class QuickAddTriggerView: EdgeDockFlippedView {
+
+    var onPress: (() -> Void)?
+
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: Strings.EdgeDock.Tasks.quickAddTrigger)
+    private var trackingArea: NSTrackingArea?
+    private var isDark = false
+    private var isHovering = false {
+        didSet { updateHighlight() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupView() {
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+
+        iconView.image = NSImage(
+            systemSymbolName: "plus",
+            accessibilityDescription: Strings.EdgeDock.Tasks.quickAddTrigger
+        )?.withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let stack = NSStackView(views: [iconView, titleLabel])
+            .with(alignment: .centerY)
+            .with(spacing: 6)
+            .with(insets: NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8))
+        addSubview(stack)
+        stack.edges(equalTo: self)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(Strings.EdgeDock.Tasks.quickAddTrigger)
+        setAccessibilityHelp(Strings.EdgeDock.Tasks.quickAddPlaceholder)
+        setAccessibilityIdentifier("edgeDock.tasks.quickAddButton")
+    }
+
+    func applyAppearance(isDark: Bool) {
+        self.isDark = isDark
+        updateHighlight()
+    }
+
+    private func updateHighlight() {
+        layer?.backgroundColor = EdgeDockTheme.elevatedOverlayColor(
+            isDark: isDark,
+            alpha: isHovering ? (isDark ? 0.14 : 0.10) : (isDark ? 0.08 : 0.05)
+        ).cgColor
+        layer?.borderColor = EdgeDockTheme.elevatedOverlayColor(
+            isDark: isDark,
+            alpha: isHovering ? (isDark ? 0.22 : 0.16) : (isDark ? 0.13 : 0.09)
+        ).cgColor
+        let contentColor = isHovering
+            ? EdgeDockTheme.primaryTextColor(isDark: isDark)
+            : EdgeDockTheme.mutedTextColor(isDark: isDark)
+        iconView.contentTintColor = contentColor
+        titleLabel.textColor = contentColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, isHovering {
+            isHovering = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovering = true
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovering = false
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isHovering = false
+        NSCursor.arrow.set()
+        onPress?()
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76
+            || event.charactersIgnoringModifiers == " "
+            || event.charactersIgnoringModifiers == "\r" {
+            onPress?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return true
     }
 }

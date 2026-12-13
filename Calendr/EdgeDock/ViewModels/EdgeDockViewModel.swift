@@ -119,6 +119,9 @@ final class EdgeDockViewModel {
     private let selectedDate = BehaviorSubject<Date?>(value: nil)
     private let inboxSearchQuery = BehaviorSubject(value: "")
     private let refreshRequests = PublishSubject<Void>()
+    private let disposeBag = DisposeBag()
+    private var latestTimeBlocks: [WorkspaceTimeBlockItem] = []
+    private var latestEvents: [WorkspaceCalendarEventItem] = []
 
     init(
         calendarService: CalendarServiceProviding,
@@ -287,10 +290,12 @@ final class EdgeDockViewModel {
                     hasSession: state.hasSession,
                     remainingSeconds: state.remainingSeconds,
                     totalSeconds: state.totalSeconds,
+                    durationMinutes: state.durationMinutes,
                     remainingText: Self.clockText(state.remainingSeconds),
                     progress: state.progress,
                     phaseTitle: state.phaseTitle,
-                    statusText: state.statusText
+                    statusText: state.statusText,
+                    taskTitle: state.taskTitle
                 )
             }
             .distinctUntilChanged()
@@ -342,6 +347,20 @@ final class EdgeDockViewModel {
 
         snapshot = isEnabled
             .flatMapLatest { $0 ? dashboard : .empty() }
+
+        workspaceDataProvider?.timeBlocks
+            .observe(on: scheduler)
+            .subscribe(onNext: { [weak self] blocks in
+                self?.latestTimeBlocks = blocks
+            })
+            .disposed(by: disposeBag)
+
+        workspaceDataProvider?.events
+            .observe(on: scheduler)
+            .subscribe(onNext: { [weak self] events in
+                self?.latestEvents = events
+            })
+            .disposed(by: disposeBag)
     }
 
     func selectDate(_ date: Date) {
@@ -520,7 +539,26 @@ final class EdgeDockViewModel {
 
     // MARK: - Pomodoro controls
 
-    func togglePomodoro() { pomodoroTimer?.toggle() }
+    func togglePomodoro() {
+        guard let pomodoroTimer else { return }
+        if pomodoroTimer.hasActiveSession {
+            pomodoroTimer.toggle()
+            return
+        }
+        let now = dateProvider.now
+        if let activeBlock = latestTimeBlocks.first(where: { !$0.isCompleted && $0.startDate <= now && $0.endDate > now })
+            ?? latestTimeBlocks.first(where: { $0.startDate <= now && $0.endDate > now }) {
+            pomodoroTimer.start(taskId: activeBlock.taskId, listId: activeBlock.listId, taskTitle: activeBlock.title)
+        } else if let activeEvent = latestEvents.first(where: { !$0.isAllDay && $0.startDate <= now && $0.endDate > now }) {
+            pomodoroTimer.start(taskId: nil, listId: activeEvent.listId, taskTitle: activeEvent.title)
+        } else {
+            pomodoroTimer.start()
+        }
+    }
+
+    func stepPomodoroDuration(_ deltaMinutes: Int) {
+        pomodoroTimer?.stepDuration(deltaMinutes: deltaMinutes)
+    }
 
     func resetPomodoro() { pomodoroTimer?.reset() }
 
