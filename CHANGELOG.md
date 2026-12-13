@@ -14,8 +14,12 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.
 - Soften hourly grid lines and use lighter day dividers in the timeline.
 - Choose from 12 list colors, pin lists and drag to reorder them. The list area grows with the window and scrolls below its fixed header.
+
+- Show pasted images inline in notes and preview them on day and week calendar cards.
 - Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.
 - Show overlapping live Pomodoro sessions as a green rail beside their scheduled task and repaint the full selection glow during calendar reflow.
+
+- Paste screenshots, files and clickable web links into calendar notes. Scheduled blocks share attachments with their linked task.
 - Color Time Analytics trend plan bars with each list's own color and render actual focus as one green bar, so scheduled work and real focus are visually distinct.
 - Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
 - Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.

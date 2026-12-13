@@ -920,8 +920,10 @@ internal enum Strings {
     internal static let kindTimeBlock = Strings.tr("Localizable", "workspace.kind_time_block", fallback: "Time block (linked task)")
     /// Standalone event
     internal static let kindEvent = Strings.tr("Localizable", "workspace.kind_event", fallback: "Standalone event")
-    /// Notes...
-    internal static let notesPlaceholder = Strings.tr("Localizable", "workspace.notes_placeholder", fallback: "Notes...")
+    /// Attachments must total 20 MB or less.
+    internal static let notesLimit = Strings.tr("Localizable", "workspace.notes_limit", fallback: "Attachments must total 20 MB or less.")
+    /// Notes · Paste images, files or links
+    internal static let notesPlaceholder = Strings.tr("Localizable", "workspace.notes_placeholder", fallback: "Notes · Paste images, files or links")
     /// Unschedule
     internal static let unschedule = Strings.tr("Localizable", "workspace.unschedule", fallback: "Unschedule")
     /// Delete event

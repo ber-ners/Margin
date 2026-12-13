@@ -336,7 +336,52 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         )
     }
 
-    func restoreEvent(_ event: WorkspaceCalendarEventItem) {
+    func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] {
+        switch item {
+        case .timeBlock(let block): return try store.database.noteFiles(task: true, id: block.taskId)
+        case .event(let event): return try store.database.noteFiles(task: false, id: event.id)
+        case .focusSession: return []
+        }
+    }
+
+    func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
+        try store.mutate {
+            let now = store.now()
+            switch item {
+            case .timeBlock(let original):
+                var block = try store.record(LocalTimeBlock.self, original.id)
+                var task = try store.record(LocalTask.self, block.taskId)
+                try store.validate(edit.listId, kind: .taskList)
+                task.title = edit.title
+                task.notes = edit.notes
+                task.collectionId = edit.listId
+                task.updatedAt = now
+                block.startDate = edit.start
+                block.endDate = edit.end
+                block.alertOffset = edit.alert
+                block.updatedAt = now
+                try store.save(task)
+                try store.save(block)
+                if let files = edit.files { try store.database.saveNoteFiles(files, task: true, id: task.id) }
+            case .event(let original):
+                var event = try store.record(LocalEvent.self, original.id)
+                if try store.record(LocalCollection.self, edit.listId).kind == .calendar {
+                    event.collectionId = edit.listId
+                }
+                event.title = edit.title
+                event.notes = edit.notes
+                event.startDate = edit.start
+                event.endDate = edit.end
+                event.alertOffset = edit.alert
+                event.updatedAt = now
+                try store.save(event)
+                if let files = edit.files { try store.database.saveNoteFiles(files, task: false, id: event.id) }
+            case .focusSession: throw LocalStoreError.unsupportedEdit
+            }
+        }
+    }
+
+    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
         let calendarCollectionId = resolveCalendarCollectionId(preferred: event.listId)
         let local = LocalEvent(
             id: event.id,
@@ -352,7 +397,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             createdAt: store.now(),
             updatedAt: store.now()
         )
-        _ = try? store.createEvent(local)
+        _ = try? store.createEvent(local, files: files)
     }
 
     func updateEvent(
