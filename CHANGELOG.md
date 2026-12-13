@@ -11,41 +11,6 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
-- Align hover, selection and reversal timing across the workspace and Edge Dock. Finish repeated dock dismissals reliably and respect Reduce Motion when scrolling the menu bar agenda or revealing a map.
-- Keep the analytics switch, chart and title in sync during rapid switches between the heatmap and daily line.
-- Switch between Plan and Focus for totals, list breakdowns, the seven-day heatmap and daily line. Inspect scheduled tasks even before they start.
-- Compare scheduled time and focus side by side, see planned shares when focus is empty, and select an hour to inspect its daily detail. Keep list totals consistent across periods and include uncategorized sessions in filters.
-- Page through five consecutive days in the workspace calendar without skipping weekends.
-
-- Use icon buttons to start, pause, resume or end focus early, reset a paused timer, or restore the default duration before starting.
-
-- Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.
-- Soften hourly grid lines and use lighter day dividers in the timeline.
-- Choose from 12 list colors, pin lists and drag to reorder them. The sidebar shows up to four lists at a time. Additional lists scroll independently below the fixed header.
-
-- Show pasted images inline in notes and preview them on day and week calendar cards.
-- Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.
-- Show overlapping live Pomodoro sessions as a green rail beside their scheduled task and repaint the full selection glow during calendar reflow.
-
-- Paste screenshots, files and clickable web links into calendar notes. Scheduled blocks share attachments with their linked task.
-- Color Time Analytics trend plan bars with each list's own color and render actual focus as one green bar, so scheduled work and real focus are visually distinct.
-- Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
-- Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.
-- Prevent the sidebar list scrollbar from flashing during Quick Capture transitions.
-- Expand lists downward during Quick Capture, sliding the full-size month below the divider and scrolling once the list reaches the bottom.
-- Keep date flips, calendar columns and task disclosures continuous when navigation reverses. Preserve search focus, align overnight blocks with their hit areas, and show live timing during scheduling.
-- Add native Workspace motion: 3D digit flip on the date heading, animated day/week and 7D/5D column reflow, overlapping time-block reflow, sliding selections, task disclosure, an expanding search capsule, and a one-shot current-time highlight after Today. All animations are interruptible and honor Reduce Motion.
-- Expand a task directly in Scheduled to see all its sessions and jump to a time on the calendar. Remove the separate task panel.
-
-- Plan one task across multiple dates with individual durations or Option-drag its calendar block to add another session.
-
-- Schedule multiple tasks together or back to back, customize their duration, preview overlaps and undo a drop in one step.
-
-- Ship Margin.app with its own sandbox, launcher, version and GitHub update channel.
-- Check incoming signatures and versions in a staging directory before installation.
-- Remove Docker development sandboxes and duplicate build and release tooling.
-- Build, test and archive exclusively through Calendr.xcodeproj. Package the signed Xcode product and regenerate the distribution ZIP after stapling.
-
 ### Added
 
 - Add a native Time Analytics workspace with real focus-session recording: core totals, an interactive trend/distribution layer, a 7-day heatmap with a daily-line switch, and live Edge Dock focus stats that open the matching period.
@@ -58,6 +23,34 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Add the Phase 3 Edge Dock dashboard ViewModel, task grouping, countdowns, preferences, and shortcut names.
 - Add Phase 2 Edge Dock spring motion (`EdgeDockSpring`), Reduce Motion support, drag placement per display, and Always and Always Except Full-Screen modes.
 - Wire the Phase 1 Edge Dock prototype into Calendr with mock modules, edge wake, click-through hit testing, panel fades, and non-activating text input.
+- Align hover, selection and reversal timing across the workspace and Edge Dock. Finish repeated dock dismissals reliably and respect Reduce Motion when scrolling the menu bar agenda or revealing a map.
+- Keep the analytics switch, chart and title in sync during rapid switches between the heatmap and daily line.
+- Switch between Plan and Focus for totals, list breakdowns, the seven-day heatmap and daily line. Inspect scheduled tasks even before they start.
+- Compare scheduled time and focus side by side, see planned shares when focus is empty, and select an hour to inspect its daily detail. Keep list totals consistent across periods and include uncategorized sessions in filters.
+- Page through five consecutive days in the workspace calendar without skipping weekends.
+- Use icon buttons to start, pause, resume or end focus early, reset a paused timer, or restore the default duration before starting.
+- Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.
+- Soften hourly grid lines and use lighter day dividers in the timeline.
+- Choose from 12 list colors, pin lists and drag to reorder them. The sidebar shows up to four lists at a time. Additional lists scroll independently below the fixed header.
+- Show pasted images inline in notes and preview them on day and week calendar cards.
+- Replace the workspace sidebar mini calendar with more task space and a Completed section for reviewing and reopening tasks.
+- Show overlapping live Pomodoro sessions as a green rail beside their scheduled task and repaint the full selection glow during calendar reflow.
+- Paste screenshots, files and clickable web links into calendar notes. Scheduled blocks share attachments with their linked task.
+- Color Time Analytics trend plan bars with each list's own color and render actual focus as one green bar, so scheduled work and real focus are visually distinct.
+- Crossfade between Calendar and Time Analytics and reverse smoothly on rapid clicks.
+- Count completed scheduled tasks as effective time in Time Analytics, not only Pomodoro sessions.
+- Prevent the sidebar list scrollbar from flashing during Quick Capture transitions.
+- Expand lists downward during Quick Capture, sliding the full-size month below the divider and scrolling once the list reaches the bottom.
+- Keep date flips, calendar columns and task disclosures continuous when navigation reverses. Preserve search focus, align overnight blocks with their hit areas, and show live timing during scheduling.
+- Add native Workspace motion: 3D digit flip on the date heading, animated day/week and 7D/5D column reflow, overlapping time-block reflow, sliding selections, task disclosure, an expanding search capsule, and a one-shot current-time highlight after Today. All animations are interruptible and honor Reduce Motion.
+- Expand a task directly in Scheduled to see all its sessions and jump to a time on the calendar. Remove the separate task panel.
+- Plan one task across multiple dates with individual durations or Option-drag its calendar block to add another session.
+- Schedule multiple tasks together or back to back, customize their duration, preview overlaps and undo a drop in one step.
+- Ship Margin.app with its own sandbox, launcher, version and GitHub update channel.
+- Check incoming signatures and versions in a staging directory before installation.
+- Remove Docker development sandboxes and duplicate build and release tooling.
+- Build, test and archive exclusively through Calendr.xcodeproj. Package the signed Xcode product and regenerate the distribution ZIP after stapling.
+- Localize the remaining Workspace, Edge Dock, color palette and menu text through `Strings.*`, with English, Simplified Chinese and Traditional Chinese translations and synchronized locale catalogs.
 
 ### Changed
 
@@ -68,15 +61,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Show three lists in the Workspace sidebar by default; additional lists scroll vertically with the shared reveal timing.
 - Make the Workspace window translucent: both columns now use a frosted `NSVisualEffectView` with a thin color cast so the desktop wallpaper shows through, in light and dark appearances. Add a Window Background setting (Translucent / Solid) to switch back to the previous opaque colors.
 - Gate disabled Edge Dock queries, coalesce EventKit change bursts (`150ms`), eliminate idle/hidden timers, cache shape masks, and check authorization before querying.
-
-### Engineering
-
-- Verify the archive build number in Margin Release and check during dry runs that public packaging rejects an ad-hoc signature.
-- `ci(release): add Margin CI lint, SemVer calculator, and release packaging` — Add `.github/workflows/margin-ci.yml`, `.github/workflows/margin-release.yml`, `utils/ci-lint.sh`, `utils/semver-next.sh`, `utils/generate-changelog.sh`, `utils/package-release.sh`, and `utils/test-release-automation.sh`.
-- `test(repo): pin Xcode Test Plan to en_US locale` — Configure deterministic `en_US` language/region in `CalendrTests/UnitTests.xctestplan`.
-- `docs(repo): define Margin engineering rules and workflow in AGENTS.md` — Establish Margin architecture constraints, AppKit/RxSwift/EventKit boundaries, phase gates, Conventional Commits, Atomic Commits, and SemVer rules.
-- `chore(repo): add git hooks for conventional commits and pre-commit checks` — Add `.githooks/commit-msg`, `.githooks/pre-commit`, and `utils/install-git-hooks.sh` using native Git hooks and shell scripts.
-- `chore(repo): initialize Margin from Calendr 1.26.4 baseline` — Establish clean Margin repository root from Calendr 1.26.4 source snapshot without upstream commit history.
+- Remove the dead hand-pasted `Strings.Formatter.EdgeDock` block and render Simplified/Traditional locale names distinctly in `MISSING_TRANSLATIONS.md`.
+- Organize release-note groups deterministically, clean repository ignore/editor settings, remove notarization submission artifacts, and refresh the private API audit and phase documentation.
 
 ### Fixed
 
@@ -87,5 +73,17 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Restore the Calendar pane on Edge Dock, toolbar, session-reveal and event-reveal navigation, so opening a date never leaves the Analytics pane in front.
 - Select sidebar mini-calendar days with a single click while keeping drag-to-change-month.
 - Keep Edge Dock month formatting available in Release builds without Debug-only calendar helpers.
-
 - `test(settings): pin en_US locale in SettingsViewModelTests` — Inject explicit `en_US` locale into `MockDateProvider` so `DateComponentsFormatter` tests pass deterministically regardless of host system locale.
+- Make focus sessions a single shared observable stream so Edge Dock stats and Pomodoro store subscribers see current sessions without a stale initial value.
+- Restore the 500 ms reminder-completion debounce and align event-list, context-menu and updater test expectations with actual production behavior.
+
+### Engineering
+
+- Verify the archive build number in Margin Release and check during dry runs that public packaging rejects an ad-hoc signature.
+- `ci(release): add Margin CI lint, SemVer calculator, and release packaging` — Add `.github/workflows/margin-ci.yml`, `.github/workflows/margin-release.yml`, `utils/ci-lint.sh`, `utils/semver-next.sh`, `utils/generate-changelog.sh`, `utils/package-release.sh`, and `utils/test-release-automation.sh`.
+- `test(repo): pin Xcode Test Plan to en_US locale` — Configure deterministic `en_US` language/region in `CalendrTests/UnitTests.xctestplan`.
+- `docs(repo): define Margin engineering rules and workflow in AGENTS.md` — Establish Margin architecture constraints, AppKit/RxSwift/EventKit boundaries, phase gates, Conventional Commits, Atomic Commits, and SemVer rules.
+- `chore(repo): add git hooks for conventional commits and pre-commit checks` — Add `.githooks/commit-msg`, `.githooks/pre-commit`, and `utils/install-git-hooks.sh` using native Git hooks and shell scripts.
+- `chore(repo): initialize Margin from Calendr 1.26.4 baseline` — Establish clean Margin repository root from Calendr 1.26.4 source snapshot without upstream commit history.
+- Verify the full Debug `UnitTests` plan (1,055 tests / 69 suites), `utils/ci-lint.sh` and `utils/test-release-automation.sh` with zero project compiler warnings.
+- Fail `SyncLocalizations.swift` on errors, guard missing translation cleanup, and expand `ci-lint.sh` private-API scanning across `Calendr/` with a Debug-only `Inspect.swift` exception.
