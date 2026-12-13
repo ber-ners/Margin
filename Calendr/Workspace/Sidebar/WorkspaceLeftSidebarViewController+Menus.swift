@@ -1,0 +1,99 @@
+//
+//  WorkspaceLeftSidebarViewController+Menus.swift
+//  Calendr
+//
+
+import AppKit
+import QuartzCore
+import RxSwift
+
+// MARK: - Context Menu for Task Row
+
+extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = tableView.clickedRow
+        guard row >= 0, row < currentTasks.count else { return }
+        let task = currentTasks[row]
+
+        let toggleItem = NSMenuItem(
+            title: task.isCompleted ? Strings.Workspace.markIncomplete : Strings.Workspace.markComplete,
+            action: #selector(contextToggleTask(_:)),
+            keyEquivalent: ""
+        )
+        toggleItem.representedObject = task
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+
+        let schedule = NSMenuItem(title: Strings.Workspace.multipleDays, action: #selector(scheduleAcrossDays(_:)), keyEquivalent: "")
+        schedule.target = self
+        schedule.representedObject = task
+        menu.addItem(schedule)
+
+        let listMenu = NSMenu()
+        for list in currentLists {
+            let item = NSMenuItem(title: list.title, action: #selector(contextAssignList(_:)), keyEquivalent: "")
+            item.representedObject = (task.id, list.id)
+            item.state = list.id == task.listId ? .on : .off
+            item.target = self
+            listMenu.addItem(item)
+        }
+        let assignItem = NSMenuItem(title: Strings.Workspace.moveToList, action: nil, keyEquivalent: "")
+        assignItem.submenu = listMenu
+        menu.addItem(assignItem)
+
+        menu.addItem(.separator())
+
+        let deleteItem = NSMenuItem(title: Strings.Workspace.deleteTask, action: #selector(contextDeleteTask(_:)), keyEquivalent: "")
+        deleteItem.representedObject = task.id
+        deleteItem.target = self
+        menu.addItem(deleteItem)
+    }
+
+    @objc private func scheduleAcrossDays(_ sender: NSMenuItem) {
+        guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
+        let calendar = viewModel.dateProvider.calendar
+        let date = (try? viewModel.focusDate.value()) ?? viewModel.dateProvider.now
+        let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: date) ?? date
+        let minutes = UserDefaults.standard.integer(forKey: "workspace.dropMinutes")
+        let editor = TaskSessionEditor(calendar: calendar, start: start, minutes: (5...1440).contains(minutes) ? minutes : 60)
+        let alert = NSAlert()
+        alert.messageText = task.title
+        alert.informativeText = Strings.Workspace.dayHint
+        alert.accessoryView = editor
+        alert.addButton(withTitle: Strings.Workspace.save)
+        alert.addButton(withTitle: Strings.Workspace.cancel)
+        while alert.runModal() == .alertFirstButtonReturn {
+            guard let plan = WorkspaceViewModel.sessionPlan(task: task, sessions: editor.sessions),
+                  let first = plan.first else {
+                alert.informativeText = Strings.Workspace.dayError
+                continue
+            }
+            guard viewModel.scheduleTasks(plan) else {
+                alert.informativeText = Strings.Workspace.dayFailed
+                continue
+            }
+            viewModel.navigate(bucket: .scheduled, date: first.startDate)
+            if plan.contains(where: { calendar.isDateInWeekend($0.startDate) }) {
+                viewModel.showWeekend.onNext(true)
+            }
+            return
+        }
+    }
+
+    @objc private func contextToggleTask(_ sender: NSMenuItem) {
+        guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
+        viewModel.toggleTaskCompleted(id: task.id, isCompleted: !task.isCompleted)
+    }
+
+    @objc private func contextAssignList(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? (UUID, UUID) else { return }
+        viewModel.dataProvider.updateTask(id: pair.0, title: nil, notes: nil, listId: pair.1, dueDate: nil)
+    }
+
+    @objc private func contextDeleteTask(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        viewModel.dataProvider.deleteTask(id: id)
+    }
+}
