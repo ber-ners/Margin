@@ -44,7 +44,7 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
         super.viewDidLoad()
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
-        searchField.placeholderString = "搜索任务、日程或清单，回车快速跳转..."
+        searchField.placeholderString = Strings.workspaceQuickCommandPlaceholder
         searchField.font = .systemFont(ofSize: 14)
         searchField.isBordered = false
         searchField.drawsBackground = false
@@ -167,7 +167,7 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
             if item.isTimeBlock {
                 subtitle = Strings.Workspace.commandTimeBlock
             } else if item.isFocusSession {
-                subtitle = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "专注记录" : "Focus Session"
+                subtitle = Strings.focusCommandSubtitle
             } else {
                 subtitle = Strings.Workspace.commandEvent
             }

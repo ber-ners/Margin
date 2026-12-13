@@ -376,7 +376,7 @@ struct EdgeDockViewModelTests {
     }
 
     @MainActor
-    @Test func focusStatsClipCrossMidnightSessionsAndIgnoreMisTaps() throws {
+    @Test func focusStatsClipCrossMidnightSessionsAndIgnoreMisTaps() async throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9, timeZone: .utc)
         let workspaceStore = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
         let focusStore = FocusStore(store: workspaceStore)
@@ -400,6 +400,7 @@ struct EdgeDockViewModelTests {
         ))
 
         fixture.subscribe()
+        await Task.yield()
         let snapshot = try #require(fixture.latest)
         #expect(snapshot.focusStats.todayText == "30m")
         // Both hour-long sessions fall inside the same week/month; only the day is clipped.

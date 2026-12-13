@@ -918,6 +918,7 @@ class AutoUpdaterTests {
     @Test func testStop_cancelsAutoCheck() async {
         let fetchStarted = expectation(description: "fetch started")
         let fetchCancelled = expectation(description: "fetch cancelled")
+        fetchCancelled.expectedFulfillmentCount = 1
         let fetchFinished = expectation(description: "fetch finished")
         let (waitForFetch, releaseGate) = AutoUpdaterTestGate.make()
 
@@ -938,6 +939,7 @@ class AutoUpdaterTests {
                 }
                 throw error
             }
+            fetchCancelled.fulfill()
             return Data()
         }
 
@@ -946,6 +948,7 @@ class AutoUpdaterTests {
         await updater.stop()
         await releaseGate()
         await fulfillment(of: [fetchCancelled, fetchFinished])
+        await Task.yield()
 
         #expect(statuses == [.initial, .fetching, .initial])
     }

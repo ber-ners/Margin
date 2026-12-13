@@ -12,33 +12,33 @@ extension AppDelegate {
     func setUpEditShortcuts() {
         let mainMenu = NSMenu(title: "MainMenu")
 
-        let appItem = mainMenu.addItem(withTitle: "Margin", action: nil, keyEquivalent: "")
+        let appItem = mainMenu.addItem(withTitle: Strings.appMenuMargin, action: nil, keyEquivalent: "")
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: Strings.Settings.title, action: #selector(openSettingsFromMenu(_:)), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Margin", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: Strings.appMenuHide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: Strings.appMenuHideOthers, action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: Strings.appMenuShowAll, action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Margin", action: #selector(terminateFromMenu(_:)), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: Strings.appMenuQuit, action: #selector(terminateFromMenu(_:)), keyEquivalent: "q").target = self
         mainMenu.setSubmenu(appMenu, for: appItem)
 
-        let editItem = mainMenu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: #selector(EditMenuActions.undo(_:)), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: #selector(EditMenuActions.redo(_:)), keyEquivalent: "Z")
+        let editItem = mainMenu.addItem(withTitle: Strings.appMenuEdit, action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: Strings.appMenuEdit)
+        editMenu.addItem(withTitle: Strings.appMenuUndo, action: #selector(EditMenuActions.undo(_:)), keyEquivalent: "z")
+        editMenu.addItem(withTitle: Strings.appMenuRedo, action: #selector(EditMenuActions.redo(_:)), keyEquivalent: "Z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: Strings.appMenuCut, action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: Strings.appMenuCopy, action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: Strings.appMenuPaste, action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: Strings.appMenuSelectAll, action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         mainMenu.setSubmenu(editMenu, for: editItem)
 
-        let windowItem = mainMenu.addItem(withTitle: "Window", action: nil, keyEquivalent: "")
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
+        let windowItem = mainMenu.addItem(withTitle: Strings.appMenuWindow, action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: Strings.appMenuWindow)
+        windowMenu.addItem(withTitle: Strings.appMenuClose, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: Strings.appMenuMinimize, action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
         mainMenu.setSubmenu(windowMenu, for: windowItem)
 
         NSApp.mainMenu = mainMenu

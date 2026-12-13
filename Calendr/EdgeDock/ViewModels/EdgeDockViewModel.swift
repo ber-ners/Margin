@@ -727,5 +727,7 @@ private func remainingEventText(until end: Date, now: Date, locale: Locale?) -> 
     case (_, 0): "\(hours)h"
     default: "\(hours)h \(minutes)m"
     }
-    return locale?.language.languageCode?.identifier == "zh" ? "剩 \(duration)" : "\(duration) left"
+    return locale?.language.languageCode?.identifier == "zh"
+        ? Strings.edgeDockEventsRemainingZh(duration)
+        : Strings.edgeDockEventsRemainingLeft(duration)
 }

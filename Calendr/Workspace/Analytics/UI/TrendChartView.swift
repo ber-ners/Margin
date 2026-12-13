@@ -346,7 +346,7 @@ final class TrendChartView: NSView {
         }
 
         guard !data.values.isEmpty else {
-            AnalyticsDrawing.drawText("暂无专注数据", at: NSPoint(x: plot.midX, y: plot.midY),
+            AnalyticsDrawing.drawText(Strings.analyticsNoFocusData, at: NSPoint(x: plot.midX, y: plot.midY),
                 attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: palette.subtleText], align: .center)
             return
         }
@@ -419,9 +419,6 @@ final class TrendChartView: NSView {
 
     private func weekAxisLabel(for date: Date, fallback: String) -> String {
         let idx = (calendar.component(.weekday, from: date) - 1 + 7) % 7
-        if Locale.preferredLanguages.first?.hasPrefix("zh") == true {
-            return ["日", "一", "二", "三", "四", "五", "六"][idx]
-        }
         if calendar.shortWeekdaySymbols.indices.contains(idx) {
             return calendar.shortWeekdaySymbols[idx]
         }

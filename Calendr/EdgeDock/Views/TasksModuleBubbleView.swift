@@ -145,8 +145,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         self.calendar = calendar
 
         progressBadge.stringValue = "\(state.doneTodayCount)/\(state.totalTodayCount)"
-        progressBadge.setAccessibilityLabel("Today's progress")
-        progressBadge.setAccessibilityValue("\(state.doneTodayCount) of \(state.totalTodayCount) completed")
+        progressBadge.setAccessibilityLabel(Strings.edgeDockTasksProgress)
+        progressBadge.setAccessibilityValue(Strings.edgeDockTasksProgressValue(state.doneTodayCount, state.totalTodayCount))
 
         permissionCard.isHidden = hasReminderAccess
         progressTrack.isHidden = !hasReminderAccess
@@ -273,7 +273,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         wantsLayer = true
         clipsToBounds = true
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Tasks")
+        setAccessibilityLabel(Strings.edgeDockTasksLabel)
         setAccessibilityIdentifier("edgeDock.bubble.tasks")
 
         _ = rootStack
@@ -504,7 +504,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
         let checkbox = EdgeDockBubbleUI.makeSymbolButton(
             symbolName: isCompleted ? "checkmark.circle.fill" : "circle",
-            accessibilityDescription: isCompleted ? "Mark Incomplete" : "Complete",
+            accessibilityDescription: isCompleted ? Strings.edgeDockTasksMarkIncomplete : Strings.workspaceCompleteAccessibility,
             pointSize: 13.5,
             weight: .medium,
             tintColor: isOverdue ? MarginTheme.currentTimeRed : (isCompleted ? item.calendar.color : .secondaryLabelColor)
@@ -513,8 +513,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         checkbox.target = self
         checkbox.action = #selector(handleToggle(_:))
         checkbox.setContentHuggingPriority(.required, for: .horizontal)
-        checkbox.setAccessibilityLabel(isCompleted ? "Mark \(item.title) incomplete" : "Complete \(item.title)")
-        checkbox.setAccessibilityValue(isCompleted ? "Completed" : "Incomplete")
+        checkbox.setAccessibilityLabel(isCompleted ? Strings.edgeDockTasksMarkTitleIncomplete(item.title) : Strings.edgeDockTasksMarkTitleComplete(item.title))
+        checkbox.setAccessibilityValue(isCompleted ? Strings.edgeDockTasksCompleted : Strings.edgeDockTasksIncomplete)
         checkbox.setAccessibilityIdentifier("edgeDock.tasks.checkbox.\(index)")
         if isOverdue {
             rowOverdueCheckboxes.append(checkbox)
@@ -536,7 +536,7 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleField.delegate = self
         titleField.setAccessibilityLabel(item.title)
-        titleField.setAccessibilityHelp("Edit task title")
+        titleField.setAccessibilityHelp(Strings.edgeDockTasksEditTitle)
         titleField.setAccessibilityIdentifier("edgeDock.tasks.title.\(index)")
         titleField.onMouseDownFocusRequest = { [weak self] responder in
             self?.onFocusRequest?(responder)

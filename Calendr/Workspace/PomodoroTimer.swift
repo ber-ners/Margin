@@ -293,9 +293,7 @@ final class PomodoroTimer {
     }
 
     private static func phaseTitle(minutes: Int) -> String {
-        Locale.preferredLanguages.first?.hasPrefix("zh") == true
-            ? "\(minutes) 分钟专注"
-            : "\(minutes) min Focus"
+        Strings.focusPhaseMinutes(minutes)
     }
 
     private static func idleSnapshot(duration: TimeInterval) -> PomodoroSnapshot {

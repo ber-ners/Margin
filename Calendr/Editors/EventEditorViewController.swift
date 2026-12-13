@@ -126,7 +126,7 @@ struct EventEditorView: ViewModelView {
             )
         }
         .alert(isPresented: $viewModel.isErrorVisible, error: viewModel.error) {
-            Button("OK", role: .cancel, action: viewModel.dismissError)
+            Button(Strings.commonOk, role: .cancel, action: viewModel.dismissError)
                 .keyboardShortcut(.defaultAction)
         }
     }

@@ -20,9 +20,9 @@ enum FocusSessionSource: String, Codable, Sendable {
 
     var label: String {
         switch self {
-        case .pomodoro: return "Pomodoro"
-        case .manual: return "Manual"
-        case .calendarImport: return "Calendar"
+        case .pomodoro: return Strings.focusSourcePomodoro
+        case .manual: return Strings.focusSourceManual
+        case .calendarImport: return Strings.focusSourceCalendar
         }
     }
 }
@@ -105,7 +105,7 @@ struct AnalyticsCategory: Equatable, Identifiable, Sendable {
 
     static let uncategorized = AnalyticsCategory(
         id: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
-        name: Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "未分类" : "Uncategorized",
+        name: Strings.focusUncategorized,
         colorHex: "#8A93A0"
     )
 }

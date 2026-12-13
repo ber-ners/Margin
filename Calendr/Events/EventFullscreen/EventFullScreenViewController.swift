@@ -62,7 +62,7 @@ struct EventFullScreenView: ViewModelView {
                         .keyboardShortcut(.defaultAction)
                     } else {
                         Button(action: viewModel.performClose) {
-                            Text("OK")
+                            Text(Strings.commonOk)
                                 .frame(maxWidth: .infinity)
                         }
                         .keyboardShortcut(.defaultAction)

@@ -177,7 +177,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         captureBox.layer?.cornerRadius = SidebarRowMetrics.cornerRadius
         captureBox.layer?.borderWidth = 1
 
-        captureIcon.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add")?
+        captureIcon.image = NSImage(systemSymbolName: "plus", accessibilityDescription: Strings.workspaceAddAccessibility)?
             .withSymbolConfiguration(.init(pointSize: SidebarRowMetrics.iconPointSize, weight: .medium))
         captureIcon.imageScaling = .scaleNone
         captureIcon.imageAlignment = .alignCenter
@@ -220,7 +220,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
 
         // Section Header (UNSCHEDULED)
         sectionHeaderLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        sectionMenuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Options")?
+        sectionMenuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: Strings.workspaceOptionsAccessibility)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
         sectionMenuButton.isBordered = false
         sectionMenuButton.target = self
@@ -274,7 +274,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
 
         // Lists Footer
         listsHeaderLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        addListButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New List")?
+        addListButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: Strings.workspaceNewListAccessibility)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
         addListButton.isBordered = false
         addListButton.target = self
@@ -1373,7 +1373,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             let check = CursorButton(cursor: .pointingHand)
             check.isBordered = false
             check.image = NSImage(systemSymbolName: block.isCompleted ? "checkmark.circle.fill" : "circle",
-                                  accessibilityDescription: "Complete")?
+                                  accessibilityDescription: Strings.workspaceCompleteAccessibility)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
             check.contentTintColor = block.isCompleted
                 ? MarginTheme.secondaryText(isDark: isDark)
@@ -1411,7 +1411,7 @@ private final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         let completed = task.isCompleted
 
         let symbolName = completed ? "checkmark.circle.fill" : "circle"
-        checkboxButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Complete")?
+        checkboxButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: Strings.workspaceCompleteAccessibility)?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
         checkboxButton.contentTintColor = completed
             ? accentColor
@@ -1879,8 +1879,8 @@ private final class WorkspaceSnapSliderViewController: NSViewController {
         slider.target = self
         slider.action = #selector(sliderChanged)
 
-        let lowLabel = NSTextField(labelWithString: "0h")
-        let highLabel = NSTextField(labelWithString: "1h")
+        let lowLabel = NSTextField(labelWithString: Strings.workspaceDurationLow)
+        let highLabel = NSTextField(labelWithString: Strings.workspaceDurationHigh)
         for label in [lowLabel, highLabel] {
             label.font = .systemFont(ofSize: 10)
             label.textColor = MarginTheme.secondaryText(isDark: isDark)

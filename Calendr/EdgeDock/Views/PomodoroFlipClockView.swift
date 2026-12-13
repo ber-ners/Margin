@@ -16,7 +16,7 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
     var onStepMinutes: ((Int) -> Void)?
     var isAdjustable: Bool = true {
         didSet {
-            minutesCard.toolTip = isAdjustable ? "滚动调整时长（5–60 分钟）" : nil
+            minutesCard.toolTip = isAdjustable ? Strings.edgeDockPomodoroFlipTooltip : nil
         }
     }
 

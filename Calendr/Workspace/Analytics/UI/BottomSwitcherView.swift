@@ -88,7 +88,7 @@ private final class BottomSegmentedControl: NSView {
         palette.hairline.setStroke()
         border.stroke()
 
-        let labels = ["热力图", "当日折线"]
+        let labels = [Strings.analyticsHeatmap, Strings.analyticsDailyLine]
         let w = bounds.width / CGFloat(segments.count)
         let pillRadius = max(0, (bounds.height - 6) / 2)
         let indicator = CGRect(x: position * w + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))

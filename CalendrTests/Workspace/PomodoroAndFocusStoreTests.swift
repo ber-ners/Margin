@@ -138,6 +138,7 @@ struct PomodoroAndFocusStoreTests {
             first.dispose()
             second.dispose()
         }
+        await Task.yield()
         #expect(emissions.count == 2)
 
         try focus.create(.make(start: start, end: start.addingTimeInterval(60)))

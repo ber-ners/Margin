@@ -376,66 +376,6 @@ internal enum Strings {
         }
       }
     }
-    internal enum EdgeDock {
-    internal enum Date {
-      /// Date
-      internal static let title = Strings.tr("Localizable", "edge_dock.date.title", fallback: "Date")
-      /// Open Calendar
-      internal static let openCalendar = Strings.tr("Localizable", "edge_dock.date.open_calendar", fallback: "Open Calendar")
-      /// Previous Day
-      internal static let prevDay = Strings.tr("Localizable", "edge_dock.date.prev_day", fallback: "Previous Day")
-      /// Next Day
-      internal static let nextDay = Strings.tr("Localizable", "edge_dock.date.next_day", fallback: "Next Day")
-    }
-    internal enum Tasks {
-      /// Tasks
-      internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks")
-      /// Clear
-      internal static let clear = Strings.tr("Localizable", "edge_dock.tasks.clear", fallback: "Clear")
-      /// All done
-      internal static let allDone = Strings.tr("Localizable", "edge_dock.tasks.all_done", fallback: "All done")
-      /// %ld overdue
-      internal static func overdueCount(_ p1: Int) -> String {
-        return Strings.tr("Localizable", "edge_dock.tasks.overdue_count", p1, fallback: "%ld overdue")
-      }
-      /// %ld left
-      internal static func leftCount(_ p1: Int) -> String {
-        return Strings.tr("Localizable", "edge_dock.tasks.left_count", p1, fallback: "%ld left")
-      }
-      /// Undated
-      internal static let undated = Strings.tr("Localizable", "edge_dock.tasks.undated", fallback: "Undated")
-      /// No reminders for today
-      internal static let noRemindersToday = Strings.tr("Localizable", "edge_dock.tasks.no_reminders_today", fallback: "No reminders for today")
-      /// Add reminder for today...
-      internal static let addPlaceholder = Strings.tr("Localizable", "edge_dock.tasks.add_placeholder", fallback: "Add reminder for today...")
-      /// Grant Reminders Access
-      internal static let grantAccess = Strings.tr("Localizable", "edge_dock.tasks.grant_access", fallback: "Grant Reminders Access")
-      /// Local tasks are ready. Grant Reminders access to include system reminders.
-      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.tasks.access_message", fallback: "Local tasks are ready. Grant Reminders access to include system reminders.")
-      /// Tomorrow
-      internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
-    }
-    internal enum Events {
-      /// Local calendar is ready. Grant Calendar access to include system events.
-      internal static let accessMessage = Strings.tr("Localizable", "edge_dock.events.access_message", fallback: "Local calendar is ready. Grant Calendar access to include system events.")
-    }
-    internal enum QuickAdd {
-      /// Quick Add
-      internal static let title = Strings.tr("Localizable", "edge_dock.quick_add.title", fallback: "Quick Add")
-      /// Add
-      internal static let short = Strings.tr("Localizable", "edge_dock.quick_add.short", fallback: "Add")
-      /// Reminder
-      internal static let reminder = Strings.tr("Localizable", "edge_dock.quick_add.reminder", fallback: "Reminder")
-      /// Event
-      internal static let event = Strings.tr("Localizable", "edge_dock.quick_add.event", fallback: "Event")
-      /// Open Full Editor…
-      internal static let openFullEditor = Strings.tr("Localizable", "edge_dock.quick_add.open_full_editor", fallback: "Open Full Editor…")
-      /// New reminder title…
-      internal static let reminderPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.reminder_placeholder", fallback: "New reminder title…")
-      /// New event title…
-      internal static let eventPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.event_placeholder", fallback: "New event title…")
-    }
-  }
   internal enum Events {
       /// %@ events
       internal static func plural(_ p1: Any) -> String {
@@ -1046,7 +986,7 @@ internal enum Strings {
 // MARK: - Implementation Details
 
 extension Strings {
-  private static func tr(_ table: String, _ key: String, _ args: CVarArg..., fallback value: String) -> String {
+  fileprivate static func tr(_ table: String, _ key: String, _ args: CVarArg..., fallback value: String) -> String {
     let format = BundleToken.bundle.localizedString(forKey: key, value: value, table: table)
     return String(format: format, locale: Locale.current, arguments: args)
   }
@@ -1063,3 +1003,199 @@ private final class BundleToken {
   }()
 }
 // swiftlint:enable convenience_type
+
+// MARK: - Wave 2 localized accessors
+extension Strings {
+  /// Date
+  internal static let edgeDockDateLabel = Strings.tr("Localizable", "edge_dock.date.label", fallback: "Date")
+  /// Margin
+  internal static let appMenuMargin = Strings.tr("Localizable", "app.menu.margin", fallback: "Margin")
+  /// Hide Margin
+  internal static let appMenuHide = Strings.tr("Localizable", "app.menu.hide", fallback: "Hide Margin")
+  /// Hide Others
+  internal static let appMenuHideOthers = Strings.tr("Localizable", "app.menu.hide_others", fallback: "Hide Others")
+  /// Show All
+  internal static let appMenuShowAll = Strings.tr("Localizable", "app.menu.show_all", fallback: "Show All")
+  /// Quit Margin
+  internal static let appMenuQuit = Strings.tr("Localizable", "app.menu.quit", fallback: "Quit Margin")
+  /// Edit
+  internal static let appMenuEdit = Strings.tr("Localizable", "app.menu.edit", fallback: "Edit")
+  /// Undo
+  internal static let appMenuUndo = Strings.tr("Localizable", "app.menu.undo", fallback: "Undo")
+  /// Redo
+  internal static let appMenuRedo = Strings.tr("Localizable", "app.menu.redo", fallback: "Redo")
+  /// Cut
+  internal static let appMenuCut = Strings.tr("Localizable", "app.menu.cut", fallback: "Cut")
+  /// Copy
+  internal static let appMenuCopy = Strings.tr("Localizable", "app.menu.copy", fallback: "Copy")
+  /// Paste
+  internal static let appMenuPaste = Strings.tr("Localizable", "app.menu.paste", fallback: "Paste")
+  /// Select All
+  internal static let appMenuSelectAll = Strings.tr("Localizable", "app.menu.select_all", fallback: "Select All")
+  /// Window
+  internal static let appMenuWindow = Strings.tr("Localizable", "app.menu.window", fallback: "Window")
+  /// Close
+  internal static let appMenuClose = Strings.tr("Localizable", "app.menu.close", fallback: "Close")
+  /// Minimize
+  internal static let appMenuMinimize = Strings.tr("Localizable", "app.menu.minimize", fallback: "Minimize")
+  /// OK
+  internal static let commonOk = Strings.tr("Localizable", "common.ok", fallback: "OK")
+  /// Make sure Margin has the right permissions.
+  internal static let contextMenuPermissionsMessage = Strings.tr("Localizable", "context_menu.permissions_message", fallback: "Make sure Margin has the right permissions.")
+  /// Heatmap
+  internal static let analyticsHeatmap = Strings.tr("Localizable", "analytics.heatmap", fallback: "Heatmap")
+  /// Daily Line
+  internal static let analyticsDailyLine = Strings.tr("Localizable", "analytics.daily_line", fallback: "Daily Line")
+  /// Today
+  internal static let analyticsToday = Strings.tr("Localizable", "analytics.today", fallback: "Today")
+  /// %1$ld月%2$ld日
+  internal static func analyticsDateSuffix(_ p1: Int, _ p2: Int) -> String {
+    return Strings.tr("Localizable", "analytics.date_suffix", p1, p2, fallback: "%1$ld月%2$ld日")
+  }
+  ///  · Today
+  internal static let analyticsTodaySuffix = Strings.tr("Localizable", "analytics.today_suffix", fallback: " · Today")
+  ///  · Peak %@
+  internal static func analyticsPeak(_ p1: Any) -> String {
+    return Strings.tr("Localizable", "analytics.peak", String(describing: p1), fallback: " · Peak %@")
+  }
+  /// Now
+  internal static let analyticsNow = Strings.tr("Localizable", "analytics.now", fallback: "Now")
+  /// No focus data yet
+  internal static let analyticsNoFocusData = Strings.tr("Localizable", "analytics.no_focus_data", fallback: "No focus data yet")
+  /// Clear filter
+  internal static let analyticsClearFilter = Strings.tr("Localizable", "analytics.clear_filter", fallback: "Clear filter")
+  /// Blue
+  internal static let paletteBlue = Strings.tr("Localizable", "palette.blue", fallback: "Blue")
+  /// Teal
+  internal static let paletteTeal = Strings.tr("Localizable", "palette.teal", fallback: "Teal")
+  /// Purple
+  internal static let palettePurple = Strings.tr("Localizable", "palette.purple", fallback: "Purple")
+  /// Amber
+  internal static let paletteAmber = Strings.tr("Localizable", "palette.amber", fallback: "Amber")
+  /// Sage
+  internal static let paletteSage = Strings.tr("Localizable", "palette.sage", fallback: "Sage")
+  /// Coral
+  internal static let paletteCoral = Strings.tr("Localizable", "palette.coral", fallback: "Coral")
+  /// Red
+  internal static let paletteRed = Strings.tr("Localizable", "palette.red", fallback: "Red")
+  /// Orange
+  internal static let paletteOrange = Strings.tr("Localizable", "palette.orange", fallback: "Orange")
+  /// Olive
+  internal static let paletteOlive = Strings.tr("Localizable", "palette.olive", fallback: "Olive")
+  /// Sky
+  internal static let paletteSky = Strings.tr("Localizable", "palette.sky", fallback: "Sky")
+  /// Pink
+  internal static let palettePink = Strings.tr("Localizable", "palette.pink", fallback: "Pink")
+  /// Slate
+  internal static let paletteSlate = Strings.tr("Localizable", "palette.slate", fallback: "Slate")
+  /// Pomodoro
+  internal static let focusSourcePomodoro = Strings.tr("Localizable", "focus.source.pomodoro", fallback: "Pomodoro")
+  /// Manual
+  internal static let focusSourceManual = Strings.tr("Localizable", "focus.source.manual", fallback: "Manual")
+  /// Calendar
+  internal static let focusSourceCalendar = Strings.tr("Localizable", "focus.source.calendar", fallback: "Calendar")
+  /// Uncategorized
+  internal static let focusUncategorized = Strings.tr("Localizable", "focus.uncategorized", fallback: "Uncategorized")
+  /// %ld min Focus
+  internal static func focusPhaseMinutes(_ p1: Int) -> String {
+    return Strings.tr("Localizable", "focus.phase_minutes", p1, fallback: "%ld min Focus")
+  }
+  /// Pomodoro
+  internal static let focusDefaultTitle = Strings.tr("Localizable", "focus.default_title", fallback: "Pomodoro")
+  /// Focusing
+  internal static let focusNote = Strings.tr("Localizable", "focus.note", fallback: "Focusing")
+  /// Focus Session
+  internal static let focusCommandSubtitle = Strings.tr("Localizable", "focus.command_subtitle", fallback: "Focus Session")
+  /// Delete
+  internal static let focusDelete = Strings.tr("Localizable", "focus.delete", fallback: "Delete")
+  /// Schedule Task
+  internal static let undoScheduleTask = Strings.tr("Localizable", "undo.schedule_task", fallback: "Schedule Task")
+  /// Adjust Time Block
+  internal static let undoAdjustTimeBlock = Strings.tr("Localizable", "undo.adjust_time_block", fallback: "Adjust Time Block")
+  /// Adjust Event
+  internal static let undoAdjustEvent = Strings.tr("Localizable", "undo.adjust_event", fallback: "Adjust Event")
+  /// Unschedule Task
+  internal static let undoUnscheduleTask = Strings.tr("Localizable", "undo.unschedule_task", fallback: "Unschedule Task")
+  /// Create Event
+  internal static let undoCreateEvent = Strings.tr("Localizable", "undo.create_event", fallback: "Create Event")
+  /// Delete Event
+  internal static let undoDeleteEvent = Strings.tr("Localizable", "undo.delete_event", fallback: "Delete Event")
+  /// Search tasks, events or lists; press Return to jump...
+  internal static let workspaceQuickCommandPlaceholder = Strings.tr("Localizable", "workspace.quick_command_placeholder", fallback: "Search tasks, events or lists; press Return to jump...")
+  /// Time Analytics
+  internal static let workspaceTimeAnalytics = Strings.tr("Localizable", "workspace.time_analytics", fallback: "Time Analytics")
+  /// Add
+  internal static let workspaceAddAccessibility = Strings.tr("Localizable", "workspace.add_accessibility", fallback: "Add")
+  /// Options
+  internal static let workspaceOptionsAccessibility = Strings.tr("Localizable", "workspace.options_accessibility", fallback: "Options")
+  /// New List
+  internal static let workspaceNewListAccessibility = Strings.tr("Localizable", "workspace.new_list_accessibility", fallback: "New List")
+  /// Complete
+  internal static let workspaceCompleteAccessibility = Strings.tr("Localizable", "workspace.complete_accessibility", fallback: "Complete")
+  /// 0h
+  internal static let workspaceDurationLow = Strings.tr("Localizable", "workspace.duration_low", fallback: "0h")
+  /// 1h
+  internal static let workspaceDurationHigh = Strings.tr("Localizable", "workspace.duration_high", fallback: "1h")
+  /// Scroll to adjust duration (5–60 minutes)
+  internal static let edgeDockPomodoroFlipTooltip = Strings.tr("Localizable", "edge_dock.pomodoro.flip_tooltip", fallback: "Scroll to adjust duration (5–60 minutes)")
+  /// Decrease by 5 minutes
+  internal static let edgeDockPomodoroDecrease = Strings.tr("Localizable", "edge_dock.pomodoro.decrease", fallback: "Decrease by 5 minutes")
+  /// Increase by 5 minutes
+  internal static let edgeDockPomodoroIncrease = Strings.tr("Localizable", "edge_dock.pomodoro.increase", fallback: "Increase by 5 minutes")
+  /// Ready
+  internal static let edgeDockPomodoroReady = Strings.tr("Localizable", "edge_dock.pomodoro.ready", fallback: "Ready")
+  /// Today's progress
+  internal static let edgeDockTasksProgress = Strings.tr("Localizable", "edge_dock.tasks.progress", fallback: "Today's progress")
+  /// %ld of %ld completed
+  internal static func edgeDockTasksProgressValue(_ p1: Int, _ p2: Int) -> String {
+    return Strings.tr("Localizable", "edge_dock.tasks.progress_value", p1, p2, fallback: "%ld of %ld completed")
+  }
+  /// Tasks
+  internal static let edgeDockTasksLabel = Strings.tr("Localizable", "edge_dock.tasks.label", fallback: "Tasks")
+  /// Mark Incomplete
+  internal static let edgeDockTasksMarkIncomplete = Strings.tr("Localizable", "edge_dock.tasks.mark_incomplete", fallback: "Mark Incomplete")
+  /// Mark %@ incomplete
+  internal static func edgeDockTasksMarkTitleIncomplete(_ p1: Any) -> String {
+    return Strings.tr("Localizable", "edge_dock.tasks.mark_title_incomplete", String(describing: p1), fallback: "Mark %@ incomplete")
+  }
+  /// Complete %@
+  internal static func edgeDockTasksMarkTitleComplete(_ p1: Any) -> String {
+    return Strings.tr("Localizable", "edge_dock.tasks.mark_title_complete", String(describing: p1), fallback: "Complete %@")
+  }
+  /// Completed
+  internal static let edgeDockTasksCompleted = Strings.tr("Localizable", "edge_dock.tasks.completed", fallback: "Completed")
+  /// Incomplete
+  internal static let edgeDockTasksIncomplete = Strings.tr("Localizable", "edge_dock.tasks.incomplete", fallback: "Incomplete")
+  /// Edit task title
+  internal static let edgeDockTasksEditTitle = Strings.tr("Localizable", "edge_dock.tasks.edit_title", fallback: "Edit task title")
+  /// Open Calendar App
+  internal static let edgeDockDateOpenApp = Strings.tr("Localizable", "edge_dock.date.open_app", fallback: "Open Calendar App")
+  /// Opens the Calendar app at the selected date
+  internal static let edgeDockDateOpenAppHelp = Strings.tr("Localizable", "edge_dock.date.open_app_help", fallback: "Opens the Calendar app at the selected date")
+  /// Go to Today
+  internal static let edgeDockDateGoToday = Strings.tr("Localizable", "edge_dock.date.go_today", fallback: "Go to Today")
+  /// Selected
+  internal static let edgeDockDateSelected = Strings.tr("Localizable", "edge_dock.date.selected", fallback: "Selected")
+  /// Opens the main window and highlights this card
+  internal static let edgeDockEventsRevealHelp = Strings.tr("Localizable", "edge_dock.events.reveal_help", fallback: "Opens the main window and highlights this card")
+  /// %1$@, %2$ld pending
+  internal static func edgeDockCellPendingCount(_ p1: Any, _ p2: Int) -> String {
+    return Strings.tr("Localizable", "edge_dock.cell.pending_count", String(describing: p1), p2, fallback: "%1$@, %2$ld pending")
+  }
+  /// Selected
+  internal static let edgeDockCellSelected = Strings.tr("Localizable", "edge_dock.cell.selected", fallback: "Selected")
+  /// Margin Edge Dock
+  internal static let edgeDockRailLabel = Strings.tr("Localizable", "edge_dock.rail.label", fallback: "Margin Edge Dock")
+  /// Edge Dock Handle
+  internal static let edgeDockRailHandle = Strings.tr("Localizable", "edge_dock.rail.handle", fallback: "Edge Dock Handle")
+  /// Drag to dock on the left or right screen edge, or adjust vertical position
+  internal static let edgeDockRailDragHelp = Strings.tr("Localizable", "edge_dock.rail.drag_help", fallback: "Drag to dock on the left or right screen edge, or adjust vertical position")
+  /// %@ left
+  internal static func edgeDockEventsRemainingLeft(_ p1: Any) -> String {
+    return Strings.tr("Localizable", "edge_dock.events.remaining_left", String(describing: p1), fallback: "%@ left")
+  }
+  /// 剩 %@
+  internal static func edgeDockEventsRemainingZh(_ p1: Any) -> String {
+    return Strings.tr("Localizable", "edge_dock.events.remaining_zh", String(describing: p1), fallback: "剩 %@")
+  }
+}

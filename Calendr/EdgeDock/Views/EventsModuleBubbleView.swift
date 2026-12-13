@@ -322,7 +322,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         row.onReveal = { [weak self] in self?.onRevealEvent?(event) }
         row.setAccessibilityRole(.button)
         row.setAccessibilityLabel("\(event.title), \(formattedStartLabel(for: event))")
-        row.setAccessibilityHelp("Opens the main window and highlights this card")
+        row.setAccessibilityHelp(Strings.edgeDockEventsRevealHelp)
         row.setAccessibilityIdentifier("edgeDock.events.item.\(index)")
 
         eventRowTimeLabels.append(timeLabel)

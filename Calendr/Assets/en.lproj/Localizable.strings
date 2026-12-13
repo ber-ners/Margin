@@ -59,6 +59,7 @@
 "settings.edge_dock.quick_add_shortcut" = "Edge Dock Quick Add";
 
 "edge_dock.date.title" = "Date";
+"edge_dock.date.label" = "Date";
 "edge_dock.date.open_calendar" = "Open Calendar";
 "edge_dock.date.prev_day" = "Previous Day";
 "edge_dock.date.next_day" = "Next Day";
@@ -449,3 +450,95 @@
 // MARK: - Edge Dock local-mode access notices
 "edge_dock.events.access_message" = "Local calendar is ready. Grant Calendar access to include system events.";
 "edge_dock.tasks.access_message" = "Local tasks are ready. Grant Reminders access to include system reminders.";
+
+// MARK: - Wave 2 hardcoded UI text
+"app.menu.margin" = "Margin";
+"app.menu.hide" = "Hide Margin";
+"app.menu.hide_others" = "Hide Others";
+"app.menu.show_all" = "Show All";
+"app.menu.quit" = "Quit Margin";
+"app.menu.edit" = "Edit";
+"app.menu.undo" = "Undo";
+"app.menu.redo" = "Redo";
+"app.menu.cut" = "Cut";
+"app.menu.copy" = "Copy";
+"app.menu.paste" = "Paste";
+"app.menu.select_all" = "Select All";
+"app.menu.window" = "Window";
+"app.menu.close" = "Close";
+"app.menu.minimize" = "Minimize";
+"common.ok" = "OK";
+"context_menu.permissions_message" = "Make sure Margin has the right permissions.";
+
+"analytics.heatmap" = "Heatmap";
+"analytics.daily_line" = "Daily Line";
+"analytics.today" = "Today";
+"analytics.date_suffix" = "%1$ld月%2$ld日";
+"analytics.today_suffix" = " · Today";
+"analytics.peak" = " · Peak %@";
+"analytics.now" = "Now";
+"analytics.no_focus_data" = "No focus data yet";
+"analytics.clear_filter" = "Clear filter";
+"palette.blue" = "Blue";
+"palette.teal" = "Teal";
+"palette.purple" = "Purple";
+"palette.amber" = "Amber";
+"palette.sage" = "Sage";
+"palette.coral" = "Coral";
+"palette.red" = "Red";
+"palette.orange" = "Orange";
+"palette.olive" = "Olive";
+"palette.sky" = "Sky";
+"palette.pink" = "Pink";
+"palette.slate" = "Slate";
+
+"focus.source.pomodoro" = "Pomodoro";
+"focus.source.manual" = "Manual";
+"focus.source.calendar" = "Calendar";
+"focus.uncategorized" = "Uncategorized";
+"focus.phase_minutes" = "%ld min Focus";
+"focus.default_title" = "Pomodoro";
+"focus.note" = "Focusing";
+"focus.command_subtitle" = "Focus Session";
+"focus.delete" = "Delete";
+"undo.schedule_task" = "Schedule Task";
+"undo.adjust_time_block" = "Adjust Time Block";
+"undo.adjust_event" = "Adjust Event";
+"undo.unschedule_task" = "Unschedule Task";
+"undo.create_event" = "Create Event";
+"undo.delete_event" = "Delete Event";
+
+"workspace.quick_command_placeholder" = "Search tasks, events or lists; press Return to jump...";
+"workspace.time_analytics" = "Time Analytics";
+"workspace.add_accessibility" = "Add";
+"workspace.options_accessibility" = "Options";
+"workspace.new_list_accessibility" = "New List";
+"workspace.complete_accessibility" = "Complete";
+"workspace.duration_low" = "0h";
+"workspace.duration_high" = "1h";
+
+"edge_dock.pomodoro.flip_tooltip" = "Scroll to adjust duration (5–60 minutes)";
+"edge_dock.pomodoro.decrease" = "Decrease by 5 minutes";
+"edge_dock.pomodoro.increase" = "Increase by 5 minutes";
+"edge_dock.pomodoro.ready" = "Ready";
+"edge_dock.tasks.progress" = "Today's progress";
+"edge_dock.tasks.progress_value" = "%ld of %ld completed";
+"edge_dock.tasks.label" = "Tasks";
+"edge_dock.tasks.mark_incomplete" = "Mark Incomplete";
+"edge_dock.tasks.mark_title_incomplete" = "Mark %@ incomplete";
+"edge_dock.tasks.mark_title_complete" = "Complete %@";
+"edge_dock.tasks.completed" = "Completed";
+"edge_dock.tasks.incomplete" = "Incomplete";
+"edge_dock.tasks.edit_title" = "Edit task title";
+"edge_dock.date.open_app" = "Open Calendar App";
+"edge_dock.date.open_app_help" = "Opens the Calendar app at the selected date";
+"edge_dock.date.go_today" = "Go to Today";
+"edge_dock.date.selected" = "Selected";
+"edge_dock.events.reveal_help" = "Opens the main window and highlights this card";
+"edge_dock.cell.pending_count" = "%1$@, %2$ld pending";
+"edge_dock.cell.selected" = "Selected";
+"edge_dock.rail.label" = "Margin Edge Dock";
+"edge_dock.rail.handle" = "Edge Dock Handle";
+"edge_dock.rail.drag_help" = "Drag to dock on the left or right screen edge, or adjust vertical position";
+"edge_dock.events.remaining_left" = "%@ left";
+"edge_dock.events.remaining_zh" = "剩 %@";

@@ -105,7 +105,7 @@ final class RailView: EdgeDockFlippedView {
 
         setAccessibilityElement(false)
         setAccessibilityRole(.toolbar)
-        setAccessibilityLabel("Margin Edge Dock")
+        setAccessibilityLabel(Strings.edgeDockRailLabel)
         setAccessibilityIdentifier("edgeDock.rail")
     }
 
@@ -186,8 +186,8 @@ final class RailView: EdgeDockFlippedView {
 
         dragAffordanceView.setAccessibilityElement(true)
         dragAffordanceView.setAccessibilityRole(.handle)
-        dragAffordanceView.setAccessibilityLabel("Edge Dock Handle")
-        dragAffordanceView.setAccessibilityHelp("Drag to dock on the left or right screen edge, or adjust vertical position")
+        dragAffordanceView.setAccessibilityLabel(Strings.edgeDockRailHandle)
+        dragAffordanceView.setAccessibilityHelp(Strings.edgeDockRailDragHelp)
         dragAffordanceView.setAccessibilityIdentifier("edgeDock.dragHandle")
     }
 

@@ -166,8 +166,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         progressTrack.heightAnchor.constraint(equalToConstant: 4).isActive = true
 
         // Flip clock + 5-min step buttons
-        configureStepButton(minusButton, symbolName: "minus", accessibility: "减少 5 分钟", action: #selector(handleMinusDuration))
-        configureStepButton(plusButton, symbolName: "plus", accessibility: "增加 5 分钟", action: #selector(handlePlusDuration))
+        configureStepButton(minusButton, symbolName: "minus", accessibility: Strings.edgeDockPomodoroDecrease, action: #selector(handleMinusDuration))
+        configureStepButton(plusButton, symbolName: "plus", accessibility: Strings.edgeDockPomodoroIncrease, action: #selector(handlePlusDuration))
         minusButton.setAccessibilityIdentifier("edgeDock.pomodoro.minusDuration")
         plusButton.setAccessibilityIdentifier("edgeDock.pomodoro.plusDuration")
 
@@ -300,7 +300,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     // MARK: - Appearance
 
     private func applyState(animated: Bool) {
-        let readyLabel = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "待开始" : "Ready"
+        let readyLabel = Strings.edgeDockPomodoroReady
         let badgeTitle: String
         if isFocusing {
             badgeTitle = Strings.EdgeDock.Pomodoro.focusing

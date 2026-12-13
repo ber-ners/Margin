@@ -145,7 +145,7 @@ final class DistributionView: NSView {
     private func clearFilterRect() -> CGRect? {
         guard filterCategoryId != nil else { return nil }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
-        let size = ("清除筛选" as NSString).size(withAttributes: attrs)
+        let size = (Strings.analyticsClearFilter as NSString).size(withAttributes: attrs)
         return CGRect(x: bounds.width - 2 - size.width - 6, y: 12 - size.height / 2 - 3,
                       width: size.width + 10, height: size.height + 6)
     }
@@ -220,7 +220,7 @@ final class DistributionView: NSView {
         ])
 
         if filterCategoryId != nil {
-            AnalyticsDrawing.drawText("清除筛选", at: NSPoint(x: bounds.width - 2, y: 12), attributes: [
+            AnalyticsDrawing.drawText(Strings.analyticsClearFilter, at: NSPoint(x: bounds.width - 2, y: 12), attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: hoveredClear ? palette.primaryText : palette.secondaryText
             ], align: .right)

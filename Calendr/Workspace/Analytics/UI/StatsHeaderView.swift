@@ -131,9 +131,9 @@ final class StatsHeaderView: NSView {
         switch snapshot.period {
         case .day:
             let c = calendar.dateComponents([.month, .day], from: snapshot.selectedDate)
-            let base = "\(c.month ?? 0)月\(c.day ?? 0)日"
+            let base = Strings.analyticsDateSuffix(c.month ?? 0, c.day ?? 0)
             let wd = calendar.shortWeekdaySymbols[(calendar.component(.weekday, from: snapshot.selectedDate) - 1) % 7]
-            return isToday ? "\(base) \(wd) · 今天" : "\(base) \(wd)"
+            return isToday ? "\(base) \(wd)\(Strings.analyticsTodaySuffix)" : "\(base) \(wd)"
         case .week:
             let start = snapshot.range.start
             let end = calendar.date(byAdding: .day, value: -1, to: snapshot.range.end) ?? start

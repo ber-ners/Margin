@@ -199,18 +199,18 @@ enum MarginTheme {
     // MARK: - Layer 3: Accents & Same-Hue Translucent Fills
 
     static let presetPaletteHexes: [(name: String, hex: String)] = [
-        ("Blue", "#4285f4"),
-        ("Teal", "#49a3b0"),
-        ("Purple", "#9b7ede"),
-        ("Amber", "#d4a359"),
-        ("Sage", "#52b788"),
-        ("Coral", "#f47788"),
-        ("Red", "#e15252"),
-        ("Orange", "#eb803d"),
-        ("Olive", "#8fa843"),
-        ("Sky", "#439fcf"),
-        ("Pink", "#d760ac"),
-        ("Slate", "#8593a7")
+        (Strings.paletteBlue, "#4285f4"),
+        (Strings.paletteTeal, "#49a3b0"),
+        (Strings.palettePurple, "#9b7ede"),
+        (Strings.paletteAmber, "#d4a359"),
+        (Strings.paletteSage, "#52b788"),
+        (Strings.paletteCoral, "#f47788"),
+        (Strings.paletteRed, "#e15252"),
+        (Strings.paletteOrange, "#eb803d"),
+        (Strings.paletteOlive, "#8fa843"),
+        (Strings.paletteSky, "#439fcf"),
+        (Strings.palettePink, "#d760ac"),
+        (Strings.paletteSlate, "#8593a7")
     ]
 
     static func readableAccent(_ color: NSColor, isDark: Bool) -> NSColor {

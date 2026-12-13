@@ -214,7 +214,7 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
                 .joined(separator: ", ")
         case .inbox:
             if let count = Int(module.badgeText) {
-                label = "\(module.title), \(count) pending"
+                label = Strings.edgeDockCellPendingCount(module.title, count)
             } else {
                 label = module.title
             }
@@ -223,7 +223,7 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         }
 
         setAccessibilityLabel(label)
-        setAccessibilityValue(isSelected ? "Selected" : nil)
+        setAccessibilityValue(isSelected ? Strings.edgeDockCellSelected : nil)
     }
 
     private func setupView() {

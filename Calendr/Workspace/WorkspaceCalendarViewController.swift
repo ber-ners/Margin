@@ -164,10 +164,10 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         configureCircleIconButton(
             schedulingButton,
-            image: NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Time Analytics")?
+            image: NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: Strings.workspaceTimeAnalytics)?
                 .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)),
-            tooltip: "Time Analytics",
-            accessibilityLabel: "Time Analytics",
+            tooltip: Strings.workspaceTimeAnalytics,
+            accessibilityLabel: Strings.workspaceTimeAnalytics,
             action: #selector(handleToggleAnalytics)
         )
         let defaults = UserDefaults.standard
@@ -1178,12 +1178,11 @@ private final class CalendarItemInspectorViewController: NSViewController {
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 168))
 
-        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
         let kindText: String
         if item.isTimeBlock {
             kindText = Strings.Workspace.kindTimeBlock
         } else if item.isFocusSession {
-            kindText = isZh ? "专注记录" : "Focus Session"
+            kindText = Strings.focusCommandSubtitle
         } else {
             kindText = Strings.Workspace.kindEvent
         }
@@ -1217,7 +1216,7 @@ private final class CalendarItemInspectorViewController: NSViewController {
         if item.isTimeBlock {
             deleteTitle = Strings.Workspace.unschedule
         } else if item.isFocusSession {
-            deleteTitle = isZh ? "删除记录" : "Delete"
+            deleteTitle = Strings.focusDelete
         } else {
             deleteTitle = Strings.Workspace.deleteEvent
         }

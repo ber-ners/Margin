@@ -59,6 +59,7 @@
 "settings.edge_dock.quick_add_shortcut" = "边缘停靠栏快速添加";
 
 "edge_dock.date.title" = "日期";
+"edge_dock.date.label" = "日期";
 "edge_dock.date.open_calendar" = "打开日历";
 "edge_dock.date.prev_day" = "前一天";
 "edge_dock.date.next_day" = "后一天";
@@ -80,7 +81,6 @@
 "edge_dock.quick_add.reminder_placeholder" = "新提醒事项标题…";
 "edge_dock.quick_add.event_placeholder" = "新日程标题…";
 
-// MARK: - Edge Dock v2（待办、日程与番茄钟）
 "edge_dock.tasks.capture_placeholder" = "记录想法或待办，回车加入未安排...";
 "edge_dock.tasks.quick_add_trigger" = "添加待办或随记";
 "edge_dock.tasks.quick_add_placeholder" = "输入待办或随记，回车保存...";
@@ -354,13 +354,11 @@
 
 "calendars.source.others" = "其他";
 
-// MARK: - Dock visibility
 "settings.general.dock_visibility" = "程序坞图标";
 "settings.general.dock_visibility.automatic" = "自动";
 "settings.general.dock_visibility.always_show" = "始终显示";
 "settings.general.dock_visibility.menu_bar_only" = "仅菜单栏";
 
-// MARK: - Workspace
 "workspace.capture_placeholder" = "+ 记录想法或待办...";
 "workspace.inbox" = "收件箱";
 "workspace.today" = "今天";
@@ -446,6 +444,96 @@
 "workspace.command_event" = "日程";
 "workspace.command_filter_list" = "筛选列表";
 
-// MARK: - Edge Dock local-mode access notices
 "edge_dock.events.access_message" = "本地日历已就绪。授予日历权限以包含系统日程。";
 "edge_dock.tasks.access_message" = "本地任务已就绪。授予提醒事项权限以包含系统提醒。";
+
+"app.menu.margin" = "Margin";
+"app.menu.hide" = "隐藏 Margin";
+"app.menu.hide_others" = "隐藏其他应用";
+"app.menu.show_all" = "显示全部";
+"app.menu.quit" = "退出 Margin";
+"app.menu.edit" = "编辑";
+"app.menu.undo" = "撤销";
+"app.menu.redo" = "重做";
+"app.menu.cut" = "剪切";
+"app.menu.copy" = "拷贝";
+"app.menu.paste" = "粘贴";
+"app.menu.select_all" = "全选";
+"app.menu.window" = "窗口";
+"app.menu.close" = "关闭";
+"app.menu.minimize" = "最小化";
+"common.ok" = "确定";
+"context_menu.permissions_message" = "请确保 Margin 拥有相应权限。";
+
+"analytics.heatmap" = "热力图";
+"analytics.daily_line" = "当日折线";
+"analytics.today" = "今天";
+"analytics.date_suffix" = "%1$ld月%2$ld日";
+"analytics.today_suffix" = " · 今天";
+"analytics.peak" = " · 峰值 %@";
+"analytics.now" = "现在";
+"analytics.no_focus_data" = "暂无专注数据";
+"analytics.clear_filter" = "清除筛选";
+"palette.blue" = "蓝色";
+"palette.teal" = "青色";
+"palette.purple" = "紫色";
+"palette.amber" = "琥珀";
+"palette.sage" = "鼠尾草绿";
+"palette.coral" = "珊瑚红";
+"palette.red" = "红色";
+"palette.orange" = "橙色";
+"palette.olive" = "橄榄绿";
+"palette.sky" = "天蓝";
+"palette.pink" = "粉色";
+"palette.slate" = "石板灰";
+
+"focus.source.pomodoro" = "番茄专注";
+"focus.source.manual" = "手动";
+"focus.source.calendar" = "日历";
+"focus.uncategorized" = "未分类";
+"focus.phase_minutes" = "%ld 分钟专注";
+"focus.default_title" = "番茄专注";
+"focus.note" = "专注中";
+"focus.command_subtitle" = "专注记录";
+"focus.delete" = "删除";
+"undo.schedule_task" = "安排任务";
+"undo.adjust_time_block" = "调整时间块";
+"undo.adjust_event" = "调整日程";
+"undo.unschedule_task" = "取消安排任务";
+"undo.create_event" = "创建日程";
+"undo.delete_event" = "删除日程";
+
+"workspace.quick_command_placeholder" = "搜索任务、日程或清单，回车快速跳转...";
+"workspace.time_analytics" = "时间分析";
+"workspace.add_accessibility" = "添加";
+"workspace.options_accessibility" = "选项";
+"workspace.new_list_accessibility" = "新建清单";
+"workspace.complete_accessibility" = "完成";
+"workspace.duration_low" = "0小时";
+"workspace.duration_high" = "1小时";
+
+"edge_dock.pomodoro.flip_tooltip" = "滚动调整时长（5–60 分钟）";
+"edge_dock.pomodoro.decrease" = "减少 5 分钟";
+"edge_dock.pomodoro.increase" = "增加 5 分钟";
+"edge_dock.pomodoro.ready" = "待开始";
+"edge_dock.tasks.progress" = "今日进度";
+"edge_dock.tasks.progress_value" = "已完成 %1$ld / %2$ld";
+"edge_dock.tasks.label" = "任务";
+"edge_dock.tasks.mark_incomplete" = "标为未完成";
+"edge_dock.tasks.mark_title_incomplete" = "将 %@ 标为未完成";
+"edge_dock.tasks.mark_title_complete" = "完成 %@";
+"edge_dock.tasks.completed" = "已完成";
+"edge_dock.tasks.incomplete" = "未完成";
+"edge_dock.tasks.edit_title" = "编辑任务标题";
+"edge_dock.date.open_app" = "打开日历应用";
+"edge_dock.date.open_app_help" = "在所选日期打开日历应用";
+"edge_dock.date.go_today" = "回到今天";
+"edge_dock.date.selected" = "已选中";
+"edge_dock.events.reveal_help" = "打开主窗口并高亮此卡片";
+"edge_dock.cell.pending_count" = "%1$@，%2$ld 项待处理";
+"edge_dock.cell.selected" = "已选中";
+"edge_dock.rail.label" = "Margin Edge Dock";
+"edge_dock.rail.handle" = "Edge Dock 拖动手柄";
+"edge_dock.rail.drag_help" = "拖动以停靠在屏幕左侧或右侧边缘，或调整垂直位置";
+"edge_dock.events.remaining_left" = "剩 %@";
+"edge_dock.events.remaining_zh" = "剩 %@";

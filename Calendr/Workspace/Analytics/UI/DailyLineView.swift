@@ -28,7 +28,7 @@ final class DailyLineHeaderView: NSView {
     init(palette: AnalyticsPalette) {
         self.palette = palette
         self.prev = AnalyticsTextButton(title: "‹", palette: palette)
-        self.today = AnalyticsTextButton(title: "今天", palette: palette)
+        self.today = AnalyticsTextButton(title: Strings.analyticsToday, palette: palette)
         self.next = AnalyticsTextButton(title: "›", palette: palette)
         super.init(frame: .zero)
         wantsLayer = true
@@ -71,9 +71,9 @@ final class DailyLineHeaderView: NSView {
         self.currentDate = detail.date
         updatePalette(palette)
         let c = calendar.dateComponents([.month, .day], from: detail.date)
-        var summary = "\(c.month ?? 0)月\(c.day ?? 0)日 · \(metric.title) \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
+        var summary = Strings.analyticsDateSuffix(c.month ?? 0, c.day ?? 0) + " · \(metric.title) \(AnalyticsFormat.compactDuration(detail.totalSeconds))"
         if let peak = detail.peakHour, detail.peakSeconds > 0 {
-            summary += " · 峰值 \(String(format: "%02d:00", peak))"
+            summary += Strings.analyticsPeak(AnalyticsFormat.clock(peak))
         }
         summaryText = summary
         next.isEnabled = metric == .plan || calendar.startOfDay(for: currentDate) <= calendar.startOfDay(for: Date())
@@ -462,7 +462,7 @@ final class DailyLineView: NSView {
             }
 
             let nearRight = x + 28 > plot.maxX
-            AnalyticsDrawing.drawText("现在",
+            AnalyticsDrawing.drawText(Strings.analyticsNow,
                 at: NSPoint(x: nearRight ? x - 5 : x + 5, y: plot.minY + 8),
                 attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
                              .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.currentTimeRed, by: annotationOpacity)],

@@ -164,8 +164,8 @@ struct SyncLocalizations {
 
                 let locale = Locale(identifier: lang)
                 let enLocale = Locale(identifier: "en")
-                let nativeName = locale.localizedString(forLanguageCode: lang) ?? ""
-                let englishName = enLocale.localizedString(forLanguageCode: lang) ?? ""
+                let nativeName = locale.localizedString(forIdentifier: lang) ?? ""
+                let englishName = enLocale.localizedString(forIdentifier: lang) ?? ""
                 let languageNames = [englishName, nativeName, "(\(lang))"].joined(separator: " - ")
 
                 return "[\(languageNames)](\(path))|\(count)"
@@ -175,7 +175,9 @@ struct SyncLocalizations {
             let missingTranslationsPath = "\(srcRoot)/MISSING_TRANSLATIONS.md"
 
             guard !body.isEmpty else {
-                try FileManager.default.removeItem(atPath: missingTranslationsPath)
+                if FileManager.default.fileExists(atPath: missingTranslationsPath) {
+                    try FileManager.default.removeItem(atPath: missingTranslationsPath)
+                }
                 return
             }
 
@@ -198,4 +200,5 @@ do {
     try SyncLocalizations.main()
 } catch {
     print("error: \(error.localizedDescription)")
+    exit(1)
 }

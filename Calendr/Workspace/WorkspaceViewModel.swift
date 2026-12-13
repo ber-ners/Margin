@@ -182,9 +182,8 @@ final class WorkspaceViewModel {
             .observe(on: scheduler)
             .share(replay: 1)
 
-        let isZh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        let defaultFocusTitle = isZh ? "番茄专注" : "Pomodoro"
-        let focusingNote = isZh ? "专注中" : "Focusing"
+        let defaultFocusTitle = Strings.focusDefaultTitle
+        let focusingNote = Strings.focusNote
 
         let closedFocusObs: Observable<[FocusSession]> = focusStore?.sessions ?? .just([])
         let liveFocusObs: Observable<WorkspaceFocusBlockItem?> = pomodoroTimer?
@@ -575,7 +574,7 @@ final class WorkspaceViewModel {
         ) else {
             return nil
         }
-        withUndoStep(named: "Schedule Task") {
+        withUndoStep(named: Strings.undoScheduleTask) {
             registerUndoSchedule(created)
         }
         selectedCalendarItemId.onNext("tb:\(created.id.uuidString)")
@@ -590,7 +589,7 @@ final class WorkspaceViewModel {
         switch item {
         case .timeBlock(let block):
             dataProvider.moveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate)
-            withUndoStep(named: "Adjust Time Block") {
+            withUndoStep(named: Strings.undoAdjustTimeBlock) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.moveOrResize(item: .timeBlock(WorkspaceTimeBlockItem(
                         id: block.id,
@@ -608,7 +607,7 @@ final class WorkspaceViewModel {
 
         case .event(let event):
             dataProvider.updateEvent(id: event.id, title: nil, listId: nil, startDate: startDate, endDate: endDate, notes: nil, alertOffset: nil)
-            withUndoStep(named: "Adjust Event") {
+            withUndoStep(named: Strings.undoAdjustEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.moveOrResize(item: .event(WorkspaceCalendarEventItem(
                         id: event.id,
@@ -633,7 +632,7 @@ final class WorkspaceViewModel {
     func unscheduleTimeBlock(blockId: UUID) {
         guard let existing = dataProvider.timeBlock(id: blockId) else { return }
         dataProvider.deleteTimeBlock(id: blockId)
-        withUndoStep(named: "Unschedule Task") {
+        withUndoStep(named: Strings.undoUnscheduleTask) {
             undoManager.registerUndo(withTarget: self) { target in
                 target.restoreTimeBlockWithUndo(existing)
             }
@@ -659,7 +658,7 @@ final class WorkspaceViewModel {
             notes: notes,
             alertOffset: alertOffset
         )
-        withUndoStep(named: "Create Event") {
+        withUndoStep(named: Strings.undoCreateEvent) {
             registerUndoCreateEvent(created)
         }
         selectedCalendarItemId.onNext("ev:\(created.id.uuidString)")
@@ -677,7 +676,7 @@ final class WorkspaceViewModel {
             id: session.id,
             listId: session.listId,
             taskId: session.taskId,
-            title: session.taskTitle ?? "Pomodoro",
+            title: session.taskTitle ?? Strings.focusDefaultTitle,
             startDate: session.startDate,
             endDate: session.endDate,
             isActive: false,
@@ -692,7 +691,7 @@ final class WorkspaceViewModel {
         case .event(let event):
             guard let files = try? dataProvider.noteFiles(for: item) else { return }
             dataProvider.deleteEvent(id: event.id)
-            withUndoStep(named: "Delete Event") {
+            withUndoStep(named: Strings.undoDeleteEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.restoreEventWithUndo(event, files: files)
                 }
@@ -757,7 +756,7 @@ final class WorkspaceViewModel {
         undoManager.registerUndo(withTarget: self) { target in
             target.unscheduleTimeBlock(blockId: block.id)
         }
-        undoManager.setActionName("Schedule Task")
+        undoManager.setActionName(Strings.undoScheduleTask)
     }
 
     private func restoreTimeBlockWithUndo(_ block: WorkspaceTimeBlockItem) {
@@ -773,7 +772,7 @@ final class WorkspaceViewModel {
                 inner.restoreEventWithUndo(event, files: files)
             }
         }
-        undoManager.setActionName("Create Event")
+        undoManager.setActionName(Strings.undoCreateEvent)
     }
 
     private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
