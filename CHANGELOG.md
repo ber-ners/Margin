@@ -68,6 +68,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 ### Fixed
 
 - Label untitled focus sessions on the timeline with their chronological Pomodoro order instead of a generic focus title, while keeping task-linked sessions named after their task.
+- Show a running Pomodoro as one live timeline card instead of duplicating its already-persisted focus segment beside the planned task.
 - Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.
 - Count Calendar Occupied Time as the union of overlapping scheduled blocks, so overlapping time blocks are no longer double counted in planned totals or trend buckets.
 - Clip Time Analytics period totals and distribution to the selected range, so the headline number equals the sum of trend buckets even when a focus segment crosses a period boundary.

@@ -362,19 +362,13 @@ extension TimelineCanvasView {
         attributes: [NSAttributedString.Key: Any]
     ) -> (text: String, width: CGFloat)? {
         guard maxWidth > 0 else { return nil }
-        let timeRange = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
-        let startText = String(timeRange.prefix(5))
         let candidates: [String]
         if item.isFocusSession {
-            let durationText = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
-            candidates = [
-                "\(timeRange) · \(durationText)",
-                timeRange,
-                "\(startText) · \(durationText)",
-                startText,
-                durationText
-            ]
+            // Focus cards are narrow; show only the elapsed minutes (e.g. 30m).
+            candidates = [WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))]
         } else {
+            let timeRange = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+            let startText = String(timeRange.prefix(5))
             candidates = [timeRange, startText]
         }
         for candidate in candidates {

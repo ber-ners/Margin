@@ -566,6 +566,47 @@ struct WorkspaceViewModelTests {
         #expect((byId[f2.id]?.frame.maxY ?? .infinity) <= (byId[f3.id]?.frame.minY ?? -.infinity))
     }
 
+    @Test @MainActor func liveFocusReplacesItsStoredSegmentInsteadOfDoublingTheCard() async throws {
+        let (_, dateProvider, _) = makeTestContext()
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
+        let focusStore = FocusStore(store: store)
+        let clock = dateProvider.now
+        let timer = PomodoroTimer(
+            recorder: focusStore,
+            focusDuration: 25 * 60,
+            now: { clock },
+            defaults: UserDefaults(suiteName: "WorkspaceViewModelTests.\(UUID())")!
+        )
+        defer { timer.reset() }
+        let vm = WorkspaceViewModel(
+            dataProvider: InMemoryWorkspaceDataProvider(),
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance,
+            focusStore: focusStore,
+            pomodoroTimer: timer
+        )
+
+        timer.start()
+        #expect(try focusStore.allSessions().count == 1)
+        var timelineItems: [WorkspaceCalendarItem] = []
+        let loaded = expectation(description: "live focus published")
+        let token = vm.calendarItems.subscribe(onNext: { items in
+            let focusCards = items.filter(\.isFocusSession)
+            guard focusCards.count == 1, focusCards.first?.isActiveFocus == true else { return }
+            timelineItems = items
+            loaded.fulfill()
+        })
+        defer { token.dispose() }
+        await fulfillment(of: [loaded])
+
+        let focusCards = timelineItems.filter { $0.isFocusSession }
+        #expect(focusCards.count == 1)
+        #expect(focusCards.first?.isActiveFocus == true)
+        #expect(focusCards.first?.title == "1")
+    }
+
     @Test @MainActor func shortFocusMistapIsHiddenAndFocusDeletionSupportsUndo() async throws {
         let (_, dateProvider, _) = makeTestContext()
         let database = try LocalDatabase(path: ":memory:")

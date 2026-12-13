@@ -206,21 +206,15 @@ enum TimelineLayout {
                     }
                 }
 
-                var focusColumnEndDates: [Date] = []
+                // Every Pomodoro shares one lane to the right of the plan, so
+                // the timeline always stays a two-column view. Overlapping
+                // sessions are clipped below instead of opening extra columns.
                 let planCols = planColumnEndDates.count
                 for item in focusItems {
-                    let clippedStart = max(item.startDate, dayStart)
-                    let clippedEnd = min(item.endDate, dayEnd)
-                    if let freeCol = focusColumnEndDates.firstIndex(where: { $0 <= clippedStart }) {
-                        focusColumnEndDates[freeCol] = clippedEnd
-                        assigned.append((item, planCols + freeCol))
-                    } else {
-                        focusColumnEndDates.append(clippedEnd)
-                        assigned.append((item, planCols + focusColumnEndDates.count - 1))
-                    }
+                    assigned.append((item, planCols))
                 }
 
-                let totalCols = max(1, planCols + focusColumnEndDates.count)
+                let totalCols = max(1, planCols + (focusItems.isEmpty ? 0 : 1))
                 for entry in assigned {
                     let clippedStart = max(entry.item.startDate, dayStart)
                     let clippedEnd = min(entry.item.endDate, dayEnd)
@@ -238,21 +232,20 @@ enum TimelineLayout {
                 }
             }
 
-            // Clamp short focus cards so their visual minimum height never overlaps
-            // the next card in the same horizontal lane.
-            for idx in dayResults.indices where dayResults[idx].item.isFocusSession {
-                let current = dayResults[idx].frame
-                let nextMinY = dayResults.enumerated()
-                    .filter { otherIdx, other in
-                        otherIdx != idx
-                            && other.frame.minY > current.minY
-                            && current.minX < other.frame.maxX
-                            && other.frame.minX < current.maxX
-                    }
-                    .map(\.element.frame.minY)
-                    .min()
-                if let nextMinY, current.maxY > nextMinY - 2 {
-                    dayResults[idx].frame.size.height = max(6, nextMinY - 2 - current.minY)
+            // Clip every focus card to the gap before the next one in the same
+            // lane. The old `max(6, ...)` floor could still leave two cards
+            // painted on top of each other when a 3m session followed another.
+            let focusFrames = dayResults.enumerated().filter { $0.element.item.isFocusSession }
+            for (idx, entry) in focusFrames {
+                guard let nextMinY = focusFrames
+                    .map(\.element.frame)
+                    .filter({ $0.minY > entry.frame.minY
+                              && entry.frame.minX < $0.maxX && $0.minX < entry.frame.maxX })
+                    .map(\.minY)
+                    .min() else { continue }
+                let available = nextMinY - 2 - entry.frame.minY
+                if available < entry.frame.height {
+                    dayResults[idx].frame.size.height = max(0, available)
                 }
             }
 

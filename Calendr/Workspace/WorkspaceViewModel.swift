@@ -182,7 +182,6 @@ final class WorkspaceViewModel {
             .observe(on: scheduler)
             .share(replay: 1)
 
-        let defaultFocusTitle = Strings.focusDefaultTitle
         let focusingNote = Strings.focusNote
 
         let closedFocusObs: Observable<[FocusSession]> = focusStore?.sessions ?? .just([])
@@ -196,7 +195,7 @@ final class WorkspaceViewModel {
                     id: state.sessionId ?? UUID(),
                     listId: state.listId,
                     taskId: state.taskId,
-                    title: state.taskTitle ?? defaultFocusTitle,
+                    title: state.taskTitle ?? "",
                     startDate: start,
                     endDate: max(start.addingTimeInterval(60), end),
                     isActive: true,
@@ -205,8 +204,18 @@ final class WorkspaceViewModel {
             }
             .distinctUntilChanged()
             ?? .just(nil)
-
-        let focusStream = Observable.combineLatest(closedFocusObs, liveFocusObs)
+        // The recorder persists the live segment immediately. Hide that stored
+        // row while the timer previews it; pause/completion restores it.
+        let combinedFocus: Observable<([FocusSession], WorkspaceFocusBlockItem?)> =
+            Observable.combineLatest(closedFocusObs, liveFocusObs)
+        let focusStream: Observable<([FocusSession], WorkspaceFocusBlockItem?)> = combinedFocus
+            .map(Self.hideStoredSegmentDuringLivePreview)
+            .distinctUntilChanged { lhs, rhs in
+                let sessionsMatch = lhs.0 == rhs.0
+                let previewMatch = lhs.1 == rhs.1
+                return sessionsMatch && previewMatch
+            }
+            .share(replay: 1)
 
         // Publish one coherent frame, including adjacent dates while a column closes.
         calendarPresentation = Observable.combineLatest(
@@ -259,9 +268,11 @@ final class WorkspaceViewModel {
                         notes: nil
                     ))
                 }
-            if let liveFocus,
+            if var liveFocus,
                liveFocus.endDate > rangeStart && liveFocus.startDate < rangeEnd,
                listFilterId == nil || liveFocus.listId == listFilterId {
+                // The live row was removed above, so it owns the next ordinal.
+                if liveFocus.title.isEmpty { liveFocus.title = "\(mappedFocus.count + 1)" }
                 mappedFocus.append(.focusSession(liveFocus))
             }
 
@@ -802,6 +813,22 @@ final class WorkspaceViewModel {
     }
 
     // MARK: - Pure Date & Snap Helpers
+
+    private static func hideStoredSegmentDuringLivePreview(
+        closedSessions: [FocusSession],
+        liveFocus: WorkspaceFocusBlockItem?
+    ) -> ([FocusSession], WorkspaceFocusBlockItem?) {
+        guard let liveFocus else { return (closedSessions, nil) }
+        // FocusRecording.start persists the initial segment at the exact same
+        // timestamp as the live preview. Match by that timestamp (and target)
+        // so the stored row never paints a second card beside the running one.
+        let deduped = closedSessions.filter { session in
+            guard session.listId == liveFocus.listId,
+                  session.taskId == liveFocus.taskId else { return true }
+            return session.startDate != liveFocus.startDate
+        }
+        return (deduped, liveFocus)
+    }
 
     static func computeVisibleDates(
         focus: Date,
