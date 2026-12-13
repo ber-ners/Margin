@@ -27,12 +27,12 @@ struct TimeAnalyticsServiceTests {
         let dev = WorkspaceListItem(id: UUID(), title: "Dev", colorHex: "#9b7ede",
                                     sortOrder: 1, isDefault: false)
 
-        func block(_ listId: UUID, _ startHour: Int, _ startMinute: Int,
+        func block(_ title: String, _ listId: UUID, _ startHour: Int, _ startMinute: Int,
                    _ endHour: Int, _ endMinute: Int) -> WorkspaceTimeBlockItem {
             let start = calendar.date(bySettingHour: startHour, minute: startMinute, second: 0, of: day)!
             let end = calendar.date(bySettingHour: endHour, minute: endMinute, second: 0, of: day)!
             return WorkspaceTimeBlockItem(
-                id: UUID(), taskId: UUID(), listId: listId, title: "Task",
+                id: UUID(), taskId: UUID(), listId: listId, title: title,
                 startDate: start, endDate: end, isCompleted: false, notes: nil
             )
         }
@@ -40,8 +40,8 @@ struct TimeAnalyticsServiceTests {
         // Two overlapping lists inside the 09:00 hour. The global union is
         // 09:00–10:30 (1h30m = 5400s), not the 2h sum of the two blocks.
         let blocks = [
-            block(study.id, 9, 0, 10, 0),
-            block(dev.id, 9, 30, 10, 30)
+            block("复习遗传学", study.id, 9, 0, 10, 0),
+            block("写论文", dev.id, 9, 30, 10, 30)
         ]
         return (calendar, now, [study, dev], blocks)
     }
@@ -71,5 +71,10 @@ struct TimeAnalyticsServiceTests {
         let hour9Colored = hour9.plannedByCategory.reduce(0) { $0 + $1.seconds }
         #expect(abs(hour9Colored - hour9.plannedSeconds) < 0.001)
         #expect(hour9Colored > 0)
+
+        // The tooltip gets the real, ordered task names of the scheduled blocks.
+        #expect(hour9.plannedItems.map(\.title) == ["复习遗传学", "写论文"])
+        #expect(abs(hour9.plannedItems[0].seconds - 3600) < 0.001)
+        #expect(hour9.plannedItems[0].colorHex == "#4285f4")
     }
 }

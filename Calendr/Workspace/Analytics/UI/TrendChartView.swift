@@ -22,12 +22,13 @@ final class TrendChartView: NSView {
         let categories: [AnalyticsCategory]
         let matrix: [[CGFloat]]        // [bucket][category] — actual focus
         let plannedMatrix: [[CGFloat]] // [bucket][category] — planned time
+        let plannedItems: [[AnalyticsPlannedItem]] // [bucket] — real scheduled task names
         let max: CGFloat
         let steps: Int
         let unit: AnalyticsDrawing.AxisUnit
 
         static let empty = ChartData(values: [], planned: [], labels: [], dates: [],
-                                     categories: [], matrix: [], plannedMatrix: [],
+                                     categories: [], matrix: [], plannedMatrix: [], plannedItems: [],
                                      max: 1800, steps: 3, unit: .minutes)
     }
 
@@ -106,12 +107,14 @@ final class TrendChartView: NSView {
         }
         let matrix = buildMatrix { $0.effectiveByCategory }
         let plannedMatrix = buildMatrix { $0.plannedByCategory }
+        let plannedItems = points.map { $0.plannedItems }
         let peak = (values + planned).max() ?? 0
         let scale = AnalyticsDrawing.axisScale(forPeakSeconds: peak, defaultEmptySeconds: 1800)
 
         let newData = ChartData(values: values, planned: planned,
                                 labels: points.map { $0.label }, dates: points.map { $0.date },
                                 categories: cats, matrix: matrix, plannedMatrix: plannedMatrix,
+                                plannedItems: plannedItems,
                                 max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
         let current: ChartData
         if toData.values.isEmpty {
@@ -120,6 +123,7 @@ final class TrendChartView: NSView {
                                 planned: Array(repeating: 0, count: planned.count),
                                 labels: newData.labels, dates: newData.dates,
                                 categories: cats, matrix: zeros, plannedMatrix: zeros,
+                                plannedItems: Array(repeating: [], count: values.count),
                                 max: scale.maxSeconds, steps: scale.steps, unit: scale.unit)
         } else {
             current = interpolated(fromData, toData, progress)
@@ -208,6 +212,7 @@ final class TrendChartView: NSView {
                          labels: count == b.labels.count ? b.labels : [],
                          dates: count == b.dates.count ? b.dates : [],
                          categories: b.categories, matrix: matrix, plannedMatrix: plannedMatrix,
+                         plannedItems: count == b.plannedItems.count ? b.plannedItems : [],
                          max: max, steps: b.steps, unit: b.unit)
     }
 
@@ -273,10 +278,26 @@ final class TrendChartView: NSView {
                 ? weekAxisLabel(for: data.dates[hit], fallback: data.labels[hit])
                 : data.labels[hit]
             var lines: [NSAttributedString] = [
-                styled(titleText, font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText),
-                styled("计划 \(AnalyticsFormat.duration(TimeInterval(plan)))  ·  实际 \(AnalyticsFormat.duration(TimeInterval(actual)))",
-                       font: .systemFont(ofSize: 11, weight: .regular), color: palette.secondaryText)
+                styled(titleText, font: .systemFont(ofSize: 12, weight: .semibold), color: palette.primaryText)
             ]
+            // Name the real scheduled task(s) instead of a generic "计划" label,
+            // each with its own overlap duration and list color.
+            let items = data.plannedItems.indices.contains(hit) ? data.plannedItems[hit] : []
+            if items.isEmpty {
+                lines.append(styled("计划 \(AnalyticsFormat.duration(TimeInterval(plan)))",
+                                    font: .systemFont(ofSize: 11, weight: .regular),
+                                    color: palette.secondaryText))
+            } else {
+                for item in items {
+                    lines.append(styled("● \(item.title)  \(AnalyticsFormat.duration(item.seconds))",
+                                        font: .systemFont(ofSize: 11, weight: .regular),
+                                        color: palette.categoryColor(item.colorHex)))
+                }
+            }
+            if actual > 0 {
+                lines.append(styled("实际 \(AnalyticsFormat.duration(TimeInterval(actual)))",
+                                    font: .systemFont(ofSize: 11, weight: .regular), color: palette.focusGreen))
+            }
             for (j, cat) in data.categories.enumerated() where data.matrix[hit][j] > 0 {
                 lines.append(styled("● \(cat.name)  \(AnalyticsFormat.duration(TimeInterval(data.matrix[hit][j])))",
                     font: .systemFont(ofSize: 11, weight: .regular), color: palette.categoryColor(cat.colorHex)))

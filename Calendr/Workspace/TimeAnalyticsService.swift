@@ -200,6 +200,23 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             let rawTotal = rawPlanned.values.reduce(0, +)
             let scale = rawTotal > 0 ? bucketPlanned / rawTotal : 0
 
+            // Real scheduled blocks in this bucket, longest first, each with
+            // its own overlap duration and list color for the tooltip.
+            var seenTitles: Set<String> = []
+            let plannedItems = plannedBlocks
+                .filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
+                .sorted {
+                    $0.endDate.timeIntervalSince($0.startDate) > $1.endDate.timeIntervalSince($1.startDate)
+                }
+                .compactMap { block -> AnalyticsPlannedItem? in
+                    let title = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty, seenTitles.insert(title).inserted else { return nil }
+                    let seconds = overlap(block.startDate, block.endDate, bucket.start, bucket.end)
+                    guard seconds > 0 else { return nil }
+                    let cat = byId[block.listId] ?? .uncategorized
+                    return AnalyticsPlannedItem(title: title, seconds: seconds, colorHex: cat.colorHex)
+                }
+
             return AnalyticsTrendPoint(
                 id: bucket.id,
                 label: bucket.label,
@@ -214,6 +231,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                         ratio: bucketPlanned > 0 ? scaled / bucketPlanned : 0
                     )
                 },
+                plannedItems: plannedItems,
                 effectiveByCategory: categories.compactMap { category in
                     guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
                     return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: 0)

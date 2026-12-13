@@ -108,6 +108,13 @@ struct AnalyticsCategoryTotal: Equatable, Identifiable, Sendable {
 
 // MARK: - Trend (stacked bars)
 
+/// One scheduled block's contribution to a trend bucket, with its real name.
+struct AnalyticsPlannedItem: Equatable, Sendable {
+    let title: String
+    let seconds: TimeInterval
+    let colorHex: String
+}
+
 struct AnalyticsTrendPoint: Equatable, Identifiable, Sendable {
     /// Stable bucket identity: yyyy-MM-dd / yyyy-'W'ww / yyyy-MM.
     let id: String
@@ -119,6 +126,9 @@ struct AnalyticsTrendPoint: Equatable, Identifiable, Sendable {
     /// Planned time split by list. The parts are normalized to sum to
     /// `plannedSeconds`, so the colored stack never disagrees with the headline.
     let plannedByCategory: [AnalyticsCategoryTotal]
+    /// Real scheduled blocks in this bucket, each with its own name, duration
+    /// and list color. Used by the tooltip to name the actual arrangement.
+    let plannedItems: [AnalyticsPlannedItem]
     let effectiveByCategory: [AnalyticsCategoryTotal]
 
     var effectiveSeconds: TimeInterval {
