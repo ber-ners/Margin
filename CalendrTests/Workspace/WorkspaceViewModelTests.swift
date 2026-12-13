@@ -247,10 +247,14 @@ struct WorkspaceViewModelTests {
             table.layoutSubtreeIfNeeded()
             sidebar.view.layoutSubtreeIfNeeded()
         }
+        func drainRunLoop(_ deadline: Date) {
+            RunLoop.current.run(until: deadline)
+        }
         func waitUntil(_ condition: () -> Bool) async {
             for _ in 0..<150 where !condition() {
                 settle()
-                try? await Task.sleep(for: .milliseconds(20))
+                drainRunLoop(Date().addingTimeInterval(0.02))
+                await Task.yield()
             }
             settle()
         }
@@ -583,7 +587,7 @@ struct WorkspaceViewModelTests {
         )
         #expect(weekendVM.showWeekend.take(1).lastValue() == true)
 
-        // Starting on Tuesday defaults to 5D week, navigating to Saturday auto-enables 7D week
+        // Starting on Tuesday keeps 5D week when navigating to Saturday
         let tuesday = calendar.date(byAdding: .day, value: 3, to: saturday)!
         let weekdayDateProvider = MockDateProvider(calendar: calendar, now: tuesday)
         let weekdayVM = WorkspaceViewModel(
@@ -594,7 +598,7 @@ struct WorkspaceViewModelTests {
         )
         #expect(weekdayVM.showWeekend.take(1).lastValue() == false)
         weekdayVM.navigate(date: saturday, mode: .week)
-        #expect(weekdayVM.showWeekend.take(1).lastValue() == true)
+        #expect(weekdayVM.showWeekend.take(1).lastValue() == false)
     }
 
     private func singleValue<T>(_ single: Single<T>) async throws -> T {

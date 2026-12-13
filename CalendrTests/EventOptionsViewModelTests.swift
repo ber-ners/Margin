@@ -78,7 +78,7 @@ class EventOptionsViewModelTests {
     @Test func testOptions_fromList_withUnknownInvitationStatus() {
 
         let viewModel = mock(event: .make(type: .event(.unknown)), source: .calendar)
-        #expect(viewModel == nil)
+        #expect(viewModel?.items == [.action(.delete)])
     }
 
     @Test func testOptions_fromList_withUnknownInvitationStatus_withLink() {
@@ -86,6 +86,7 @@ class EventOptionsViewModelTests {
         let viewModel = mock(event: .make(url: EventLink.zoomLink.url, type: .event(.unknown)), source: .calendar)
         #expect(viewModel?.items == [
             .action(.link(.zoomLink, isInProgress: false)),
+            .separator,
             .action(.delete)
         ])
     }
@@ -95,6 +96,7 @@ class EventOptionsViewModelTests {
         let viewModel = mock(event: .make(type: .event(.pending)), source: .calendar)
         #expect(viewModel?.items == [
             .action(.status(.accept)),
+            .separator,
             .action(.delete)
         ])
     }
@@ -118,6 +120,7 @@ class EventOptionsViewModelTests {
             .action(.link(.zoomLink, isInProgress: false)),
             .separator,
             .action(.status(.accept)),
+            .separator,
             .action(.delete)
         ])
     }

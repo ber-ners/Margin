@@ -481,7 +481,11 @@ class ReminderEditorViewModelTests {
 
     func makeViewModel(
         dueDate: Date = .now,
-        calendarService: CalendarServiceProviding = MockCalendarServiceProvider()
+        calendarService: CalendarServiceProviding = {
+            let service = MockCalendarServiceProvider()
+            service.m_calendars = [.make(id: "cal-1")]
+            return service
+        }()
     ) -> ReminderEditorViewModel {
         ReminderEditorViewModel(
             dueDate: dueDate,

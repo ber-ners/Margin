@@ -88,7 +88,7 @@ class ReminderEditorViewModel: HostingWindowControllerDelegate {
     }
 
     var hasValidInput: Bool {
-        title.trimmed.isNotBlank && selectedCalendarId != nil
+        title.isNotBlank && selectedCalendarId != nil
     }
 
     func saveReminder() {

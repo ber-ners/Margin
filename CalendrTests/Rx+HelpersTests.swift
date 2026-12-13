@@ -14,6 +14,13 @@ class RxHelpersTests {
 
     let scheduler = HistoricalScheduler()
 
+    @Test func testLastValueDoesNotRetainSubscription() {
+        let subject = BehaviorSubject(value: "first")
+        #expect(subject.lastValue() == "first")
+        subject.onNext("second")
+        #expect(subject.lastValue() == "second")
+    }
+
     @Test func testBatch_shouldNotProduceEmptyResults() async {
 
         let batchExpectation = expectation(description: "Batch")

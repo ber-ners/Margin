@@ -109,6 +109,7 @@ final class WorkspaceNotesTextView: NSTextView {
             if try onFiles?(board) == true { return }
             if let text = board.string(forType: .URL) ?? board.string(forType: .string) {
                 insertText(text, replacementRange: selectedRange())
+                refreshLinks()
             } else {
                 NSSound.beep()
             }

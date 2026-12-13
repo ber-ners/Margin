@@ -23,6 +23,12 @@ class CacheTests {
         #expect(cache.get("K3") == "V3")
     }
 
+    @Test func testZeroCapacityDoesNotStore() {
+        let cache = LRUCache<String, String>(capacity: 0)
+        cache.set("K1", "V1")
+        #expect(cache.get("K1") == nil)
+    }
+
     @Test func testDropLeastRecentlyUsed() {
 
         let cache = LRUCache<String, String>(capacity: 2)

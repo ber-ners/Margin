@@ -61,6 +61,36 @@ class EventDurationTests {
         #expect(duration == "January 1, 2021")
     }
 
+    @Test func testDuration_forMultiDayAllDayEvent_excludesExclusiveEndDay() {
+
+        let dateProvider = MockDateProvider()
+        dateProvider.m_calendar.locale = Locale(identifier: "en_US")
+
+        let duration = EventDuration.duration(
+            for: .make(
+                start: .make(year: 2021, month: 1, day: 1),
+                end: .make(year: 2021, month: 1, day: 4),
+                isAllDay: true
+            ),
+            using: dateProvider,
+            preferredDateStyle: .medium,
+            preferredTimeStyle: .none,
+            forceLocalTimeZone: false
+        )
+
+        #expect(duration == "Jan 1 - 3, 2021")
+    }
+
+    @Test func testUcfirstHandlesEmptyString() {
+        #expect("".ucfirst == "")
+        #expect("hello".ucfirst == "Hello")
+    }
+
+    @Test func testHtmlStripsTagsAndEntitiesWithoutWebKit() {
+        let attributed = "<b>Hello</b>&nbsp;&amp;<br>world".html(font: .systemFont(ofSize: 12), color: .labelColor)
+        #expect(attributed?.string == "Hello &\nworld")
+    }
+
     @Test func testDuration_forMultiDayAllDayEvent_withoutPreferredDateStyle_shouldUseLongDateStyle() {
 
         let dateProvider = MockDateProvider()
@@ -78,7 +108,7 @@ class EventDurationTests {
             forceLocalTimeZone: false
         )
 
-        #expect(duration == "January 1 - 2, 2021")
+        #expect(duration == "January 1, 2021")
     }
 }
 

@@ -40,7 +40,7 @@ class ReminderOptionsViewModel: BaseContextMenuViewModel<ReminderAction> {
 
         super.init(callback: callback)
 
-        guard !completed else { return }
+        guard !completed else { return nil }
 
         addSeparator()
         addItem(.complete(event.calendar.color))
@@ -53,6 +53,8 @@ class ReminderOptionsViewModel: BaseContextMenuViewModel<ReminderAction> {
             .remind(.init(hour: 1)),
         )
         addRemindInDaysItem(days: 1)
+
+        guard !items.isEmpty else { return nil }
     }
 
     private func addRemindInDaysItem(days: Int) {

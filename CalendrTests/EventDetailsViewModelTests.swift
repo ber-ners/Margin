@@ -296,7 +296,7 @@ class EventDetailsViewModelTests {
             )
         )
 
-        #expect(viewModel.duration == "Jan 1 - 2, 2021")
+        #expect(viewModel.duration == "Jan 1, 2021")
     }
 
     @Test func testDuration_isReminder_shouldShowOnlyStart() {

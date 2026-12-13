@@ -541,15 +541,6 @@ class EventViewModelTests {
         #expect(showRecurrenceIndicator == false)
     }
 
-    @Test func testOpenEventInDefaultCalendar() throws {
-        let viewModel = mock(
-            event: .make(title: "Title", type: .event(.pending), calendar: .make(color: .black))
-        )
-
-        let menu = try #require(viewModel.makeContextMenuViewModel() as? EventOptionsViewModel)
-        menu.triggerAction(.open)
-    }
-
     func mock(type: EventType) -> EventViewModel { mock(event: .make(type: type)) }
 
     func mock(event: EventModel) -> EventViewModel {

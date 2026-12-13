@@ -12,19 +12,19 @@ class Expectation: CustomStringConvertible {
 
     var description: String { comment.description }
 
-    var isInverted = false
-    var expectedFulfillmentCount = 1
-
     private let comment: Comment
     private let sourceLocation: SourceLocation
 
-    private let lock = NSLock()
+    // A serial queue is async-safe and keeps all fulfillment bookkeeping atomic.
+    private let queue = DispatchQueue(label: "margin.test.expectation")
     private var sleep: Task<(), Error>?
     private var confirm: Confirmation?
     private var fulfillmentCount = 0
     private var finished = false
+    var isInverted = false
+    var expectedFulfillmentCount = 1
 
-    fileprivate var fulfilledAt: Date?
+    fileprivate private(set) var fulfilledAt: Date?
 
     private let defaultTimeout: Duration = .seconds(2)
     private let invertedTimeout: Duration = .milliseconds(100)
@@ -35,15 +35,15 @@ class Expectation: CustomStringConvertible {
     }
 
     func fulfill() {
-        lock.lock()
-        guard !finished else { lock.unlock(); return }
-        fulfillmentCount += 1
-        let shouldCancel = !isInverted && fulfillmentCount >= expectedFulfillmentCount
-        let task = sleep
-        let confirmation = confirm
-        fulfilledAt = .now
-        lock.unlock()
-        if shouldCancel { task?.cancel() }
+        let confirmation: Confirmation? = queue.sync {
+            guard !finished else { return nil }
+            fulfillmentCount += 1
+            fulfilledAt = .now
+            if !isInverted && fulfillmentCount >= expectedFulfillmentCount {
+                sleep?.cancel()
+            }
+            return confirm
+        }
         confirmation?()
     }
 
@@ -56,43 +56,37 @@ class Expectation: CustomStringConvertible {
             expectedCount: expectedCount,
             sourceLocation: sourceLocation,
         ) { confirm in
-            let initialCount: Int
-            lock.lock()
-            finished = false
-            self.confirm = confirm
-            initialCount = fulfillmentCount
-            lock.unlock()
+            let initialCount = queue.sync { () -> Int in
+                finished = false
+                self.confirm = confirm
+                return fulfillmentCount
+            }
             defer {
-                lock.lock()
-                finished = true
-                self.confirm = nil
-                self.sleep = nil
-                lock.unlock()
+                queue.sync {
+                    finished = true
+                    self.confirm = nil
+                    self.sleep = nil
+                }
             }
 
             for _ in 0..<initialCount {
                 confirm()
             }
 
-            lock.lock()
-            let shouldWait = isInverted || fulfillmentCount < expectedFulfillmentCount
-            lock.unlock()
+            let shouldWait = queue.sync { isInverted || fulfillmentCount < self.expectedFulfillmentCount }
             guard shouldWait else { return }
 
             let waitDuration = isInverted ? invertedTimeout : defaultTimeout
             let task = Task {
                 try await Task.sleep(for: waitDuration)
             }
-            lock.lock()
-            self.sleep = task
-            let currentCount = fulfillmentCount
-            lock.unlock()
+            let currentCount = queue.sync { () -> Int in
+                sleep = task
+                return fulfillmentCount
+            }
             if isInverted || currentCount < expectedCount {
                 try? await task.value
             }
-            lock.lock()
-            sleep = nil
-            lock.unlock()
         }
     }
 }

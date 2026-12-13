@@ -16,6 +16,7 @@ class ReminderOptionsViewModelTests {
 
     let dateProvider = MockDateProvider()
     let calendarService = MockCalendarServiceProvider()
+    let workspace = MockWorkspaceServiceProvider()
 
     @Test func testOptions_fromList() throws {
 
@@ -93,9 +94,7 @@ class ReminderOptionsViewModelTests {
 
     @Test func testOptions_isCompleted_fromList() throws {
 
-        let viewModel = try #require(mock(event: .make(type: .reminder(completed: true)), source: .calendar))
-
-        #expect(viewModel == nil)
+        #expect(mock(event: .make(type: .reminder(completed: true)), source: .calendar) == nil)
     }
 
     @Test func testReminder_rescheduleBy1Hour() throws {
