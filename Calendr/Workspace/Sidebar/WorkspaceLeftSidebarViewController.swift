@@ -17,8 +17,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     private let disposeBag = DisposeBag()
     private var snapPopover: NSPopover?
 
-    private let backgroundView = NSVisualEffectView()
-    private let tintOverlay = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var workspaceGlassOpacity: Int = 35
     private struct ThemeKey: Equatable {
@@ -118,17 +116,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     // MARK: - Setup
 
     private func setUpViews() {
-        backgroundView.blendingMode = .behindWindow
-        backgroundView.state = .active
-        view.addSubview(backgroundView)
-        backgroundView.edges(equalTo: view)
-
-        tintOverlay.wantsLayer = true
-        view.addSubview(tintOverlay)
-        tintOverlay.edges(equalTo: view, margin: 8)
-        tintOverlay.layer?.cornerRadius = 18
-        tintOverlay.layer?.borderWidth = 1
-
         // Quick Capture box
         captureBox.wantsLayer = true
         captureBox.layer?.cornerRadius = SidebarRowMetrics.cornerRadius
@@ -417,20 +404,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         guard themeKey != lastThemeKey else { return }
         lastThemeKey = themeKey
         view.wantsLayer = true
-        let glass = workspaceAppearance == .glass
-        let backdropAlpha = MarginTheme.glassBackdropAlpha(workspaceGlassOpacity)
-        view.layer?.backgroundColor = (glass ? NSColor.clear : MarginTheme.canvasBackground(isDark: isDark)).cgColor
-        backgroundView.isHidden = !glass || backdropAlpha <= 0
-        backgroundView.alphaValue = glass ? backdropAlpha : 0
-        backgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: workspaceGlassOpacity)
-        let tint = glass
-            ? MarginTheme.sidebarGlassTint(isDark: isDark, opacity: workspaceGlassOpacity)
-            : MarginTheme.sidebarBackground(isDark: isDark)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        tintOverlay.layer?.backgroundColor = tint.cgColor
-        tintOverlay.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
-        CATransaction.commit()
+        view.layer?.backgroundColor = NSColor.clear.cgColor
 
         captureBox.layer?.backgroundColor = MarginTheme.inputBackground(isDark: isDark).cgColor
         captureBox.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor

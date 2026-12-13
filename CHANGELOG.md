@@ -54,6 +54,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Unify the Workspace window surface so the sidebar and calendar share one continuous translucent or solid background instead of appearing as separate panels.
 - Show up to three list-color dots under Edge Dock date-bubble days, mirroring the Workspace sidebar mini calendar.
 - Animate Edge Dock task and event progress lines with the shared rail-ring stroke motion, reveal events from a unified hoverable row in the Workspace week view, and use a text toggle for the Workspace weekend control.
 - Reveal Edge Dock events in Workspace with a highlighted timeline card and smooth scroll, and refresh the date bubble's sliding calendar selection.

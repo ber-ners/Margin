@@ -19,8 +19,6 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
 
-    private let backgroundView = NSVisualEffectView()
-    private let tintOverlay = NSView()
     private let foregroundContainer = NSView()
     private let calendarContentView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
@@ -128,16 +126,6 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private func setUpViews() {
         view.wantsLayer = true
-
-        backgroundView.material = .hudWindow
-        backgroundView.blendingMode = .behindWindow
-        backgroundView.state = .active
-        view.addSubview(backgroundView)
-        backgroundView.edges(equalTo: view)
-
-        tintOverlay.wantsLayer = true
-        view.addSubview(tintOverlay)
-        tintOverlay.edges(equalTo: view)
 
         foregroundContainer.wantsLayer = true
         foregroundContainer.layer?.zPosition = 10
@@ -485,18 +473,6 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private func applyTheme(moveModePill: Bool = true) {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-        let glass = workspaceAppearance == .glass
-        let backdropAlpha = MarginTheme.glassBackdropAlpha(workspaceGlassOpacity)
-        backgroundView.isHidden = !glass || backdropAlpha <= 0
-        backgroundView.alphaValue = glass ? backdropAlpha : 0
-        backgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: workspaceGlassOpacity)
-        let tint = glass
-            ? MarginTheme.canvasGlassTint(isDark: isDark, opacity: workspaceGlassOpacity)
-            : MarginTheme.canvasBackground(isDark: isDark)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        tintOverlay.layer?.backgroundColor = tint.cgColor
-        CATransaction.commit()
 
         navigationContainer.layer?.backgroundColor = MarginTheme.segmentedBackground(isDark: isDark).cgColor
         navigationContainer.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
