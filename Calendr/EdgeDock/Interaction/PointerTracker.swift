@@ -50,6 +50,8 @@ final class PointerTracker {
         self.bubblePanel = bubblePanel
     }
 
+    deinit { stop() }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -112,12 +114,12 @@ final class PointerTracker {
         let (inPeek, inRail) = updateHitTesting(at: point, layout: layout, bubble: bubble, revealed: revealed)
         return EdgeDockState.Input(
             dragging: sample.isPrimaryMouseDown,
-            inTrigger: (revealed ? layout.overshoot : layout.trigger).contains(point),
+            inTrigger: EdgeDockGeometry.containsInclusive(revealed ? layout.overshoot : layout.trigger, point),
             inPeek: inPeek,
-            inWake: layout.wake.contains(point),
+            inWake: EdgeDockGeometry.containsInclusive(layout.wake, point),
             inRail: inRail,
-            inBubble: bubble?.frame.contains(point) ?? false,
-            inCorridor: bubble?.corridor.contains(point) ?? false,
+            inBubble: bubble.map { EdgeDockGeometry.containsInclusive($0.frame, point) } ?? false,
+            inCorridor: bubble.map { EdgeDockGeometry.containsInclusive($0.corridor, point) } ?? false,
             cellIndex: inRail ? EdgeDockGeometry.cellAt(
                 point: point, railBounds: layout.rail, cellCount: layout.rail.cells.kinds.count, metrics: metrics
             ) : nil
@@ -127,9 +129,19 @@ final class PointerTracker {
     @discardableResult
     func updateHitTesting(at point: CGPoint, layout: Layout, bubble: Bubble?, revealed: Bool) -> (inPeek: Bool, inRail: Bool) {
         let peekPoint = pointInWindow(point, frame: layout.peek)
-        let inPeek = !revealed && peekPanel.handleRectInWindow.contains(peekPoint) && layout.peekPath.contains(peekPoint)
-        let inRail = revealed && layout.railPath.contains(pointInWindow(point, frame: layout.rail.frame))
-        let hitsBubble = bubble.map { $0.path.contains(pointInWindow(point, frame: $0.frame)) } ?? false
+        // Reject far-away points with a cheap rect test before asking CGPath.
+        let inPeek = !revealed
+            && EdgeDockGeometry.containsInclusive(layout.peek, point)
+            && peekPanel.handleRectInWindow.contains(peekPoint)
+            && layout.peekPath.contains(peekPoint)
+        let railFrame = layout.rail.frame
+        let inRail = revealed
+            && EdgeDockGeometry.containsInclusive(railFrame, point)
+            && layout.railPath.contains(pointInWindow(point, frame: railFrame))
+        let hitsBubble = bubble.map { bubble in
+            EdgeDockGeometry.containsInclusive(bubble.frame, point)
+                && bubble.path.contains(pointInWindow(point, frame: bubble.frame))
+        } ?? false
 
         updatePassthrough(of: peekPanel, to: !inPeek || !peekPanel.isVisible)
         updatePassthrough(of: railPanel, to: railPress == nil && (!inRail || !railPanel.isVisible))

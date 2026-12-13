@@ -15,10 +15,18 @@ struct FullScreenMonitorTests {
         FullScreenMonitor.Window(bounds: bounds, layer: layer, ownerPID: ownerPID)
     }
 
-    @Test func visibleFrameMustMatchScreenFrameAndScreenMustBeNonEmpty() {
-        #expect(!FullScreenMonitor.isDisplayFullScreen(
+    @Test func visibleFrameMustBeInsideScreenAndScreenMustBeNonEmpty() {
+        // A menu bar, notch or auto-hide Dock insets visibleFrame; full-screen detection
+        // must still work. An inset wider than the system UI allowance must not.
+        #expect(FullScreenMonitor.isDisplayFullScreen(
             screenFrame: fullScreenTestFrame,
             visibleFrame: fullScreenTestFrame.insetBy(dx: 0, dy: 24),
+            windows: [window()],
+            ownPID: 456
+        ))
+        #expect(!FullScreenMonitor.isDisplayFullScreen(
+            screenFrame: fullScreenTestFrame,
+            visibleFrame: fullScreenTestFrame.insetBy(dx: 0, dy: 140),
             windows: [window()],
             ownPID: 456
         ))

@@ -51,7 +51,10 @@ final class EdgeDockAnimator {
 
     func show(_ panel: EdgeDockPanel, at frame: CGRect, animated: Bool = true, slideFromOffset: CGFloat = 0) {
         let entering = visiblePanels.insert(ObjectIdentifier(panel)).inserted
-        let wasVisible = panel.isVisible
+        // A parked panel keeps `isVisible == true` on macOS 15 but sits offscreen.
+        // Treat it as hidden so it is brought front and faded back in.
+        let wasVisible = panel.isVisible && !Self.isParked(panel)
+        panel.setVibrancyActive(true)
         let slide = Key(panel, .slide)
         if animated, !entering, wasVisible, animations[slide]?.slideTarget == frame { return }
         let shouldSlide = animated && !reduceMotion && slideFromOffset != 0 && (entering || !wasVisible)
@@ -85,6 +88,7 @@ final class EdgeDockAnimator {
     func hide(_ panel: EdgeDockPanel, animated: Bool = false) {
         cancelGeometry(panel)
         panel.setMousePassthrough(true)
+        panel.setVibrancyActive(false)
         let fade = Key(panel, .fade)
         // A second dismissal must not cancel the only callback that orders the panel out.
         if visiblePanels.remove(ObjectIdentifier(panel)) == nil {
@@ -117,6 +121,7 @@ final class EdgeDockAnimator {
         animations.removeValue(forKey: Key(panel, .fade))
         visiblePanels.remove(ObjectIdentifier(panel))
         panel.setMousePassthrough(true)
+        panel.setVibrancyActive(false)
         panel.alphaValue = 0
         panel.orderOut(nil)
         stopTimerIfIdle()
@@ -243,11 +248,19 @@ final class EdgeDockAnimator {
     }
 
     private func parkOrOrderOut(_ panel: EdgeDockPanel) {
+        panel.setVibrancyActive(false)
         if needsParking, let leftmost = NSScreen.screens.map(\.frame.minX).min() {
             panel.setFrameOrigin(CGPoint(x: leftmost - panel.frame.width - 1, y: panel.frame.minY))
         } else {
             panel.orderOut(nil)
         }
+    }
+
+    /// A panel parked beyond every display is still technically visible on macOS 15.
+    private static func isParked(_ panel: EdgeDockPanel) -> Bool {
+        guard panel.isVisible else { return false }
+        let frame = panel.frame
+        return !NSScreen.screens.contains { $0.frame.intersects(frame) }
     }
 }
 

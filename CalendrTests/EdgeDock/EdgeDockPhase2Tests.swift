@@ -62,7 +62,8 @@ struct EdgeDockPhase2Tests {
         let otherDisplay = FullScreenMonitor.Window(bounds: frame.offsetBy(dx: frame.width, dy: 0), layer: 0, ownerPID: 123)
         #expect(FullScreenMonitor.isDisplayFullScreen(screenFrame: frame, visibleFrame: frame, windows: [eligible], ownPID: 456))
         #expect(!FullScreenMonitor.isDisplayFullScreen(screenFrame: frame, visibleFrame: frame, windows: [own, overlay, narrow, otherDisplay], ownPID: 456))
-        #expect(!FullScreenMonitor.isDisplayFullScreen(screenFrame: frame, visibleFrame: frame.insetBy(dx: 0, dy: 24), windows: [eligible], ownPID: 456))
+        // A visible menu bar / Dock shrinks visibleFrame but a full-screen app still covers the display.
+        #expect(FullScreenMonitor.isDisplayFullScreen(screenFrame: frame, visibleFrame: frame.insetBy(dx: 0, dy: 24), windows: [eligible], ownPID: 456))
     }
 
     @Test func monitorSamplesOnlyInTheFullScreenAwareMode() {

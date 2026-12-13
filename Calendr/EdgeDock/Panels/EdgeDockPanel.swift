@@ -196,6 +196,12 @@ class EdgeDockPanel: NSPanel {
         ignoresMouseEvents = passthrough
     }
 
+    /// Pauses live backdrop sampling while a panel is hidden or parked offscreen.
+    func setVibrancyActive(_ active: Bool) {
+        let state: NSVisualEffectView.State = active ? .active : .inactive
+        if visualEffectView.state != state { visualEffectView.state = state }
+    }
+
     /// Rasterizes a Top-Left coordinate `CGPath` into a Retina-sharp `NSImage` mask for `NSVisualEffectView`.
     func flippedMaskImage(from path: CGPath, size: CGSize, scale: CGFloat) -> NSImage {
         guard size.width > 0, size.height > 0 else {
@@ -206,14 +212,16 @@ class EdgeDockPanel: NSPanel {
         let pixelWidth = max(1, Int(ceil(size.width * effectiveScale)))
         let pixelHeight = max(1, Int(ceil(size.height * effectiveScale)))
 
+        // The mask only carries coverage. A device-gray alpha-only surface uses
+        // one byte per pixel instead of four, cutting allocation churn on Retina panels.
         guard let context = CGContext(
             data: nil,
             width: pixelWidth,
             height: pixelHeight,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
         ) else {
             return NSImage(size: size)
         }

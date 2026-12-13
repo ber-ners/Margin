@@ -145,6 +145,12 @@ public enum EdgeDockGeometry {
         return CGRect(x: x, y: triggerBounds.minY, width: triggerBounds.width + depth, height: triggerBounds.height)
     }
 
+    /// `CGRect.contains` uses a half-open interval, which excludes the exact right
+    /// and top display edges the rail must still respond to.
+    public static func containsInclusive(_ rect: CGRect, _ point: CGPoint) -> Bool {
+        point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY
+    }
+
     public static func cellAt(
         point: CGPoint, railBounds: EdgeDockRailBounds, cellCount: Int, metrics: EdgeDockMetrics = .init()
     ) -> Int? {

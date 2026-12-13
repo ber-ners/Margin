@@ -10,6 +10,8 @@ final class EdgeDockController: NSObject {
     private let dateProvider: DateProviding
     private let disposeBag = DisposeBag()
     private var dashboardDisposeBag = DisposeBag()
+    /// One-shot operations are removed as they finish instead of accumulating in `disposeBag`.
+    private let operationDisposables = CompositeDisposable()
 
     var onOpenCalendar: ((Date) -> Void)?
     var onOpenAnalytics: ((AnalyticsPeriod) -> Void)?
@@ -169,6 +171,11 @@ final class EdgeDockController: NSObject {
         bindSettings()
     }
 
+    deinit {
+        stop()
+        operationDisposables.dispose()
+    }
+
     private func wireBubbleIntents() {
         bubbleView.onFocusRequest = { [weak self] responder in self?.focusBubbleInput(responder) }
         bubbleView.onEscape = { [weak self] in self?.dismissBubble() }
@@ -257,21 +264,38 @@ final class EdgeDockController: NSObject {
         }
     }
 
-    private func createUnscheduledTask(title: String) {
+    private func createUnscheduledTask(title: String, onFailure: ((Error) -> Void)? = nil) {
         perform(creationCalendar(for: .reminder).flatMapCompletable { [viewModel] calendar in
             viewModel.quickCreateUnscheduledTask(title: title, calendarId: calendar.id)
-        })
+        }, onFailure: onFailure)
     }
 
-    private func perform(_ operation: Completable) {
-        operation
-            .observe(on: MainScheduler.asyncInstance)
-            .subscribe(onError: { [weak self] error in
-                guard let self, isRunning else { return }
-                dismissBubble(restorePreviousApp: false)
-                NSAlert(error: error).runModal()
-            })
-            .disposed(by: disposeBag)
+    /// Subscribes to a one-shot write and releases its disposable on completion.
+    /// `onFailure` is used by Quick Capture so errors surface even when the dock is disabled.
+    private func perform(_ operation: Completable, onFailure: ((Error) -> Void)? = nil) {
+        let slot = SingleAssignmentDisposable()
+        guard let key = operationDisposables.insert(slot) else { return }
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.operationDisposables.remove(for: key)
+            slot.dispose()
+        }
+        slot.setDisposable(
+            operation
+                .observe(on: MainScheduler.asyncInstance)
+                .subscribe(
+                    onCompleted: finish,
+                    onError: { [weak self] error in
+                        if let onFailure {
+                            onFailure(error)
+                        } else if let self, self.isRunning {
+                            self.dismissBubble(restorePreviousApp: false)
+                            NSAlert(error: error).runModal()
+                        }
+                        finish()
+                    }
+                )
+        )
     }
 
     private func timedEntryDate(on date: Date) -> Date {
@@ -331,6 +355,7 @@ final class EdgeDockController: NSObject {
         guard !isRunning else { return }
         settingsDidChange()
         isRunning = true
+        fullScreenMonitor.setActive(true)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensDidChange),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
@@ -369,6 +394,7 @@ final class EdgeDockController: NSObject {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         pointerTracker.stop()
+        fullScreenMonitor.setActive(false)
         fullScreenMonitor.stop()
         resetDock(restorePreviousApp: true)
         screens = []
@@ -411,7 +437,10 @@ final class EdgeDockController: NSObject {
             panel.onSubmit = { [weak self] text in
                 let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let self, !title.isEmpty else { return false }
-                createUnscheduledTask(title: title)
+                // The save is async; report failures even when Edge Dock is not running.
+                createUnscheduledTask(title: title) { error in
+                    NSAlert(error: error).runModal()
+                }
                 return true
             }
             panel.onClose = { [weak self] in self?.pointerTracker.sample() }
@@ -485,11 +514,23 @@ final class EdgeDockController: NSObject {
     @objc private func activeSpaceDidChange() {
         guard let screen = activeScreen, drag == nil else { return }
         if workArea != screen.edgeDockGeometry.localWorkArea {
-            screensDidChange()
+            relayoutForWorkAreaChange(on: screen)
         } else {
             syncMode()
             pointerTracker.sample()
         }
+    }
+
+    /// Re-measures against a changed work area without resetting a shortcut collapse
+    /// or teleporting a floating rail back to `preferredDisplayID`.
+    private func relayoutForWorkAreaChange(on screen: NSScreen) {
+        let wasCollapsed = isCollapsedByShortcut
+        resetDock(restorePreviousApp: true)
+        isCollapsedByShortcut = wasCollapsed
+        placeDock(on: screen)
+        pointerTracker.start()
+        syncMode()
+        pointerTracker.sample()
     }
 
     @objc private func reduceMotionDidChange() {
@@ -523,7 +564,7 @@ final class EdgeDockController: NSObject {
     }
 
     private func screen(at point: CGPoint) -> NSScreen? {
-        screens.first { $0.frame.contains(point) }
+        screens.first { EdgeDockGeometry.containsInclusive($0.frame, point) }
     }
 
     private func screenFrame(for point: CGPoint, isPrimaryMouseDown: Bool) -> CGRect? {
@@ -585,7 +626,7 @@ final class EdgeDockController: NSObject {
     private func fullScreenDidChange(_ isFullScreen: Bool) {
         guard !isCollapsedByShortcut, drag == nil, let screen = activeScreen else { return }
         if workArea != screen.edgeDockGeometry.localWorkArea {
-            screensDidChange()
+            relayoutForWorkAreaChange(on: screen)
             return
         }
         setAlways(!isFullScreen)
@@ -907,6 +948,10 @@ final class EdgeDockController: NSObject {
             self.drag = nil
             if let id = displayID(destination) {
                 placementStore.savePlacement(placement, for: id)
+            }
+            // The Settings side control observes global prefs, not per-display overrides.
+            if placement.side != settings.placement.side {
+                settingsViewModel.edgeDockSideObserver.onNext(placement.side.rawValue)
             }
             layoutDock(on: destination, placement: placement)
         } else {
