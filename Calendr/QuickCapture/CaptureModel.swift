@@ -70,16 +70,32 @@ struct CaptureItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Fast shared check for links that are safe to open or attach to a calendar item.
+enum CaptureLink {
+    static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
+
+    static func isSafe(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return allowedSchemes.contains(scheme)
+    }
+}
+
 private let linkDetector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 private let tagPattern = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{M}\p{N}_#/])#([\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*)"#)
 
+/// `NSDataDetector` is shared across threads, so serialize every match through
+/// one lock instead of relying on caller discipline.
+private let detectorLock = NSLock()
+
 private func detectLinks(in text: String) -> [NSTextCheckingResult] {
-    linkDetector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+    detectorLock.withLock {
+        linkDetector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+    }
 }
 
 private func uniqueURLs(in links: [NSTextCheckingResult]) -> [URL] {
     var seen = Set<URL>()
-    return links.compactMap(\.url).filter { seen.insert($0).inserted }
+    return links.compactMap(\.url).filter { CaptureLink.isSafe($0) && seen.insert($0).inserted }
 }
 
 private func inlineTags(in text: String, links: [NSTextCheckingResult]) -> [String] {

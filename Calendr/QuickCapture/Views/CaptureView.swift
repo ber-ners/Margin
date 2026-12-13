@@ -46,6 +46,7 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     private var currentMetadata: CapturePreviewMetadata = .empty
     private var lastReportedHeight: CGFloat = 0
+    private var isSaveErrorVisible = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -86,6 +87,9 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        // Committing an IME candidate must be handled by the input source first.
+        guard !textView.hasMarkedText() else { return false }
+
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             submitCurrentInput()
             return true
@@ -164,7 +168,10 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
         chipsScrollView.drawsBackground = false
         chipsScrollView.borderType = .noBorder
         chipsScrollView.hasVerticalScroller = false
-        chipsScrollView.hasHorizontalScroller = false
+        // Overflow chips scroll horizontally instead of being clipped by the panel.
+        chipsScrollView.hasHorizontalScroller = true
+        chipsScrollView.scrollerStyle = .overlay
+        chipsScrollView.horizontalScrollElasticity = .allowed
         chipsScrollView.documentView = chipsStack
         chipsScrollView.translatesAutoresizingMaskIntoConstraints = false
         chipsScrollView.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -216,8 +223,9 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     private func setSaveErrorVisible(_ visible: Bool) {
+        isSaveErrorVisible = visible
         hintsLabel.stringValue = visible ? Strings.Inbox.saveFailed : Strings.Inbox.captureHint
-        hintsLabel.textColor = visible ? .systemRed : .secondaryLabelColor
+        hintsLabel.textColor = visible ? .systemRed : EdgeDockTheme.mutedTextColor(isDark: EdgeDockTheme.isDark(effectiveAppearance))
     }
 
     private func updateSaveButtonState() {
@@ -297,7 +305,7 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = EdgeDockTheme.isDark(effectiveAppearance)
             titleLabel.textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
-            hintsLabel.textColor = EdgeDockTheme.mutedTextColor(isDark: isDark)
+            hintsLabel.textColor = isSaveErrorVisible ? .systemRed : EdgeDockTheme.mutedTextColor(isDark: isDark)
             EdgeDockBubbleUI.applySeparatorColor(separator, isDark: isDark)
             inputField.applyBubbleAppearance(isDark: isDark)
         }
@@ -312,52 +320,7 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
 // MARK: - Parsing Helpers
 
+/// Chips use exactly the same parsing (and safe-scheme filtering) as stored captures.
 private func parseCaptureMetadata(from text: String) -> CapturePreviewMetadata {
-    let urls = detectURLs(in: text)
-    let tags = detectTags(in: text)
-    return CapturePreviewMetadata(urls: urls, tags: tags)
-}
-
-private func detectURLs(in text: String) -> [URL] {
-    guard !text.isEmpty,
-          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-        return []
-    }
-
-    let range = NSRange(text.startIndex..., in: text)
-    var seen = Set<URL>()
-    var results: [URL] = []
-
-    for match in detector.matches(in: text, options: [], range: range) {
-        guard let url = match.url, !seen.contains(url) else { continue }
-        seen.insert(url)
-        results.append(url)
-    }
-
-    return results
-}
-
-private func detectTags(in text: String) -> [String] {
-    guard !text.isEmpty,
-          let regex = try? NSRegularExpression(pattern: "(?:^|\\s)#([\\p{L}\\p{N}_-]+)") else {
-        return []
-    }
-
-    let range = NSRange(text.startIndex..., in: text)
-    var seen = Set<String>()
-    var results: [String] = []
-
-    for match in regex.matches(in: text, options: [], range: range) {
-        guard match.numberOfRanges > 1,
-              let tagRange = Range(match.range(at: 1), in: text) else {
-            continue
-        }
-        let tag = String(text[tagRange])
-        if !seen.contains(tag) {
-            seen.insert(tag)
-            results.append(tag)
-        }
-    }
-
-    return results
+    CapturePreviewMetadata(urls: CaptureItem.extractURLs(from: text), tags: CaptureItem.extractTags(from: text))
 }

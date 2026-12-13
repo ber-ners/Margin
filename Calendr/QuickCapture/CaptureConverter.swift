@@ -28,7 +28,12 @@ final class CaptureConverter: CaptureConverting {
         let kind: CaptureConversionKind
         let archive: Bool
         var saved = false
+        /// Absent in older receipts; used to age out an interrupted save.
+        var startedAt: Date?
     }
+
+    /// A receipt older than this is treated as an abandoned save, not a live lock.
+    private static let staleReceiptInterval: TimeInterval = 60 * 60
 
     private static let receiptLock = NSLock()
     private let calendarService: CalendarServiceProviding
@@ -81,9 +86,18 @@ final class CaptureConverter: CaptureConverting {
                 observer(.error(CaptureConversionError.conversionInProgress))
                 return Disposables.create()
             }
+            var conversion = conversion
+            conversion.startedAt = dateProvider.now
 
+            var isFinished = false
             func finish(_ event: CompletableEvent) {
-                lock.withLock { _ = inFlight.remove(id) }
+                let shouldFinish = lock.withLock { () -> Bool in
+                    guard !isFinished else { return false }
+                    isFinished = true
+                    inFlight.remove(id)
+                    return true
+                }
+                guard shouldFinish else { return }
                 observer(event)
             }
 
@@ -135,7 +149,7 @@ final class CaptureConverter: CaptureConverting {
                         updateInbox(saved)
                     })
             }
-            .subscribe(onError: { _ in })
+            .subscribe(onError: { [finish] error in finish(.error(error)) })
 
             // The system save can commit after the caller has stopped observing.
             return Disposables.create()
@@ -146,7 +160,19 @@ final class CaptureConverter: CaptureConverting {
         try Self.receiptLock.withLock {
             do {
                 var receipts = try loadReceipts()
-                if let previous = receipts[id] { return previous }
+                if let previous = receipts[id] {
+                    let isStale = !previous.saved && (previous.startedAt.map {
+                        dateProvider.now.timeIntervalSince($0) >= Self.staleReceiptInterval
+                    } ?? true)
+                    guard isStale else { return previous }
+                    // A crashed or abandoned save must not lock the capture forever.
+                    receipts[id] = nil
+                    if canSave {
+                        receipts[id] = conversion
+                        try writeReceipts(receipts)
+                    }
+                    return nil
+                }
                 if canSave {
                     receipts[id] = conversion
                     try writeReceipts(receipts)
@@ -175,16 +201,34 @@ final class CaptureConverter: CaptureConverting {
     }
 
     private func loadReceipts() throws -> [UUID: Conversion] {
+        let data: Data
         do {
-            return try JSONDecoder().decode([UUID: Conversion].self, from: Data(contentsOf: receiptURL))
+            data = try Data(contentsOf: receiptURL)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return [:]
+        }
+        do {
+            return try JSONDecoder().decode([UUID: Conversion].self, from: data)
+        } catch {
+            // A corrupt receipt must not brick conversions forever. Back it up and reset.
+            let timestamp = dateProvider.now.ISO8601Format().replacingOccurrences(of: ":", with: "-")
+            let directory = receiptURL.deletingLastPathComponent()
+            let base = directory.appending(path: "\(receiptURL.lastPathComponent).corrupt-\(timestamp)")
+            let destination = FileManager.default.fileExists(atPath: base.path)
+                ? directory.appending(path: "\(base.lastPathComponent)-\(UUID().uuidString)")
+                : base
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: receiptURL, to: destination)
+            } catch {
+                receiptLogger.error("Could not back up a corrupt conversion receipt: \(error.localizedDescription, privacy: .private)")
+            }
             return [:]
         }
     }
 
     private func writeReceipts(_ receipts: [UUID: Conversion]) throws {
-        try FileManager.default.createDirectory(at: receiptURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(receipts).write(to: receiptURL, options: .atomic)
+        try writeSecureJSON(JSONEncoder().encode(receipts), to: receiptURL)
     }
 }
 

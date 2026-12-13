@@ -50,7 +50,9 @@ final class CapturePanel: EdgeDockPanel {
 
     override func resignKey() {
         super.resignKey()
-        // If another window/app took focus directly, do not override it later.
+        // Keep the restore target across a transient key loss while the panel is
+        // still on screen; only a dismissed panel should forget it.
+        guard !isVisible else { return }
         previousApplication = nil
     }
 

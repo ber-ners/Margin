@@ -104,7 +104,9 @@ final class CaptureStore: CaptureStoring {
     func restore(id: UUID) -> Bool {
         update(id: id) { item in
             guard item.status == .archived else { return }
-            item.status = item.convertedKind == nil ? .pending : .converted
+            // Returning to the inbox always means pending; a `.converted` status
+            // with no pending copy would orphan the capture.
+            item.status = .pending
             item.updatedAt = dateProvider.now
         }
     }
@@ -122,16 +124,27 @@ final class CaptureStore: CaptureStoring {
         } ?? false
     }
 
+    /// A transient read failure at init must not permanently freeze the store.
+    private func recoverLoadIfNeeded() {
+        guard !canWrite else { return }
+        _ = lock.withLock { () -> [CaptureItem]? in
+            guard let items = loadCaptures(from: storageURL, now: dateProvider.now) else { return nil }
+            currentItems = items
+            canWrite = true
+            return items
+        }
+    }
+
     @discardableResult
     private func mutate<Result>(_ change: (inout [CaptureItem]) -> Result?) -> Result? {
+        recoverLoadIfNeeded()
         let (result, shouldPublish): (Result?, Bool) = lock.withLock {
             var updated = currentItems
             guard let result = change(&updated) else { return (nil, false) }
             guard updated != currentItems else { return (result, false) }
             guard canWrite else { return (nil, false) }
             do {
-                try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try JSONEncoder().encode(updated).write(to: storageURL, options: .atomic)
+                try writeSecureJSON(JSONEncoder().encode(updated), to: storageURL)
             } catch {
                 captureLogger.error("Could not save Inbox: \(error.localizedDescription, privacy: .private)")
                 return (nil, false)
@@ -161,6 +174,13 @@ final class CaptureStore: CaptureStoring {
 }
 
 private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Margin", category: "Inbox")
+
+/// Inbox files hold user text and links, so they are private to the user (0600).
+func writeSecureJSON(_ data: Data, to url: URL) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+}
 
 private func loadCaptures(from url: URL, now: Date) -> [CaptureItem]? {
     let data: Data
