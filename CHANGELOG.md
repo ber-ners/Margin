@@ -11,6 +11,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Use icon buttons to start, pause, resume or end focus early, reset a paused timer, or restore the default duration before starting.
+
 - Remove the center seam on the Edge Dock Pomodoro flip clock, switch its flip and progress animations to hardware-composited Core Animation, and balance the duration step buttons.
 - Soften hourly grid lines and use lighter day dividers in the timeline.
 - Choose from 12 list colors, pin lists and drag to reorder them. The sidebar shows up to four lists at a time. Additional lists scroll independently below the fixed header.

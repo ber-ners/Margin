@@ -10,11 +10,6 @@ import AppKit
 
 private let pomodoroMintColor = MarginTheme.pomodoroGreen
 
-/// Standalone bubble preview for the Pomodoro module.
-///
-/// Wave 1 keeps this view independent of `EdgeDockViewModel`: content arrives through
-/// `configure(...)` and the pause/resume/reset controls only toggle local mock state,
-/// so the bubble can be previewed on its own before real timer state is wired in.
 final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
     var onPauseResume: (() -> Void)?
@@ -43,16 +38,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private let flipClock = PomodoroFlipClockView()
     private let plusButton = CursorButton(cursor: .pointingHand)
     private let phaseLabel = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.focusCycle)
-    private let pauseResumeButton = EdgeDockBubbleUI.makePillButton(
-        title: Strings.EdgeDock.Pomodoro.start,
-        fontSize: 11,
-        weight: .semibold
-    )
-    private let resetButton = EdgeDockBubbleUI.makePillButton(
-        title: Strings.EdgeDock.Pomodoro.reset,
-        fontSize: 11,
-        weight: .medium
-    )
+    private let pauseResumeButton = CursorButton(cursor: .pointingHand)
+    private let resetButton = CursorButton(cursor: .pointingHand)
     private let bottomSeparator = EdgeDockBubbleUI.makeSeparator()
     private let todayCaption = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.todayFocus)
     private let todayValue = NSTextField(labelWithString: "0s")
@@ -206,6 +193,14 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         // Controls
         let leftSpacer = NSView()
         let rightSpacer = NSView()
+        for button in [pauseResumeButton, resetButton] {
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 15
+            button.size(equalTo: CGSize(width: 54, height: 30))
+        }
         pauseResumeButton.target = self
         pauseResumeButton.action = #selector(handlePauseResume)
         pauseResumeButton.setAccessibilityIdentifier("edgeDock.pomodoro.pauseResume")
@@ -325,8 +320,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         plusButton.isEnabled = canPlus
         plusButton.alphaValue = canPlus ? 1 : 0.28
 
-        resetButton.isEnabled = hasSession
-        resetButton.alphaValue = hasSession ? 1 : 0.4
+        resetButton.isEnabled = hasSession || durationMinutes != PomodoroTimer.defaultDurationMinutes
+        resetButton.alphaValue = resetButton.isEnabled ? 1 : 0.45
 
         phaseLabel.stringValue = phaseTitle
         todayValue.stringValue = todayFocusText
@@ -360,25 +355,30 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             [todayCaption, weekCaption, monthCaption].forEach { $0.textColor = muted }
             [todayValue, weekValue, monthValue].forEach { $0.textColor = primary }
 
-            let buttonFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            let pauseResumeTitle = isFocusing
+            let toggleLabel = isFocusing
                 ? Strings.EdgeDock.Pomodoro.pause
                 : (hasSession ? Strings.EdgeDock.Pomodoro.resume : Strings.EdgeDock.Pomodoro.start)
-            pauseResumeButton.attributedTitle = NSAttributedString(
-                string: pauseResumeTitle,
-                attributes: [.foregroundColor: primary, .font: buttonFont]
-            )
-            pauseResumeButton.setAccessibilityLabel(pauseResumeTitle)
-            resetButton.attributedTitle = NSAttributedString(
-                string: Strings.EdgeDock.Pomodoro.reset,
-                attributes: [.foregroundColor: muted, .font: buttonFont]
-            )
-            resetButton.setAccessibilityLabel(Strings.EdgeDock.Pomodoro.reset)
+            setIcon(pauseResumeButton, symbol: isFocusing ? "pause.fill" : "play.fill", label: toggleLabel)
+            pauseResumeButton.layer?.backgroundColor = pomodoroMintColor.cgColor
+            pauseResumeButton.contentTintColor = .black.withAlphaComponent(0.8)
+
+            setIcon(resetButton, symbol: isFocusing ? "stop.fill" : "arrow.counterclockwise",
+                    label: isFocusing ? Strings.Event.Editor.end : Strings.EdgeDock.Pomodoro.reset)
+            resetButton.layer?.backgroundColor = stepBg
+            resetButton.layer?.borderWidth = 1
+            resetButton.layer?.borderColor = stepBorder
+            resetButton.contentTintColor = primary
 
             EdgeDockBubbleUI.applySeparatorColor(topSeparator, isDark: isDark)
             EdgeDockBubbleUI.applySeparatorColor(bottomSeparator, isDark: isDark)
             progressTrack.applyAppearance(isDark: isDark, isFocusing: isFocusing)
         }
+    }
+
+    private func setIcon(_ button: NSButton, symbol: String, label: String) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        button.setAccessibilityLabel(label)
     }
 
     // MARK: - Actions
@@ -396,7 +396,11 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     }
 
     @objc private func handleReset() {
-        onReset?()
+        if hasSession {
+            onReset?()
+        } else {
+            onStepDuration?(PomodoroTimer.defaultDurationMinutes - durationMinutes)
+        }
     }
 }
 
