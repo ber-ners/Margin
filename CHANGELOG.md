@@ -11,6 +11,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ## [Unreleased]
 
+- Keep the analytics switch, chart and title in sync during rapid switches between the heatmap and daily line.
 - Switch between Plan and Focus for totals, list breakdowns, the seven-day heatmap and daily line. Inspect scheduled tasks even before they start.
 - Compare scheduled time and focus side by side, see planned shares when focus is empty, and select an hour to inspect its daily detail. Keep list totals consistent across periods and include uncategorized sessions in filters.
 - Page through five consecutive days in the workspace calendar without skipping weekends.

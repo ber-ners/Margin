@@ -16,15 +16,12 @@ private final class BottomSegmentedControl: NSView {
 
     var onSelect: ((AnalyticsBottomMode) -> Void)?
     var palette: AnalyticsPalette {
-        didSet {
-            indicator.layer?.backgroundColor = palette.activeSegment.cgColor
-            needsDisplay = true
-        }
+        didSet { needsDisplay = true }
     }
 
     private let segments = AnalyticsBottomMode.allCases
     private var selected: AnalyticsBottomMode
-    private let indicator = NSView()
+    var position: CGFloat = 0 { didSet { needsDisplay = true } }
     private var hovered: AnalyticsBottomMode?
 
     init(selected: AnalyticsBottomMode, palette: AnalyticsPalette) {
@@ -33,9 +30,6 @@ private final class BottomSegmentedControl: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = true
-        indicator.wantsLayer = true
-        indicator.layer?.zPosition = -1
-        addSubview(indicator)
     }
 
     @available(*, unavailable)
@@ -43,36 +37,14 @@ private final class BottomSegmentedControl: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        layoutIndicator(animated: false)
-    }
-
-    private func layoutIndicator(animated: Bool) {
-        let w = bounds.width / CGFloat(segments.count)
-        let idx = segments.firstIndex(of: selected) ?? 0
-        let rect = CGRect(x: w * CGFloat(idx) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
-        if animated && window?.isVisible == true {
-            MarginMotion.move(indicator.layer!, to: rect, animated: true)
-        } else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            indicator.frame = rect
-            CATransaction.commit()
-        }
-        indicator.layer?.backgroundColor = palette.activeSegment.cgColor
-        indicator.layer?.cornerRadius = max(0, (bounds.height - 6) / 2)
-    }
-
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
-    func select(_ mode: AnalyticsBottomMode, animated: Bool) {
+    func select(_ mode: AnalyticsBottomMode) {
         guard selected != mode else { return }
         selected = mode
         hovered = nil
-        layoutIndicator(animated: animated)
         needsDisplay = true
     }
 
@@ -96,7 +68,7 @@ private final class BottomSegmentedControl: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let m = segment(at: convert(event.locationInWindow, from: nil)) else { return }
+        guard let m = segment(at: convert(event.locationInWindow, from: nil)), m != selected else { return }
         onSelect?(m)
     }
 
@@ -119,9 +91,13 @@ private final class BottomSegmentedControl: NSView {
         let labels = ["热力图", "当日折线"]
         let w = bounds.width / CGFloat(segments.count)
         let pillRadius = max(0, (bounds.height - 6) / 2)
+        let indicator = CGRect(x: position * w + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
+        palette.activeSegment.setFill()
+        NSBezierPath(roundedRect: indicator, xRadius: pillRadius, yRadius: pillRadius).fill()
         for (i, label) in labels.enumerated() {
             let mode = segments[i]
-            if mode == hovered && mode != selected {
+            let active = mode == (position < 0.5 ? .heatmap : .dailyLine)
+            if mode == hovered && mode != selected && (position == 0 || position == 1) {
                 let hoverRect = CGRect(x: w * CGFloat(i) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
                 palette.nestedOverlay.setFill()
                 NSBezierPath(roundedRect: hoverRect, xRadius: pillRadius, yRadius: pillRadius).fill()
@@ -129,8 +105,8 @@ private final class BottomSegmentedControl: NSView {
             AnalyticsDrawing.drawText(label,
                 at: NSPoint(x: w * CGFloat(i) + w / 2, y: bounds.midY),
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: 12, weight: mode == selected ? .semibold : .medium),
-                    .foregroundColor: mode == selected ? palette.primaryText : palette.secondaryText
+                    .font: NSFont.systemFont(ofSize: 12, weight: active ? .semibold : .medium),
+                    .foregroundColor: active ? palette.primaryText : palette.secondaryText
                 ], align: .center)
         }
     }
@@ -153,7 +129,8 @@ final class BottomSwitcherView: NSView {
     private var mode: AnalyticsBottomMode = .heatmap
     private var position: CGFloat = 0   // 0 = heatmap, 1 = daily line
     private var swipeAccum: CGFloat = 0
-    private let slide: CGFloat = 36
+    private var swipeCommitted = false
+    private let slide: CGFloat = 12
     private let headerHeight: CGFloat = 38
 
     init(palette: AnalyticsPalette) {
@@ -190,41 +167,51 @@ final class BottomSwitcherView: NSView {
         setNeedsDisplay(bounds)
     }
 
-    func setMode(_ mode: AnalyticsBottomMode, animated: Bool, fromSwipe: Bool = false) {
-        guard self.mode != mode else { return }
+    func setMode(_ mode: AnalyticsBottomMode, animated: Bool) {
+        let target: CGFloat = mode == .heatmap ? 0 : 1
+        guard self.mode != mode || (!animated && position != target) else { return }
         self.mode = mode
-        segmented.select(mode, animated: animated)
+        segmented.select(mode)
+        heatmapView.clearHover()
+        dailyLineView.clearHover()
 
         let from = position
-        let target: CGFloat = mode == .heatmap ? 0 : 1
-        if animated && window?.isVisible == true {
-            runner.run("bottom.switch", timing: MarginMotion.reveal, update: { [weak self] t in
-                guard let self else { return }
-                self.apply(position: MarginMotion.lerp(from, target, t))
-            })
-        } else {
-            runner.cancel("bottom.switch")
-            apply(position: target)
-        }
+        let animate = animated && window?.isVisible == true && !isHiddenOrHasHiddenAncestor
+        let timing = MarginMotion.Timing(
+            duration: animate ? MarginMotion.selection.duration * abs(target - from) : 0,
+            easing: MarginMotion.selection.easing
+        )
+        runner.run("bottom.switch", timing: timing, update: { [weak self] t in
+            self?.apply(position: t == 1 ? target : MarginMotion.lerp(from, target, t))
+        })
     }
 
-    private func apply(position p: CGFloat) {
+    // Keep the controls clickable during reversal, but never route a click to
+    // an outgoing chart or to the incoming header under a fading title.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit === segmented { return hit }
+        return position == (mode == .heatmap ? 0 : 1) ? hit : self
+    }
+
+    func apply(position p: CGFloat) {
         position = p
-        let area = CGRect(x: 0, y: headerHeight, width: bounds.width, height: max(0, bounds.height - headerHeight))
+        segmented.position = p
         let heatAlpha = 1 - p
         let lineAlpha = p
-
-        dailyLineHeaderView.alphaValue = lineAlpha
-        dailyLineHeaderView.isHidden = lineAlpha <= 0.01
-
-        heatmapView.frame = area.offsetBy(dx: -slide * p, dy: 0)
+        // Grids can blend, but their axes and empty messages occupy the same pixels.
+        heatmapView.annotationOpacity = min(1, max(0, (0.5 - p) * 4))
+        dailyLineView.annotationOpacity = min(1, max(0, (p - 0.5) * 4))
+        // The two titles share the same baseline. Fade one out completely
+        // before revealing the other, including when reversing mid-flight.
+        dailyLineHeaderView.alphaValue = max(0, 2 * p - 1)
+        dailyLineHeaderView.isHidden = p <= 0.5
+        heatmapView.setFrameOrigin(NSPoint(x: -slide * p, y: headerHeight))
         heatmapView.alphaValue = heatAlpha
-        heatmapView.isHidden = heatAlpha <= 0.01
-
-        dailyLineView.frame = area.offsetBy(dx: slide * (1 - p), dy: 0)
+        heatmapView.isHidden = heatAlpha == 0
+        dailyLineView.setFrameOrigin(NSPoint(x: slide * (1 - p), y: headerHeight))
         dailyLineView.alphaValue = lineAlpha
-        dailyLineView.isHidden = lineAlpha <= 0.01
-
+        dailyLineView.isHidden = lineAlpha == 0
         setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight))
     }
 
@@ -234,14 +221,17 @@ final class BottomSwitcherView: NSView {
         segmented.frame = CGRect(x: bounds.width - segW, y: (headerHeight - 28) / 2, width: segW, height: 28)
         let leftW = max(0, bounds.width - segW - 12)
         dailyLineHeaderView.frame = CGRect(x: 0, y: 0, width: leftW, height: headerHeight)
+        let chartSize = NSSize(width: bounds.width, height: max(0, bounds.height - headerHeight))
+        heatmapView.setFrameSize(chartSize)
+        dailyLineView.setFrameSize(chartSize)
         apply(position: position)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let titleAlpha = 1 - position
+        let titleAlpha = max(0, 1 - 2 * position)
         if titleAlpha > 0.01 {
             AnalyticsDrawing.drawText(metric == .plan ? Strings.Workspace.Analytics.planHeat : Strings.Workspace.Analytics.focusHeat,
-                at: NSPoint(x: 2 - 12 * position, y: headerHeight / 2),
+                at: NSPoint(x: 2, y: headerHeight / 2),
                 attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                              .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.secondaryText, by: titleAlpha)])
         }
@@ -255,21 +245,22 @@ final class BottomSwitcherView: NSView {
     // MARK: - Two-finger horizontal swipe
 
     override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began || event.phase == .ended || event.phase == .cancelled {
+            swipeAccum = 0
+            swipeCommitted = false
+        }
+        guard event.phase != .ended, event.phase != .cancelled, event.momentumPhase.isEmpty, !swipeCommitted else { return }
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         guard abs(dx) > abs(dy), abs(dx) > 0.5 else {
             super.scrollWheel(with: event)
             return
         }
-        if event.phase == .began { swipeAccum = 0 }
         swipeAccum += dx
-        if swipeAccum > 36 {
-            swipeAccum = 0
-            onModeChange?(.dailyLine)
-        } else if swipeAccum < -36 {
-            swipeAccum = 0
-            onModeChange?(.heatmap)
-        }
-        if event.phase == .ended || event.phase == .cancelled { swipeAccum = 0 }
+        guard abs(swipeAccum) > 36 else { return }
+        let destination: AnalyticsBottomMode = swipeAccum > 0 ? .dailyLine : .heatmap
+        swipeAccum = 0
+        swipeCommitted = !event.phase.isEmpty
+        if destination != mode { onModeChange?(destination) }
     }
 }

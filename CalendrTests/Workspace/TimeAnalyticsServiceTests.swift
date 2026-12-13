@@ -193,6 +193,55 @@ struct TimeAnalyticsServiceTests {
         }
     }
 
+    @Test @MainActor func bottomChartSwitchKeepsClicksAndLayoutInSync() throws {
+        let bottom = BottomSwitcherView(palette: AnalyticsPalette(isDark: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 834, height: 276),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = bottom
+        bottom.layoutSubtreeIfNeeded()
+        var requests: [AnalyticsBottomMode] = []
+        bottom.onModeChange = { [weak bottom] mode in
+            requests.append(mode)
+            bottom?.setMode(mode, animated: false)
+        }
+
+        func click(_ point: NSPoint) throws {
+            let target = try #require(bottom.hitTest(bottom.convert(point, to: bottom.superview)))
+            let event = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: bottom.convert(point, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                clickCount: 1, pressure: 1
+            ))
+            target.mouseDown(with: event)
+        }
+
+        try click(NSPoint(x: bottom.bounds.maxX - 42, y: 19))
+        #expect(bottom.heatmapView.isHidden)
+        #expect(!bottom.dailyLineHeaderView.isHidden)
+        #expect(bottom.dailyLineView.frame.minX == 0)
+        try click(NSPoint(x: bottom.bounds.maxX - 42, y: 19))
+        #expect(requests == [.dailyLine])
+
+        // Sample the same frames in both directions, including a resize between ticks.
+        for progress: CGFloat in [0.25, 0.5, 0.75, 0.5, 0.25] {
+            bottom.apply(position: progress)
+            window.setContentSize(NSSize(width: 560 + 200 * progress, height: 240))
+            bottom.layoutSubtreeIfNeeded()
+            #expect(bottom.dailyLineHeaderView.isHidden == (progress <= 0.5))
+            #expect(bottom.dailyLineView.annotationOpacity * bottom.heatmapView.annotationOpacity == 0)
+            #expect(bottom.dailyLineView.frame.size == bottom.heatmapView.frame.size)
+            #expect(bottom.dailyLineView.frame.width == bottom.bounds.width)
+            #expect(bottom.dailyLineView.alphaValue > 0 || bottom.heatmapView.alphaValue > 0)
+            #expect(bottom.hitTest(bottom.convert(NSPoint(x: 100, y: 100), to: bottom.superview)) === bottom)
+        }
+        try click(NSPoint(x: bottom.bounds.maxX - 130, y: 19))
+        #expect(requests == [.dailyLine, .heatmap])
+        #expect(bottom.dailyLineView.isHidden)
+        #expect(bottom.dailyLineHeaderView.isHidden)
+        #expect(bottom.heatmapView.alphaValue == 1)
+        #expect(bottom.heatmapView.frame.minX == 0)
+    }
+
     @Test @MainActor func sqliteChangesAndChartActionsShareOneSnapshot() async throws {
         let ctx = makeContext()
         let dates = MockDateProvider(calendar: ctx.calendar, now: ctx.now)
@@ -274,6 +323,17 @@ struct TimeAnalyticsServiceTests {
         header.onPeriod?(.day)
         trend.onSelectDate?(start)
         #expect(!bottom.dailyLineView.isHidden)
+        #expect(bottom.dailyLineView.highlightHour == 9)
+        trend.onSelectDate?(.make(year: 2026, month: 12, day: 15, hour: 10))
+        #expect(bottom.dailyLineView.highlightHour == 10)
+        bottom.onModeChange?(.heatmap)
+        #expect(bottom.dailyLineView.highlightHour == nil)
+        bottom.heatmapView.onSelect?(.make(year: 2026, month: 12, day: 14), 8)
+        #expect(bottom.dailyLineView.detail?.date == Date.make(year: 2026, month: 12, day: 14))
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 0)
+        #expect(bottom.dailyLineView.highlightHour == 8)
+        bottom.dailyLineHeaderView.onToday?()
+        #expect(bottom.dailyLineView.highlightHour == nil)
         #expect(latest?.daily.totalSeconds == 1800)
         #expect(latest?.daily.points[13].isFuture == true)
         dates.add(1, .hour)

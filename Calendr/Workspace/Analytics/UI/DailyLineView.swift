@@ -108,10 +108,13 @@ final class DailyLineView: NSView {
     private let tooltip: AnalyticsTooltipView
     private(set) var detail: AnalyticsDailyDetail?
     private var metric: AnalyticsMetric = .plan
+    var annotationOpacity: CGFloat = 1 {
+        didSet { if annotationOpacity != oldValue { needsDisplay = true } }
+    }
     private var selectedDate: Date = Date()
     private var calendar: Calendar = .current
     private var now: Date = Date()
-    private var highlightHour: Int?
+    var highlightHour: Int? { didSet { needsDisplay = true } }
     private var shownSeconds: [CGFloat] = Array(repeating: 0, count: 24)
     private var targetSeconds: [CGFloat] = Array(repeating: 0, count: 24)
     private var hoveredHour: Int?
@@ -151,7 +154,6 @@ final class DailyLineView: NSView {
         selectedDate: Date,
         calendar: Calendar,
         now: Date,
-        highlightHour: Int?,
         palette: AnalyticsPalette,
         animated: Bool
     ) {
@@ -160,7 +162,6 @@ final class DailyLineView: NSView {
         self.selectedDate = selectedDate
         self.calendar = calendar
         self.now = now
-        self.highlightHour = highlightHour
         self.palette = palette
 
         var points: [Int: CGFloat] = [:]
@@ -173,11 +174,15 @@ final class DailyLineView: NSView {
             if isFuture[h] == true { return -1 }   // sentinel: blank
             return points[h] ?? 0
         }
+        let previousScale = axisScale.maxSeconds
         targetSeconds = targets
 
         if shownSeconds.count != 24 { shownSeconds = targets }
-        if animated, window?.isVisible == true {
-            let from = shownSeconds
+        if animated, window?.isVisible == true, !isHiddenOrHasHiddenAncestor {
+            // Preserve pixel heights when the target changes scale. Re-selecting
+            // tick intervals on each frame would make a descending line jump.
+            let scaleRatio = axisScale.maxSeconds / previousScale
+            let from = shownSeconds.map { $0 < 0 ? $0 : $0 * scaleRatio }
             runner.run("line.path", timing: MarginMotion.navigation, update: { [weak self] t in
                 guard let self else { return }
                 for h in 0..<24 {
@@ -212,13 +217,20 @@ final class DailyLineView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size else { return }
         super.setFrameSize(newSize)
+        clearHover()
+    }
+
+    func clearHover() {
         hoveredHour = nil
-        tooltip.isHidden = true
+        tooltip.dismiss()
+        needsDisplay = true
     }
 
     override func viewDidHide() {
         super.viewDidHide()
+        clearHover()
         runner.finishAll()
     }
 
@@ -235,9 +247,8 @@ final class DailyLineView: NSView {
     }
 
     private var axisScale: AnalyticsDrawing.AxisScale {
-        let shownPeak = shownSeconds.filter { $0 >= 0 }.max() ?? 0
         let targetPeak = targetSeconds.filter { $0 >= 0 }.max() ?? 0
-        return AnalyticsDrawing.axisScale(forPeakSeconds: max(shownPeak, targetPeak), defaultEmptySeconds: 1800)
+        return AnalyticsDrawing.axisScale(forPeakSeconds: targetPeak, defaultEmptySeconds: 1800)
     }
 
     // MARK: - Interaction
@@ -297,7 +308,7 @@ final class DailyLineView: NSView {
             AnalyticsDrawing.drawText(AnalyticsDrawing.axisLabel(forSeconds: scale.maxSeconds * frac, unit: scale.unit),
                 at: NSPoint(x: leftPad - 8, y: y),
                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
-                             .foregroundColor: palette.subtleText],
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.subtleText, by: annotationOpacity)],
                 align: .right)
             let line = NSBezierPath()
             line.move(to: NSPoint(x: leftPad, y: y))
@@ -312,7 +323,7 @@ final class DailyLineView: NSView {
             AnalyticsDrawing.drawText("\(hour)",
                 at: NSPoint(x: xForHour(hour, in: plot), y: bounds.height - bottomPad / 2),
                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
-                             .foregroundColor: palette.subtleText],
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.subtleText, by: annotationOpacity)],
                 align: .center)
         }
 
@@ -338,6 +349,15 @@ final class DailyLineView: NSView {
         let sampled: [(hour: Int, value: CGFloat)] = (0..<24).compactMap { h in
             guard shownSeconds[h] >= 0 else { return nil }
             return (h, shownSeconds[h])
+        }
+
+        if detail?.totalSeconds == 0 && !sampled.contains(where: { $0.value > 0 }) {
+            AnalyticsDrawing.drawText(metric.emptyMessage,
+                at: NSPoint(x: plot.midX, y: plot.midY),
+                attributes: [.font: NSFont.systemFont(ofSize: 13),
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.subtleText, by: annotationOpacity)],
+                align: .center)
+            return
         }
 
         // Area fill.
@@ -444,15 +464,8 @@ final class DailyLineView: NSView {
             AnalyticsDrawing.drawText("现在",
                 at: NSPoint(x: nearRight ? x - 5 : x + 5, y: plot.minY + 8),
                 attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
-                             .foregroundColor: palette.currentTimeRed],
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.currentTimeRed, by: annotationOpacity)],
                 align: nearRight ? .right : .left)
-        }
-
-        if detail?.totalSeconds == 0 {
-            AnalyticsDrawing.drawText(metric.emptyMessage,
-                at: NSPoint(x: plot.midX, y: plot.midY),
-                attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: palette.subtleText],
-                align: .center)
         }
     }
 }

@@ -20,6 +20,9 @@ final class HeatmapView: NSView {
     private var palette: AnalyticsPalette
 
     private var metric: AnalyticsMetric = .plan
+    var annotationOpacity: CGFloat = 1 {
+        didSet { if annotationOpacity != oldValue { needsDisplay = true } }
+    }
     private var days: [Date] = []
     private var lookup: [[AnalyticsHourCell?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
     private var categories: [[AnalyticsCategory?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
@@ -100,7 +103,7 @@ final class HeatmapView: NSView {
         categories = newCats
         targetIntensity = newTargets
 
-        if animated, window?.isVisible == true {
+        if animated, window?.isVisible == true, !isHiddenOrHasHiddenAncestor {
             let from = shownIntensity
             runner.run("heatmap.colors", timing: MarginMotion.selection, update: { [weak self] t in
                 guard let self else { return }
@@ -124,13 +127,20 @@ final class HeatmapView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size else { return }
         super.setFrameSize(newSize)
+        clearHover()
+    }
+
+    func clearHover() {
         hovered = nil
-        tooltip.isHidden = true
+        tooltip.dismiss()
+        needsDisplay = true
     }
 
     override func viewDidHide() {
         super.viewDidHide()
+        clearHover()
         runner.finishAll()
     }
 
@@ -245,7 +255,7 @@ final class HeatmapView: NSView {
                 at: NSPoint(x: leftPad - 8, y: plot.minY + rowH * CGFloat(d) + rowH / 2),
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 10, weight: selected ? .semibold : .regular),
-                    .foregroundColor: selected ? palette.primaryText : palette.subtleText
+                    .foregroundColor: AnalyticsDrawing.scalingAlpha(of: selected ? palette.primaryText : palette.subtleText, by: annotationOpacity)
                 ], align: .right)
         }
 
@@ -255,7 +265,7 @@ final class HeatmapView: NSView {
             AnalyticsDrawing.drawText("\(hour)",
                 at: NSPoint(x: x, y: bounds.height - bottomPad / 2),
                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
-                             .foregroundColor: palette.subtleText],
+                             .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.subtleText, by: annotationOpacity)],
                 align: .center)
         }
 
@@ -294,11 +304,11 @@ final class HeatmapView: NSView {
 
         if !hasRecord && !hasVisibleCell {
             let badge = NSRect(x: plot.midX - 78, y: plot.midY - 14, width: 156, height: 28)
-            palette.segmentedBackground.setFill()
+            AnalyticsDrawing.scalingAlpha(of: palette.segmentedBackground, by: annotationOpacity).setFill()
             NSBezierPath(roundedRect: badge, xRadius: 14, yRadius: 14).fill()
             AnalyticsDrawing.drawText(metric.emptyMessage,
                 at: NSPoint(x: plot.midX, y: plot.midY),
-                attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.secondaryText],
+                attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: AnalyticsDrawing.scalingAlpha(of: palette.secondaryText, by: annotationOpacity)],
                 align: .center)
         }
     }

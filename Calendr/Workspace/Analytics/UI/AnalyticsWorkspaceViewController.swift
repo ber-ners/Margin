@@ -36,7 +36,10 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     private var currentFilter: UUID?
     private var metric: AnalyticsMetric = .plan
     private var currentMode: AnalyticsBottomMode = .heatmap
-    private var highlightHour: Int?
+    private var highlightHour: Int? {
+        get { bottom.dailyLineView.highlightHour }
+        set { bottom.dailyLineView.highlightHour = newValue }
+    }
     private var lastDateForDirection: Date?
     private var forward = true
 
@@ -152,8 +155,8 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         bottom.heatmapView.onSelect = { [weak self] date, hour in
             guard let self else { return }
             self.highlightHour = hour
-            self.provider.selectDate(date)
             self.provider.setBottomMode(.dailyLine)
+            self.provider.selectDate(date)
         }
     }
 
@@ -205,11 +208,15 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             .disposed(by: disposeBag)
 
         provider.bottomMode
+            .distinctUntilChanged()
             .subscribe(onNext: { [weak self] mode in
                 guard let self else { return }
                 self.currentMode = mode
+                if mode == .heatmap, let snapshot = self.snapshot {
+                    self.configureHeatmap(snapshot, animated: false)
+                }
+                self.bottom.dailyLineView.updateNow(self.dateProvider.now)
                 self.bottom.setMode(mode, animated: true)
-                self.render(animated: false)
             })
             .disposed(by: disposeBag)
 
@@ -301,14 +308,23 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         bottom.metric = metric
         bottom.updatePalette(palette)
 
-        bottom.heatmapView.configure(cells: showPlan ? s.plannedHeatmap : s.heatmap, metric: metric, selectedDate: currentSelectedDate,
-                                     filterCategoryId: currentFilter, palette: palette,
-                                     calendar: calendar, animated: animated)
+        if currentMode == .heatmap { configureHeatmap(s, animated: animated) }
         bottom.dailyLineView.configure(detail: daily, metric: metric, selectedDate: currentSelectedDate,
                                        calendar: calendar, now: dateProvider.now,
-                                       highlightHour: highlightHour, palette: palette,
+                                       palette: palette,
                                        animated: animated)
         bottom.dailyLineHeaderView.configure(detail: daily, metric: metric, calendar: calendar,
                                              isToday: isToday, palette: palette)
+    }
+
+    private func configureHeatmap(_ snapshot: AnalyticsSnapshot, animated: Bool) {
+        var calendar = dateProvider.calendar
+        if calendar.locale == nil { calendar.locale = .current }
+        bottom.heatmapView.configure(
+            cells: metric == .plan ? snapshot.plannedHeatmap : snapshot.heatmap,
+            metric: metric, selectedDate: snapshot.selectedDate, filterCategoryId: currentFilter,
+            palette: AnalyticsPalette(isDark: MarginTheme.isDark(view.effectiveAppearance)),
+            calendar: calendar, animated: animated
+        )
     }
 }

@@ -84,6 +84,14 @@ final class AnalyticsTooltipView: NSView {
         })
     }
 
+    func dismiss() {
+        runner.cancelAll()
+        reveal = 0
+        alphaValue = 0
+        isHidden = true
+        layer?.setAffineTransform(.identity)
+    }
+
     func hide() {
         guard !isHidden else { return }
         runner.cancel("tooltip.move")
