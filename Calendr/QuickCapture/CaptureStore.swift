@@ -22,7 +22,7 @@ final class CaptureStore: CaptureStoring {
     private let dateProvider: DateProviding
     private let lock = NSLock()
     private let changes: BehaviorSubject<[CaptureItem]>
-    private let canWrite: Bool
+    private var canWrite: Bool
     private var currentItems: [CaptureItem]
     private var queuedChanges: [[CaptureItem]] = []
     private var isPublishing = false
