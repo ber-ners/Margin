@@ -93,6 +93,9 @@ final class PomodoroFlipClockView: EdgeDockFlippedView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        // Trackpad flicks keep delivering momentum events; stepping on those races
+        // the duration from 5 to 60 minutes after the gesture ended.
+        guard event.momentumPhase == [] else { return }
         guard isAdjustable else {
             super.scrollWheel(with: event)
             return

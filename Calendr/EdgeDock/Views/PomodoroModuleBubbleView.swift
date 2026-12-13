@@ -197,6 +197,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             button.isBordered = false
             button.imagePosition = .imageOnly
             button.title = ""
+            button.refusesFirstResponder = false
+            button.focusRingType = .default
             button.wantsLayer = true
             button.layer?.cornerRadius = 15
             button.size(equalTo: CGSize(width: 54, height: 30))
@@ -211,6 +213,12 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             .with(alignment: .centerY)
             .with(spacing: 8)
         leftSpacer.width(equalTo: rightSpacer.widthAnchor)
+
+        // A closed keyboard loop keeps all four controls reachable without activating the app.
+        minusButton.nextKeyView = plusButton
+        plusButton.nextKeyView = pauseResumeButton
+        pauseResumeButton.nextKeyView = resetButton
+        resetButton.nextKeyView = minusButton
 
         // Focus stats
         todayCaption.font = .systemFont(ofSize: 9.5, weight: .medium)
@@ -268,6 +276,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         button.isBordered = false
         button.bezelStyle = .regularSquare
         button.imagePosition = .imageOnly
+        button.refusesFirstResponder = false
+        button.focusRingType = .default
         button.wantsLayer = true
         button.layer?.cornerRadius = 13
         button.layer?.borderWidth = 1
@@ -359,11 +369,13 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
                 ? Strings.EdgeDock.Pomodoro.pause
                 : (hasSession ? Strings.EdgeDock.Pomodoro.resume : Strings.EdgeDock.Pomodoro.start)
             setIcon(pauseResumeButton, symbol: isFocusing ? "pause.fill" : "play.fill", label: toggleLabel)
+            pauseResumeButton.toolTip = toggleLabel
             pauseResumeButton.layer?.backgroundColor = pomodoroMintColor.cgColor
             pauseResumeButton.contentTintColor = .black.withAlphaComponent(0.8)
 
-            setIcon(resetButton, symbol: isFocusing ? "stop.fill" : "arrow.counterclockwise",
-                    label: isFocusing ? Strings.Event.Editor.end : Strings.EdgeDock.Pomodoro.reset)
+            let resetLabel = isFocusing ? Strings.Event.Editor.end : Strings.EdgeDock.Pomodoro.reset
+            setIcon(resetButton, symbol: isFocusing ? "stop.fill" : "arrow.counterclockwise", label: resetLabel)
+            resetButton.toolTip = resetLabel
             resetButton.layer?.backgroundColor = stepBg
             resetButton.layer?.borderWidth = 1
             resetButton.layer?.borderColor = stepBorder
