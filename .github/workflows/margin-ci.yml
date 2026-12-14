@@ -70,5 +70,6 @@ jobs:
           codesign --force --sign "$IDENTITY" --options runtime "$tmp/Demo.app"
           codesign -dv --verbose=4 "$tmp/Demo.app" 2>&1 | grep -q "Authority=$IDENTITY"
           codesign --verify --deep --strict "$tmp/Demo.app"
+          rm -f "$tmp/signing.p12" "$tmp/cert.pem"
           security delete-keychain "$keychain"
           echo "fixed signing identity verified"

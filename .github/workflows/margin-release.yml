@@ -155,6 +155,8 @@ jobs:
             echo "error: no 'Margin Code Signing' identity found in the fixed certificate" >&2
             exit 1
           fi
+          # Keep the private key only for this import; never leave it on disk.
+          rm -f "$RUNNER_TEMP/margin-code-signing.p12" "$RUNNER_TEMP/margin-code-signing-cert.pem"
           echo "MARGIN_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "Using fixed self-signed identity: $IDENTITY"
 
@@ -184,6 +186,7 @@ jobs:
             echo "error: no Developer ID Application identity found in imported certificate" >&2
             exit 1
           fi
+          rm -f "$RUNNER_TEMP/developer-id-application.p12"
           echo "MARGIN_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "Using Developer ID identity: $IDENTITY"
 
