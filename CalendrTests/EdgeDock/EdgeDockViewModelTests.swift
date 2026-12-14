@@ -151,7 +151,9 @@ struct EdgeDockViewModelTests {
         let storage = MockLocalStorageProvider()
         let workspace = MockWorkspaceServiceProvider(localStorage: storage, dateProvider: dateProvider)
         let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
-        let service = LocalCalendarServiceProvider(store: store, dateProvider: dateProvider, scheduler: scheduler)
+        let service = LocalCalendarServiceProvider(
+            store: store, dateProvider: dateProvider, scheduler: scheduler, queryScheduler: scheduler
+        )
         let list = try #require(service.defaultCalendar(forNew: .reminder))
         registerDefaultPrefs(in: storage, calendar: calendar, preferredLocalizations: ["en"])
         let settings = SettingsViewModel(
@@ -217,7 +219,7 @@ struct EdgeDockViewModelTests {
         #expect(latest?.tasks.undatedReminders == [])
     }
 
-    @Test func workspaceWritesTriggerRefreshWithoutACalendarServiceNotification() {
+    @Test func workspaceWritesTriggerRefreshWithoutACalendarServiceNotification() throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
         let workspaceData = InMemoryWorkspaceDataProvider()
         let fixture = DashboardFixture(now: now, workspaceDataProvider: workspaceData)
@@ -225,7 +227,7 @@ struct EdgeDockViewModelTests {
         #expect(fixture.latest?.tasks.totalTodayCount == 0)
 
         fixture.service.m_events = [fixture.reminder(id: "due", date: now, completed: false)]
-        workspaceData.createTask(title: "External write", listId: nil, dueDate: now)
+        try workspaceData.tryCreateTask(title: "External write", listId: nil, dueDate: now)
         fixture.advance(to: now.addingTimeInterval(0.15))
         #expect(fixture.latest?.tasks.todayReminders.map(\.id) == ["due"])
     }

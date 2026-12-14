@@ -381,7 +381,7 @@ struct WorkspaceViewModelTests {
         let b = try #require(vm.quickCaptureTask(title: "B"))
         let existing = try #require(vm.scheduleTask(taskId: a.id, startDate: dates.now))
         let plan = TaskDropOptions().plan(tasks: [a, b], start: dates.now, optionPressed: false)
-        provider.deleteTask(id: b.id)
+        try provider.tryDeleteTask(id: b.id)
         #expect(!vm.scheduleTasks(plan))
         let blocks = try #require(provider.timeBlocks.take(1).lastValue())
         #expect(blocks.map(\.id) == [existing.id])

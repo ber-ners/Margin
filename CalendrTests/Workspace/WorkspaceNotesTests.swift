@@ -100,7 +100,7 @@ struct WorkspaceNotesTests {
         let adapter = LocalWorkspaceDataAdapter(store: store)
         let vm = WorkspaceViewModel(dataProvider: adapter,
                                     dateProvider: MockDateProvider(calendar: Calendar(identifier: .gregorian).with(timeZone: .utc), now: date))
-        let event = adapter.createEvent(title: "Meet", listId: nil, startDate: date, endDate: date + 600,
+        let event = try adapter.tryCreateEvent(title: "Meet", listId: nil, startDate: date, endDate: date + 600,
                                         isAllDay: false, notes: "Notes")
         let files = [NoteFile(name: "image.png", data: Data([3, 0, 1]))]
         try vm.updateCalendarItemDetails(.event(event), title: event.title, listId: event.listId,

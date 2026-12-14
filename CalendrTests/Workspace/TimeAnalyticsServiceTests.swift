@@ -342,18 +342,18 @@ struct TimeAnalyticsServiceTests {
             return result
         }
 
-        let task = try await mutate { adapter.createTask(title: "Study", listId: nil, dueDate: nil) }
+        let task = try await mutate { try adapter.tryCreateTask(title: "Study", listId: nil, dueDate: nil) }
         let start = Date.make(year: 2026, month: 12, day: 15, hour: 9)
         let end = Date.make(year: 2026, month: 12, day: 15, hour: 10)
         let block = try await mutate(until: { $0.plannedSeconds == 3600 }) {
-            try #require(adapter.createTimeBlock(taskId: task.id, startDate: start, endDate: end))
+            try adapter.tryCreateTimeBlock(taskId: task.id, startDate: start, endDate: end)
         }
         #expect(latest?.plannedSeconds == 3600)
         #expect(latest?.effectiveSeconds == 0)
         #expect(latest?.plannedDistribution.first?.id == task.listId)
         #expect(distribution.showingPlan)
         try await mutate(until: { $0.effectiveSeconds == 3600 }) {
-            adapter.setTimeBlockCompleted(id: block.id, isCompleted: true)
+            try adapter.trySetTimeBlockCompleted(id: block.id, isCompleted: true)
         }
         #expect(latest?.effectiveSeconds == 3600)
         let tap = try await mutate { try focus.create(.make(taskId: task.id, start: start, end: start.addingTimeInterval(5))) }
@@ -413,7 +413,7 @@ struct TimeAnalyticsServiceTests {
         #expect(latest?.plannedSeconds == 0)
         header.onStep?(1)
         #expect(latest?.plannedSeconds == 3600)
-        try await mutate(until: { $0.effectiveSeconds == 1800 }) { adapter.setTimeBlockCompleted(id: block.id, isCompleted: false) }
+        try await mutate(until: { $0.effectiveSeconds == 1800 }) { try adapter.trySetTimeBlockCompleted(id: block.id, isCompleted: false) }
         try await mutate(until: { $0.effectiveSeconds == 0 }) { try focus.delete(id: session.id) }
         #expect(latest?.effectiveSeconds == 0)
         header.onMetric?(.plan)
@@ -422,7 +422,7 @@ struct TimeAnalyticsServiceTests {
         header.onToday?()
         let evening = Date.make(year: 2026, month: 12, day: 15, hour: 18)
         try await mutate(until: { $0.plannedDaily.points[18].seconds == 2700 }) {
-            adapter.moveOrResizeTimeBlock(id: block.id, startDate: evening, endDate: evening.addingTimeInterval(2700))
+            try adapter.tryMoveOrResizeTimeBlock(id: block.id, startDate: evening, endDate: evening.addingTimeInterval(2700))
         }
         #expect(bottom.dailyLineView.detail?.points[9].seconds == 0)
         #expect(bottom.dailyLineView.detail?.points[18].isFuture == false)
@@ -432,7 +432,7 @@ struct TimeAnalyticsServiceTests {
         #expect(bottom.dailyLineView.detail?.totalSeconds == 2700)
         header.onMetric?(.focus)
         #expect(bottom.dailyLineView.detail?.totalSeconds == 0)
-        try await mutate(until: { $0.plannedSeconds == 0 }) { adapter.deleteTimeBlock(id: block.id) }
+        try await mutate(until: { $0.plannedSeconds == 0 }) { try adapter.tryDeleteTimeBlock(id: block.id) }
         #expect(latest?.plannedSeconds == 0)
         #expect(!distribution.showingPlan)
         #expect(latest?.plannedHeatmap.allSatisfy { $0.seconds == 0 } == true)
