@@ -54,6 +54,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Replace the Margin app icon (`AppIcon.appiconset`, `AppIcon.icns`, and `resources/app-icon.png`) with the translucent folded-ribbon M icon.
 - Split Workspace and Edge Dock translucency into independent frosted glass blur (`workspace_glass_blur`, `edge_dock_glass_blur`) and tint opacity (`workspace_glass_opacity`, `edge_dock_glass_opacity`) sliders in Appearance and Edge Dock preferences.
 - Unify the Workspace window surface so the sidebar and calendar share one continuous translucent or solid background instead of appearing as separate panels.
 - Show up to three list-color dots under Edge Dock date-bubble days, mirroring the Workspace sidebar mini calendar.
