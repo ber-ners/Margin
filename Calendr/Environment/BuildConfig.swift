@@ -30,11 +30,11 @@ enum BuildConfig {
     // Environment values come from the active build configuration via Info.plist.
     // Release keeps the original identifiers, data root and update channel;
     // Debug uses its own identity so both builds can coexist without sharing data.
-    static let appName: String = info("MARGINAppName") ?? "Margin"
-    static let dataDirectory: String = info("MARGINDataDirectory") ?? "Margin"
-    static let urlScheme: String = info("MARGINURLScheme") ?? "margin"
+    static let appName: String = info("MARGINAppName") as? String ?? "Margin"
+    static let dataDirectory: String = info("MARGINDataDirectory") as? String ?? "Margin"
+    static let urlScheme: String = info("MARGINURLScheme") as? String ?? "margin"
     static let launcherPlistName: String =
-        info("MARGINLauncherPlistName") ?? "io.github.ber-ners.Margin.launcher.plist"
+        (info("MARGINLauncherPlistName") as? String) ?? "io.github.ber-ners.Margin.launcher.plist"
     static let autoUpdatesEnabled: Bool = (info("MARGINAutoUpdatesEnabled") as? Bool) ?? !isDebug
     static let loginLaunchDefaultEnabled: Bool = (info("MARGINLoginLaunchDefaultEnabled") as? Bool) ?? !isDebug
 
