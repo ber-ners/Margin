@@ -109,11 +109,12 @@ class AppearanceViewController: NSViewController, SettingsUI {
             slider: edgeDockOpacitySlider,
             valueLabel: edgeDockOpacityLabel
         )
-        alignSliderTitles([workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow])
-        return makeFullWidthStack(
+        let stack = makeFullWidthStack(
             [buttons, workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow],
             spacing: 12
         )
+        alignSliderTitles([workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow])
+        return stack
     }()
 
     private func workspaceAppearanceButtons() -> NSView {

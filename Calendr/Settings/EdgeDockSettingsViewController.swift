@@ -123,7 +123,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             slider: opacitySlider,
             valueLabel: opacityValueLabel
         )
-        alignSliderTitles([blurRow, opacityRow])
 
         let stack = NSStackView(views: [
             enabledCheckbox,
@@ -139,6 +138,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .with(spacing: 12)
 
         stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow, blurRow, opacityRow])
+        alignSliderTitles([blurRow, opacityRow])
         return stack
     }()
 

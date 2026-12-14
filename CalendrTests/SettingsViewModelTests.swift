@@ -5,6 +5,7 @@
 //  Created by Paker on 21/01/21.
 //
 
+import AppKit
 import Foundation
 import RxSwift
 import Testing
@@ -1455,5 +1456,38 @@ class SettingsViewModelTests {
 
         #expect(showMonthOutline == true)
         #expect(localStorageShowMonthOutline == true)
+    }
+}
+
+struct SettingsGlassViewsLayoutTests {
+
+    @MainActor @Test func alignSliderTitlesLayoutsRowsInsideCommonStackWithoutConstraintErrors() {
+        _ = NSApplication.shared
+
+        final class DummySettingsVC: NSViewController, SettingsUI {}
+        let vc = DummySettingsVC()
+
+        let titles = ["Background Blur", "Background Opacity", "Edge Dock Blur", "Edge Dock Opacity"]
+        let rows = titles.map { title -> NSStackView in
+            let label = NSTextField(labelWithString: title)
+            label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            let slider = SettingsUISlider.makeContinuous()
+            slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let value = NSTextField(labelWithString: "100%")
+            value.width(equalTo: 38)
+            return vc.makeSettingRow([label, slider, value], spacing: 10)
+        }
+
+        let stack = vc.makeFullWidthStack(rows, spacing: 12)
+        vc.alignSliderTitles(rows)
+
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        host.addSubview(stack)
+        stack.edges(equalTo: host)
+        host.layoutSubtreeIfNeeded()
+
+        let widths = rows.compactMap { $0.arrangedSubviews.first?.frame.width }
+        #expect(widths.count == 4)
+        #expect(widths.allSatisfy { abs($0 - widths[0]) < 0.5 && $0 > 0 })
     }
 }

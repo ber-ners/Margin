@@ -166,7 +166,7 @@ extension SettingsUI {
         let titles = rows.compactMap { $0.arrangedSubviews.first }
         guard let anchor = titles.first else { return }
         for title in titles.dropFirst() {
-            title.widthAnchor.constraint(equalTo: anchor.widthAnchor).isActive = true
+            title.width(equalTo: anchor.widthAnchor)
         }
     }
 
