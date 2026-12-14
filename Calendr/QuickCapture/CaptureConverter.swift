@@ -238,7 +238,14 @@ final class CaptureConverter: CaptureConverting {
                 guard let sqliteCaptureStore, let localWorkspaceStore else {
                     throw CaptureConversionError.captureUnavailable
                 }
-                try localWorkspaceStore.database.inTransaction { _ in
+                // One narrow transaction owns the capture status and the target
+                // record, so subscribers only re-query the affected data family.
+                let targetChange: WorkspaceChange
+                switch kind {
+                case .reminder: targetChange = .tasks
+                case .event: targetChange = .events
+                }
+                try localWorkspaceStore.mutate(changes: [.captures, targetChange]) {
                     let item = try sqliteCaptureStore.pendingCaptureInTransaction(id: id)
                     try prepare(item)
                     try sqliteCaptureStore.markConvertedInTransaction(
@@ -246,7 +253,6 @@ final class CaptureConverter: CaptureConverting {
                     )
                 }
                 sqliteCaptureStore.notifyChanges()
-                try localWorkspaceStore.mutate { () }
                 lock.withLock { inFlight.remove(id) }
                 return .empty()
             } catch {
