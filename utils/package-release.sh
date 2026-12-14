@@ -35,7 +35,6 @@ for notice in LICENSE THIRD_PARTY_NOTICES.md; do
     cmp "$notice" "$app/Contents/Resources/$notice"
     cp "$notice" "$out/"
 done
-printf 'MARKETING_VERSION=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$version" "$minimum" > "$out/update.txt"
 zip="Margin-$version.zip"
 dmg="Margin-$version.dmg"
 if [[ $public == 1 ]]; then
@@ -57,3 +56,6 @@ if [[ $public == 1 ]]; then
 fi
 cd "$out"
 for file in "$zip" "$dmg"; do shasum -a 256 "$file" > "$file.sha256"; done
+zip_sha256=$(awk '{print $1}' "$zip.sha256")
+printf 'MARKETING_VERSION=%s\nMACOSX_DEPLOYMENT_TARGET=%s\nARCHIVE_SHA256=%s\n' \
+    "$version" "$minimum" "$zip_sha256" > "update.txt"

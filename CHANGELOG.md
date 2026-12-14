@@ -68,6 +68,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Support credential-free ad-hoc GitHub Releases and in-app auto-updates: preserve App Sandbox security-scoped bookmark entitlements in `AdHoc.xcconfig`, embed `ARCHIVE_SHA256` in `update.txt` for pre-install download verification, validate ad-hoc update bundles without `cdhash` lock-in, and stabilize `WorkspaceMotionTests` when host Reduce Motion is enabled.
 - Harden the local SQLite store with transactional writes, narrow change notifications and last-known-good read fallbacks, so a transient read failure never blanks the Workspace timeline or its alerts.
 - Surface workspace, focus-recording, Pomodoro and Quick Capture persistence failures as non-blocking alerts instead of silently dropping them; failed writes no longer register Undo steps or select fabricated items.
 - Commit multi-block scheduling and capture conversions as single atomic transactions, so a failed slot rolls back the whole batch and a capture is never marked converted without its task or event.

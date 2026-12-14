@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: true
+      notarize:
+        description: "Sign with Developer ID and notarize (requires Apple secrets)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: margin-release
@@ -91,7 +96,7 @@ jobs:
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
       - name: Import Developer ID signing certificate
-        if: steps.version.outputs.publish == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.notarize == true
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
@@ -120,7 +125,7 @@ jobs:
           echo "Using Developer ID identity: $IDENTITY"
 
       - name: Store notarization credentials
-        if: steps.version.outputs.publish == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.notarize == true
         env:
           NOTARY_APPLE_ID: ${{ secrets.MARGIN_NOTARY_APPLE_ID }}
           NOTARY_TEAM_ID: ${{ secrets.MARGIN_NOTARY_TEAM_ID }}
@@ -135,16 +140,30 @@ jobs:
       - name: Generate release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          NOTARIZED: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && '1' || '0' }}
         run: |
           set -euo pipefail
           python3 utils/release.py --version "$VERSION" > release-notes.md
+          if [[ "$NOTARIZED" == 0 ]]; then
+            cat >> release-notes.md <<'EOF'
+
+### First Launch (Ad-Hoc Signed Build)
+
+This release is ad-hoc signed without Apple notarization. After dragging `Margin.app` to `/Applications`, if macOS Gatekeeper blocks the first launch:
+
+1. Try opening `Margin.app`, dismiss the warning, then open **System Settings → Privacy & Security → Open Anyway**, or
+2. Run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal.
+
+Subsequent in-app updates verify the release SHA-256 checksum and bundle signature automatically.
+EOF
+          fi
 
       - name: Build and package release
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          TEAM_ID: ${{ steps.version.outputs.publish == 'true' && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
-          PROFILE_BASE64: ${{ steps.version.outputs.publish == 'true' && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
-          MARGIN_REQUIRE_NOTARIZED: ${{ steps.version.outputs.publish == 'true' && '1' || '0' }}
+          TEAM_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
+          PROFILE_BASE64: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
+          MARGIN_REQUIRE_NOTARIZED: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && '1' || '0' }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/Margin.xcarchive"
