@@ -29,6 +29,7 @@ final class WorkspaceViewModel {
     let selectedCalendarItemId = BehaviorSubject<String?>(value: nil)
     let searchQuery = BehaviorSubject<String>(value: "")
     let workspaceAppearance: Observable<WorkspaceAppearance>
+    let workspaceGlassBlur: Observable<Int>
     let workspaceGlassOpacity: Observable<Int>
 
     // MARK: - Derived Streams
@@ -78,6 +79,7 @@ final class WorkspaceViewModel {
         undoManager: UndoManager = UndoManager(),
         scheduler: SchedulerType = MainScheduler.instance,
         workspaceAppearance: Observable<WorkspaceAppearance> = .just(.glass),
+        workspaceGlassBlur: Observable<Int> = .just(80),
         workspaceGlassOpacity: Observable<Int> = .just(35),
         focusStore: FocusStoring? = nil,
         pomodoroTimer: PomodoroTimer? = nil
@@ -91,6 +93,7 @@ final class WorkspaceViewModel {
             persistenceErrorSubject.asObservable()
         )
         self.workspaceAppearance = workspaceAppearance.share(replay: 1)
+        self.workspaceGlassBlur = workspaceGlassBlur.share(replay: 1)
         self.workspaceGlassOpacity = workspaceGlassOpacity.share(replay: 1)
         self.undoManager.groupsByEvent = false
         self.undoManager.levelsOfUndo = Self.undoLevelLimit

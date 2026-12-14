@@ -82,6 +82,17 @@ class EdgeDockPanel: NSPanel {
         set { visualEffectView.material = newValue }
     }
 
+    /// Frosted glass blur intensity (`0...100`) applied to `NSVisualEffectView`.
+    var glassBlur: Int {
+        get { _glassBlur }
+        set {
+            let clamped = max(0, min(100, newValue))
+            guard _glassBlur != clamped else { return }
+            _glassBlur = clamped
+            syncSurfaceAppearance()
+        }
+    }
+
     /// Background tint fill opacity (`0...100`) layered above `NSVisualEffectView`.
     var glassOpacity: Int {
         get { surfaceFillView.glassOpacity }
@@ -96,7 +107,8 @@ class EdgeDockPanel: NSPanel {
     let visualEffectView: NSVisualEffectView
     let contentContainerView: NSView
 
-    private let effectContainerView: EdgeDockEffectHostView
+    private var _glassBlur: Int = 100
+    private let rootContainerView = EdgeDockAppearanceRootView()
     private let surfaceFillView = EdgeDockShapeDrawView(role: .fill)
     private let surfaceStrokeView = EdgeDockShapeDrawView(role: .stroke)
 
@@ -116,11 +128,10 @@ class EdgeDockPanel: NSPanel {
     ) {
         self.allowsKeyFocus = allowsKeyFocus
 
-        let effectView = EdgeDockEffectHostView()
+        let effectView = NSVisualEffectView()
         effectView.state = .active
         effectView.material = material
         effectView.blendingMode = .behindWindow
-        self.effectContainerView = effectView
         self.visualEffectView = effectView
 
         let container = EdgeDockFlippedView()
@@ -144,20 +155,23 @@ class EdgeDockPanel: NSPanel {
         isMovableByWindowBackground = false
         worksWhenModal = true
 
-        effectView.addSubview(surfaceFillView)
-        surfaceFillView.edges(equalTo: effectView)
+        rootContainerView.addSubview(effectView)
+        effectView.edges(equalTo: rootContainerView)
 
-        effectView.addSubview(container)
-        container.edges(equalTo: effectView)
+        rootContainerView.addSubview(surfaceFillView)
+        surfaceFillView.edges(equalTo: rootContainerView)
 
-        effectView.addSubview(surfaceStrokeView)
-        surfaceStrokeView.edges(equalTo: effectView)
+        rootContainerView.addSubview(container)
+        container.edges(equalTo: rootContainerView)
 
-        effectView.onAppearanceChanged = { [weak self] in
+        rootContainerView.addSubview(surfaceStrokeView)
+        surfaceStrokeView.edges(equalTo: rootContainerView)
+
+        rootContainerView.onAppearanceChanged = { [weak self] in
             self?.syncSurfaceAppearance()
         }
 
-        contentView = effectView
+        contentView = rootContainerView
         syncSurfaceAppearance()
     }
 
@@ -241,14 +255,16 @@ class EdgeDockPanel: NSPanel {
     }
 
     private func syncSurfaceAppearance() {
-        let appearance = effectContainerView.effectiveAppearance
+        let appearance = rootContainerView.effectiveAppearance
         let isDark = EdgeDockTheme.isDark(appearance)
-        let targetMaterial: NSVisualEffectView.Material = glassOpacity < 20
-            ? (isDark ? .underWindowBackground : .popover)
-            : EdgeDockTheme.panelMaterial(isDark: isDark)
+        let targetMaterial = EdgeDockTheme.panelMaterial(isDark: isDark)
         if visualEffectView.material != targetMaterial {
             visualEffectView.material = targetMaterial
         }
+        let blurAlpha = CGFloat(_glassBlur) / 100.0
+        let showBlur = blurAlpha > 0 && glassOpacity < 100
+        visualEffectView.isHidden = !showBlur
+        visualEffectView.alphaValue = showBlur ? blurAlpha : 0
         surfaceFillView.needsDisplay = true
         surfaceStrokeView.needsDisplay = true
     }
@@ -259,7 +275,7 @@ class EdgeDockFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class EdgeDockEffectHostView: NSVisualEffectView {
+private final class EdgeDockAppearanceRootView: NSView {
     var onAppearanceChanged: (() -> Void)?
 
     override func viewDidMoveToWindow() {

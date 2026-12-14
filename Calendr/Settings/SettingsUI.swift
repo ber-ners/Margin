@@ -162,6 +162,14 @@ extension SettingsUI {
         return makeSettingRow([titleLabel, slider, valueLabel], spacing: 10)
     }
 
+    func alignSliderTitles(_ rows: [NSStackView]) {
+        let titles = rows.compactMap { $0.arrangedSubviews.first }
+        guard let anchor = titles.first else { return }
+        for title in titles.dropFirst() {
+            title.widthAnchor.constraint(equalTo: anchor.widthAnchor).isActive = true
+        }
+    }
+
     func bind(control: NSSlider, observable: Observable<Int>, observer: AnyObserver<Int>) -> Disposable {
 
         Disposables.create(

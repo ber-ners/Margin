@@ -70,17 +70,14 @@ enum MarginTheme {
         CGFloat(max(0, min(100, opacity))) / 100.0
     }
 
-    /// Scales the underlying `NSVisualEffectView` alpha so low slider values
-    /// genuinely become more transparent instead of staying capped by `.hudWindow`.
-    static func glassBackdropAlpha(_ opacity: Int) -> CGFloat {
-        let clamped = clampedGlassAlpha(opacity)
-        if clamped >= 1.0 { return 0 }
-        return min(1.0, 0.15 + (clamped / 0.45) * 0.85)
+    /// Scales the underlying `NSVisualEffectView` alpha linearly from `0` (clear)
+    /// to `1` (full frosted glass) independently of the tint overlay opacity.
+    static func glassBlurAlpha(_ blur: Int) -> CGFloat {
+        clampedGlassAlpha(blur)
     }
 
-    static func workspaceMaterial(isDark: Bool, opacity: Int) -> NSVisualEffectView.Material {
-        if !isDark { return .contentBackground }
-        return opacity < 25 ? .underWindowBackground : .hudWindow
+    static func workspaceMaterial(isDark: Bool) -> NSVisualEffectView.Material {
+        isDark ? .hudWindow : .contentBackground
     }
 
     /// Color cast laid over the window's frosted glass so the wallpaper

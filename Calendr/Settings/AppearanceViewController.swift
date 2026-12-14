@@ -16,8 +16,12 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
     // Transparency
     private let transparencySlider = Slider.make(minValue: 0, maxValue: 5, numberOfTickMarks: 6)
+    private let workspaceBlurSlider = Slider.makeContinuous()
+    private let workspaceBlurLabel = Label(text: "80%")
     private let workspaceOpacitySlider = Slider.makeContinuous()
     private let workspaceOpacityLabel = Label(text: "35%")
+    private let edgeDockBlurSlider = Slider.makeContinuous()
+    private let edgeDockBlurLabel = Label(text: "100%")
     private let edgeDockOpacitySlider = Slider.makeContinuous()
     private let edgeDockOpacityLabel = Label(text: "78%")
 
@@ -85,17 +89,31 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
     private lazy var windowBackgroundContent: NSView = {
         let buttons = workspaceAppearanceButtons()
-        let workspaceRow = makeOpacitySliderRow(
+        let workspaceBlurRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.backgroundBlur,
+            slider: workspaceBlurSlider,
+            valueLabel: workspaceBlurLabel
+        )
+        let workspaceOpacityRow = makeOpacitySliderRow(
             title: Strings.Settings.Appearance.backgroundOpacity,
             slider: workspaceOpacitySlider,
             valueLabel: workspaceOpacityLabel
         )
-        let edgeDockRow = makeOpacitySliderRow(
+        let edgeDockBlurRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.edgeDockBlur,
+            slider: edgeDockBlurSlider,
+            valueLabel: edgeDockBlurLabel
+        )
+        let edgeDockOpacityRow = makeOpacitySliderRow(
             title: Strings.Settings.Appearance.edgeDockOpacity,
             slider: edgeDockOpacitySlider,
             valueLabel: edgeDockOpacityLabel
         )
-        return makeFullWidthStack([buttons, workspaceRow, edgeDockRow], spacing: 12)
+        alignSliderTitles([workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow])
+        return makeFullWidthStack(
+            [buttons, workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow],
+            spacing: 12
+        )
     }()
 
     private func workspaceAppearanceButtons() -> NSView {
@@ -188,6 +206,14 @@ class AppearanceViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         bindPercent(
+            control: workspaceBlurSlider,
+            valueLabel: workspaceBlurLabel,
+            observable: viewModel.workspaceGlassBlur,
+            observer: viewModel.workspaceGlassBlurObserver
+        )
+        .disposed(by: disposeBag)
+
+        bindPercent(
             control: workspaceOpacitySlider,
             valueLabel: workspaceOpacityLabel,
             observable: viewModel.workspaceGlassOpacity,
@@ -198,10 +224,20 @@ class AppearanceViewController: NSViewController, SettingsUI {
         viewModel.workspaceAppearance
             .map { $0 == .glass }
             .bind { [weak self] isGlass in
+                self?.workspaceBlurSlider.isEnabled = isGlass
+                self?.workspaceBlurLabel.textColor = isGlass ? .secondaryLabelColor : .tertiaryLabelColor
                 self?.workspaceOpacitySlider.isEnabled = isGlass
                 self?.workspaceOpacityLabel.textColor = isGlass ? .secondaryLabelColor : .tertiaryLabelColor
             }
             .disposed(by: disposeBag)
+
+        bindPercent(
+            control: edgeDockBlurSlider,
+            valueLabel: edgeDockBlurLabel,
+            observable: viewModel.edgeDockGlassBlur,
+            observer: viewModel.edgeDockGlassBlurObserver
+        )
+        .disposed(by: disposeBag)
 
         bindPercent(
             control: edgeDockOpacitySlider,
@@ -213,6 +249,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
         viewModel.edgeDockEnabled
             .bind { [weak self] enabled in
+                self?.edgeDockBlurSlider.isEnabled = enabled
+                self?.edgeDockBlurLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
                 self?.edgeDockOpacitySlider.isEnabled = enabled
                 self?.edgeDockOpacityLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
             }

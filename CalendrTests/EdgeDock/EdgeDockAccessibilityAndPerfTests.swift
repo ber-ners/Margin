@@ -251,7 +251,8 @@ struct EdgeDockAccessibilityAndPerfTests {
         #expect(EdgeDockCellMetrics.standardRingSize == 42)
         #expect(EdgeDockCellMetrics.compactRingSize == 34)
         for panel in [rail, bubble, peek] as [EdgeDockPanel] {
-            #expect(panel.contentView === panel.visualEffectView)
+            #expect(panel.visualEffectView.superview === panel.contentView)
+            #expect(panel.contentView?.wantsLayer == false)
             #expect(!panel.hasShadow)
 
             panel.appearance = NSAppearance(named: .darkAqua)
@@ -261,6 +262,18 @@ struct EdgeDockAccessibilityAndPerfTests {
             panel.appearance = NSAppearance(named: .aqua)
             panel.refreshAppearance()
             #expect(panel.effectMaterial == .popover)
+
+            panel.glassBlur = 0
+            #expect(panel.visualEffectView.isHidden)
+            #expect(panel.visualEffectView.alphaValue == 0)
+
+            panel.glassBlur = 45
+            panel.glassOpacity = 20
+            #expect(!panel.visualEffectView.isHidden)
+            #expect(abs(panel.visualEffectView.alphaValue - 0.45) < 0.001)
+
+            panel.glassOpacity = 100
+            #expect(panel.visualEffectView.isHidden)
         }
 
         let host = EdgeDockBubbleHostView(frame: NSRect(x: 0, y: 0, width: 280, height: 400))
@@ -680,6 +693,7 @@ private struct PerformanceSettings: EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { enabled.asObservable() }
     let edgeDockShowLunar = Observable.just(false)
     let edgeDockShowUndatedReminders = Observable.just(true)
+    let edgeDockGlassBlur = Observable.just(100)
     let edgeDockGlassOpacity = Observable.just(78)
 }
 

@@ -545,8 +545,12 @@ internal enum Strings {
       internal static let windowGlass = Strings.tr("Localizable", "settings.appearance.window_glass", fallback: "Translucent")
       /// Solid
       internal static let windowOpaque = Strings.tr("Localizable", "settings.appearance.window_opaque", fallback: "Solid")
+      /// Background Blur
+      internal static let backgroundBlur = Strings.tr("Localizable", "settings.appearance.background_blur", fallback: "Background Blur")
       /// Background Opacity
       internal static let backgroundOpacity = Strings.tr("Localizable", "settings.appearance.background_opacity", fallback: "Background Opacity")
+      /// Edge Dock Blur
+      internal static let edgeDockBlur = Strings.tr("Localizable", "settings.appearance.edge_dock_blur", fallback: "Edge Dock Blur")
       /// Edge Dock Opacity
       internal static let edgeDockOpacity = Strings.tr("Localizable", "settings.appearance.edge_dock_opacity", fallback: "Edge Dock Opacity")
     }

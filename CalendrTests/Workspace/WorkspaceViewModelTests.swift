@@ -91,6 +91,12 @@ struct WorkspaceViewModelTests {
         #expect(MarginTheme.trackFill(accent: study).alphaComponent == 0.16)
         #expect(MarginTheme.ringTrack(accent: study).alphaComponent == 0.20)
         #expect(MarginTheme.glowColor(accent: study).alphaComponent == 0.55)
+
+        #expect(MarginTheme.glassBlurAlpha(-5) == 0)
+        #expect(MarginTheme.glassBlurAlpha(0) == 0)
+        #expect(abs(MarginTheme.glassBlurAlpha(40) - 0.40) < 0.001)
+        #expect(MarginTheme.glassBlurAlpha(120) == 1)
+        #expect(abs(MarginTheme.canvasGlassTint(isDark: true, opacity: 25).alphaComponent - 0.25) < 0.001)
     }
 
     @Test @MainActor func completedBucketRetainsSessionsAndSupportsReopening() throws {
