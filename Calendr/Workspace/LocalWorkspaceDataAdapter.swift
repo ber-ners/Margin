@@ -15,6 +15,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     private let store: LocalWorkspaceStore
     private let scheduler: SchedulerType
     private let persistenceErrorSubject = PublishSubject<Error>()
+    private let disposeBag = DisposeBag()
     private let lock = NSLock()
 
     let lists: Observable<[WorkspaceListItem]>
@@ -45,12 +46,18 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         self.tasks = Self.makeTasks(store: store, scheduler: scheduler)
         self.timeBlocks = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
-            empty: { [] }, Self.timeBlockQuery
+            changes: [.tasks, .timeBlocks], empty: { [] }, Self.timeBlockQuery
         )
         self.events = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
-            empty: { [] }, Self.eventQuery
+            changes: .events, empty: { [] }, Self.eventQuery
         )
+        // Store reads made outside the adapter's own streams (for example the
+        // sidebar snapshots) publish on `readErrors`; surface them here too.
+        store.readErrors
+            .observe(on: MainScheduler.asyncInstance)
+            .subscribe(onNext: { [weak self] in self?.reportPersistenceError($0) })
+            .disposed(by: disposeBag)
     }
 
     private static func makeLists(
@@ -160,13 +167,16 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         errorSubject: PublishSubject<Error>,
         store: LocalWorkspaceStore,
         scheduler: SchedulerType,
+        changes: WorkspaceChange,
         empty: @escaping () -> T,
         _ query: @escaping (LocalWorkspaceStore) throws -> T
     ) -> Observable<T> {
         Observable<T>.deferred {
             var lastGood: T?
-            return store.changeObservable
-                .startWith(())
+            return store.typedChanges
+                .filter { !$0.isDisjoint(with: changes) }
+                .observe(on: MainScheduler.asyncInstance)
+                .startWith(changes)
                 .map { _ -> T in
                     do {
                         let value = try store.database.readTransaction { _ in try query(store) }
@@ -256,7 +266,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws {
-        try store.mutate {
+        try store.mutate(changes: [.tasks, .timeBlocks]) {
             let date = store.now()
             for var block in try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
                 block.isCompleted = isCompleted
@@ -272,7 +282,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
-        try store.mutate {
+        try store.mutate(changes: [.tasks, .timeBlocks]) {
             let target = try store.record(LocalTimeBlock.self, id)
             var task = try store.record(LocalTask.self, target.taskId)
             let date = store.now()
@@ -295,7 +305,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         let allTasks = try store.taskSnapshot()
         let byId = Dictionary(uniqueKeysWithValues: allTasks.map { ($0.id, $0) })
         let affectedCollections = Set(orderedIds.compactMap { byId[$0]?.collectionId })
-        try store.mutate {
+        try store.mutate(changes: .tasks) {
             for collectionId in affectedCollections {
                 let collectionTaskIds = allTasks.filter { $0.collectionId == collectionId }.map(\.id)
                 let visibleOrdered = orderedIds.filter { byId[$0]?.collectionId == collectionId }
@@ -332,27 +342,22 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     @discardableResult
     func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem] {
         guard !drafts.isEmpty else { return [] }
-        // One store.mutate owns a single SQLite transaction. A failure on any
-        // slot rolls back every earlier insert, so partial batches are impossible.
-        let created: [WorkspaceTimeBlockItem] = try store.mutate {
-            let tasks = Dictionary(
-                uniqueKeysWithValues: try store.taskSnapshot().map { ($0.id, $0) }
+        // The store inserts the whole batch and validates every task reference
+        // inside one SQLite transaction, so partial batches are impossible.
+        // Projection reads the persisted tasks after the batch has committed.
+        let blocks = try store.createTimeBlocks(drafts.map {
+            LocalTimeBlockDraft(
+                taskId: $0.taskId,
+                startDate: $0.startDate,
+                endDate: max($0.startDate.addingTimeInterval(300), $0.endDate),
+                alertOffset: $0.alertOffset
             )
-            return try drafts.map { draft -> WorkspaceTimeBlockItem in
-                guard let task = tasks[draft.taskId] else { throw LocalStoreError.missingRecord }
-                let local = LocalTimeBlock(
-                    taskId: draft.taskId,
-                    startDate: draft.startDate,
-                    endDate: max(draft.startDate.addingTimeInterval(300), draft.endDate),
-                    alertOffset: draft.alertOffset,
-                    createdAt: store.now(),
-                    updatedAt: store.now()
-                )
-                try store.restoreTimeBlock(local)
-                return Self.project(block: local, task: task)
-            }
+        })
+        let tasks = try store.tasks(with: Set(blocks.map(\.taskId)))
+        return blocks.compactMap { block in
+            guard let task = tasks[block.taskId] else { return nil }
+            return Self.project(block: block, task: task)
         }
-        return created
     }
 
     func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws {
@@ -376,7 +381,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws {
-        try store.mutate {
+        try store.mutate(changes: .timeBlocks) {
             var block = try store.record(LocalTimeBlock.self, id)
             block.alertOffset = alertOffset
             block.updatedAt = store.now()
@@ -451,7 +456,13 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
-        try store.mutate {
+        let changes: WorkspaceChange
+        switch item {
+        case .timeBlock: changes = [.tasks, .timeBlocks]
+        case .event: changes = .events
+        case .focusSession: throw LocalStoreError.unsupportedEdit
+        }
+        try store.mutate(changes: changes) {
             let now = store.now()
             switch item {
             case .timeBlock(let original):

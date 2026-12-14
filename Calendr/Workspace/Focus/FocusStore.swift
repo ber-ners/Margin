@@ -80,7 +80,7 @@ final class FocusStore: FocusStoring, FocusRecording {
 
     func update(_ session: FocusSession) throws {
         try performWrite {
-            try store.mutate {
+            try store.mutate(changes: .focusSessions) {
                 let existing = try store.record(LocalFocusSession.self, session.id)
                 var local = existing
                 local.taskId = session.taskId
@@ -105,7 +105,7 @@ final class FocusStore: FocusStoring, FocusRecording {
     @discardableResult
     func recoverInterruptedSessions() throws -> Int {
         try performWrite {
-            try store.mutate {
+            try store.mutate(changes: .focusSessions) {
                 let interrupted = try store.allFocusSessions().filter { $0.startDate == $0.endDate }
                 for segment in interrupted { try store.deleteFocusSession(id: segment.id) }
                 return interrupted.count
@@ -151,7 +151,7 @@ final class FocusStore: FocusStoring, FocusRecording {
             updatedAt: date
         )
         try performWrite {
-            try store.mutate {
+            try store.mutate(changes: .focusSessions) {
                 let existing = try store.focusSessions(groupId: sessionId)
                 guard existing.contains(where: { $0.id == template.id }),
                       !existing.contains(where: { $0.endDate == $0.startDate }) else { return }
@@ -196,7 +196,7 @@ final class FocusStore: FocusStoring, FocusRecording {
 
     private func closeOpenSegment(groupId: UUID, at date: Date) throws {
         try performWrite {
-            try store.mutate {
+            try store.mutate(changes: .focusSessions) {
                 guard let open = try store.focusSessions(groupId: groupId)
                     .filter({ $0.endDate == $0.startDate })
                     .max(by: { $0.startDate < $1.startDate }) else { return }
