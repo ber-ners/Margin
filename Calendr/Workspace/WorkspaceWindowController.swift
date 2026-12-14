@@ -14,6 +14,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private let unifiedBackgroundView = NSVisualEffectView()
     private let unifiedTintView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
+    private var workspaceGlassBlur: Int = 80
     private var workspaceGlassOpacity: Int = 35
     private var themeDisposeBag = DisposeBag()
     private var persistenceAlertPending = false
@@ -197,6 +198,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 self?.applyUnifiedBackground()
             })
             .disposed(by: themeDisposeBag)
+        viewModel.workspaceGlassBlur
+            .distinctUntilChanged()
+            .subscribe(onNext: { [weak self] blur in
+                self?.workspaceGlassBlur = blur
+                self?.applyUnifiedBackground()
+            })
+            .disposed(by: themeDisposeBag)
         viewModel.workspaceGlassOpacity
             .distinctUntilChanged()
             .subscribe(onNext: { [weak self] opacity in
@@ -211,12 +219,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let isDark = MarginTheme.isDark(window.effectiveAppearance)
         let glass = workspaceAppearance == .glass
+        let blur = workspaceGlassBlur
         let opacity = workspaceGlassOpacity
-        let backdropAlpha = MarginTheme.glassBackdropAlpha(opacity)
+        let blurAlpha = MarginTheme.glassBlurAlpha(blur)
 
-        unifiedBackgroundView.isHidden = !glass || backdropAlpha <= 0
-        unifiedBackgroundView.alphaValue = glass ? backdropAlpha : 0
-        unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark, opacity: opacity)
+        unifiedBackgroundView.isHidden = !glass || blurAlpha <= 0 || opacity >= 100
+        unifiedBackgroundView.alphaValue = glass ? blurAlpha : 0
+        unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
 
         let tint = glass
             ? MarginTheme.canvasGlassTint(isDark: isDark, opacity: opacity)

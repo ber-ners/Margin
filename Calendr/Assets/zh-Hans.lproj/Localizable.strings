@@ -241,7 +241,9 @@
 "settings.appearance.window_background" = "窗口背景";
 "settings.appearance.window_glass" = "半透明";
 "settings.appearance.window_opaque" = "纯色";
+"settings.appearance.background_blur" = "背景毛玻璃";
 "settings.appearance.background_opacity" = "背景不透明度";
+"settings.appearance.edge_dock_blur" = "边缘停靠栏毛玻璃";
 "settings.appearance.edge_dock_opacity" = "边缘停靠栏不透明度";
 "settings.appearance.accessibility" = "无障碍";
 

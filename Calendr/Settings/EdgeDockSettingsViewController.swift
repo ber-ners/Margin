@@ -22,6 +22,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let sideDropdown = Dropdown()
     private let sizeLabel = Label(text: Strings.Settings.EdgeDock.dockSize)
     private let sizeDropdown = Dropdown()
+    private let blurSlider = Slider.makeContinuous()
+    private let blurValueLabel = Label(text: "100%")
     private let opacitySlider = Slider.makeContinuous()
     private let opacityValueLabel = Label(text: "78%")
 
@@ -69,6 +71,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         sizeDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.dockSize)
         sizeDropdown.setAccessibilityIdentifier("settings.edgeDock.size")
 
+        blurSlider.setAccessibilityLabel(Strings.Settings.Appearance.backgroundBlur)
+        blurSlider.setAccessibilityIdentifier("settings.edgeDock.glassBlur")
+
         opacitySlider.setAccessibilityLabel(Strings.Settings.Appearance.backgroundOpacity)
         opacitySlider.setAccessibilityIdentifier("settings.edgeDock.glassOpacity")
 
@@ -86,7 +91,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         enabledCheckbox.nextKeyView = modeDropdown
         modeDropdown.nextKeyView = sideDropdown
         sideDropdown.nextKeyView = sizeDropdown
-        sizeDropdown.nextKeyView = opacitySlider
+        sizeDropdown.nextKeyView = blurSlider
+        blurSlider.nextKeyView = opacitySlider
         opacitySlider.nextKeyView = showLunarCheckbox
         showLunarCheckbox.nextKeyView = dateModuleCheckbox
         dateModuleCheckbox.nextKeyView = tasksModuleCheckbox
@@ -107,6 +113,11 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         let modeRow = makeSettingRow([modeLabel, .spacer, modeDropdown])
         let sideRow = makeSettingRow([sideLabel, .spacer, sideDropdown])
         let sizeRow = makeSettingRow([sizeLabel, .spacer, sizeDropdown])
+        let blurRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.backgroundBlur,
+            slider: blurSlider,
+            valueLabel: blurValueLabel
+        )
         let opacityRow = makeOpacitySliderRow(
             title: Strings.Settings.Appearance.backgroundOpacity,
             slider: opacitySlider,
@@ -118,6 +129,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             modeRow,
             sideRow,
             sizeRow,
+            blurRow,
             opacityRow,
             showLunarCheckbox,
         ])
@@ -125,7 +137,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .with(alignment: .leading)
         .with(spacing: 12)
 
-        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow, opacityRow])
+        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow, blurRow, opacityRow])
+        alignSliderTitles([blurRow, opacityRow])
         return stack
     }()
 
@@ -192,6 +205,14 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         setUpModuleCheckboxes()
 
         bindPercent(
+            control: blurSlider,
+            valueLabel: blurValueLabel,
+            observable: viewModel.edgeDockGlassBlur,
+            observer: viewModel.edgeDockGlassBlurObserver
+        )
+        .disposed(by: disposeBag)
+
+        bindPercent(
             control: opacitySlider,
             valueLabel: opacityValueLabel,
             observable: viewModel.edgeDockGlassOpacity,
@@ -203,6 +224,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             modeDropdown,
             sideDropdown,
             sizeDropdown,
+            blurSlider,
             opacitySlider,
             showLunarCheckbox,
             dateModuleCheckbox,
@@ -217,6 +239,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         }
         viewModel.edgeDockEnabled
             .bind { [weak self] enabled in
+                self?.blurValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
                 self?.opacityValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
             }
             .disposed(by: disposeBag)

@@ -65,6 +65,7 @@ enum Prefs {
     static let edgeDockShowLunar = "edge_dock_show_lunar"
     static let edgeDockShowUndatedReminders = "edge_dock_show_undated_reminders"
     static let edgeDockEnabledModules = "edge_dock_enabled_modules"
+    static let edgeDockGlassBlur = "edge_dock_glass_blur"
     static let edgeDockGlassOpacity = "edge_dock_glass_opacity"
 
     // Event Details
@@ -87,6 +88,7 @@ enum Prefs {
     // Appearance
     static let appearanceMode = "appearance_mode"
     static let workspaceAppearance = "workspace_appearance"
+    static let workspaceGlassBlur = "workspace_glass_blur"
     static let workspaceGlassOpacity = "workspace_glass_opacity"
     static let transparencyLevel = "transparency_level"
     static let textScaling = "text_scaling"
@@ -168,6 +170,7 @@ func registerDefaultPrefs(
         Prefs.edgeDockShowLunar: ChineseCalendarSupport.isSupported(preferredLocalizations),
         Prefs.edgeDockShowUndatedReminders: false,
         Prefs.edgeDockEnabledModules: EdgeDockModuleKind.activeDockCases.map(\.rawValue),
+        Prefs.edgeDockGlassBlur: 100,
         Prefs.edgeDockGlassOpacity: 78,
 
         // Event Details
@@ -195,6 +198,7 @@ func registerDefaultPrefs(
         // Appearance
         Prefs.appearanceMode: 0,
         Prefs.workspaceAppearance: WorkspaceAppearance.glass.rawValue,
+        Prefs.workspaceGlassBlur: 80,
         Prefs.workspaceGlassOpacity: 35,
         Prefs.transparencyLevel: 2,
         Prefs.textScaling: 1,
@@ -494,6 +498,11 @@ extension LocalStorageProvider {
         set { set(newValue, forKey: Prefs.edgeDockEnabledModules) }
     }
 
+    @objc dynamic var edgeDockGlassBlur: Int {
+        get { integer(forKey: Prefs.edgeDockGlassBlur) }
+        set { set(newValue, forKey: Prefs.edgeDockGlassBlur) }
+    }
+
     @objc dynamic var edgeDockGlassOpacity: Int {
         get { integer(forKey: Prefs.edgeDockGlassOpacity) }
         set { set(newValue, forKey: Prefs.edgeDockGlassOpacity) }
@@ -578,6 +587,11 @@ extension LocalStorageProvider {
     @objc dynamic var workspaceAppearance: Int {
         get { integer(forKey: Prefs.workspaceAppearance) }
         set { set(newValue, forKey: Prefs.workspaceAppearance) }
+    }
+
+    @objc dynamic var workspaceGlassBlur: Int {
+        get { integer(forKey: Prefs.workspaceGlassBlur) }
+        set { set(newValue, forKey: Prefs.workspaceGlassBlur) }
     }
 
     @objc dynamic var workspaceGlassOpacity: Int {

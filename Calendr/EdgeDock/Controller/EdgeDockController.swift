@@ -96,6 +96,7 @@ final class EdgeDockController: NSObject {
     private var metrics = EdgeDockMetrics()
     private var isRunning = false
     private var isCollapsedByShortcut = false
+    private var currentGlassBlur = 100
     private var currentGlassOpacity = 78
     private var screens: [NSScreen] = []
     private var activeScreen: NSScreen?
@@ -356,6 +357,14 @@ final class EdgeDockController: NSObject {
             })
             .disposed(by: disposeBag)
 
+        settingsViewModel.edgeDockGlassBlur
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.asyncInstance)
+            .subscribe(onNext: { [weak self] blur in
+                self?.applyGlassBlur(blur)
+            })
+            .disposed(by: disposeBag)
+
         settingsViewModel.edgeDockGlassOpacity
             .distinctUntilChanged()
             .observe(on: MainScheduler.asyncInstance)
@@ -454,6 +463,7 @@ final class EdgeDockController: NSObject {
             panel = capturePanel
         } else {
             panel = CapturePanel()
+            panel.glassBlur = currentGlassBlur
             panel.glassOpacity = currentGlassOpacity
             panel.onSubmit = { [weak self] text in
                 let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -771,6 +781,14 @@ final class EdgeDockController: NSObject {
         capturePanel?.refreshAppearance()
         railPanel.railView.refreshAppearance()
         bubbleView.refreshAppearance()
+    }
+
+    private func applyGlassBlur(_ blur: Int) {
+        currentGlassBlur = max(0, min(100, blur))
+        for panel in [peekPanel, railPanel, bubblePanel] as [EdgeDockPanel] {
+            panel.glassBlur = currentGlassBlur
+        }
+        capturePanel?.glassBlur = currentGlassBlur
     }
 
     private func applyGlassOpacity(_ opacity: Int) {

@@ -5,6 +5,7 @@
 //  Created by Paker on 21/01/21.
 //
 
+import AppKit
 import Foundation
 import RxSwift
 import Testing
@@ -70,6 +71,10 @@ class SettingsViewModelTests {
     var localStorageTransparency: NSNumber? { localStorage.object(forKey: Prefs.transparencyLevel) as? NSNumber }
     var localStorageAppearanceMode: NSNumber? { localStorage.object(forKey: Prefs.appearanceMode) as? NSNumber }
     var localStorageWorkspaceAppearance: NSNumber? { localStorage.object(forKey: Prefs.workspaceAppearance) as? NSNumber }
+    var localStorageWorkspaceGlassBlur: NSNumber? { localStorage.object(forKey: Prefs.workspaceGlassBlur) as? NSNumber }
+    var localStorageWorkspaceGlassOpacity: NSNumber? { localStorage.object(forKey: Prefs.workspaceGlassOpacity) as? NSNumber }
+    var localStorageEdgeDockGlassBlur: NSNumber? { localStorage.object(forKey: Prefs.edgeDockGlassBlur) as? NSNumber }
+    var localStorageEdgeDockGlassOpacity: NSNumber? { localStorage.object(forKey: Prefs.edgeDockGlassOpacity) as? NSNumber }
     var localStorageEventDotsStyle: String? { localStorage.object(forKey: Prefs.eventDotsStyle) as? String }
     var localStorageFutureEventsDays: NSNumber? { localStorage.object(forKey: Prefs.futureEventsDays) as? NSNumber }
     var localStorageShowMonthOutline: Bool? { localStorage.object(forKey: Prefs.showMonthOutline) as? Bool }
@@ -168,6 +173,10 @@ class SettingsViewModelTests {
         #expect(viewModel.popoverMaterial.lastValue() == .headerView)
         #expect(viewModel.appearanceMode.lastValue() == .automatic)
         #expect(viewModel.workspaceAppearance.lastValue() == .glass)
+        #expect(viewModel.workspaceGlassBlur.lastValue() == 80)
+        #expect(viewModel.workspaceGlassOpacity.lastValue() == 35)
+        #expect(viewModel.edgeDockGlassBlur.lastValue() == 100)
+        #expect(viewModel.edgeDockGlassOpacity.lastValue() == 78)
         #expect(viewModel.eventDotsStyle.lastValue() == .multiple)
         #expect(viewModel.futureEventsDays.lastValue() == 0)
         #expect(viewModel.showMonthOutline.lastValue() == true)
@@ -209,6 +218,10 @@ class SettingsViewModelTests {
         #expect(localStorageFullScreenEventTransparencyLevel == 2)
         #expect(localStorageAppearanceMode == 0)
         #expect(localStorageWorkspaceAppearance?.intValue == WorkspaceAppearance.glass.rawValue)
+        #expect(localStorageWorkspaceGlassBlur?.intValue == 80)
+        #expect(localStorageWorkspaceGlassOpacity?.intValue == 35)
+        #expect(localStorageEdgeDockGlassBlur?.intValue == 100)
+        #expect(localStorageEdgeDockGlassOpacity?.intValue == 78)
         #expect(localStorageEventDotsStyle == EventDotsStyle.multiple.rawValue)
         #expect(localStorageFutureEventsDays == 0)
         #expect(localStorageShowMonthOutline == true)
@@ -1364,6 +1377,37 @@ class SettingsViewModelTests {
         }
     }
 
+    @Test func testSeparateGlassBlurAndOpacitySettings() {
+
+        var workspaceBlur: Int?
+        var workspaceOpacity: Int?
+        var edgeDockBlur: Int?
+        var edgeDockOpacity: Int?
+
+        viewModel.workspaceGlassBlur.bind { workspaceBlur = $0 }.disposed(by: disposeBag)
+        viewModel.workspaceGlassOpacity.bind { workspaceOpacity = $0 }.disposed(by: disposeBag)
+        viewModel.edgeDockGlassBlur.bind { edgeDockBlur = $0 }.disposed(by: disposeBag)
+        viewModel.edgeDockGlassOpacity.bind { edgeDockOpacity = $0 }.disposed(by: disposeBag)
+
+        viewModel.workspaceGlassBlurObserver.onNext(15)
+        #expect(workspaceBlur == 15)
+        #expect(workspaceOpacity == 35)
+        #expect(localStorageWorkspaceGlassBlur?.intValue == 15)
+
+        viewModel.workspaceGlassOpacityObserver.onNext(60)
+        #expect(workspaceBlur == 15)
+        #expect(workspaceOpacity == 60)
+        #expect(localStorageWorkspaceGlassOpacity?.intValue == 60)
+
+        viewModel.edgeDockGlassBlurObserver.onNext(-10)
+        #expect(edgeDockBlur == 0)
+        #expect(edgeDockOpacity == 78)
+
+        viewModel.edgeDockGlassOpacityObserver.onNext(125)
+        #expect(edgeDockOpacity == 100)
+        #expect(edgeDockBlur == 0)
+    }
+
     @Test func testChangeFutureEventsDays() {
 
         localStorage.futureEventsDays = 1
@@ -1412,5 +1456,38 @@ class SettingsViewModelTests {
 
         #expect(showMonthOutline == true)
         #expect(localStorageShowMonthOutline == true)
+    }
+}
+
+struct SettingsGlassViewsLayoutTests {
+
+    @MainActor @Test func alignSliderTitlesLayoutsRowsInsideCommonStackWithoutConstraintErrors() {
+        _ = NSApplication.shared
+
+        final class DummySettingsVC: NSViewController, SettingsUI {}
+        let vc = DummySettingsVC()
+
+        let titles = ["Background Blur", "Background Opacity", "Edge Dock Blur", "Edge Dock Opacity"]
+        let rows = titles.map { title -> NSStackView in
+            let label = NSTextField(labelWithString: title)
+            label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            let slider = SettingsUISlider.makeContinuous()
+            slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let value = NSTextField(labelWithString: "100%")
+            value.width(equalTo: 38)
+            return vc.makeSettingRow([label, slider, value], spacing: 10)
+        }
+
+        let stack = vc.makeFullWidthStack(rows, spacing: 12)
+        vc.alignSliderTitles(rows)
+
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        host.addSubview(stack)
+        stack.edges(equalTo: host)
+        host.layoutSubtreeIfNeeded()
+
+        let widths = rows.compactMap { $0.arrangedSubviews.first?.frame.width }
+        #expect(widths.count == 4)
+        #expect(widths.allSatisfy { abs($0 - widths[0]) < 0.5 && $0 > 0 })
     }
 }

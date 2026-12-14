@@ -241,7 +241,9 @@
 //"settings.appearance.window_background" = "Window Background";
 //"settings.appearance.window_glass" = "Translucent";
 //"settings.appearance.window_opaque" = "Solid";
+//"settings.appearance.background_blur" = "Background Blur";
 //"settings.appearance.background_opacity" = "Background Opacity";
+//"settings.appearance.edge_dock_blur" = "Edge Dock Blur";
 //"settings.appearance.edge_dock_opacity" = "Edge Dock Opacity";
 "settings.appearance.accessibility" = "Tillgänglighet";
 

@@ -72,6 +72,7 @@ class MainViewController: NSViewController {
         dataProvider: workspaceDataProvider,
         dateProvider: dateProvider,
         workspaceAppearance: settingsViewModel.workspaceAppearance,
+        workspaceGlassBlur: settingsViewModel.workspaceGlassBlur,
         workspaceGlassOpacity: settingsViewModel.workspaceGlassOpacity,
         focusStore: focusStore,
         pomodoroTimer: pomodoroTimer
