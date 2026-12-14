@@ -13,8 +13,6 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
-- Add an opt-in fixed self-signed `Margin Code Signing` release mode using GitHub Actions Secrets, a temporary Keychain, nested-launcher-first signing order and fail-closed identity checks. Ad-hoc stays the default and Developer ID notarization remains available.
-- Add a Homebrew Tap cask (`brew install --cask ber-ners/tap/margin`) generated for every release with the matching version and SHA-256.
 - Add a native Time Analytics workspace with real focus-session recording: core totals, an interactive trend/distribution layer, a 7-day heatmap with a daily-line switch, and live Edge Dock focus stats that open the matching period.
 - Replace the Edge Dock Pomodoro mock with a real timer that writes contiguous focus segments; pause/resume split segments so breaks never enter analytics. Upgrade the local SQLite store to `user_version = 2` with an incremental `focus_sessions` migration that preserves existing data.
 - Show event and task notes inside Workspace timeline cards; overflow is clipped automatically when a card is short.
@@ -53,6 +51,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Remove Docker development sandboxes and duplicate build and release tooling.
 - Build, test and archive exclusively through Calendr.xcodeproj. Package the signed Xcode product and regenerate the distribution ZIP after stapling.
 - Localize the remaining Workspace, Edge Dock, color palette and menu text through `Strings.*`, with English, Simplified Chinese and Traditional Chinese translations and synchronized locale catalogs.
+- Add an opt-in fixed self-signed `Margin Code Signing` release mode using GitHub Actions Secrets, a temporary Keychain, nested-launcher-first signing order and fail-closed identity checks. Ad-hoc stays the default and Developer ID notarization remains available.
+- Add a Homebrew Tap cask (`brew install --cask ber-ners/tap/margin`) generated for every release with the matching version and SHA-256.
 
 ### Changed
 
