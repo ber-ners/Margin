@@ -248,6 +248,8 @@ class AutoUpdater: AutoUpdating {
     @MainActor
     func start() {
         autoCheck?.cancel()
+        // Debug builds never contact the official release channel.
+        guard BuildConfig.autoUpdatesEnabled else { return }
 
         autoCheck = Task { [weak self] in
             while !Task.isCancelled {
@@ -266,13 +268,14 @@ class AutoUpdater: AutoUpdating {
 
     @MainActor
     func checkRelease(userInitiated: Bool) {
+        guard BuildConfig.autoUpdatesEnabled else { return }
         Task { [weak self] in
             await self?.checkRelease(userInitiated: userInitiated)
         }
     }
 
     func checkRelease(userInitiated: Bool) async {
-        guard updateState.begin(.check) else { return }
+        guard BuildConfig.autoUpdatesEnabled, updateState.begin(.check) else { return }
         defer { updateState.end() }
 
         do {
@@ -287,6 +290,7 @@ class AutoUpdater: AutoUpdating {
 
     @MainActor
     func downloadAndInstall() {
+        guard BuildConfig.autoUpdatesEnabled else { return }
         Task { [weak self] in
             await self?.downloadAndInstallAsync()
         }
