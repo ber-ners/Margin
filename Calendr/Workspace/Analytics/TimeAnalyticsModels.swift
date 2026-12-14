@@ -237,12 +237,12 @@ protocol TimeAnalyticsProviding: AnyObject {
 /// `start...end` are written, so excluded time never enters analytics.
 protocol FocusRecording: AnyObject {
     @discardableResult
-    func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) -> UUID
-    func pause(sessionId: UUID, at date: Date)
-    func resume(sessionId: UUID, at date: Date)
-    func stop(sessionId: UUID, at date: Date)
+    func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) throws -> UUID
+    func pause(sessionId: UUID, at date: Date) throws
+    func resume(sessionId: UUID, at date: Date) throws
+    func stop(sessionId: UUID, at date: Date) throws
     @discardableResult
-    func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) -> UUID
+    func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID
 }
 
 // MARK: - Store contract
