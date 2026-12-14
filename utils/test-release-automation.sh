@@ -396,6 +396,9 @@ PLIST
     assert_contains "update.txt includes deployment target" "$(cat "$PKG_OUT/update.txt")" "MACOSX_DEPLOYMENT_TARGET=15.0"
     ZIP_SHA=$(awk '{print $1}' "$PKG_OUT/Margin-0.1.0.zip.sha256")
     assert_contains "update.txt includes matching archive sha256" "$(cat "$PKG_OUT/update.txt")" "ARCHIVE_SHA256=$ZIP_SHA"
+    assert_contains "generated cask pins the release version" "$(cat "$PKG_OUT/margin.rb")" 'version "0.1.0"'
+    assert_contains "generated cask pins the archive sha256" "$(cat "$PKG_OUT/margin.rb")" "$ZIP_SHA"
+    assert_contains "cask prints a first-launch caveat" "$(cat "$PKG_OUT/margin.rb")" "not notarized by Apple"
 
     OUTPUT=$(bash "$SCRIPTS/package-release.sh" --version 0.1.0 --app "$MOCK_APP" --output-dir "$PKG_WORK/notary" --require-notarized 2>&1)
     RC=$?
