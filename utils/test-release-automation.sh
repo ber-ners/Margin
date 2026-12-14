@@ -382,10 +382,13 @@ PLIST
 PLIST
     printf '#!/bin/sh\nexit 0\n' > "$MOCK_APP/Contents/MacOS/Margin"
     printf '#!/bin/sh\nexit 0\n' > "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher"
+    printf '#!/bin/sh\nexit 0\n' > "$MOCK_APP/Contents/MacOS/marginctl"
     chmod +x "$MOCK_APP/Contents/MacOS/Margin" "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher"
+    chmod +x "$MOCK_APP/Contents/MacOS/marginctl"
     cp "$ROOT/Calendr/Config/io.github.ber-ners.Margin.launcher.plist" "$MOCK_APP/Contents/Library/LaunchAgents/"
     cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$MOCK_APP/Contents/Resources/"
     codesign --force --sign - "$MOCK_APP/Contents/MacOS/MarginLauncher.app" >/dev/null 2>&1
+    codesign --force --sign - "$MOCK_APP/Contents/MacOS/marginctl" >/dev/null 2>&1
     codesign --force --sign - "$MOCK_APP" >/dev/null 2>&1
 
     PKG_OUT="$PKG_WORK/out"

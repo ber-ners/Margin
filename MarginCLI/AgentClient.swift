@@ -1,0 +1,416 @@
+import Foundation
+import Security
+
+// MARK: - Loopback guard
+
+enum AgentURLGuard {
+    static func validate(_ raw: String) throws -> URL {
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "http" else {
+            throw CLIError.invalidParams(
+                "Agent URL must use http:// on a loopback host.",
+                hint: "Use http://127.0.0.1:47821. HTTPS and remote hosts are rejected to protect the bearer token."
+            )
+        }
+        guard let host = url.host?.lowercased(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
+            let displayedHost = url.host ?? "unknown"
+            throw CLIError.invalidParams(
+                "Refusing to send a bearer token to non-loopback host '\(displayedHost)'.",
+                hint: "Use 127.0.0.1, localhost, or [::1]."
+            )
+        }
+        guard url.user == nil, url.password == nil else {
+            throw CLIError.invalidParams("Agent URL must not contain credentials.", hint: "Use --token instead.")
+        }
+        return url
+    }
+
+    static func applyingPort(to raw: String, port: Int?) throws -> String {
+        guard let port else { return raw }
+        var url = try validate(raw)
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.port = port
+        url = try validate(components?.string ?? raw)
+        return url.absoluteString
+    }
+}
+
+// MARK: - Resolution
+
+struct AgentClientConfiguration {
+    let url: String
+    let urlSource: AuthSource
+    let token: String?
+    let tokenSource: AuthSource?
+
+    static func resolve(options: GlobalOptions) throws -> AgentClientConfiguration {
+        let env = ProcessInfo.processInfo.environment
+        let stored = try? ConfigStore.load()
+        var storedURL: String?
+        var storedToken: String?
+        if let stored {
+            storedURL = stored.url.flatMap { $0.isEmpty ? nil : $0 }
+            storedToken = stored.token.flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        let url: String
+        let urlSource: AuthSource
+        if let flag = options.url, !flag.isEmpty {
+            url = flag
+            urlSource = .flag
+        } else if let environment = env["MARGIN_AGENT_URL"], !environment.isEmpty {
+            url = environment
+            urlSource = .env
+        } else if let config = storedURL {
+            url = config
+            urlSource = .config
+        } else {
+            url = ResolvedConfig.defaultURL
+            urlSource = .default
+        }
+
+        let finalURL = try AgentURLGuard.applyingPort(to: url, port: options.port)
+        if options.port != nil && urlSource == .default {
+            // Port flags always count as explicit CLI overrides, including for the default URL.
+            return AgentClientConfiguration(
+                url: finalURL,
+                urlSource: .flag,
+                token: options.token ?? env["MARGIN_AGENT_TOKEN"].flatMap({ $0.isEmpty ? nil : $0 }) ?? storedToken,
+                tokenSource: tokenSource(options: options, env: env, storedToken: storedToken)
+            )
+        }
+
+        let token: String?
+        let tokenSourceValue: AuthSource?
+        if let flag = options.token, !flag.isEmpty {
+            token = flag
+            tokenSourceValue = .flag
+        } else if let environment = env["MARGIN_AGENT_TOKEN"], !environment.isEmpty {
+            token = environment
+            tokenSourceValue = .env
+        } else if let config = storedToken {
+            token = config
+            tokenSourceValue = .config
+        } else {
+            token = nil
+            tokenSourceValue = nil
+        }
+
+        return AgentClientConfiguration(url: finalURL, urlSource: urlSource, token: token, tokenSource: tokenSourceValue)
+    }
+
+    private static func tokenSource(options: GlobalOptions, env: [String: String], storedToken: String?) -> AuthSource? {
+        if let token = options.token, !token.isEmpty { return .flag }
+        if let token = env["MARGIN_AGENT_TOKEN"], !token.isEmpty { return .env }
+        if let token = storedToken, !token.isEmpty { return .config }
+        return nil
+    }
+}
+
+// MARK: - HTTP + JSON-RPC
+
+struct RPCResult {
+    let result: JSONValue
+    let warnings: [JSONValue]
+    let operationId: JSONValue
+}
+
+/// Synchronous, dependency-free JSON-RPC client. Every request is directed at a loopback URL.
+final class AgentClient {
+    let configuration: AgentClientConfiguration
+
+    private let session: URLSession
+    private static let requestTimeout: TimeInterval = 10
+
+    init(configuration: AgentClientConfiguration) throws {
+        self.configuration = configuration
+        _ = try AgentURLGuard.validate(configuration.url)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = Self.requestTimeout
+        config.timeoutIntervalForResource = Self.requestTimeout
+        config.httpAdditionalHeaders = ["Connection": "close"]
+        self.session = URLSession(configuration: config)
+    }
+
+    // MARK: Health
+
+    /// Returns nil for any connection failure; parse and HTTP errors are distinguished by `probe`.
+    func healthProbe() -> HealthProbe {
+        guard let url = URL(string: configuration.url)?.appendingPathComponent("health") else {
+            return .unreachable(CLIError.invalidParams("Invalid agent URL.", hint: "Run marginctl auth show."))
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 1.5
+        if let token = configuration.token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response, error) = send(request)
+        if let error {
+            return .unreachable(Self.connectionError(error))
+        }
+        guard let http = response as? HTTPURLResponse else {
+            return .unreachable(CLIError.appNotRunning("The agent returned an invalid response."))
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            return .unreachable(CLIError.appNotRunning(
+                "Agent health check failed with HTTP \(http.statusCode).",
+                hint: "Confirm Margin is running and the agent is enabled.",
+                details: ["status": .number(Double(http.statusCode)), "body": .string(String(body.prefix(500)))]
+            ))
+        }
+        guard let data, let health = try? JSONDecoder().decode(HealthResponse.self, from: data) else {
+            return .unreachable(CLIError.appNotRunning("Agent health response was not valid JSON."))
+        }
+        return .healthy(health)
+    }
+
+    enum HealthProbe {
+        case healthy(HealthResponse)
+        case unreachable(CLIError)
+    }
+
+    // MARK: JSON-RPC
+
+    /// Calls a JSON-RPC method and extracts result/warnings/operationId from known response shapes.
+    func call(_ method: String, params: [String: JSONValue] = [:]) throws -> RPCResult {
+        guard let baseURL = URL(string: configuration.url) else {
+            throw CLIError.invalidParams("Invalid agent URL.", hint: "Run marginctl auth show.")
+        }
+        let endpoint = baseURL.path.hasSuffix("/rpc")
+            ? baseURL
+            : baseURL.appendingPathComponent("rpc")
+        let id = nextRequestID()
+        let body: Data
+        do {
+            let requestObject: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": JSONValue.foundationObject(params),
+            ]
+            body = try JSONSerialization.data(withJSONObject: requestObject)
+        } catch {
+            throw CLIError.internalError("Could not encode request: \(error.localizedDescription)")
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token = configuration.token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = body
+
+        let (data, response, transportError) = send(request)
+        if let transportError {
+            throw Self.connectionError(transportError)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw CLIError.appNotRunning("The agent returned an invalid response.")
+        }
+        guard let data, !data.isEmpty else {
+            throw CLIError.internalError("The agent returned an empty response.", hint: "Check Margin's agent logs.")
+        }
+
+        if !(200..<300).contains(http.statusCode) {
+            if let wireError = try? JSONDecoder().decode(RPCResponse.self, from: data), let error = wireError.error {
+                throw CLIError(
+                    code: Self.errorCode(from: error.data, fallback: nil),
+                    rpcCode: error.code,
+                    message: error.message,
+                    hint: Self.hint(from: error.data),
+                    details: Self.details(from: error.data)
+                )
+            }
+            let text = String(data: data, encoding: .utf8) ?? ""
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw CLIError.unauthorized("Agent rejected the bearer token (HTTP \(http.statusCode)).",
+                                            hint: "Run `marginctl auth set --token-stdin` with the token shown by Margin.")
+            }
+            throw CLIError.appNotRunning("Agent returned HTTP \(http.statusCode).",
+                                         hint: "Confirm Margin is running and the agent is enabled.",
+                                         details: ["status": .number(Double(http.statusCode)), "body": .string(String(text.prefix(500)))])
+        }
+
+        let decoded: RPCResponse
+        do {
+            decoded = try JSONDecoder().decode(RPCResponse.self, from: data)
+        } catch {
+            throw CLIError.internalError("Could not decode agent response: \(error.localizedDescription)")
+        }
+        if let rpcError = decoded.error {
+            throw CLIError(
+                code: Self.errorCode(from: rpcError.data, fallback: nil),
+                rpcCode: rpcError.code,
+                message: rpcError.message,
+                hint: Self.hint(from: rpcError.data),
+                details: Self.details(from: rpcError.data)
+            )
+        }
+        guard let result = decoded.result else {
+            throw CLIError.internalError("Agent response contained neither result nor error.")
+        }
+        return RPCResult(
+            result: result,
+            warnings: Self.warnings(from: result),
+            operationId: Self.operationID(from: result)
+        )
+    }
+
+    // MARK: Result extraction
+
+    static func dataObject(from result: JSONValue) -> [String: JSONValue] {
+        guard let object = result.objectValue else { return [:] }
+        if let data = object["data"]?.objectValue { return data }
+        if let payload = object["payload"]?.objectValue, let data = payload["data"]?.objectValue { return data }
+        return object
+    }
+
+    static func warnings(from result: JSONValue) -> [JSONValue] {
+        guard let object = result.objectValue else { return [] }
+        if let warnings = object["warnings"]?.arrayValue { return warnings }
+        if let payload = object["payload"]?.objectValue, let warnings = payload["warnings"]?.arrayValue { return warnings }
+        return []
+    }
+
+    static func operationID(from result: JSONValue) -> JSONValue {
+        guard let object = result.objectValue else { return .null }
+        if let id = object["operationId"], id != .null { return id }
+        if let id = object["operationID"], id != .null { return id }
+        if let payload = object["payload"]?.objectValue, let id = payload["operationId"], id != .null { return id }
+        return .null
+    }
+
+    private static func details(from data: JSONValue?) -> [String: JSONValue]? {
+        guard let object = data?.objectValue else { return nil }
+        return object["details"]?.objectValue ?? (object.isEmpty ? nil : object)
+    }
+
+    private static func hint(from data: JSONValue?) -> String? {
+        guard let object = data?.objectValue else { return nil }
+        return object["hint"]?.stringValue
+    }
+
+    private static func errorCode(from data: JSONValue?, fallback: String?) -> String? {
+        guard let object = data?.objectValue else { return fallback }
+        return object["errorCode"]?.stringValue ?? object["code"]?.stringValue ?? fallback
+    }
+
+    // MARK: Transport
+
+    private func send(_ request: URLRequest) -> (Data?, URLResponse?, Error?) {
+        let semaphore = DispatchSemaphore(value: 0)
+        var responseData: Data?
+        var response: URLResponse?
+        var responseError: Error?
+        let task = session.dataTask(with: request) { data, urlResponse, error in
+            responseData = data
+            response = urlResponse
+            responseError = error
+            semaphore.signal()
+        }
+        task.resume()
+        semaphore.wait()
+        return (responseData, response, responseError)
+    }
+
+    private static func connectionError(_ error: Error) -> CLIError {
+        let nsError = error as NSError
+        let refused = nsError.domain == NSURLErrorDomain && (
+            nsError.code == NSURLErrorCannotConnectToHost ||
+            nsError.code == NSURLErrorNetworkConnectionLost ||
+            nsError.code == NSURLErrorTimedOut ||
+            nsError.code == NSURLErrorCannotFindHost
+        )
+        if refused {
+            return CLIError.appNotRunning("Cannot connect to Margin.app: \(error.localizedDescription)",
+                                          hint: "Start Margin.app or rerun with --launch.")
+        }
+        return CLIError.internalError("Agent request failed: \(error.localizedDescription)")
+    }
+
+    private let requestIDLock = NSLock()
+    private var currentRequestID = 1
+
+    private func nextRequestID() -> Int {
+        requestIDLock.lock()
+        defer { requestIDLock.unlock() }
+        defer { currentRequestID += 1 }
+        return currentRequestID
+    }
+}
+
+// MARK: - App launching
+
+enum AppLauncher {
+    static func launchAndWait(health: () -> AgentClient.HealthProbe, timeout: TimeInterval = 8) -> CLIError? {
+        if case .healthy = health() { return nil }
+        launch()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            if case .healthy = health() { return nil }
+        }
+        return CLIError.appNotRunning("Margin.app did not expose the agent within \(Int(timeout)) seconds.",
+                                      hint: "Start Margin.app and enable the local agent.")
+    }
+
+    static func launch() {
+        var candidates: [URL] = []
+        if let executable = Bundle.main.executablePath {
+            var url = URL(fileURLWithPath: executable)
+            for _ in 0..<3 {
+                url = url.deletingLastPathComponent()
+                let app = url.appendingPathComponent("Margin.app")
+                if FileManager.default.fileExists(atPath: app.path) { candidates.append(app) }
+            }
+        }
+        let applications = URL(fileURLWithPath: "/Applications/Margin.app")
+        if FileManager.default.fileExists(atPath: applications.path) { candidates.append(applications) }
+
+        if let app = candidates.first {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = ["-a", app.path]
+            try? process.run()
+            return
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-ga", "Margin"]
+        try? process.run()
+    }
+}
+
+// MARK: - Token handling
+
+enum TokenIO {
+    static func readStdin() throws -> String {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        guard let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            throw CLIError.invalidParams("No token was read from stdin.", hint: "Pipe a token: printf '%s' TOKEN | marginctl auth set --token-stdin")
+        }
+        return text
+    }
+
+    static func mask(_ token: String) -> String {
+        let characters = Array(token)
+        guard characters.count > 8 else { return String(repeating: "•", count: characters.count) }
+        return "\(String(characters.prefix(4)))…\(String(characters.suffix(4)))"
+    }
+}
+
+// MARK: - Keychain-quality permission check (public Security framework only)
+
+enum FileProtection {
+    /// Returns the POSIX mode of a path, or nil when unavailable.
+    static func posixMode(at path: String) -> Int16? {
+        var attributes = stat()
+        guard stat(path, &attributes) == 0 else { return nil }
+        return Int16(attributes.st_mode & 0o7777)
+    }
+}

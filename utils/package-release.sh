@@ -30,6 +30,7 @@ minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
 agent="$app/Contents/Library/LaunchAgents/$id.launcher.plist"
 program=$(plutil -extract BundleProgram raw "$agent")
 [[ $(plutil -extract Label raw "$agent") == "$id.launcher" && "$program" == Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher && -x "$app/$program" ]] || die "invalid launcher"
+[[ -x "$app/Contents/MacOS/marginctl" ]] || die "missing bundled marginctl"
 mkdir -p "$out"
 for notice in LICENSE THIRD_PARTY_NOTICES.md; do
     cmp "$notice" "$app/Contents/Resources/$notice"
