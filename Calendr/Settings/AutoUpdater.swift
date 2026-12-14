@@ -174,6 +174,7 @@ class AutoUpdater: AutoUpdating {
     private let fileProvider: FileProviding
     private let saveModalFactory: SaveModalFactory
     private let bundleInfo: BundleInfo
+    private let updatesEnabled: Bool
 
     private let updateState: AutoUpdaterState
     private let releaseState: ReleaseState
@@ -220,6 +221,7 @@ class AutoUpdater: AutoUpdating {
         networkProvider: NetworkServiceProviding,
         fileProvider: FileProviding,
         bundleInfo: BundleInfo,
+        updatesEnabled: Bool = BuildConfig.autoUpdatesEnabled,
         saveModalFactory: SaveModalFactory = AutoUpdaterSaveModalFactory()
     ) {
         self.launchServices = launchServices
@@ -229,6 +231,7 @@ class AutoUpdater: AutoUpdating {
         self.fileProvider = fileProvider
         self.saveModalFactory = saveModalFactory
         self.bundleInfo = bundleInfo
+        self.updatesEnabled = updatesEnabled
         self.updateState = AutoUpdaterState()
         self.releaseState = ReleaseState()
         self.selectedFolderURL = SelectedFolderURL()
@@ -248,6 +251,8 @@ class AutoUpdater: AutoUpdating {
     @MainActor
     func start() {
         autoCheck?.cancel()
+        // Debug builds never contact the official release channel.
+        guard updatesEnabled else { return }
 
         autoCheck = Task { [weak self] in
             while !Task.isCancelled {
@@ -266,13 +271,14 @@ class AutoUpdater: AutoUpdating {
 
     @MainActor
     func checkRelease(userInitiated: Bool) {
+        guard updatesEnabled else { return }
         Task { [weak self] in
             await self?.checkRelease(userInitiated: userInitiated)
         }
     }
 
     func checkRelease(userInitiated: Bool) async {
-        guard updateState.begin(.check) else { return }
+        guard updatesEnabled, updateState.begin(.check) else { return }
         defer { updateState.end() }
 
         do {
@@ -287,6 +293,7 @@ class AutoUpdater: AutoUpdating {
 
     @MainActor
     func downloadAndInstall() {
+        guard updatesEnabled else { return }
         Task { [weak self] in
             await self?.downloadAndInstallAsync()
         }

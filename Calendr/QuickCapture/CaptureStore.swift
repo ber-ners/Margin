@@ -45,7 +45,7 @@ final class CaptureStore: CaptureStoring {
     }
 
     static var defaultStorageURL: URL {
-        URL.applicationSupportDirectory.appending(path: "Margin/inbox.json")
+        BuildConfig.dataRootURL.appending(path: "inbox.json")
     }
 
     var items: Observable<[CaptureItem]> { changes.asObservable() }

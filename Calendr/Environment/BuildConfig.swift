@@ -26,6 +26,30 @@ enum BuildConfig {
     static let isDebug = false
     static let isUITesting = false
     #endif
+
+    // Environment values come from the active build configuration via Info.plist.
+    // Release keeps the original identifiers, data root and update channel;
+    // Debug uses its own identity so both builds can coexist without sharing data.
+    static let appName: String = info("MARGINAppName") as? String ?? "Margin"
+    static let dataDirectory: String = info("MARGINDataDirectory") as? String ?? "Margin"
+    static let urlScheme: String = info("MARGINURLScheme") as? String ?? "margin"
+    static let launcherPlistName: String =
+        (info("MARGINLauncherPlistName") as? String) ?? "io.github.ber-ners.Margin.launcher.plist"
+    static let autoUpdatesEnabled: Bool = (info("MARGINAutoUpdatesEnabled") as? Bool) ?? !isDebug
+
+    /// The single data root for every local store. Debug and Release resolve to
+    /// different directories so neither build reads, migrates or deletes the
+    /// other build's database, inbox, caches or backups.
+    static var dataRootURL: URL = {
+        let support = try! FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
+        return support.appendingPathComponent(dataDirectory, isDirectory: true)
+    }()
+
+    private static func info(_ key: String) -> Any? {
+        Bundle.main.object(forInfoDictionaryKey: key)
+    }
 }
 
 /// source: xctest-dynamic-overlay

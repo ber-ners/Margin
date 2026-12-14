@@ -30,7 +30,7 @@ final class SQLiteCaptureStore: CaptureStoring {
         self.database = database
         self.dateProvider = dateProvider
         let directory = legacyInboxURL?.deletingLastPathComponent()
-            ?? URL.applicationSupportDirectory.appending(path: "Margin")
+            ?? BuildConfig.dataRootURL
         storageURL = directory.appending(path: "captures.sqlite")
         // All stored properties must be initialized before instance methods run.
         currentItems = []
