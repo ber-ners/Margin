@@ -58,23 +58,7 @@ final class LocalDatabase {
         sqlite3_busy_timeout(handle, 5000)
         try execute("PRAGMA journal_mode = WAL")
         try execute("PRAGMA foreign_keys = ON")
-        try inTransaction { db in
-            switch try db.rows("PRAGMA user_version").first {
-            case "2": break
-            case "1": try db.migrateFocusSessions()
-            case "0": try db.migrate()
-            default: throw LocalStoreError.unsupportedSchema
-            }
-            // Additive to v2. Keep binary note data out of calendar range queries.
-            try db.execute("""
-                CREATE TABLE IF NOT EXISTS note_files (
-                    task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
-                    event_id TEXT UNIQUE REFERENCES events(id) ON DELETE CASCADE,
-                    contents BLOB NOT NULL,
-                    CHECK ((task_id IS NULL) != (event_id IS NULL))
-                )
-                """)
-        }
+        try inTransaction { db in try db.migrateToCurrentVersion() }
     }
 
     deinit { sqlite3_close_v2(handle) }
@@ -86,42 +70,23 @@ final class LocalDatabase {
             if transactionDepth > 0 {
                 guard !readOnly || transactionIsReadOnly else { return try work(self) }
                 transactionDepth += 1
-                do {
-                    let result = try work(self)
-                    transactionDepth -= 1
-                    return result
-                } catch {
-                    transactionDepth -= 1
-                    throw error
-                }
+                defer { transactionDepth -= 1 }
+                return try work(self)
             }
-            let savepoint = transactionDepth > 0
-            if savepoint {
-                try execute("SAVEPOINT margin_nested_\(transactionDepth + 1)")
-            } else {
-                try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
-                transactionIsReadOnly = readOnly
-            }
+
+            try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
+            transactionIsReadOnly = readOnly
             transactionDepth += 1
             do {
                 let result = try work(self)
+                try execute("COMMIT")
+                transactionIsReadOnly = false
                 transactionDepth -= 1
-                if savepoint {
-                    try execute("RELEASE SAVEPOINT margin_nested_\(transactionDepth + 1)")
-                } else {
-                    transactionIsReadOnly = false
-                    try execute("COMMIT")
-                }
                 return result
             } catch {
-                transactionDepth -= 1
-                if savepoint {
-                    _ = try? execute("ROLLBACK TO SAVEPOINT margin_nested_\(transactionDepth + 1)")
-                    _ = try? execute("RELEASE SAVEPOINT margin_nested_\(transactionDepth + 1)")
-                } else {
-                    transactionIsReadOnly = false
-                    _ = try? execute("ROLLBACK")
-                }
+                if sqlite3_get_autocommit(handle) == 0 { _ = try? execute("ROLLBACK") }
+                transactionIsReadOnly = false
+                transactionDepth = 0
                 throw error
             }
         }
@@ -131,8 +96,32 @@ final class LocalDatabase {
         try inTransaction(readOnly: true, work)
     }
 
-    // Each model is encoded once. Generated columns give SQLite ownership of
-    // referential integrity and indexed range lookups without duplicating state.
+    // MARK: - Schema migrations
+
+    /// Every version from an empty database through v4 is expressed as an
+    /// explicit step. Unexpected versions (including v99) are rejected so a
+    /// newer build's schema is never downgraded by an older binary.
+    private func migrateToCurrentVersion() throws {
+        while true {
+            switch try schemaVersion() {
+            case 0: try migrate()
+            case 1: try migrateFocusSessions()
+            case 2: try migrateNoteFiles()
+            case 3: try migrateCaptures()
+            case 4: return
+            default: throw LocalStoreError.unsupportedSchema
+            }
+        }
+    }
+
+    private func schemaVersion() throws -> Int {
+        guard let text = try rows("PRAGMA user_version").first else { return 0 }
+        guard let version = Int(text), (0...4).contains(version) else { throw LocalStoreError.unsupportedSchema }
+        return version
+    }
+
+    // v0 -> v4: create the original schema and every additive table in one
+    // transaction, so a partially created database is never observed.
     private func migrate() throws {
         let common = "id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL CHECK(json_extract(payload,'$.id') = id)"
         let collection = "collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL REFERENCES collections(id) ON DELETE CASCADE"
@@ -152,13 +141,27 @@ final class LocalDatabase {
         try execute("CREATE INDEX task_blocks ON blocks(task_id)")
         try execute("CREATE TABLE imported_captures (id TEXT PRIMARY KEY NOT NULL)")
         try createFocusSessions()
-        try execute("PRAGMA user_version = 2")
+        try createNoteFiles()
+        try createCaptures()
+        try execute("PRAGMA user_version = 4")
     }
 
     /// v1 -> v2: add focus tracking without touching any existing user table.
     private func migrateFocusSessions() throws {
         try createFocusSessions()
         try execute("PRAGMA user_version = 2")
+    }
+
+    /// v2 -> v3: keep binary note data out of calendar range queries.
+    private func migrateNoteFiles() throws {
+        try createNoteFiles()
+        try execute("PRAGMA user_version = 3")
+    }
+
+    /// v3 -> v4: index captures owned by Quick Capture.
+    private func migrateCaptures() throws {
+        try createCaptures()
+        try execute("PRAGMA user_version = 4")
     }
 
     private func createFocusSessions() throws {
@@ -175,16 +178,132 @@ final class LocalDatabase {
         try execute("CREATE INDEX IF NOT EXISTS focus_group ON focus_sessions(group_id)")
     }
 
+    private func createNoteFiles() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS note_files (
+                task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+                event_id TEXT UNIQUE REFERENCES events(id) ON DELETE CASCADE,
+                contents BLOB NOT NULL,
+                CHECK ((task_id IS NULL) != (event_id IS NULL))
+            )
+            """)
+    }
+
+    private func createCaptures() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS captures (
+                id TEXT PRIMARY KEY NOT NULL,
+                payload TEXT NOT NULL CHECK(json_extract(payload,'$.id') = id),
+                status TEXT AS (json_extract(payload,'$.status')) NOT NULL,
+                created_at REAL AS (json_extract(payload,'$.createdAt')) NOT NULL
+            )
+            """)
+        try execute("CREATE INDEX IF NOT EXISTS captures_status_created ON captures(status, created_at DESC)")
+    }
+
+    // MARK: - Online backup and validated restore
+
+    /// Streams a consistent copy of the live database into `destinationURL`,
+    /// publishing it only after the temporary file has been fully written.
+    func backup(to destinationURL: URL) throws {
+        let directory = destinationURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: URL(fileURLWithPath: destinationURL.path + suffix))
+        }
+        let temporary = directory.appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).tmp")
+        var installed = false
+        defer { if !installed { try? FileManager.default.removeItem(at: temporary) } }
+
+        var destination: OpaquePointer?
+        guard sqlite3_open(temporary.path, &destination) == SQLITE_OK, let destination else {
+            let reason = destination.map { String(cString: sqlite3_errmsg($0)) } ?? "Could not open backup destination"
+            sqlite3_close(destination)
+            throw LocalStoreError.database(reason)
+        }
+        do {
+            try lock.withLock { try copyDatabase(from: handle, to: destination) }
+            try query(on: destination, "PRAGMA journal_mode = DELETE", []) { _ in nil as Void? }
+        } catch {
+            sqlite3_close(destination)
+            throw error
+        }
+        sqlite3_close(destination)
+        try replaceFile(temporary, at: destinationURL)
+        installed = true
+    }
+
+    /// Verifies a snapshot before overwriting the live database, then migrates
+    /// older snapshots to the current schema inside the same backup transfer.
+    func restore(from sourceURL: URL) throws {
+        var source: OpaquePointer?
+        guard sqlite3_open_v2(sourceURL.path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let source else {
+            let reason = source.map { String(cString: sqlite3_errmsg($0)) } ?? "Could not open backup source"
+            sqlite3_close(source)
+            throw LocalStoreError.database(reason)
+        }
+        defer { sqlite3_close(source) }
+
+        let results = try query(on: source, "PRAGMA integrity_check", []) {
+            sqlite3_column_text($0, 0).map { String(cString: $0) }
+        }
+        guard results == ["ok"] else { throw LocalStoreError.database("Backup failed integrity check") }
+        let versionText: [String] = try query(on: source, "PRAGMA user_version", []) {
+            sqlite3_column_text($0, 0).map { String(cString: $0) }
+        }
+        guard let version = versionText.first.flatMap(Int.init), (1...4).contains(version) else {
+            throw LocalStoreError.unsupportedSchema
+        }
+
+        try lock.withLock {
+            try copyDatabase(from: source, to: handle)
+            try migrateToCurrentVersion()
+        }
+    }
+
+    private func copyDatabase(from source: OpaquePointer, to destination: OpaquePointer) throws {
+        guard let backup = sqlite3_backup_init(destination, "main", source, "main") else {
+            throw LocalStoreError.database(String(cString: sqlite3_errmsg(destination)))
+        }
+        defer { sqlite3_backup_finish(backup) }
+        let status = sqlite3_backup_step(backup, -1)
+        guard status == SQLITE_DONE else {
+            throw LocalStoreError.database(String(cString: sqlite3_errstr(status)))
+        }
+    }
+
+    private func replaceFile(_ temporary: URL, at destination: URL) throws {
+        let fileManager = FileManager.default
+        for suffix in ["-wal", "-shm"] {
+            _ = try? fileManager.removeItem(at: URL(fileURLWithPath: destination.path + suffix))
+        }
+        if fileManager.fileExists(atPath: destination.path) {
+            try fileManager.removeItem(at: destination)
+        }
+        try fileManager.moveItem(at: temporary, to: destination)
+    }
+
+    // Each model is encoded once. Generated columns give SQLite ownership of
+    // referential integrity and indexed range lookups without duplicating state.
     @discardableResult
     func execute(_ sql: String, _ values: [LocalSQLValue] = []) throws -> Int {
         try lock.withLock {
-            _ = try rows(sql, values)
+            _ = try query(on: handle, sql, values) { _ in nil as Void? }
             return Int(sqlite3_changes(handle))
         }
     }
 
     func rows(_ sql: String, _ values: [LocalSQLValue] = []) throws -> [String] {
         try query(sql, values) { sqlite3_column_text($0, 0).map { String(cString: $0) } }
+    }
+
+    /// (task id, block count, summed duration) grouped entirely inside SQLite.
+    func scheduleAggregates() throws -> [(String, Int, Double)] {
+        try query("SELECT task_id, COUNT(*), COALESCE(SUM(end - start), 0) FROM blocks GROUP BY task_id", []) {
+            statement in
+            guard let task = sqlite3_column_text(statement, 0) else { return nil }
+            return (String(cString: task), Int(sqlite3_column_int64(statement, 1)), sqlite3_column_double(statement, 2))
+        }
     }
 
     func noteFiles(task: Bool, id: UUID) throws -> [NoteFile] {
@@ -211,40 +330,43 @@ final class LocalDatabase {
 
     private func query<T>(_ sql: String, _ values: [LocalSQLValue],
                           read: (OpaquePointer) throws -> T?) throws -> [T] {
-        try lock.withLock {
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            func failure() -> LocalStoreError { .database(String(cString: sqlite3_errmsg(handle))) }
-            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
-            for (offset, value) in values.enumerated() {
-                let index = Int32(offset + 1)
-                let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-                let status: Int32
-                switch value {
-                case .text(let text):
-                    status = text.withCString { sqlite3_bind_text(statement, index, $0, -1, transient) }
-                case .double(let number):
-                    status = sqlite3_bind_double(statement, index, number)
-                case .int64(let number):
-                    status = sqlite3_bind_int64(statement, index, number)
-                case .data(let data):
-                    status = data.withUnsafeBytes { raw in
-                        guard let base = raw.baseAddress, raw.count <= Int32.max else { return SQLITE_TOOBIG }
-                        return sqlite3_bind_blob64(statement, index, base, sqlite3_uint64(raw.count), transient)
-                    }
-                case .null:
-                    status = sqlite3_bind_null(statement, index)
+        try lock.withLock { try query(on: handle, sql, values, read: read) }
+    }
+
+    private func query<T>(on handle: OpaquePointer, _ sql: String, _ values: [LocalSQLValue],
+                          read: (OpaquePointer) throws -> T?) throws -> [T] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        func failure() -> LocalStoreError { .database(String(cString: sqlite3_errmsg(handle))) }
+        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
+        for (offset, value) in values.enumerated() {
+            let index = Int32(offset + 1)
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            let status: Int32
+            switch value {
+            case .text(let text):
+                status = text.withCString { sqlite3_bind_text(statement, index, $0, -1, transient) }
+            case .double(let number):
+                status = sqlite3_bind_double(statement, index, number)
+            case .int64(let number):
+                status = sqlite3_bind_int64(statement, index, number)
+            case .data(let data):
+                status = data.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress, raw.count <= Int32.max else { return SQLITE_TOOBIG }
+                    return sqlite3_bind_blob64(statement, index, base, sqlite3_uint64(raw.count), transient)
                 }
-                guard status == SQLITE_OK else { throw failure() }
+            case .null:
+                status = sqlite3_bind_null(statement, index)
             }
-            var result: [T] = []
-            while true {
-                switch sqlite3_step(statement) {
-                case SQLITE_ROW:
-                    if let value = try read(statement) { result.append(value) }
-                case SQLITE_DONE: return result
-                default: throw failure()
-                }
+            guard status == SQLITE_OK else { throw failure() }
+        }
+        var result: [T] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                if let value = try read(statement) { result.append(value) }
+            case SQLITE_DONE: return result
+            default: throw failure()
             }
         }
     }

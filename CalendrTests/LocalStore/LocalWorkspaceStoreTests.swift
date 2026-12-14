@@ -1,5 +1,6 @@
 import Foundation
 import RxSwift
+import SQLite3
 import Testing
 import UserNotifications
 @testable import Calendr
@@ -20,7 +21,7 @@ struct LocalWorkspaceStoreTests {
         let store = try LocalWorkspaceStore(database: db)
         #expect(try db.rows("PRAGMA journal_mode") == ["wal"])
         #expect(try db.rows("PRAGMA foreign_keys") == ["1"])
-        #expect(try db.rows("PRAGMA user_version") == ["2"])
+        #expect(try db.rows("PRAGMA user_version") == ["4"])
         let initial = try store.collectionSnapshot()
         #expect(initial.count == 4)
         var first = try store.createTask(title: "One")
@@ -208,21 +209,28 @@ struct LocalWorkspaceStoreTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let legacyURL = folder.appendingPathComponent("v1.sqlite")
-        let legacy = try LocalDatabase(url: legacyURL)
-        let seeded = try LocalWorkspaceStore(database: legacy)
-        let preserved = try seeded.createTask(title: "Preserved")
-        try legacy.execute("DROP TABLE focus_sessions")
-        try legacy.execute("PRAGMA user_version = 1")
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: URL(fileURLWithPath: legacyURL.path + suffix))
+        }
+        let preserved = LocalTask(collectionId: UUID(), title: "Preserved", createdAt: date, updatedAt: date)
+        try createLegacyDatabase(at: legacyURL, version: 1)
+        do {
+            let legacy = try LocalDatabase(url: legacyURL)
+            try legacy.execute("INSERT INTO tasks(id,payload) VALUES (?,?)",
+                               [.text(preserved.id.uuidString),
+                                .text(try String(decoding: JSONEncoder().encode(preserved), as: UTF8.self))])
+        }
         let migrated = try LocalDatabase(url: legacyURL)
-        #expect(try migrated.rows("PRAGMA user_version") == ["2"])
+        #expect(try migrated.rows("PRAGMA user_version") == ["4"])
         let reopened = try LocalWorkspaceStore(database: migrated)
         #expect(try reopened.record(LocalTask.self, preserved.id).title == "Preserved")
         #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='table' AND name='focus_sessions'").count == 1)
         #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='index' AND name='focus_group'").count == 1)
 
-        try migrated.execute("PRAGMA user_version = 99")
-        #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: legacyURL) }
-        try migrated.execute("PRAGMA user_version = 2")
+        let futureURL = folder.appendingPathComponent("future.sqlite")
+        let future = try LocalDatabase(url: futureURL)
+        try future.execute("PRAGMA user_version = 99")
+        #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: futureURL) }
         let store = try LocalWorkspaceStore(database: migrated, now: { self.date })
         let task = try store.createTask(title: "Interval")
         #expect(throws: LocalStoreError.database("")) {
@@ -333,6 +341,35 @@ struct LocalWorkspaceStoreTests {
         #expect(center.requests.count == 51)
         #expect(center.requests[expected] == nil)
         #expect(!center.requests.values.contains { $0.content.title == "51" })
+    }
+}
+
+private func createLegacyDatabase(at url: URL, version: Int) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    for suffix in ["", "-wal", "-shm"] {
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
+    }
+    var raw: OpaquePointer?
+    try withUnsafeMutablePointer(to: &raw) { pointer in
+        guard sqlite3_open(url.path, pointer) == SQLITE_OK, let db = pointer.pointee else {
+            throw LocalStoreError.database("Could not create legacy fixture")
+        }
+        defer { sqlite3_close(db) }
+        func run(_ sql: String) throws {
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                throw LocalStoreError.database(String(cString: sqlite3_errmsg(db)))
+            }
+        }
+        try run("PRAGMA journal_mode = DELETE")
+        try run("PRAGMA user_version = \(version)")
+        try run("CREATE TABLE collections (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)")
+        try run("CREATE TABLE tasks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL)")
+        try run("CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, task_id TEXT AS (json_extract(payload,'$.taskId')) NOT NULL, start REAL AS (json_extract(payload,'$.startDate')) NOT NULL, end REAL AS (json_extract(payload,'$.endDate')) NOT NULL CHECK(end > start))")
+        try run("CREATE TABLE events (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL, start REAL AS (json_extract(payload,'$.startDate')) NOT NULL, end REAL AS (json_extract(payload,'$.endDate')) NOT NULL)")
+        try run("CREATE TABLE imported_captures (id TEXT PRIMARY KEY NOT NULL)")
+        try run("CREATE INDEX block_range ON blocks(end, start)")
+        try run("CREATE INDEX event_range ON events(end, start)")
+        try run("CREATE INDEX task_blocks ON blocks(task_id)")
     }
 }
 
