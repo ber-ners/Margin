@@ -1,0 +1,167 @@
+//
+//  LocalNotificationSchedulerTests.swift
+//  CalendrTests
+//
+//  Deterministic scheduler coverage: sub-second ceilings, SQL completion
+//  filtering before LIMIT, and system notification observation.
+//
+
+import AppKit
+import Foundation
+import Testing
+import UserNotifications
+@testable import Calendr
+
+@Suite("Local Notification Scheduler")
+@MainActor
+struct LocalNotificationSchedulerTests {
+
+    private let date = Date.make(year: 2026, month: 12, day: 15, hour: 9)
+
+    private func makeStore() throws -> LocalWorkspaceStore {
+        try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { self.date })
+    }
+
+    private func makeScheduler(
+        store: LocalWorkspaceStoring,
+        center: PendingLocalNotificationScheduling,
+        dateProvider: DateProviding,
+        notificationCenter: NotificationCenter? = nil,
+        appNotificationCenter: NotificationCenter? = nil
+    ) -> LocalNotificationScheduler {
+        LocalNotificationScheduler(
+            notifications: MockLocalNotificationProvider(),
+            store: store,
+            dateProvider: dateProvider,
+            center: center,
+            notificationCenter: notificationCenter ?? NSWorkspace.shared.notificationCenter,
+            appNotificationCenter: appNotificationCenter ?? .default
+        )
+    }
+
+    @Test func subSecondAlertRoundsUpToFutureSecond() async throws {
+        let now = date.addingTimeInterval(100.75)
+        let store = try makeStore()
+        let task = try store.createTask(title: "Soon")
+        let alertDate = now.addingTimeInterval(0.25)
+        _ = try store.createTimeBlock(taskId: task.id, startDate: alertDate, endDate: alertDate + 60, alertOffset: 0)
+        let center = TestNotificationCenter()
+        let scheduler = makeScheduler(
+            store: store,
+            center: center,
+            dateProvider: MockDateProvider(now: now)
+        )
+
+        await scheduler.refresh()
+
+        let request = try #require(center.requests.first?.value)
+        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
+        let expected = Date(timeIntervalSinceReferenceDate: ceil(alertDate.timeIntervalSinceReferenceDate))
+        #expect(expected > now)
+        #expect(trigger.nextTriggerDate() == expected)
+    }
+
+    @Test func completedBlocksDoNotCrowdOutActiveAlerts() async throws {
+        let store = try makeStore()
+        let task = try store.createTask(title: "Active")
+        let completedTask = try store.createTask(title: "Done")
+        var completedBlocks: [LocalTimeBlock] = []
+        for i in 0..<60 {
+            let instant = date.addingTimeInterval(Double(i + 1))
+            let block = try store.createTimeBlock(taskId: completedTask.id, startDate: instant, endDate: instant + 30, alertOffset: 0)
+            completedBlocks.append(block)
+        }
+        try store.setTaskCompleted(id: completedTask.id, completed: true, at: date)
+        _ = try completedBlocks.last.map { block in
+            var value = block
+            value.isCompleted = true
+            try store.save(value)
+        }
+        var activeBlocks: [LocalTimeBlock] = []
+        for i in 0..<10 {
+            let instant = date.addingTimeInterval(Double(i + 100))
+            activeBlocks.append(try store.createTimeBlock(taskId: task.id, startDate: instant, endDate: instant + 30, alertOffset: 0))
+        }
+
+        let alerts = try store.upcomingAlerts(after: date, through: date + 48 * 3600)
+        #expect(alerts.count == 10)
+        #expect(alerts.allSatisfy { $0.title == "Active" })
+
+        let center = TestNotificationCenter()
+        let scheduler = makeScheduler(store: store, center: center, dateProvider: MockDateProvider(now: date))
+        await scheduler.refresh()
+        #expect(Set(center.requests.keys) == Set(activeBlocks.map { LocalWorkspaceAlert.prefix + "block." + $0.id.uuidString }))
+    }
+
+    @Test func defaultSchedulerObservesSharedWorkspaceCenterAndCustomCenter() async throws {
+        let store = try makeStore()
+        let task = try store.createTask(title: "Wake")
+        let instant = date.addingTimeInterval(60)
+        let block = try store.createTimeBlock(taskId: task.id, startDate: instant, endDate: instant + 60, alertOffset: 0)
+        let expectedId = LocalWorkspaceAlert.prefix + "block." + block.id.uuidString
+        let center = TestNotificationCenter()
+        let scheduler = makeScheduler(store: store, center: center, dateProvider: MockDateProvider(now: date))
+        await scheduler.start()
+        #expect(center.requests[expectedId] != nil)
+
+        center.requests.removeAll()
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(center.requests[expectedId] != nil)
+
+        let customStore = try makeStore()
+        let customTask = try customStore.createTask(title: "Custom")
+        let customBlock = try customStore.createTimeBlock(taskId: customTask.id, startDate: instant, endDate: instant + 60, alertOffset: 0)
+        let customExpectedId = LocalWorkspaceAlert.prefix + "block." + customBlock.id.uuidString
+        let customCenter = TestNotificationCenter()
+        let workspaceCenter = NotificationCenter()
+        let customScheduler = makeScheduler(
+            store: customStore,
+            center: customCenter,
+            dateProvider: MockDateProvider(now: date),
+            notificationCenter: workspaceCenter
+        )
+        await customScheduler.start()
+        customCenter.requests.removeAll()
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(customCenter.requests[customExpectedId] != nil)
+
+        NotificationCenter.default.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(customCenter.requests.count == 1)
+    }
+
+    @Test func timeZoneChangeTriggersReconciliation() async throws {
+        let store = try makeStore()
+        let task = try store.createTask(title: "Time Zone")
+        let instant = date.addingTimeInterval(60)
+        let block = try store.createTimeBlock(taskId: task.id, startDate: instant, endDate: instant + 60, alertOffset: 0)
+        let expectedId = LocalWorkspaceAlert.prefix + "block." + block.id.uuidString
+        let center = TestNotificationCenter()
+        let appCenter = NotificationCenter()
+        let scheduler = makeScheduler(
+            store: store,
+            center: center,
+            dateProvider: MockDateProvider(now: date),
+            notificationCenter: NotificationCenter(),
+            appNotificationCenter: appCenter
+        )
+        await scheduler.start()
+        center.requests.removeAll()
+
+        appCenter.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(center.requests[expectedId] != nil)
+    }
+}
+
+private final class TestNotificationCenter: PendingLocalNotificationScheduling {
+    var requests: [String: UNNotificationRequest] = [:]
+
+    func pendingNotificationRequests() async -> [UNNotificationRequest] { Array(requests.values) }
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
+        for id in identifiers { requests.removeValue(forKey: id) }
+    }
+    func add(_ request: UNNotificationRequest) async throws { requests[request.identifier] = request }
+}
