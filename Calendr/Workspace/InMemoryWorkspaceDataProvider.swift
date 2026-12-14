@@ -16,12 +16,17 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
     private let tasksSubject: BehaviorSubject<[WorkspaceTaskItem]>
     private let timeBlocksSubject: BehaviorSubject<[WorkspaceTimeBlockItem]>
     private let eventsSubject: BehaviorSubject<[WorkspaceCalendarEventItem]>
+    private let persistenceErrorSubject = PublishSubject<Error>()
     private let lock = NSLock()
     // A synchronous calendar subscriber can request attachments while the
     // schedule lock is held by the publisher. File access never publishes.
     private let filesLock = NSLock()
     private var taskFiles: [UUID: [NoteFile]] = [:]
     private var eventFiles: [UUID: [NoteFile]] = [:]
+
+    var persistenceErrors: Observable<Error> { persistenceErrorSubject.asObservable() }
+
+    func reportPersistenceError(_ error: Error) { persistenceErrorSubject.onNext(error) }
 
     func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] {
         filesLock.withLock {
@@ -37,13 +42,13 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         switch item {
         case .timeBlock(let block):
             if let files = edit.files { filesLock.withLock { taskFiles[block.taskId] = files } }
-            updateTask(id: block.taskId, title: edit.title, notes: edit.notes ?? "", listId: edit.listId, dueDate: nil)
-            moveOrResizeTimeBlock(id: block.id, startDate: edit.start, endDate: edit.end)
-            updateTimeBlockAlert(id: block.id, alertOffset: edit.alert)
+            try tryUpdateTask(id: block.taskId, title: edit.title, notes: edit.notes ?? "", listId: edit.listId, dueDate: nil)
+            try tryMoveOrResizeTimeBlock(id: block.id, startDate: edit.start, endDate: edit.end)
+            try tryUpdateTimeBlockAlert(id: block.id, alertOffset: edit.alert)
         case .event(let event):
             if let files = edit.files { filesLock.withLock { eventFiles[event.id] = files } }
-            updateEvent(id: event.id, title: edit.title, listId: edit.listId, startDate: edit.start,
-                        endDate: edit.end, notes: edit.notes ?? "", alertOffset: .some(edit.alert))
+            try tryUpdateEvent(id: event.id, title: edit.title, listId: edit.listId, startDate: edit.start,
+                               endDate: edit.end, notes: edit.notes ?? "", alertOffset: .some(edit.alert))
         case .focusSession: throw LocalStoreError.unsupportedEdit
         }
     }
@@ -74,10 +79,12 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         ]
     }
 
+    // MARK: - Lists
+
     @discardableResult
-    func createList(title: String, colorHex: String) -> WorkspaceListItem {
-        lock.withLock {
-            var current = (try? listsSubject.value()) ?? []
+    func tryCreateList(title: String, colorHex: String) throws -> WorkspaceListItem {
+        try lock.withLock {
+            var current = try listsSubject.value()
             let item = WorkspaceListItem(
                 id: UUID(),
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -91,10 +98,10 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func updateList(id: UUID, title: String?, colorHex: String?) {
-        lock.withLock {
-            var current = (try? listsSubject.value()) ?? []
-            guard let idx = current.firstIndex(where: { $0.id == id }) else { return }
+    func tryUpdateList(id: UUID, title: String?, colorHex: String?) throws {
+        try lock.withLock {
+            var current = try listsSubject.value()
+            guard let idx = current.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             if let title { current[idx].title = title }
             if let colorHex { current[idx].colorHex = colorHex }
             listsSubject.onNext(current)
@@ -116,14 +123,16 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func deleteList(id: UUID) {
-        lock.withLock {
-            var currentLists = (try? listsSubject.value()) ?? []
-            guard currentLists.count > 1, let fallback = currentLists.first(where: { $0.id != id }) else { return }
+    func tryDeleteList(id: UUID) throws {
+        try lock.withLock {
+            var currentLists = try listsSubject.value()
+            guard currentLists.count > 1, let fallback = currentLists.first(where: { $0.id != id }) else {
+                throw LocalStoreError.invalidCollection
+            }
             currentLists.removeAll { $0.id == id }
             listsSubject.onNext(currentLists)
 
-            var currentTasks = (try? tasksSubject.value()) ?? []
+            var currentTasks = try tasksSubject.value()
             for i in currentTasks.indices where currentTasks[i].listId == id {
                 currentTasks[i].listId = fallback.id
             }
@@ -131,12 +140,14 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
+    // MARK: - Tasks
+
     @discardableResult
-    func createTask(title: String, listId: UUID?, dueDate: Date?) -> WorkspaceTaskItem {
-        lock.withLock {
-            let currentLists = (try? listsSubject.value()) ?? []
-            let resolvedListId = listId ?? currentLists.first(where: \.isDefault)?.id ?? currentLists.first!.id
-            var currentTasks = (try? tasksSubject.value()) ?? []
+    func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem {
+        try lock.withLock {
+            let currentLists = try listsSubject.value()
+            let resolvedListId = try Self.resolveListId(listId, in: currentLists)
+            var currentTasks = try tasksSubject.value()
             let minOrder = currentTasks.map(\.sortOrder).min() ?? 1
             let task = WorkspaceTaskItem(
                 id: UUID(),
@@ -156,15 +167,15 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func updateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) {
-        lock.withLock {
-            var currentTasks = (try? tasksSubject.value()) ?? []
-            guard let idx = currentTasks.firstIndex(where: { $0.id == id }) else { return }
+    func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws {
+        try lock.withLock {
+            var currentTasks = try tasksSubject.value()
+            guard let idx = currentTasks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             if let title { currentTasks[idx].title = title }
             if let notes { currentTasks[idx].notes = notes }
             if let listId { currentTasks[idx].listId = listId }
             if let dueDate { currentTasks[idx].dueDate = dueDate }
-            let blocks = (try? timeBlocksSubject.value()) ?? []
+            let blocks = try timeBlocksSubject.value()
             var updatedBlocks = blocks
             for bIdx in updatedBlocks.indices where updatedBlocks[bIdx].taskId == id {
                 updatedBlocks[bIdx].title = currentTasks[idx].title
@@ -178,31 +189,14 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func setTimeBlockCompleted(id: UUID, isCompleted: Bool) {
-        lock.withLock {
-            var blocks = (try? timeBlocksSubject.value()) ?? []
-            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { return }
-            let taskId = blocks[idx].taskId
-            blocks[idx].isCompleted = isCompleted
-            let allDone = blocks.filter { $0.taskId == taskId }.allSatisfy(\.isCompleted)
-            timeBlocksSubject.onNext(blocks)
-
-            var tasks = (try? tasksSubject.value()) ?? []
-            if let t = tasks.firstIndex(where: { $0.id == taskId }) {
-                tasks[t].isCompleted = allDone
-                tasksSubject.onNext(tasks)
-            }
-        }
-    }
-
-    func setTaskCompleted(id: UUID, isCompleted: Bool) {
-        lock.withLock {
-            var currentTasks = (try? tasksSubject.value()) ?? []
-            guard let idx = currentTasks.firstIndex(where: { $0.id == id }) else { return }
+    func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws {
+        try lock.withLock {
+            var currentTasks = try tasksSubject.value()
+            guard let idx = currentTasks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             currentTasks[idx].isCompleted = isCompleted
             tasksSubject.onNext(currentTasks)
 
-            var blocks = (try? timeBlocksSubject.value()) ?? []
+            var blocks = try timeBlocksSubject.value()
             for i in blocks.indices where blocks[i].taskId == id {
                 blocks[i].isCompleted = isCompleted
             }
@@ -210,9 +204,26 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func reorderTasks(orderedIds: [UUID]) {
-        lock.withLock {
-            var currentTasks = (try? tasksSubject.value()) ?? []
+    func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
+        try lock.withLock {
+            var blocks = try timeBlocksSubject.value()
+            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
+            let taskId = blocks[idx].taskId
+            blocks[idx].isCompleted = isCompleted
+            let allDone = blocks.filter { $0.taskId == taskId }.allSatisfy(\.isCompleted)
+            timeBlocksSubject.onNext(blocks)
+
+            var tasks = try tasksSubject.value()
+            if let t = tasks.firstIndex(where: { $0.id == taskId }) {
+                tasks[t].isCompleted = allDone
+                tasksSubject.onNext(tasks)
+            }
+        }
+    }
+
+    func tryReorderTasks(orderedIds: [UUID]) throws {
+        try lock.withLock {
+            var currentTasks = try tasksSubject.value()
             let rank = Dictionary(uniqueKeysWithValues: orderedIds.enumerated().map { ($1, $0) })
             for i in currentTasks.indices {
                 if let newRank = rank[currentTasks[i].id] {
@@ -224,36 +235,36 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func deleteTask(id: UUID) {
-        lock.withLock {
-            var currentTasks = (try? tasksSubject.value()) ?? []
+    func tryDeleteTask(id: UUID) throws {
+        try lock.withLock {
+            var currentTasks = try tasksSubject.value()
+            guard currentTasks.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             filesLock.withLock { taskFiles[id] = nil }
             currentTasks.removeAll { $0.id == id }
             tasksSubject.onNext(currentTasks)
 
-            var blocks = (try? timeBlocksSubject.value()) ?? []
+            var blocks = try timeBlocksSubject.value()
             blocks.removeAll { $0.taskId == id }
             timeBlocksSubject.onNext(blocks)
         }
     }
 
+    // MARK: - Time blocks
+
     @discardableResult
-    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
-        lock.withLock {
-            let currentTasks = (try? tasksSubject.value()) ?? []
-            guard let task = currentTasks.first(where: { $0.id == taskId }) else { return nil }
-            let block = WorkspaceTimeBlockItem(
-                id: UUID(),
-                taskId: taskId,
-                listId: task.listId,
-                title: task.title,
-                startDate: startDate,
-                endDate: max(startDate.addingTimeInterval(300), endDate),
-                isCompleted: task.isCompleted,
-                notes: task.notes,
-                alertOffset: alertOffset
-            )
-            var blocks = (try? timeBlocksSubject.value()) ?? []
+    func tryCreateTimeBlock(
+        taskId: UUID,
+        startDate: Date,
+        endDate: Date,
+        alertOffset: TimeInterval? = nil
+    ) throws -> WorkspaceTimeBlockItem {
+        try lock.withLock {
+            let currentTasks = try tasksSubject.value()
+            guard let task = currentTasks.first(where: { $0.id == taskId }) else { throw LocalStoreError.missingRecord }
+            let block = Self.makeBlock(task: task, draft: WorkspaceTimeBlockDraft(
+                taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: alertOffset
+            ))
+            var blocks = try timeBlocksSubject.value()
             blocks.append(block)
             timeBlocksSubject.onNext(blocks)
             tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
@@ -261,50 +272,86 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func restoreTimeBlock(_ block: WorkspaceTimeBlockItem) {
-        lock.withLock {
-            var blocks = (try? timeBlocksSubject.value()) ?? []
-            guard !blocks.contains(where: { $0.id == block.id }) else { return }
+    @discardableResult
+    func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem] {
+        try lock.withLock {
+            guard !drafts.isEmpty else { return [] }
+            let currentTasks = try tasksSubject.value()
+            let tasksById = Dictionary(uniqueKeysWithValues: currentTasks.map { ($0.id, $0) })
+            // Validate the entire batch before publishing anything.
+            let newBlocks = try drafts.map { draft -> WorkspaceTimeBlockItem in
+                guard let task = tasksById[draft.taskId] else { throw LocalStoreError.missingRecord }
+                return Self.makeBlock(task: task, draft: draft)
+            }
+            var blocks = try timeBlocksSubject.value()
+            blocks.append(contentsOf: newBlocks)
+            timeBlocksSubject.onNext(blocks)
+            tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
+            return newBlocks
+        }
+    }
+
+    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws {
+        try lock.withLock {
+            var blocks = try timeBlocksSubject.value()
+            guard !blocks.contains(where: { $0.id == block.id }) else { throw LocalStoreError.database("duplicate time block") }
             blocks.append(block)
             timeBlocksSubject.onNext(blocks)
-            let currentTasks = (try? tasksSubject.value()) ?? []
+            let currentTasks = try tasksSubject.value()
             tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
         }
     }
 
-    func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) {
-        lock.withLock {
-            var blocks = (try? timeBlocksSubject.value()) ?? []
-            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { return }
+    func tryMoveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws {
+        try lock.withLock {
+            var blocks = try timeBlocksSubject.value()
+            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             blocks[idx].startDate = startDate
             blocks[idx].endDate = max(startDate.addingTimeInterval(300), endDate)
             timeBlocksSubject.onNext(blocks)
-            let currentTasks = (try? tasksSubject.value()) ?? []
+            let currentTasks = try tasksSubject.value()
             tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
         }
     }
 
-    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) {
-        lock.withLock {
-            var blocks = (try? timeBlocksSubject.value()) ?? []
-            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { return }
+    func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws {
+        try lock.withLock {
+            var blocks = try timeBlocksSubject.value()
+            guard let idx = blocks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             blocks[idx].alertOffset = alertOffset
             timeBlocksSubject.onNext(blocks)
         }
     }
 
-    func deleteTimeBlock(id: UUID) {
-        lock.withLock {
-            var blocks = (try? timeBlocksSubject.value()) ?? []
+    func tryDeleteTimeBlock(id: UUID) throws {
+        try lock.withLock {
+            var blocks = try timeBlocksSubject.value()
+            guard blocks.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             blocks.removeAll { $0.id == id }
             timeBlocksSubject.onNext(blocks)
-            let currentTasks = (try? tasksSubject.value()) ?? []
+            let currentTasks = try tasksSubject.value()
             tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
         }
     }
 
+    private static func makeBlock(task: WorkspaceTaskItem, draft: WorkspaceTimeBlockDraft) -> WorkspaceTimeBlockItem {
+        WorkspaceTimeBlockItem(
+            id: UUID(),
+            taskId: draft.taskId,
+            listId: task.listId,
+            title: task.title,
+            startDate: draft.startDate,
+            endDate: max(draft.startDate.addingTimeInterval(300), draft.endDate),
+            isCompleted: task.isCompleted,
+            notes: task.notes,
+            alertOffset: draft.alertOffset
+        )
+    }
+
+    // MARK: - Events
+
     @discardableResult
-    func createEvent(
+    func tryCreateEvent(
         title: String,
         listId: UUID?,
         startDate: Date,
@@ -312,10 +359,10 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         isAllDay: Bool,
         notes: String?,
         alertOffset: TimeInterval? = nil
-    ) -> WorkspaceCalendarEventItem {
-        lock.withLock {
-            let currentLists = (try? listsSubject.value()) ?? []
-            let resolvedListId = listId ?? currentLists.first(where: \.isDefault)?.id ?? currentLists.first!.id
+    ) throws -> WorkspaceCalendarEventItem {
+        try lock.withLock {
+            let currentLists = try listsSubject.value()
+            let resolvedListId = try Self.resolveListId(listId, in: currentLists)
             let event = WorkspaceCalendarEventItem(
                 id: UUID(),
                 listId: resolvedListId,
@@ -328,24 +375,24 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
                 notes: notes,
                 alertOffset: alertOffset
             )
-            var current = (try? eventsSubject.value()) ?? []
+            var current = try eventsSubject.value()
             current.append(event)
             eventsSubject.onNext(current)
             return event
         }
     }
 
-    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
-        lock.withLock {
-            var current = (try? eventsSubject.value()) ?? []
-            guard !current.contains(where: { $0.id == event.id }) else { return }
+    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws {
+        try lock.withLock {
+            var current = try eventsSubject.value()
+            guard !current.contains(where: { $0.id == event.id }) else { throw LocalStoreError.database("duplicate event") }
             filesLock.withLock { eventFiles[event.id] = files }
             current.append(event)
             eventsSubject.onNext(current)
         }
     }
 
-    func updateEvent(
+    func tryUpdateEvent(
         id: UUID,
         title: String?,
         listId: UUID?,
@@ -353,10 +400,10 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         endDate: Date?,
         notes: String?,
         alertOffset: TimeInterval?? = nil
-    ) {
-        lock.withLock {
-            var current = (try? eventsSubject.value()) ?? []
-            guard let idx = current.firstIndex(where: { $0.id == id }) else { return }
+    ) throws {
+        try lock.withLock {
+            var current = try eventsSubject.value()
+            guard let idx = current.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             if let title { current[idx].title = title }
             if let listId { current[idx].listId = listId }
             if let startDate { current[idx].startDate = startDate }
@@ -367,14 +414,17 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func deleteEvent(id: UUID) {
-        lock.withLock {
+    func tryDeleteEvent(id: UUID) throws {
+        try lock.withLock {
+            var current = try eventsSubject.value()
+            guard current.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
             filesLock.withLock { eventFiles[id] = nil }
-            var current = (try? eventsSubject.value()) ?? []
             current.removeAll { $0.id == id }
             eventsSubject.onNext(current)
         }
     }
+
+    // MARK: - Point reads
 
     func timeBlock(id: UUID) -> WorkspaceTimeBlockItem? {
         lock.withLock {
@@ -392,6 +442,17 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
             }
             return nil
         }
+    }
+
+    private static func resolveListId(_ id: UUID?, in lists: [WorkspaceListItem]) throws -> UUID {
+        if let id {
+            guard lists.contains(where: { $0.id == id }) else { throw LocalStoreError.invalidCollection }
+            return id
+        }
+        guard let list = lists.first(where: \.isDefault) ?? lists.first else {
+            throw LocalStoreError.invalidCollection
+        }
+        return list.id
     }
 
     private static func recomputeSummaries(

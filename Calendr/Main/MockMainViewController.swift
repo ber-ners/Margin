@@ -81,12 +81,12 @@ private final class MockFocusStore: FocusStoring, FocusRecording {
     func delete(id: UUID) throws {}
 
     @discardableResult
-    func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) -> UUID { UUID() }
-    func pause(sessionId: UUID, at date: Date) {}
-    func resume(sessionId: UUID, at date: Date) {}
-    func stop(sessionId: UUID, at date: Date) {}
+    func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) throws -> UUID { UUID() }
+    func pause(sessionId: UUID, at date: Date) throws {}
+    func resume(sessionId: UUID, at date: Date) throws {}
+    func stop(sessionId: UUID, at date: Date) throws {}
     @discardableResult
-    func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) -> UUID { UUID() }
+    func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID { UUID() }
 }
 
 /// Empty analytics snapshot so the workspace can open under UI testing without

@@ -62,7 +62,15 @@ final class WorkspaceViewModel {
     let undoManager: UndoManager
     private let focusStore: FocusStoring?
 
+    private let persistenceErrorSubject = PublishSubject<Error>()
+    let persistenceErrors: Observable<Error>
     private let disposeBag = DisposeBag()
+
+    /// Synchronous snapshots of provider streams. The provider may deliver on a
+    /// different scheduler, so reordering never subscribes to a cold observable
+    /// and silently reads `nil`.
+    private var cachedTasks: [WorkspaceTaskItem] = []
+    private var cachedTimeBlocks: [WorkspaceTimeBlockItem] = []
 
     init(
         dataProvider: WorkspaceDataProviding,
@@ -78,6 +86,10 @@ final class WorkspaceViewModel {
         self.dateProvider = dateProvider
         self.undoManager = undoManager
         self.focusStore = focusStore
+        self.persistenceErrors = Observable.merge(
+            dataProvider.persistenceErrors,
+            persistenceErrorSubject.asObservable()
+        )
         self.workspaceAppearance = workspaceAppearance.share(replay: 1)
         self.workspaceGlassOpacity = workspaceGlassOpacity.share(replay: 1)
         self.undoManager.groupsByEvent = false
@@ -87,7 +99,7 @@ final class WorkspaceViewModel {
 
         let calendarObs = dateProvider.calendarUpdated.startWith(dateProvider.calendar).share(replay: 1)
 
-        lists = dataProvider.lists
+        self.lists = dataProvider.lists
             .map { lists in
                 lists.sorted { $0.isPinned != $1.isPinned ? $0.isPinned : $0.sortOrder < $1.sortOrder }
             }
@@ -317,6 +329,28 @@ final class WorkspaceViewModel {
         .distinctUntilChanged()
         .observe(on: scheduler)
         .share(replay: 1)
+
+        dataProvider.tasks
+            .subscribe(onNext: { [weak self] in self?.cachedTasks = $0 })
+            .disposed(by: disposeBag)
+        dataProvider.timeBlocks
+            .subscribe(onNext: { [weak self] in self?.cachedTimeBlocks = $0 })
+            .disposed(by: disposeBag)
+    }
+
+    /// Records a failed mutation without touching undo state or selection.
+    func reportPersistenceError(_ error: Error) {
+        persistenceErrorSubject.onNext(error)
+    }
+
+    private func reportWriteFailure(_ error: Error) {
+        NSLog("Margin workspace write failed: %@", error.localizedDescription)
+        persistenceErrorSubject.onNext(error)
+    }
+
+    private func performWrite(_ write: () throws -> Void) {
+        do { try write() }
+        catch { reportWriteFailure(error) }
     }
 
     // MARK: - Navigation
@@ -394,26 +428,37 @@ final class WorkspaceViewModel {
         let listId = try? selectedListFilterId.value()
         let bucket = (try? selectedBucket.value()) ?? .inbox
         let dueDate: Date? = bucket == .today ? dateProvider.calendar.startOfDay(for: dateProvider.now) : nil
-        return dataProvider.createTask(title: trimmed, listId: listId, dueDate: dueDate)
+        do {
+            return try dataProvider.tryCreateTask(title: trimmed, listId: listId, dueDate: dueDate)
+        } catch {
+            reportWriteFailure(error)
+            return nil
+        }
     }
 
     func renameTask(id: UUID, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        dataProvider.updateTask(id: id, title: trimmed, notes: nil, listId: nil, dueDate: nil)
+        performWrite {
+            try dataProvider.tryUpdateTask(id: id, title: trimmed, notes: nil, listId: nil, dueDate: nil)
+        }
     }
 
     func toggleSessionCompleted(_ block: WorkspaceTimeBlockItem) {
-        dataProvider.setTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+        performWrite {
+            try dataProvider.trySetTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+        }
     }
 
     func toggleTaskCompleted(id: UUID, isCompleted: Bool) {
-        dataProvider.setTaskCompleted(id: id, isCompleted: isCompleted)
+        performWrite {
+            try dataProvider.trySetTaskCompleted(id: id, isCompleted: isCompleted)
+        }
     }
 
     func reorderVisibleTasks(movingIds: [UUID], beforeTargetId targetId: UUID?) {
-        let tasks = (try? dataProvider.tasks.firstValue()) ?? []
-        let blocks = (try? dataProvider.timeBlocks.firstValue()) ?? []
+        let tasks = cachedTasks
+        let blocks = cachedTimeBlocks
         let visible = Self.filterAndSortSidebarTasks(
             tasks: tasks,
             blocks: blocks,
@@ -432,7 +477,7 @@ final class WorkspaceViewModel {
         } else {
             ids.append(contentsOf: moved)
         }
-        dataProvider.reorderTasks(orderedIds: ids)
+        performWrite { try dataProvider.tryReorderTasks(orderedIds: ids) }
     }
 
     static func filterAndSortSidebarTasks(
@@ -503,11 +548,11 @@ final class WorkspaceViewModel {
     func createList(title: String, colorHex: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        dataProvider.createList(title: trimmed, colorHex: colorHex)
+        performWrite { _ = try dataProvider.tryCreateList(title: trimmed, colorHex: colorHex) }
     }
 
     func updateList(id: UUID, title: String?, colorHex: String?) {
-        dataProvider.updateList(id: id, title: title, colorHex: colorHex)
+        performWrite { try dataProvider.tryUpdateList(id: id, title: title, colorHex: colorHex) }
     }
 
     // A nil insertion index toggles the pin. Dragging only reorders within a section.
@@ -530,10 +575,16 @@ final class WorkspaceViewModel {
     }
 
     func deleteList(id: UUID) {
+        do {
+            try dataProvider.tryDeleteList(id: id)
+        } catch {
+            reportWriteFailure(error)
+            return
+        }
+        // Only clear selection after the list is actually gone.
         if (try? selectedListFilterId.value()) == id {
             selectedListFilterId.onNext(nil)
         }
-        dataProvider.deleteList(id: id)
     }
 
     // MARK: - Time Blocking & Undoable Calendar Actions
@@ -562,16 +613,22 @@ final class WorkspaceViewModel {
 
     func scheduleBlocks(_ plan: [WorkspaceTimeBlockItem]) -> [WorkspaceTimeBlockItem] {
         guard !plan.isEmpty else { return [] }
-        var created: [WorkspaceTimeBlockItem] = []
-        for slot in plan {
-            guard let block = dataProvider.createTimeBlock(
-                taskId: slot.taskId, startDate: slot.startDate, endDate: slot.endDate, alertOffset: slot.alertOffset
-            ) else {
-                for previous in created { dataProvider.deleteTimeBlock(id: previous.id) }
-                return []
-            }
-            created.append(block)
+        // Drafts carry no fabricated identity: the provider persists the whole
+        // batch atomically and returns the real rows.
+        let drafts = plan.map {
+            WorkspaceTimeBlockDraft(
+                taskId: $0.taskId, startDate: $0.startDate,
+                endDate: $0.endDate, alertOffset: $0.alertOffset
+            )
         }
+        let created: [WorkspaceTimeBlockItem]
+        do {
+            created = try dataProvider.tryCreateTimeBlocks(drafts)
+        } catch {
+            reportWriteFailure(error)
+            return []
+        }
+        guard created.count == plan.count else { return [] }
         withUndoStep(named: Strings.Workspace.dropMode) {
             for block in created { registerUndoSchedule(block) }
         }
@@ -582,12 +639,16 @@ final class WorkspaceViewModel {
     @discardableResult
     func scheduleTask(taskId: UUID, startDate: Date, duration: TimeInterval = 3600, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
         let endDate = startDate.addingTimeInterval(max(300, duration))
-        guard let created = dataProvider.createTimeBlock(
-            taskId: taskId,
-            startDate: startDate,
-            endDate: endDate,
-            alertOffset: alertOffset
-        ) else {
+        let created: WorkspaceTimeBlockItem
+        do {
+            created = try dataProvider.tryCreateTimeBlock(
+                taskId: taskId,
+                startDate: startDate,
+                endDate: endDate,
+                alertOffset: alertOffset
+            )
+        } catch {
+            reportWriteFailure(error)
             return nil
         }
         withUndoStep(named: Strings.undoScheduleTask) {
@@ -604,7 +665,8 @@ final class WorkspaceViewModel {
 
         switch item {
         case .timeBlock(let block):
-            dataProvider.moveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate)
+            do { try dataProvider.tryMoveOrResizeTimeBlock(id: block.id, startDate: startDate, endDate: endDate) }
+            catch { reportWriteFailure(error); return }
             withUndoStep(named: Strings.undoAdjustTimeBlock) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.moveOrResize(item: .timeBlock(WorkspaceTimeBlockItem(
@@ -622,7 +684,10 @@ final class WorkspaceViewModel {
             }
 
         case .event(let event):
-            dataProvider.updateEvent(id: event.id, title: nil, listId: nil, startDate: startDate, endDate: endDate, notes: nil, alertOffset: nil)
+            do {
+                try dataProvider.tryUpdateEvent(id: event.id, title: nil, listId: nil, startDate: startDate,
+                                                endDate: endDate, notes: nil, alertOffset: nil)
+            } catch { reportWriteFailure(error); return }
             withUndoStep(named: Strings.undoAdjustEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.moveOrResize(item: .event(WorkspaceCalendarEventItem(
@@ -647,7 +712,8 @@ final class WorkspaceViewModel {
 
     func unscheduleTimeBlock(blockId: UUID) {
         guard let existing = dataProvider.timeBlock(id: blockId) else { return }
-        dataProvider.deleteTimeBlock(id: blockId)
+        do { try dataProvider.tryDeleteTimeBlock(id: blockId) }
+        catch { reportWriteFailure(error); return }
         withUndoStep(named: Strings.undoUnscheduleTask) {
             undoManager.registerUndo(withTarget: self) { target in
                 target.restoreTimeBlockWithUndo(existing)
@@ -665,15 +731,21 @@ final class WorkspaceViewModel {
     ) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let created = dataProvider.createEvent(
-            title: trimmed,
-            listId: listId ?? (try? selectedListFilterId.value()),
-            startDate: startDate,
-            endDate: endDate,
-            isAllDay: false,
-            notes: notes,
-            alertOffset: alertOffset
-        )
+        let created: WorkspaceCalendarEventItem
+        do {
+            created = try dataProvider.tryCreateEvent(
+                title: trimmed,
+                listId: listId ?? (try? selectedListFilterId.value()),
+                startDate: startDate,
+                endDate: endDate,
+                isAllDay: false,
+                notes: notes,
+                alertOffset: alertOffset
+            )
+        } catch {
+            reportWriteFailure(error)
+            return
+        }
         withUndoStep(named: Strings.undoCreateEvent) {
             registerUndoCreateEvent(created)
         }
@@ -705,17 +777,33 @@ final class WorkspaceViewModel {
         case .timeBlock(let block):
             unscheduleTimeBlock(blockId: block.id)
         case .event(let event):
-            guard let files = try? dataProvider.noteFiles(for: item) else { return }
-            dataProvider.deleteEvent(id: event.id)
+            let files: [NoteFile]
+            do {
+                files = try dataProvider.noteFiles(for: item)
+                try dataProvider.tryDeleteEvent(id: event.id)
+            } catch {
+                reportWriteFailure(error)
+                return
+            }
             withUndoStep(named: Strings.undoDeleteEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.restoreEventWithUndo(event, files: files)
                 }
             }
         case .focusSession(let focus):
-            guard !focus.isActive,
-                  let existing = try? focusStore?.allSessions().first(where: { $0.id == focus.id }) else { return }
-            try? focusStore?.delete(id: focus.id)
+            guard !focus.isActive else { return }
+            let existing: FocusSession?
+            do { existing = try focusStore?.allSessions().first(where: { $0.id == focus.id }) }
+            catch {
+                reportWriteFailure(error)
+                return
+            }
+            guard let existing else { return }
+            do { try focusStore?.delete(id: focus.id) }
+            catch {
+                reportWriteFailure(error)
+                return
+            }
             withUndoStep(named: Strings.focusDelete) {
                 undoManager.registerUndo(withTarget: self) { target in
                     target.restoreFocusSessionWithUndo(existing)
@@ -740,7 +828,9 @@ final class WorkspaceViewModel {
 
     func toggleCalendarItemCompletion(_ item: WorkspaceCalendarItem) {
         guard case .timeBlock(let block) = item else { return }
-        dataProvider.setTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+        performWrite {
+            try dataProvider.trySetTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+        }
     }
 
     func updateCalendarItemDetails(
@@ -769,7 +859,8 @@ final class WorkspaceViewModel {
             existing.startDate = startDate
             existing.endDate = endDate
             existing.updatedAt = dateProvider.now
-            try focusStore?.update(existing)
+            do { try focusStore?.update(existing) }
+            catch { reportWriteFailure(error); return }
         }
     }
 
@@ -781,33 +872,40 @@ final class WorkspaceViewModel {
     }
 
     private func restoreTimeBlockWithUndo(_ block: WorkspaceTimeBlockItem) {
-        dataProvider.restoreTimeBlock(block)
+        do { try dataProvider.tryRestoreTimeBlock(block) }
+        catch { reportWriteFailure(error); return }
         registerUndoSchedule(block)
     }
 
     private func registerUndoCreateEvent(_ event: WorkspaceCalendarEventItem) {
         undoManager.registerUndo(withTarget: self) { target in
-            guard let files = try? target.dataProvider.noteFiles(for: .event(event)) else { return }
-            target.dataProvider.deleteEvent(id: event.id)
-            target.undoManager.registerUndo(withTarget: target) { inner in
-                inner.restoreEventWithUndo(event, files: files)
-            }
+            do {
+                let files = try target.dataProvider.noteFiles(for: .event(event))
+                try target.dataProvider.tryDeleteEvent(id: event.id)
+                target.undoManager.registerUndo(withTarget: target) { inner in
+                    inner.restoreEventWithUndo(event, files: files)
+                }
+            } catch { target.reportWriteFailure(error) }
         }
         undoManager.setActionName(Strings.undoCreateEvent)
     }
 
     private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
-        dataProvider.restoreEvent(event, files: files)
+        do { try dataProvider.tryRestoreEvent(event, files: files) }
+        catch { reportWriteFailure(error); return }
         registerUndoCreateEvent(event)
     }
 
     private func restoreFocusSessionWithUndo(_ session: FocusSession) {
-        _ = try? focusStore?.create(session)
+        do { _ = try focusStore?.create(session) }
+        catch { reportWriteFailure(error); return }
         undoManager.registerUndo(withTarget: self) { target in
-            try? target.focusStore?.delete(id: session.id)
-            target.undoManager.registerUndo(withTarget: target) { inner in
-                inner.restoreFocusSessionWithUndo(session)
-            }
+            do {
+                try target.focusStore?.delete(id: session.id)
+                target.undoManager.registerUndo(withTarget: target) { inner in
+                    inner.restoreFocusSessionWithUndo(session)
+                }
+            } catch { target.reportWriteFailure(error) }
         }
         undoManager.setActionName(Strings.focusDelete)
     }
@@ -884,14 +982,5 @@ final class WorkspaceViewModel {
         let hours = totalMinutes / 60
         let mins = totalMinutes % 60
         return mins == 0 ? "\(hours)h" : "\(hours)h\(mins)m"
-    }
-}
-
-private extension ObservableType {
-    func firstValue() throws -> Element? {
-        var result: Element?
-        let disposable = take(1).subscribe(onNext: { result = $0 })
-        disposable.dispose()
-        return result
     }
 }

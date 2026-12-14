@@ -5,11 +5,15 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     private let store: LocalWorkspaceStore
     private let dateProvider: DateProviding
     private let scheduler: SchedulerType
+    private let queryScheduler: SchedulerType
 
-    init(store: LocalWorkspaceStore, dateProvider: DateProviding, scheduler: SchedulerType = MainScheduler.instance) {
+    init(store: LocalWorkspaceStore, dateProvider: DateProviding, scheduler: SchedulerType = MainScheduler.instance,
+         queryScheduler: SchedulerType = SerialDispatchQueueScheduler(qos: .userInitiated,
+                                                                     internalSerialQueueName: "io.github.ber-ners.Margin.localdb")) {
         self.store = store
         self.dateProvider = dateProvider
         self.scheduler = scheduler
+        self.queryScheduler = queryScheduler
     }
 
     var changeObservable: Observable<Void> { store.changeObservable }
@@ -18,11 +22,14 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
 
     private func read<T>(_ query: @escaping () throws -> T) -> Single<T> {
         Single.deferred { .just(try self.store.database.readTransaction { _ in try query() }) }
+            .subscribe(on: queryScheduler)
             .observe(on: scheduler)
     }
 
     private func write(_ action: @escaping () throws -> Void) -> Completable {
-        Completable.deferred { try action(); return .empty() }.observe(on: scheduler)
+        Completable.deferred { try action(); return .empty() }
+            .subscribe(on: queryScheduler)
+            .observe(on: scheduler)
     }
 
     private func kind(_ type: CalendarEntityType) -> LocalCollectionKind { type == .event ? .calendar : .taskList }
@@ -53,16 +60,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             let selected = try self.selected(calendars)
             let blocks = try self.blocksByTask(from: start, to: end)
             let reminders = try self.reminders(selected, scheduledBlocks: blocks) { task in
-                guard !blocks.keys.contains(task.id),
-                      let due = task.dueDate,
-                      let anchor = task.isCompleted ? task.completedAt : due
-                else { return false }
-                // A task stays visible on its due day even when its block is
-                // scheduled on another day; the block still supplies geometry.
-                if let block = blocks[task.id] {
-                    return start <= due && due < end
-                        || start <= block.startDate && block.startDate < end
-                }
+                guard let anchor = task.isCompleted ? task.completedAt : task.dueDate else { return false }
                 return start <= anchor && anchor < end
             }
             return try (self.scheduled(start, end, selected) + reminders).sorted(by: chronological)
@@ -90,9 +88,10 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                                   allDay: event.isAllDay, calendar: list, location: event.location, notes: event.notes,
                                   url: event.url, zone: event.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)), alert: event.alertOffset))
         }
-        for block in try store.intersecting(LocalTimeBlock.self, start, end) {
-            let task = try store.record(LocalTask.self, block.taskId)
-            guard let list = calendars[task.collectionId] else { continue }
+        let blocks = try store.intersecting(LocalTimeBlock.self, start, end)
+        let tasks = try store.tasks(with: Set(blocks.map(\.taskId)))
+        for block in blocks {
+            guard let task = tasks[block.taskId], let list = calendars[task.collectionId] else { continue }
             models.append(project(id: "timeblock:\(block.id.uuidString)", external: task.id.uuidString, title: task.title,
                                   start: block.startDate, end: block.endDate, allDay: false, calendar: list,
                                   notes: task.notes, alert: block.alertOffset))

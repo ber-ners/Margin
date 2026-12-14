@@ -1,9 +1,34 @@
 import Foundation
 import RxSwift
 
+/// One bit per independently observed local data family. Keeping the mask
+/// narrow lets each view re-query only when its own data could have changed.
+struct WorkspaceChange: OptionSet, Hashable, Sendable {
+    let rawValue: Int
+
+    init(rawValue: Int) { self.rawValue = rawValue }
+
+    static let collections = Self(rawValue: 1 << 0)
+    static let tasks = Self(rawValue: 1 << 1)
+    static let timeBlocks = Self(rawValue: 1 << 2)
+    static let events = Self(rawValue: 1 << 3)
+    static let focusSessions = Self(rawValue: 1 << 4)
+    static let captures = Self(rawValue: 1 << 5)
+    static let all = Self(rawValue: (1 << 6) - 1)
+}
+
+struct LocalTimeBlockDraft: Equatable, Sendable {
+    let taskId: UUID
+    let startDate: Date
+    let endDate: Date
+    let alertOffset: TimeInterval?
+}
+
 protocol LocalWorkspaceStoring: AnyObject {
     func upcomingAlerts(after start: Date, through end: Date) throws -> [LocalWorkspaceAlert]
     var changeObservable: Observable<Void> { get }
+    var typedChanges: Observable<WorkspaceChange> { get }
+    var readErrors: Observable<Error> { get }
     var collections: Observable<[LocalCollection]> { get }
     var tasks: Observable<[LocalTask]> { get }
     var taskScheduleSummaries: Observable<[UUID: TaskScheduleSummary]> { get }
@@ -19,6 +44,7 @@ protocol LocalWorkspaceStoring: AnyObject {
     func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws
     func deleteTask(id: UUID) throws
     func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) throws -> LocalTimeBlock
+    func createTimeBlocks(_ drafts: [LocalTimeBlockDraft]) throws -> [LocalTimeBlock]
     func restoreTimeBlock(_ block: LocalTimeBlock) throws
     func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws -> LocalTimeBlock
     func deleteTimeBlock(id: UUID) throws
@@ -56,7 +82,7 @@ extension LocalFocusSession: WorkspaceRecord { static let table = "focus_session
 final class LocalWorkspaceStore: LocalWorkspaceStoring {
     let database: LocalDatabase
     let now: () -> Date
-    private let changes = PublishSubject<Void>()
+    private let typedChangeSubject = PublishSubject<WorkspaceChange>()
 
     init(database: LocalDatabase, now: @escaping () -> Date = Date.init) throws {
         self.database = database
@@ -72,44 +98,85 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
-    var changeObservable: Observable<Void> { changes.asObservable() }
+    var typedChanges: Observable<WorkspaceChange> { typedChangeSubject.asObservable() }
 
-    /// A failed read emits the last good value (or an empty snapshot) and keeps
-    /// the shared UI stream alive; SQLite errors never terminate subscriptions.
-    private func observe<T>(_ query: @escaping () throws -> T, empty: @escaping () -> T) -> Observable<T> {
-        changeObservable
-            .startWith(())
-            .map { [weak self] _ -> T in
-                guard let self else { return empty() }
-                do { return try self.database.readTransaction { _ in try query() } }
-                catch {
-                    NSLog("Margin local workspace read failed: %@", error.localizedDescription)
-                    return empty()
-                }
-            }
+    /// Delivered on the main queue for backward-compatible UI observers.
+    var changeObservable: Observable<Void> {
+        Observable.deferred { [weak self] in
+            guard let self else { return .empty() }
+            return self.typedChanges.observe(on: MainScheduler.asyncInstance).void()
+        }
     }
 
-    var collections: Observable<[LocalCollection]> { observe({ try self.collectionSnapshot() }, empty: { [] }) }
-    var tasks: Observable<[LocalTask]> { observe({ try self.taskSnapshot() }, empty: { [] }) }
+    private let readErrorSubject = PublishSubject<Error>()
+    var readErrors: Observable<Error> { readErrorSubject.asObservable() }
+
+    /// A failed read emits the last good value (or an empty snapshot if no
+    /// successful read has happened yet) and keeps the UI stream alive.
+    private func observe<T>(_ changes: WorkspaceChange,
+                            query: @escaping () throws -> T,
+                            empty: @escaping () -> T) -> Observable<T> {
+        Observable.deferred { [weak self] in
+            guard let self else { return .empty() }
+            let state = ReadState<T>()
+            return self.typedChanges
+                .filter { !$0.isDisjoint(with: changes) }
+                .startWith(changes)
+                .map { [weak self] _ -> T in
+                    guard let self else { return empty() }
+                    do {
+                        let value = try self.database.readTransaction { _ in try query() }
+                        state.lastGood = value
+                        return value
+                    } catch {
+                        NSLog("Margin local workspace read failed: %@", error.localizedDescription)
+                        self.readErrorSubject.onNext(error)
+                        return state.lastGood ?? empty()
+                    }
+                }
+        }
+    }
+
+    /// Mutable read cache owned by a single subscription; all access happens
+    /// synchronously inside that subscription's `map`.
+    private final class ReadState<T> {
+        var lastGood: T?
+    }
+
+    var collections: Observable<[LocalCollection]> {
+        observe(.collections, query: { try self.collectionSnapshot() }, empty: { [] })
+    }
+
+    var tasks: Observable<[LocalTask]> {
+        observe(.tasks, query: { try self.taskSnapshot() }, empty: { [] })
+    }
+
     var taskScheduleSummaries: Observable<[UUID: TaskScheduleSummary]> {
-        observe({
-            var result = Dictionary(uniqueKeysWithValues: try self.all(LocalTask.self).map {
-                ($0.id, TaskScheduleSummary(taskId: $0.id, blockCount: 0, totalDuration: 0))
-            })
-            for block in try self.all(LocalTimeBlock.self) {
-                result[block.taskId]?.blockCount += 1
-                result[block.taskId]?.totalDuration += block.endDate.timeIntervalSince(block.startDate)
-            }
-            return result
-        }, empty: { [:] })
+        observe([.tasks, .timeBlocks], query: { try self.scheduleSummaries() }, empty: { [:] })
+    }
+
+    /// Aggregation is done by SQLite: task and block payloads are never decoded.
+    private func scheduleSummaries() throws -> [UUID: TaskScheduleSummary] {
+        let ids = try database.rows("SELECT id FROM tasks")
+        var result = Dictionary(uniqueKeysWithValues: ids.compactMap { UUID(uuidString: $0) }.map {
+            ($0, TaskScheduleSummary(taskId: $0, blockCount: 0, totalDuration: 0))
+        })
+        let aggregates = try database.scheduleAggregates()
+        for (id, count, duration) in aggregates {
+            guard let id = UUID(uuidString: id), var summary = result[id] else { continue }
+            summary.blockCount = count
+            summary.totalDuration = duration
+            result[id] = summary
+        }
+        return result
     }
 
     func timeBlocks(from start: Date, to end: Date) -> Observable<[LocalTimeBlock]> {
-        observe({ try self.intersecting(LocalTimeBlock.self, start, end) }, empty: { [] })
+        observe(.timeBlocks, query: { try self.intersecting(LocalTimeBlock.self, start, end) }, empty: { [] })
     }
 
     func events(from start: Date, to end: Date) -> Observable<[LocalEvent]> {
-        observe({ try self.intersecting(LocalEvent.self, start, end) }, empty: { [] })
+        observe(.events, query: { try self.intersecting(LocalEvent.self, start, end) }, empty: { [] })
     }
 
     func intersecting<T: WorkspaceRecord>(_ type: T.Type, _ start: Date, _ end: Date) throws -> [T] {
@@ -129,6 +196,14 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         return value
     }
 
+    /// Loads all requested tasks in a single SQLite round trip.
+    func tasks(with ids: Set<UUID>) throws -> [UUID: LocalTask] {
+        guard !ids.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let values: [LocalSQLValue] = ids.map { .text($0.uuidString) }
+        return Dictionary(uniqueKeysWithValues: try all(LocalTask.self, "WHERE id IN (\(placeholders))", values).map { ($0.id, $0) })
+    }
+
     func collectionSnapshot() throws -> [LocalCollection] {
         try all(LocalCollection.self, "ORDER BY json_extract(payload,'$.sortOrder'), id")
     }
@@ -137,9 +212,11 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         try all(LocalTask.self, "ORDER BY collection_id, json_extract(payload,'$.sortOrder'), id")
     }
 
-    func mutate<T>(_ work: () throws -> T) throws -> T {
+    /// Commits one narrow change mask with each successful SQLite transaction.
+    @discardableResult
+    func mutate<T>(changes: WorkspaceChange = .all, _ work: () throws -> T) throws -> T {
         let value = try database.inTransaction { _ in try work() }
-        DispatchQueue.main.async { self.changes.onNext(()) }
+        typedChangeSubject.onNext(changes)
         return value
     }
 
@@ -167,7 +244,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     @discardableResult
     func createCollection(kind: LocalCollectionKind, title: String, colorHex: String) throws -> LocalCollection {
-        try mutate {
+        try mutate(changes: .collections) {
             let existing = try collectionSnapshot()
             let collection = LocalCollection(kind: kind, title: title, colorHex: colorHex,
                                              sortOrder: (existing.last?.sortOrder ?? -1) + 1,
@@ -178,7 +255,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func updateCollection(_ value: LocalCollection) throws {
-        try mutate {
+        try mutate(changes: .collections) {
             let previous = try record(LocalCollection.self, value.id)
             guard value.kind == previous.kind, value.isDefault || !previous.isDefault else { throw LocalStoreError.invalidCollection }
             if value.isDefault && !previous.isDefault {
@@ -195,7 +272,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func deleteCollection(id: UUID, reassignTo destination: UUID? = nil) throws {
-        try mutate {
+        try mutate(changes: [.collections, .tasks, .events]) {
             let source = try record(LocalCollection.self, id)
             let remaining = try collectionSnapshot().filter { $0.id != id }
             guard remaining.contains(where: { $0.kind == source.kind }) else {
@@ -259,7 +336,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func arrangeTaskLists(ids: [UUID], pinned: Set<UUID>) throws {
-        try mutate {
+        try mutate(changes: .collections) {
             let lists = try collectionSnapshot().filter { $0.kind == .taskList }
             try validateOrder(ids, lists)
             let byID = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
@@ -277,7 +354,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func reorderCollections(orderedIds: [UUID]) throws {
-        try mutate {
+        try mutate(changes: .collections) {
             let values = try collectionSnapshot()
             try validateOrder(orderedIds, values)
             for (index, id) in orderedIds.enumerated() {
@@ -295,7 +372,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     @discardableResult
     func createTask(title: String, collectionId: UUID? = nil, notes: String? = nil, dueDate: Date? = nil, isAllDayDue: Bool = false) throws -> LocalTask {
-        try mutate {
+        try mutate(changes: .tasks) {
             let list = try taskList(collectionId)
             let task = LocalTask(collectionId: list, title: title, notes: notes, dueDate: dueDate, isAllDayDue: isAllDayDue,
                                  sortOrder: try nextOrder(list), createdAt: now(), updatedAt: now())
@@ -320,7 +397,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func updateTask(_ value: LocalTask) throws {
-        try mutate {
+        try mutate(changes: .tasks) {
             try validate(value.collectionId, kind: .taskList)
             var task = value
             task.updatedAt = now()
@@ -329,7 +406,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws {
-        try mutate {
+        try mutate(changes: .tasks) {
             var task = try record(LocalTask.self, id)
             task.isCompleted = completed
             task.completedAt = completed ? date : nil
@@ -339,7 +416,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws {
-        try mutate {
+        try mutate(changes: .tasks) {
             try validateOrder(orderedIds, all(LocalTask.self, "WHERE collection_id=?", [.text(id.uuidString)]))
             for (index, id) in orderedIds.enumerated() {
                 var task = try record(LocalTask.self, id)
@@ -350,21 +427,36 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
-    func deleteTask(id: UUID) throws { try mutate { try remove(LocalTask.self, id) } }
+    func deleteTask(id: UUID) throws { try mutate(changes: [.tasks, .timeBlocks]) { try remove(LocalTask.self, id) } }
 
     @discardableResult
     func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) throws -> LocalTimeBlock {
         let block = LocalTimeBlock(taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: alertOffset,
                                    createdAt: now(), updatedAt: now())
-        try restoreTimeBlock(block)
+        try mutate(changes: .timeBlocks) { try insert(block) }
         return block
     }
 
-    func restoreTimeBlock(_ block: LocalTimeBlock) throws { try mutate { try insert(block) } }
+    /// Inserts every draft in one transaction: a failed block rolls them all back.
+    func createTimeBlocks(_ drafts: [LocalTimeBlockDraft]) throws -> [LocalTimeBlock] {
+        let date = now()
+        let blocks = drafts.map {
+            LocalTimeBlock(taskId: $0.taskId, startDate: $0.startDate, endDate: $0.endDate,
+                           alertOffset: $0.alertOffset, createdAt: date, updatedAt: date)
+        }
+        return try mutate(changes: .timeBlocks) {
+            for block in blocks { try insert(block) }
+            return blocks
+        }
+    }
+
+    func restoreTimeBlock(_ block: LocalTimeBlock) throws {
+        try mutate(changes: .timeBlocks) { try insert(block) }
+    }
 
     @discardableResult
     func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws -> LocalTimeBlock {
-        try mutate {
+        try mutate(changes: .timeBlocks) {
             let previous = try record(LocalTimeBlock.self, id)
             var block = previous
             block.startDate = startDate
@@ -375,7 +467,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
-    func deleteTimeBlock(id: UUID) throws { try mutate { try remove(LocalTimeBlock.self, id) } }
+    func deleteTimeBlock(id: UUID) throws { try mutate(changes: .timeBlocks) { try remove(LocalTimeBlock.self, id) } }
 
     @discardableResult
     func createEvent(_ value: LocalEvent) throws -> LocalEvent {
@@ -383,7 +475,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func createEvent(_ value: LocalEvent, files: [NoteFile]) throws -> LocalEvent {
-        try mutate {
+        try mutate(changes: .events) {
             try validate(value.collectionId, kind: .calendar)
             try insert(value)
             if !files.isEmpty { try database.saveNoteFiles(files, task: false, id: value.id) }
@@ -392,7 +484,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func updateEvent(_ value: LocalEvent) throws {
-        try mutate {
+        try mutate(changes: .events) {
             try validate(value.collectionId, kind: .calendar)
             var event = value
             event.updatedAt = now()
@@ -400,11 +492,13 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
-    func deleteEvent(id: UUID) throws { try mutate { try remove(LocalEvent.self, id) } }
+    func deleteEvent(id: UUID) throws { try mutate(changes: .events) { try remove(LocalEvent.self, id) } }
 
     // MARK: - Focus sessions
 
-    var focusSessions: Observable<[LocalFocusSession]> { observe({ try self.allFocusSessions() }, empty: { [] }) }
+    var focusSessions: Observable<[LocalFocusSession]> {
+        observe(.focusSessions, query: { try self.allFocusSessions() }, empty: { [] })
+    }
 
     func allFocusSessions() throws -> [LocalFocusSession] {
         try all(LocalFocusSession.self, "ORDER BY start, id")
@@ -420,11 +514,11 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     @discardableResult
     func createFocusSession(_ session: LocalFocusSession) throws -> LocalFocusSession {
-        try mutate { try insert(session); return session }
+        try mutate(changes: .focusSessions) { try insert(session); return session }
     }
 
     func updateFocusSession(_ session: LocalFocusSession) throws {
-        try mutate {
+        try mutate(changes: .focusSessions) {
             var updated = session
             updated.updatedAt = now()
             try save(updated)
@@ -432,7 +526,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func deleteFocusSession(id: UUID) throws {
-        try mutate { try remove(LocalFocusSession.self, id) }
+        try mutate(changes: .focusSessions) { try remove(LocalFocusSession.self, id) }
     }
 
     func migrateCaptureInboxIfNeeded(from inboxURL: URL) throws {
@@ -441,7 +535,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         let items = try JSONDecoder().decode([CaptureItem].self, from: data)
         let backup = inboxURL.appendingPathExtension("bak")
         if !FileManager.default.fileExists(atPath: backup.path) { try data.write(to: backup, options: .withoutOverwriting) }
-        try mutate {
+        try mutate(changes: [.captures, .tasks]) {
             for item in items where item.status == .pending {
                 let id = item.id.uuidString
                 guard try database.rows("SELECT id FROM imported_captures WHERE id=?", [.text(id)]).isEmpty else { continue }

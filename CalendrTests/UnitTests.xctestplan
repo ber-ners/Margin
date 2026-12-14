@@ -10,7 +10,7 @@
     }
   ],
   "defaultOptions" : {
-    "codeCoverage" : false,
+    "codeCoverage" : true,
     "targetForVariableExpansion" : {
       "containerPath" : "container:Calendr.xcodeproj",
       "identifier" : "347D0F9325952F89002451EC",

@@ -107,6 +107,10 @@ final class EdgeDockViewModel {
     let isEnabled: Observable<Bool>
     let snapshot: Observable<EdgeDockDashboardSnapshot>
 
+    /// When wired by the controller, event opens reveal the event in the workspace
+    /// instead of opening the event's URL directly.
+    var onRevealEvent: ((EventModel) -> Void)?
+
     private let calendarService: CalendarServiceProviding
     private let dateProvider: DateProviding
     private let workspace: WorkspaceServiceProviding
@@ -444,8 +448,10 @@ final class EdgeDockViewModel {
             }
             guard let workspaceDataProvider else { return .error(LocalStoreError.unsupportedEdit) }
             guard let listID = UUID(uuidString: calendarId) else { return .error(LocalStoreError.invalidCollection) }
-            workspaceDataProvider.createTask(title: title, listId: listID, dueDate: nil)
-            return .empty()
+            return Completable.deferred {
+                try workspaceDataProvider.tryCreateTask(title: title, listId: listID, dueDate: nil)
+                return .empty()
+            }
         }
     }
 
@@ -454,8 +460,12 @@ final class EdgeDockViewModel {
             if let workspaceDataProvider, !(calendarService is LocalCalendarServiceProvider) {
                 guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
                 guard let listID = UUID(uuidString: calendarId) else { return .error(LocalStoreError.invalidCollection) }
-                workspaceDataProvider.updateTask(id: taskID, title: title, notes: notes, listId: listID, dueDate: nil)
-                return .empty()
+                return Completable.deferred {
+                    try workspaceDataProvider.tryUpdateTask(
+                        id: taskID, title: title, notes: notes, listId: listID, dueDate: nil
+                    )
+                    return .empty()
+                }
             }
             return calendarService.updateReminder(
                 id: id, title: title, calendar: calendarId, date: nil, isAllDay: false, notes: notes, updateDueDate: false
@@ -470,8 +480,10 @@ final class EdgeDockViewModel {
             }
             if let workspaceDataProvider {
                 guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
-                workspaceDataProvider.deleteTask(id: taskID)
-                return .empty()
+                return Completable.deferred {
+                    try workspaceDataProvider.tryDeleteTask(id: taskID)
+                    return .empty()
+                }
             }
             return calendarService.deleteEvent(id: id, date: dateProvider.now, scope: .thisEvent)
         }
@@ -485,11 +497,15 @@ final class EdgeDockViewModel {
             if let workspaceDataProvider {
                 guard let taskID = UUID(uuidString: id) else { return .error(LocalStoreError.missingRecord) }
                 return workspaceDataProvider.timeBlocks.take(1).asSingle().flatMapCompletable { blocks in
-                    workspaceDataProvider.updateTask(id: taskID, title: nil, notes: nil, listId: nil, dueDate: .some(nil))
-                    for block in blocks where block.taskId == taskID {
-                        workspaceDataProvider.deleteTimeBlock(id: block.id)
+                    Completable.deferred {
+                        try workspaceDataProvider.tryUpdateTask(
+                            id: taskID, title: nil, notes: nil, listId: nil, dueDate: .some(nil)
+                        )
+                        for block in blocks where block.taskId == taskID {
+                            try workspaceDataProvider.tryDeleteTimeBlock(id: block.id)
+                        }
+                        return .empty()
                     }
-                    return .empty()
                 }
             }
             // CalendarServiceProviding needs the existing title, calendar, and notes to clear the due date.
@@ -528,7 +544,14 @@ final class EdgeDockViewModel {
         }
     }
 
-    func openEvent(_ event: EventModel) { }
+    func openEvent(_ event: EventModel) {
+        if let onRevealEvent {
+            onRevealEvent(event)
+            return
+        }
+        guard let url = event.url, CaptureLink.isSafe(url) else { return }
+        _ = workspace.open(url)
+    }
 
     @discardableResult
     func addCapture(text: String) -> CaptureItem? {
