@@ -48,8 +48,11 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
     -addext "keyUsage=critical,digitalSignature" \
     -addext "extendedKeyUsage=critical,codeSigning"
 
+# OpenSSL 3 defaults to algorithms macOS `security import` cannot verify.
+# Pin legacy PBE/MAC so the same .p12 imports on macOS runners.
 openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
-    -out "$OUTPUT" -name "$CERT_NAME" -passout "pass:$PASSWORD"
+    -out "$OUTPUT" -name "$CERT_NAME" -passout "pass:$PASSWORD" \
+    -macalg sha1 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES
 
 printf 'Created %s (valid %s days, password protected).\n' "$OUTPUT" "$DAYS"
 printf 'Certificate SHA-256 fingerprint (safe to log):\n'
