@@ -22,10 +22,12 @@ final class MotionRunner {
 
     private var animations: [String: Animation] = [:]
     private var timer: Timer?
+    private let reduceMotionProvider: () -> Bool
     private var reduceMotion: Bool
 
-    init() {
-        reduceMotion = MarginMotion.reduceMotionEnabled
+    init(reduceMotionProvider: @escaping () -> Bool = { MarginMotion.reduceMotionEnabled }) {
+        self.reduceMotionProvider = reduceMotionProvider
+        reduceMotion = reduceMotionProvider()
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(accessibilityOptionsChanged(_:)),
@@ -123,7 +125,7 @@ final class MotionRunner {
     }
 
     @objc private func accessibilityOptionsChanged(_ notification: Notification) {
-        reduceMotion = MarginMotion.reduceMotionEnabled
+        reduceMotion = reduceMotionProvider()
         if reduceMotion { finishAll() }
     }
 
