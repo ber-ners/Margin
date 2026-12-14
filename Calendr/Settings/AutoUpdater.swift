@@ -305,14 +305,10 @@ class AutoUpdater: AutoUpdating {
 
         let archiveURL: URL
         do {
-            archiveURL = try await networkProvider.download(from: release.downloadURL)
-            if let expectedSHA256 = release.expectedSHA256 {
-                let actualSHA256 = try FileProvider.sha256Hex(of: archiveURL)
-                guard actualSHA256 == expectedSHA256 else {
-                    try? fileProvider.removeItem(at: archiveURL)
-                    throw .unexpected("Release archive checksum mismatch")
-                }
-            }
+            archiveURL = try await verifiedArchive(
+                from: release.downloadURL,
+                expectedSHA256: release.expectedSHA256
+            )
         } catch {
             updateState.end()
             errorObserver.onNext(.download(error.localizedDescription))
@@ -328,6 +324,24 @@ class AutoUpdater: AutoUpdating {
             statusObserver.onNext(.initial)
         }
         updateState.end()
+    }
+
+    /// Once a download returns, the archive is owned by the updater and must be
+    /// removed if verification fails; transport errors leave it to URLSession.
+    private func verifiedArchive(from url: URL, expectedSHA256: String?) async throws -> URL {
+        let archiveURL = try await networkProvider.download(from: url)
+        do {
+            if let expectedSHA256 {
+                let actualSHA256 = try FileProvider.sha256Hex(of: archiveURL)
+                guard actualSHA256 == expectedSHA256 else {
+                    throw .unexpected("Release archive checksum mismatch")
+                }
+            }
+        } catch {
+            try? fileProvider.removeItem(at: archiveURL)
+            throw error
+        }
+        return archiveURL
     }
 
     private func setUpNotifications() {
@@ -530,7 +544,14 @@ class AutoUpdater: AutoUpdating {
         localStorage.updatedVersion = version
         localStorage.synchronize()
 
-        try await launchServices.relaunch(at: containerUrl.withAppComponent())
+        do {
+            try await launchServices.relaunch(at: containerUrl.withAppComponent())
+        } catch {
+            // The new instance never launched; do not report the update as applied.
+            localStorage.updatedVersion = nil
+            localStorage.synchronize()
+            throw error
+        }
     }
 
     private func withSecurityScope(for appContainerUrl: URL, _ task: (URL) async throws -> Void) async throws -> Bool {

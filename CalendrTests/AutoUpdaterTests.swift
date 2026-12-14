@@ -520,7 +520,10 @@ class AutoUpdaterTests {
         let env = makeReleaseMetadata(version: "99.0.0")
 
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
-        networkProvider.m_downloadHandler = { $0 }
+        let archiveURL = makeTempDir().appendingPathComponent("Margin.zip")
+        networkProvider.m_downloadHandler = { _ in archiveURL }
+        var removedItem: URL?
+        fileProvider.spyRemoveItem = { removedItem = $0 }
 
         saveModalFactory.response = .cancel
 
@@ -553,6 +556,7 @@ class AutoUpdaterTests {
         #expect(relaunchURL == nil)
         #expect(localStorage.updatedVersion == nil)
         #expect(localStorage.installationBookmark == nil)
+        #expect(removedItem == archiveURL)
     }
 
     @Test func testInstall_permissionGrantedWrongFolder_reportsInstallError() async {
@@ -767,6 +771,80 @@ class AutoUpdaterTests {
 
         let extractedFile = appURL.appendingPathComponent("Contents/Info.plist")
         #expect(FileManager.default.fileExists(atPath: extractedFile.path))
+    }
+
+    @Test func testInstall_relaunchFails_doesNotReportUpdateApplied() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+
+        let archiveURL = try makeAppZip(content: "v99.0.0")
+        let sha256 = try FileProvider.sha256Hex(of: archiveURL)
+        await primeRelease(updater, version: "99.0.0", sha256: sha256)
+
+        networkProvider.m_downloadHandler = { _ in archiveURL }
+
+        saveModalFactory.response = .OK
+        fileProvider.spyBookmarkData = { _ in Data([5]) }
+        let installed = containerURL.appendingPathComponent("Margin.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        fileProvider.spyInstallUpdate = { destination, archive, _ in
+            try FileProvider.stageUpdate(at: destination, archive: archive) { _ in }
+        }
+        var removedItem: URL?
+        fileProvider.spyRemoveItem = { removedItem = $0 }
+
+        launchServices.didRelaunch = { _ in throw UnexpectedError(message: "launch failed") }
+
+        var error: UpdateError?
+        let errorExpectation = expectation(description: "Error")
+        updater.error
+            .bind { error = $0; errorExpectation.fulfill() }
+            .disposed(by: disposeBag)
+
+        await updater.downloadAndInstall()
+        await fulfillment(of: [errorExpectation])
+
+        guard case .install(let message) = error else {
+            Issue.record("Expected .install error, got \(String(describing: error))")
+            return
+        }
+        #expect(message == "launch failed")
+        #expect(localStorage.updatedVersion == nil)
+        #expect(removedItem == archiveURL)
+    }
+
+    @Test func testDownloadAndInstall_archiveReadFailure_removesDownloadedFile() async {
+
+        let updater = makeInstallUpdater(containerURL: makeTempDir())
+        await primeRelease(updater, version: "99.0.0", sha256: String(repeating: "a", count: 64))
+
+        let missingArchive = makeTempDir().appendingPathComponent("Missing.zip")
+        networkProvider.m_downloadHandler = { _ in missingArchive }
+
+        var installCalled = false
+        fileProvider.spyInstallUpdate = { _, _, _ in installCalled = true }
+        var removedItem: URL?
+        fileProvider.spyRemoveItem = { removedItem = $0 }
+        var relaunched = false
+        launchServices.didRelaunch = { _ in relaunched = true }
+
+        var error: UpdateError?
+        let errorExpectation = expectation(description: "Error")
+        updater.error
+            .bind { error = $0; errorExpectation.fulfill() }
+            .disposed(by: disposeBag)
+
+        await updater.downloadAndInstall()
+        await fulfillment(of: [errorExpectation])
+
+        guard case .download = error else {
+            Issue.record("Expected .download error, got \(String(describing: error))")
+            return
+        }
+        #expect(!installCalled)
+        #expect(!relaunched)
+        #expect(removedItem == missingArchive)
     }
 
     @Test func testDownloadAndInstall_checksumMismatch_reportsDownloadErrorAndSkipsInstall() async throws {
