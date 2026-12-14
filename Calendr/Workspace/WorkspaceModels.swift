@@ -96,6 +96,15 @@ struct WorkspaceTimeBlockItem: Equatable, Identifiable, Sendable {
     var alertOffset: TimeInterval? = nil
 }
 
+/// Input for an atomic multi-block scheduling batch. No identity is supplied:
+/// persistence creates the rows (and their IDs) only after every draft validates.
+struct WorkspaceTimeBlockDraft: Equatable, Sendable {
+    let taskId: UUID
+    let startDate: Date
+    let endDate: Date
+    let alertOffset: TimeInterval?
+}
+
 struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
     let id: UUID
     var listId: UUID
@@ -253,28 +262,36 @@ protocol WorkspaceDataProviding: AnyObject {
     var timeBlocks: Observable<[WorkspaceTimeBlockItem]> { get }
     var events: Observable<[WorkspaceCalendarEventItem]> { get }
 
-    @discardableResult func createList(title: String, colorHex: String) -> WorkspaceListItem
-    func updateList(id: UUID, title: String?, colorHex: String?)
-    func deleteList(id: UUID)
+    /// Non-fatal persistence diagnostics (transient read failures, compatibility
+    /// shims). Throwing write APIs report failures directly to their caller.
+    var persistenceErrors: Observable<Error> { get }
+    func reportPersistenceError(_ error: Error)
+
+    // Canonical write API: every failure is thrown before any caller records
+    // an undo action or a selection.
+    @discardableResult func tryCreateList(title: String, colorHex: String) throws -> WorkspaceListItem
+    func tryUpdateList(id: UUID, title: String?, colorHex: String?) throws
+    func tryDeleteList(id: UUID) throws
     func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws
 
-    @discardableResult func createTask(title: String, listId: UUID?, dueDate: Date?) -> WorkspaceTaskItem
-    func updateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??)
-    func setTaskCompleted(id: UUID, isCompleted: Bool)
-    func setTimeBlockCompleted(id: UUID, isCompleted: Bool)
-    func reorderTasks(orderedIds: [UUID])
-    func deleteTask(id: UUID)
+    @discardableResult func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem
+    func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws
+    func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws
+    func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws
+    func tryReorderTasks(orderedIds: [UUID]) throws
+    func tryDeleteTask(id: UUID) throws
 
-    @discardableResult func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) -> WorkspaceTimeBlockItem?
-    func restoreTimeBlock(_ block: WorkspaceTimeBlockItem)
-    func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date)
-    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?)
-    func deleteTimeBlock(id: UUID)
+    @discardableResult func tryCreateTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem
+    @discardableResult func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem]
+    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws
+    func tryMoveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws
+    func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws
+    func tryDeleteTimeBlock(id: UUID) throws
 
-    @discardableResult func createEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) -> WorkspaceCalendarEventItem
-    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile])
-    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??)
-    func deleteEvent(id: UUID)
+    @discardableResult func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) throws -> WorkspaceCalendarEventItem
+    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws
+    func tryUpdateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??) throws
+    func tryDeleteEvent(id: UUID) throws
 
     func timeBlock(id: UUID) -> WorkspaceTimeBlockItem?
     func calendarItem(id: String) -> WorkspaceCalendarItem?
@@ -286,5 +303,160 @@ extension WorkspaceDataProviding {
         lists.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.color) }) }
     }
 
+    var persistenceErrors: Observable<Error> { Observable<Error>.empty() }
+    func reportPersistenceError(_ error: Error) {}
+
+    @discardableResult
+    func tryCreateTimeBlock(taskId: UUID, startDate: Date, endDate: Date) throws -> WorkspaceTimeBlockItem {
+        try tryCreateTimeBlock(taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: nil)
+    }
+
+    @discardableResult
+    func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?) throws -> WorkspaceCalendarEventItem {
+        try tryCreateEvent(title: title, listId: listId, startDate: startDate, endDate: endDate,
+                           isAllDay: isAllDay, notes: notes, alertOffset: nil)
+    }
     func syncPendingCapturesIfNeeded(from inboxURL: URL) {}
+
+    // MARK: Temporary compatibility shims
+    //
+    // Wave 2 migrates Edge Dock and the remaining pre-existing callers to the
+    // throwing API, after which these wrappers are deleted. They never hide a
+    // failure: they publish it on `persistenceErrors` for the attached UI.
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    @discardableResult
+    func createList(title: String, colorHex: String) -> WorkspaceListItem {
+        do { return try tryCreateList(title: title, colorHex: colorHex) }
+        catch {
+            reportPersistenceError(error)
+            return WorkspaceListItem(id: UUID(), title: title, colorHex: colorHex, sortOrder: 0, isDefault: false)
+        }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func updateList(id: UUID, title: String?, colorHex: String?) {
+        do { try tryUpdateList(id: id, title: title, colorHex: colorHex) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func deleteList(id: UUID) {
+        do { try tryDeleteList(id: id) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    @discardableResult
+    func createTask(title: String, listId: UUID?, dueDate: Date? = nil) -> WorkspaceTaskItem {
+        do { return try tryCreateTask(title: title, listId: listId, dueDate: dueDate) }
+        catch {
+            reportPersistenceError(error)
+            return WorkspaceTaskItem(
+                id: UUID(), listId: listId ?? UUID(), title: title, notes: nil,
+                isCompleted: false, dueDate: dueDate, sortOrder: 0,
+                scheduledBlockCount: 0, scheduledDuration: 0, createdAt: Date()
+            )
+        }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func updateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) {
+        do { try tryUpdateTask(id: id, title: title, notes: notes, listId: listId, dueDate: dueDate) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func setTaskCompleted(id: UUID, isCompleted: Bool) {
+        do { try trySetTaskCompleted(id: id, isCompleted: isCompleted) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func setTimeBlockCompleted(id: UUID, isCompleted: Bool) {
+        do { try trySetTimeBlockCompleted(id: id, isCompleted: isCompleted) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func reorderTasks(orderedIds: [UUID]) {
+        do { try tryReorderTasks(orderedIds: orderedIds) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func deleteTask(id: UUID) {
+        do { try tryDeleteTask(id: id) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    @discardableResult
+    func createTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) -> WorkspaceTimeBlockItem? {
+        do { return try tryCreateTimeBlock(taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: alertOffset) }
+        catch {
+            reportPersistenceError(error)
+            return nil
+        }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func restoreTimeBlock(_ block: WorkspaceTimeBlockItem) {
+        do { try tryRestoreTimeBlock(block) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func moveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) {
+        do { try tryMoveOrResizeTimeBlock(id: id, startDate: startDate, endDate: endDate) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func updateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) {
+        do { try tryUpdateTimeBlockAlert(id: id, alertOffset: alertOffset) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func deleteTimeBlock(id: UUID) {
+        do { try tryDeleteTimeBlock(id: id) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    @discardableResult
+    func createEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval? = nil) -> WorkspaceCalendarEventItem {
+        do {
+            return try tryCreateEvent(title: title, listId: listId, startDate: startDate,
+                                      endDate: endDate, isAllDay: isAllDay, notes: notes, alertOffset: alertOffset)
+        } catch {
+            reportPersistenceError(error)
+            return WorkspaceCalendarEventItem(
+                id: UUID(), listId: listId ?? UUID(), title: title, startDate: startDate,
+                endDate: endDate, isAllDay: isAllDay, location: nil, url: nil,
+                notes: notes, alertOffset: alertOffset
+            )
+        }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func restoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
+        do { try tryRestoreEvent(event, files: files) }
+        catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func updateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??) {
+        do {
+            try tryUpdateEvent(id: id, title: title, listId: listId, startDate: startDate,
+                               endDate: endDate, notes: notes, alertOffset: alertOffset)
+        } catch { reportPersistenceError(error) }
+    }
+
+    @available(*, deprecated, message: "Use throwing try* API")
+    func deleteEvent(id: UUID) {
+        do { try tryDeleteEvent(id: id) }
+        catch { reportPersistenceError(error) }
+    }
 }

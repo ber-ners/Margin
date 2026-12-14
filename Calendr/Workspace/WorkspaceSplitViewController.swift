@@ -74,6 +74,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         splitView.setPosition(280, ofDividerAt: 0)
 
         setUpWindowBorder()
+        installPersistenceErrorAlertIfStandalone()
     }
 
     func showAnalytics(period: AnalyticsPeriod) {
@@ -101,6 +102,17 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             })
             .disposed(by: disposeBag)
         applyWindowBorder(to: split)
+    }
+
+    /// A window controller owns the alert when present. Standalone previews
+    /// simply log the failure; no modal sheet runs in headless unit tests.
+    private func installPersistenceErrorAlertIfStandalone() {
+        viewModel.persistenceErrors
+            .observe(on: MainScheduler.instance)
+            .subscribe(onNext: { error in
+                NSLog("Margin workspace persistence error: %@", error.localizedDescription)
+            })
+            .disposed(by: disposeBag)
     }
 
     private func applyWindowBorder(to split: BorderlessSplitView?) {

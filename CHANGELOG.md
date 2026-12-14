@@ -67,6 +67,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Surface workspace save failures instead of silently ignoring them: writes that fail no longer register undo steps or select fabricated items, and the cause is shown as a non-blocking alert. Batch scheduling now commits all time blocks in one transaction so a failure cannot leave a partial drop, and transient SQLite read failures keep the last good timeline instead of blanking it.
 - Label untitled focus sessions on the timeline with their chronological Pomodoro order instead of a generic focus title, while keeping task-linked sessions named after their task.
 - Show a running Pomodoro as one live timeline card instead of duplicating its already-persisted focus segment beside the planned task.
 - Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.

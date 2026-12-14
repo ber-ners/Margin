@@ -16,6 +16,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var workspaceGlassOpacity: Int = 35
     private var themeDisposeBag = DisposeBag()
+    private var persistenceAlertPending = false
 
     private final class UnifiedBackgroundHost: AppearanceObservingView {
         var onThemeNeeded: (() -> Void)?
@@ -85,6 +86,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         installUnifiedBackground()
+        installPersistenceErrorAlert()
 
         splitViewController.calendarViewController.onOpenSettings = { [weak self] in
             self?.onOpenSettings?()
@@ -147,6 +149,23 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         viewModel.undoManager
+    }
+
+    /// One modal at a time: repeated write failures collapse into a single
+    /// alert, and a window-less view model never puts up a sheet.
+    private func installPersistenceErrorAlert() {
+        viewModel.persistenceErrors
+            .observe(on: MainScheduler.instance)
+            .subscribe(onNext: { [weak self] error in
+                guard let self, let window = self.window, window.isVisible else { return }
+                guard !self.persistenceAlertPending else { return }
+                self.persistenceAlertPending = true
+                let alert = NSAlert(error: error)
+                alert.beginSheetModal(for: window) { [weak self] _ in
+                    self?.persistenceAlertPending = false
+                }
+            })
+            .disposed(by: themeDisposeBag)
     }
 
     private func installUnifiedBackground() {
