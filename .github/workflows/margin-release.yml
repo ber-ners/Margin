@@ -145,17 +145,17 @@ jobs:
           set -euo pipefail
           python3 utils/release.py --version "$VERSION" > release-notes.md
           if [[ "$NOTARIZED" == 0 ]]; then
-            cat >> release-notes.md <<'EOF'
-
-### First Launch (Ad-Hoc Signed Build)
-
-This release is ad-hoc signed without Apple notarization. After dragging `Margin.app` to `/Applications`, if macOS Gatekeeper blocks the first launch:
-
-1. Try opening `Margin.app`, dismiss the warning, then open **System Settings → Privacy & Security → Open Anyway**, or
-2. Run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal.
-
-Subsequent in-app updates verify the release SHA-256 checksum and bundle signature automatically.
-EOF
+            printf '%s\n' \
+              "" \
+              "### First Launch (Ad-Hoc Signed Build)" \
+              "" \
+              "This release is ad-hoc signed without Apple notarization. After dragging \`Margin.app\` to \`/Applications\`, if macOS Gatekeeper blocks the first launch:" \
+              "" \
+              "1. Try opening \`Margin.app\`, dismiss the warning, then open **System Settings → Privacy & Security → Open Anyway**, or" \
+              "2. Run \`xattr -dr com.apple.quarantine /Applications/Margin.app\` in Terminal." \
+              "" \
+              "Subsequent in-app updates verify the release SHA-256 checksum and bundle signature automatically." \
+              >> release-notes.md
           fi
 
       - name: Build and package release

@@ -33,6 +33,10 @@ class MockLocalNotificationProvider: LocalNotificationProviding {
         spySendNotification?(id, content) ?? true
     }
 
+    func send(id: String, _ content: UNNotificationContent) {
+        _ = spySendNotification?(id, content)
+    }
+
     func simulateNotificationTap(_ response: NotificationResponse) {
         notificationTapSubject.onNext(response)
     }

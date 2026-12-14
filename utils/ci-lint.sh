@@ -99,6 +99,12 @@ for script in .githooks/* utils/*.sh; do
     [[ -f "$script" ]] || continue
     bash -n "$script" || error "bash syntax error in $script"
 done
+if command -v ruby >/dev/null 2>&1; then
+    for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+        [[ -f "$wf" ]] || continue
+        ruby -ryaml -e 'YAML.safe_load(File.read(ARGV[0]))' "$wf" || error "YAML syntax error in $wf"
+    done
+fi
 if (( ERRORS > 0 )); then
     printf 'ci-lint: FAILED with %d error(s)\n' "$ERRORS" >&2
     exit 1

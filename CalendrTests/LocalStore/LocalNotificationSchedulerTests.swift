@@ -104,9 +104,11 @@ struct LocalNotificationSchedulerTests {
         await scheduler.start()
         #expect(center.requests[expectedId] != nil)
 
+        let refreshed = expectation(description: "wake refreshes shared center")
+        center.onAdd = { if $0.identifier == expectedId { refreshed.fulfill() } }
         center.requests.removeAll()
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
-        try await Task.sleep(for: .milliseconds(20))
+        await fulfillment(of: [refreshed])
         #expect(center.requests[expectedId] != nil)
 
         let customStore = try makeStore()
@@ -122,13 +124,18 @@ struct LocalNotificationSchedulerTests {
             notificationCenter: workspaceCenter
         )
         await customScheduler.start()
+        let customRefreshed = expectation(description: "wake refreshes custom center")
+        customCenter.onAdd = { if $0.identifier == customExpectedId { customRefreshed.fulfill() } }
         customCenter.requests.removeAll()
         workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
-        try await Task.sleep(for: .milliseconds(20))
+        await fulfillment(of: [customRefreshed])
         #expect(customCenter.requests[customExpectedId] != nil)
 
+        let unexpectedRefresh = expectation(description: "default center ignored")
+        unexpectedRefresh.isInverted = true
+        customCenter.onAdd = { _ in unexpectedRefresh.fulfill() }
         NotificationCenter.default.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
-        try await Task.sleep(for: .milliseconds(20))
+        await fulfillment(of: [unexpectedRefresh])
         #expect(customCenter.requests.count == 1)
     }
 
@@ -148,20 +155,26 @@ struct LocalNotificationSchedulerTests {
             appNotificationCenter: appCenter
         )
         await scheduler.start()
+        let tzRefreshed = expectation(description: "time zone change triggers reconciliation")
+        center.onAdd = { if $0.identifier == expectedId { tzRefreshed.fulfill() } }
         center.requests.removeAll()
 
         appCenter.post(name: .NSSystemTimeZoneDidChange, object: nil)
-        try await Task.sleep(for: .milliseconds(20))
+        await fulfillment(of: [tzRefreshed])
         #expect(center.requests[expectedId] != nil)
     }
 }
 
 private final class TestNotificationCenter: PendingLocalNotificationScheduling {
     var requests: [String: UNNotificationRequest] = [:]
+    var onAdd: ((UNNotificationRequest) -> Void)?
 
     func pendingNotificationRequests() async -> [UNNotificationRequest] { Array(requests.values) }
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         for id in identifiers { requests.removeValue(forKey: id) }
     }
-    func add(_ request: UNNotificationRequest) async throws { requests[request.identifier] = request }
+    func add(_ request: UNNotificationRequest) async throws {
+        requests[request.identifier] = request
+        onAdd?(request)
+    }
 }

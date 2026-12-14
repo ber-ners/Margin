@@ -576,7 +576,7 @@ struct WorkspaceViewModelTests {
         let (_, dateProvider, _) = makeTestContext()
         let database = try LocalDatabase(path: ":memory:")
         let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
-        let focusStore = FocusStore(store: store)
+        let focusStore = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
         let clock = dateProvider.now
         let timer = PomodoroTimer(
             recorder: focusStore,
@@ -589,13 +589,11 @@ struct WorkspaceViewModelTests {
             dataProvider: InMemoryWorkspaceDataProvider(),
             dateProvider: dateProvider,
             undoManager: UndoManager(),
-            scheduler: MainScheduler.instance,
+            scheduler: ConcurrentMainScheduler.instance,
             focusStore: focusStore,
             pomodoroTimer: timer
         )
 
-        timer.start()
-        #expect(try focusStore.allSessions().count == 1)
         var timelineItems: [WorkspaceCalendarItem] = []
         let loaded = expectation(description: "live focus published")
         let token = vm.calendarItems.subscribe(onNext: { items in
@@ -605,6 +603,9 @@ struct WorkspaceViewModelTests {
             loaded.fulfill()
         })
         defer { token.dispose() }
+
+        timer.start()
+        #expect(try focusStore.allSessions().count == 1)
         await fulfillment(of: [loaded])
 
         let focusCards = timelineItems.filter { $0.isFocusSession }
