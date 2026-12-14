@@ -111,14 +111,10 @@
 				Config/io.github.ber-ners.Margin.launcher.plist = (
 					CodeSignOnCopy,
 				);
-				Config/io.github.ber-ners.Margin.debug.launcher.plist = (
-					CodeSignOnCopy,
-				);
 			};
 			buildPhase = 3474A14A2FC745DE00BB0844 /* Copy Files */;
 			membershipExceptions = (
 				Config/io.github.ber-ners.Margin.launcher.plist,
-				Config/io.github.ber-ners.Margin.debug.launcher.plist,
 			);
 		};
 /* End PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */

@@ -47,8 +47,6 @@
 	<string>MarginDev</string>
 	<key>MARGINLauncherPlistName</key>
 	<string>io.github.ber-ners.Margin.debug.launcher.plist</string>
-	<key>MARGINLoginLaunchDefaultEnabled</key>
-	<false/>
 	<key>MARGINURLScheme</key>
 	<string>margin-dev</string>
 	<key>SENTRY_DSN</key>

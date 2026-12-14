@@ -146,6 +146,8 @@ checks = [
     ("Release keeps original URL schemes",
      {"calendr", "margin"}.issubset(set(schemes(release))), True),
     ("Debug registers only margin-dev", set(schemes(debug)) == {"margin-dev"}, True),
+    ("Unused login-launch default is removed from Release", "MARGINLoginLaunchDefaultEnabled" in release, False),
+    ("Unused login-launch default is removed from Debug", "MARGINLoginLaunchDefaultEnabled" in debug, False),
 ]
 for label, actual, expected in checks:
     print(f"{'OK' if actual == expected else 'FAIL'}\t{label}")

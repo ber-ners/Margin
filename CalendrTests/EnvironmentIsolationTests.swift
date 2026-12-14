@@ -22,9 +22,8 @@ struct EnvironmentIsolationTests {
         #expect(BuildConfig.launcherPlistName == "io.github.ber-ners.Margin.debug.launcher.plist")
     }
 
-    @Test func debugConfigurationDisablesOfficialUpdatesAndLoginLaunch() {
+    @Test func debugConfigurationDisablesOfficialUpdates() {
         #expect(!BuildConfig.autoUpdatesEnabled)
-        #expect(!BuildConfig.loginLaunchDefaultEnabled)
     }
 
     @Test func localStoresResolveToTheEnvironmentDataRoot() {
@@ -58,10 +57,11 @@ struct EnvironmentIsolationTests {
             networkProvider: network,
             fileProvider: MockFileProvider(),
             bundleInfo: .main,
+            updatesEnabled: false,
             saveModalFactory: MockSaveModalFactory()
         )
         updater.start()
-        updater.checkRelease(userInitiated: true)
+        await updater.checkRelease(userInitiated: true)
         await Task.yield()
         #expect(requests.isEmpty)
         updater.stop()

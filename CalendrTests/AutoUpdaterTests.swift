@@ -28,6 +28,7 @@ class AutoUpdaterTests {
         networkProvider: networkProvider,
         fileProvider: fileProvider,
         bundleInfo: .main,
+        updatesEnabled: true,
         saveModalFactory: saveModalFactory
     )
 
@@ -975,7 +976,8 @@ class AutoUpdaterTests {
             notificationProvider: notificationProvider,
             networkProvider: networkProvider,
             fileProvider: fileProvider,
-            bundleInfo: .main
+            bundleInfo: .main,
+            updatesEnabled: true
         )
 
         await fulfillment(of: [expectation])
@@ -1003,7 +1005,8 @@ class AutoUpdaterTests {
             notificationProvider: notificationProvider,
             networkProvider: networkProvider,
             fileProvider: fileProvider,
-            bundleInfo: .main
+            bundleInfo: .main,
+            updatesEnabled: true
         )
 
         await fulfillment(of: [expectation])
@@ -1029,7 +1032,8 @@ class AutoUpdaterTests {
             notificationProvider: notificationProvider,
             networkProvider: networkProvider,
             fileProvider: fileProvider,
-            bundleInfo: .main
+            bundleInfo: .main,
+            updatesEnabled: true
         )
 
         await fulfillment(of: [expectation])
@@ -1047,7 +1051,8 @@ class AutoUpdaterTests {
             notificationProvider: notificationProvider,
             networkProvider: networkProvider,
             fileProvider: fileProvider,
-            bundleInfo: .main
+            bundleInfo: .main,
+            updatesEnabled: true
         )
 
         #expect(notificationProvider.spyRegisteredCategories.count == 2)
@@ -1301,6 +1306,7 @@ class AutoUpdaterTests {
                 bundleURL: containerURL.appendingPathComponent("Margin.app", isDirectory: true),
                 bundleIdentifier: "com.test.calendr"
             ),
+            updatesEnabled: true,
             saveModalFactory: saveModalFactory
         )
     }

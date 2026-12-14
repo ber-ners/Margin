@@ -36,15 +36,14 @@ enum BuildConfig {
     static let launcherPlistName: String =
         (info("MARGINLauncherPlistName") as? String) ?? "io.github.ber-ners.Margin.launcher.plist"
     static let autoUpdatesEnabled: Bool = (info("MARGINAutoUpdatesEnabled") as? Bool) ?? !isDebug
-    static let loginLaunchDefaultEnabled: Bool = (info("MARGINLoginLaunchDefaultEnabled") as? Bool) ?? !isDebug
 
     /// The single data root for every local store. Debug and Release resolve to
     /// different directories so neither build reads, migrates or deletes the
     /// other build's database, inbox, caches or backups.
     static var dataRootURL: URL = {
-        let support = (try? FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
-        )) ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let support = try! FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
         return support.appendingPathComponent(dataDirectory, isDirectory: true)
     }()
 
