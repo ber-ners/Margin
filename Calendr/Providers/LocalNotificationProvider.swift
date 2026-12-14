@@ -31,6 +31,7 @@ protocol LocalNotificationProviding {
 
     @discardableResult
     func send(id: String, _ content: UNNotificationContent) async -> Bool
+    func send(id: String, _ content: UNNotificationContent)
 }
 
 extension LocalNotificationProviding {

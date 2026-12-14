@@ -19,7 +19,11 @@ final class FocusStore: FocusStoring, FocusRecording {
     let writeErrors: Observable<Error>
     private(set) var recoveredInterruptedSessionCount = 0
 
-    init(store: LocalWorkspaceStore, recoverInterruptedOnLaunch: Bool = true) {
+    init(
+        store: LocalWorkspaceStore,
+        recoverInterruptedOnLaunch: Bool = true,
+        scheduler: ImmediateSchedulerType = MainScheduler.instance
+    ) {
         self.store = store
         writeErrors = writeErrorsSubject.asObservable()
 
@@ -41,7 +45,7 @@ final class FocusStore: FocusStoring, FocusRecording {
                 }
             }
             .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
+            .observe(on: scheduler)
             .share(replay: 1)
 
         if recoverInterruptedOnLaunch {
