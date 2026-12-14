@@ -51,15 +51,18 @@ final class PomodoroTimer {
     private static let durationDefaultsKey = "margin.pomodoro.durationMinutes"
 
     let state: Observable<PomodoroSnapshot>
+    let recordingErrors: Observable<Error>
     var hasActiveSession: Bool { sessionId != nil }
 
     private let recorder: FocusRecording
     private let now: () -> Date
     private let defaults: UserDefaults
     private let notificationCenter: NotificationCenter
+    private let workspaceNotificationCenter: NotificationCenter
     private let workspace: NSWorkspace
     private let timerScheduler: PomodoroScheduling
     private let subject: BehaviorSubject<PomodoroSnapshot>
+    private let recordingErrorsSubject = PublishSubject<Error>()
     private let disposeBag = DisposeBag()
     private var timer: Timer?
     private var deadline: Date?
@@ -78,6 +81,7 @@ final class PomodoroTimer {
         defaults: UserDefaults = .standard,
         notificationCenter: NotificationCenter = .default,
         workspace: NSWorkspace = .shared,
+        workspaceNotificationCenter: NotificationCenter? = nil,
         timerScheduler: PomodoroScheduling = RunLoopPomodoroScheduler()
     ) {
         self.recorder = recorder
@@ -85,6 +89,7 @@ final class PomodoroTimer {
         self.defaults = defaults
         self.notificationCenter = notificationCenter
         self.workspace = workspace
+        self.workspaceNotificationCenter = workspaceNotificationCenter ?? workspace.notificationCenter
         self.timerScheduler = timerScheduler
         let resolvedDuration: TimeInterval
         if let focusDuration {
@@ -98,6 +103,7 @@ final class PomodoroTimer {
         self.remaining = resolvedDuration
         self.subject = BehaviorSubject(value: Self.idleSnapshot(duration: resolvedDuration))
         state = subject.asObservable()
+        recordingErrors = recordingErrorsSubject.asObservable()
         observeLifecycle()
     }
 
@@ -108,10 +114,10 @@ final class PomodoroTimer {
     // MARK: - Lifecycle
 
     private func observeLifecycle() {
-        notificationCenter.rx.notification(NSWorkspace.willSleepNotification)
+        workspaceNotificationCenter.rx.notification(NSWorkspace.willSleepNotification)
             .subscribe(onNext: { [weak self] _ in self?.pause(at: self?.now()) })
             .disposed(by: disposeBag)
-        notificationCenter.rx.notification(NSWorkspace.didWakeNotification)
+        workspaceNotificationCenter.rx.notification(NSWorkspace.didWakeNotification)
             .subscribe(onNext: { [weak self] _ in self?.reconcileAfterWake() })
             .disposed(by: disposeBag)
         notificationCenter.rx.notification(NSApplication.willTerminateNotification)
@@ -123,7 +129,11 @@ final class PomodoroTimer {
         guard let date, let sessionId, let deadline else { return }
         let end = min(date, deadline)
         remaining = max(0, deadline.timeIntervalSince(end))
-        if timer != nil { recorder.pause(sessionId: sessionId, at: end) }
+        do {
+            if timer != nil { try recorder.pause(sessionId: sessionId, at: end) }
+        } catch {
+            reportRecordingFailure(error)
+        }
         segmentStartDate = nil
         self.deadline = nil
         stopTicking()
@@ -143,7 +153,8 @@ final class PomodoroTimer {
         let date = now()
         let end = deadline.map { min(date, $0) } ?? date
         if timer != nil || (segmentStartDate != nil && end > segmentStartDate!) {
-            recorder.stop(sessionId: sessionId, at: end)
+            do { try recorder.stop(sessionId: sessionId, at: end) }
+            catch { reportRecordingFailure(error) }
         }
         clearSession()
     }
@@ -167,11 +178,18 @@ final class PomodoroTimer {
     func start(taskId: UUID? = nil, listId: UUID? = nil, taskTitle: String? = nil) {
         guard sessionId == nil else { return }
         let date = now()
+        let startedSessionId: UUID
+        do {
+            startedSessionId = try recorder.start(taskId: taskId, listId: listId, taskTitle: taskTitle, at: date)
+        } catch {
+            reportRecordingFailure(error)
+            return
+        }
         self.taskId = taskId
         self.listId = listId
         self.taskTitle = taskTitle
         self.segmentStartDate = date
-        sessionId = recorder.start(taskId: taskId, listId: listId, taskTitle: taskTitle, at: date)
+        sessionId = startedSessionId
         remaining = focusDuration
         deadline = date.addingTimeInterval(focusDuration)
         startTicking()
@@ -187,7 +205,11 @@ final class PomodoroTimer {
         // A paused timer keeps its sessionId; a completed/reset timer does not.
         guard let sessionId, timer == nil, remaining > 0 else { return }
         let date = now()
-        recorder.resume(sessionId: sessionId, at: date)
+        do { try recorder.resume(sessionId: sessionId, at: date) }
+        catch {
+            reportRecordingFailure(error)
+            return
+        }
         self.segmentStartDate = date
         self.deadline = date.addingTimeInterval(remaining)
         startTicking()
@@ -197,7 +219,8 @@ final class PomodoroTimer {
     func reset() {
         if let sessionId, timer != nil || remaining < focusDuration {
             let date = now()
-            recorder.stop(sessionId: sessionId, at: deadline.map { min(date, $0) } ?? date)
+            do { try recorder.stop(sessionId: sessionId, at: deadline.map { min(date, $0) } ?? date) }
+            catch { reportRecordingFailure(error) }
         }
         stopTicking()
         clearSession()
@@ -236,7 +259,10 @@ final class PomodoroTimer {
         let left = deadline.timeIntervalSince(current)
         if left <= 0 {
             // Late ticks must never persist time beyond the planned deadline.
-            if let sessionId { recorder.stop(sessionId: sessionId, at: deadline) }
+            if let sessionId {
+                do { try recorder.stop(sessionId: sessionId, at: deadline) }
+                catch { reportRecordingFailure(error) }
+            }
             stopTicking()
             clearSession()
             remaining = focusDuration
@@ -254,6 +280,11 @@ final class PomodoroTimer {
         taskTitle = nil
         segmentStartDate = nil
         deadline = nil
+    }
+
+    private func reportRecordingFailure(_ error: Error) {
+        NSLog("Margin focus recording failed: %@", error.localizedDescription)
+        recordingErrorsSubject.onNext(error)
     }
 
     private func publish() {
