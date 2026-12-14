@@ -731,9 +731,10 @@ class AutoUpdaterTests {
         let containerURL = makeTempDir()
         let updater = makeInstallUpdater(containerURL: containerURL)
 
-        await primeRelease(updater, version: "99.0.0")
-
         let archiveURL = try makeAppZip(content: "v99.0.0")
+        let sha256 = try FileProvider.sha256Hex(of: archiveURL)
+        await primeRelease(updater, version: "99.0.0", sha256: sha256)
+
         networkProvider.m_downloadHandler = { _ in archiveURL }
 
         saveModalFactory.response = .OK
@@ -766,6 +767,113 @@ class AutoUpdaterTests {
 
         let extractedFile = appURL.appendingPathComponent("Contents/Info.plist")
         #expect(FileManager.default.fileExists(atPath: extractedFile.path))
+    }
+
+    @Test func testDownloadAndInstall_checksumMismatch_reportsDownloadErrorAndSkipsInstall() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+
+        await primeRelease(updater, version: "99.0.0", sha256: String(repeating: "0", count: 64))
+
+        let archiveURL = try makeAppZip(content: "v99.0.0")
+        networkProvider.m_downloadHandler = { _ in archiveURL }
+
+        var installCalled = false
+        fileProvider.spyInstallUpdate = { _, _, _ in installCalled = true }
+
+        var removedItem: URL?
+        fileProvider.spyRemoveItem = { removedItem = $0 }
+
+        var relaunched = false
+        launchServices.didRelaunch = { _ in relaunched = true }
+
+        var error: UpdateError?
+        let errorExpectation = expectation(description: "Error")
+        updater.error
+            .bind {
+                error = $0
+                errorExpectation.fulfill()
+            }
+            .disposed(by: disposeBag)
+
+        await updater.downloadAndInstall()
+        await fulfillment(of: [errorExpectation])
+
+        guard case .download(let message) = error else {
+            Issue.record("Expected .download error, got \(String(describing: error))")
+            return
+        }
+        #expect(message == "Release archive checksum mismatch")
+        #expect(!installCalled)
+        #expect(!relaunched)
+        #expect(removedItem == archiveURL)
+    }
+
+    @Test func testCheckRelease_invalidChecksumMetadata_skipsUpdate() async {
+
+        var statuses: [UpdateStatus] = []
+        updater.status
+            .bind { statuses.append($0) }
+            .disposed(by: disposeBag)
+
+        var error: UpdateError?
+        updater.error
+            .bind { error = $0 }
+            .disposed(by: disposeBag)
+
+        let json = makeReleaseJSON(name: "v99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0", sha256: "not-valid-hex")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
+
+        await updater.checkRelease(userInitiated: true)
+
+        #expect(statuses == [.initial, .fetching, .initial])
+        #expect(localStorage.lastCheckedVersion == nil)
+        #expect(error == nil)
+    }
+
+    @Test func testValidateUpdateCandidate_acceptsValidAdHocBundleAndRejectsTamperedOrWrongIdentity() throws {
+        let validBundle = Bundle.main.bundleURL
+        try FileProvider.validateUpdateCandidate(
+            at: validBundle,
+            expectedVersion: BuildConfig.appVersion,
+            currentAppURL: validBundle,
+            expectedBundleIdentifier: BuildConfig.bundleIdentifier
+        )
+
+        #expect(throws: (any Error).self) {
+            try FileProvider.validateUpdateCandidate(
+                at: validBundle,
+                expectedVersion: "v99.99.99",
+                currentAppURL: validBundle,
+                expectedBundleIdentifier: BuildConfig.bundleIdentifier
+            )
+        }
+
+        #expect(throws: (any Error).self) {
+            try FileProvider.validateUpdateCandidate(
+                at: validBundle,
+                expectedVersion: BuildConfig.appVersion,
+                currentAppURL: validBundle,
+                expectedBundleIdentifier: "io.github.ber-ners.Wrong"
+            )
+        }
+
+        let copyDir = makeTempDir()
+        let tamperedBundle = copyDir.appendingPathComponent("Margin.app", isDirectory: true)
+        try FileManager.default.copyItem(at: validBundle, to: tamperedBundle)
+        try Data("tampered".utf8).write(
+            to: tamperedBundle.appendingPathComponent("Contents/Resources/tampered.txt")
+        )
+        #expect(throws: (any Error).self) {
+            try FileProvider.validateUpdateCandidate(
+                at: tamperedBundle,
+                expectedVersion: BuildConfig.appVersion,
+                currentAppURL: validBundle,
+                expectedBundleIdentifier: BuildConfig.bundleIdentifier
+            )
+        }
     }
 
     // MARK: - Updated notification on init
@@ -1119,9 +1227,9 @@ class AutoUpdaterTests {
         )
     }
 
-    private func primeRelease(_ updater: AutoUpdater, version: String) async {
+    private func primeRelease(_ updater: AutoUpdater, version: String, sha256: String? = nil) async {
         let json = makeReleaseJSON(name: "v\(version)")
-        let env = makeReleaseMetadata(version: version)
+        let env = makeReleaseMetadata(version: version, sha256: sha256)
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         let newVersionExpectation = expectation(description: "Primed New Version")
@@ -1196,13 +1304,21 @@ class AutoUpdaterTests {
         """.data(using: .utf8)!
     }
 
-    private func makeReleaseMetadata(version: String, targetOS: String = operatingSystemVersion) -> Data {
+    private func makeReleaseMetadata(
+        version: String,
+        targetOS: String = operatingSystemVersion,
+        sha256: String? = nil
+    ) -> Data {
         assert(!version.hasPrefix("v"))
-        return """
-        MARKETING_VERSION=\(version)
-        CURRENT_PROJECT_VERSION=1
-        MACOSX_DEPLOYMENT_TARGET=\(targetOS)
-        """.data(using: .utf8)!
+        var lines = [
+            "MARKETING_VERSION=\(version)",
+            "CURRENT_PROJECT_VERSION=1",
+            "MACOSX_DEPLOYMENT_TARGET=\(targetOS)"
+        ]
+        if let sha256 {
+            lines.append("ARCHIVE_SHA256=\(sha256)")
+        }
+        return lines.joined(separator: "\n").data(using: .utf8)!
     }
 }
 
