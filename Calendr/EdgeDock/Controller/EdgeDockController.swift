@@ -132,6 +132,14 @@ final class EdgeDockController: NSObject {
         settings = placementStore.settings
         super.init()
 
+        // Reveal requests from the view model (including the bubble's open-event
+        // route) dismiss the bubble and hand the event to the owning controller.
+        viewModel.onRevealEvent = { [weak self] event in
+            guard let self else { return }
+            self.dismissBubble(restorePreviousApp: false)
+            self.onRevealEvent?(event)
+        }
+
         railPanel.contentContainerView.wantsLayer = true
         bubblePanel.becomesKeyOnlyIfNeeded = true
 
@@ -232,7 +240,11 @@ final class EdgeDockController: NSObject {
             self?.dismissBubble(restorePreviousApp: false)
             self?.onEditItem?(item)
         }
-        bubbleView.onOpenEvent = { [weak self] in self?.viewModel.openEvent($0) }
+        bubbleView.onOpenEvent = { [weak self] event in
+            guard let self else { return }
+            self.dismissBubble(restorePreviousApp: false)
+            self.viewModel.openEvent(event)
+        }
         bubbleView.onRevealEvent = { [weak self] event in
             guard let self else { return }
             dismissBubble(restorePreviousApp: false)
