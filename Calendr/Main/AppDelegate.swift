@@ -13,6 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var viewController: MainViewController?
     private var edgeDockController: EdgeDockController?
     private var localNotificationScheduler: LocalNotificationScheduler?
+    private var isShowingPersistenceAlert = false
 
     private let deeplink = BehaviorSubject<URL?>(value: nil)
 
@@ -49,17 +50,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let launchServices: LaunchServiceProviding = LaunchServiceProvider()
         let autoLauncher = AutoLauncher(launchServices: launchServices, localStorage: localStorage)
         let dateProvider = DateProvider(notificationCenter: notificationCenter, localStorage: localStorage)
-        let captureStore = CaptureStore(dateProvider: dateProvider)
         let workspace = Workspace(localStorage: localStorage, dateProvider: dateProvider)
         let notificationProvider = LocalNotificationProvider()
         let sharedNetworkProvider = NetworkServiceProvider(session: .shared)
         let ephemeralNetworkProvider = NetworkServiceProvider(session: .init(configuration: .ephemeral))
 
+        let database: LocalDatabase
         let localWorkspaceStore: LocalWorkspaceStore
+        let captureStore: SQLiteCaptureStore
         do {
-            let database = try LocalDatabase()
+            database = try LocalDatabase()
             localWorkspaceStore = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
-            try? localWorkspaceStore.migrateCaptureInboxIfNeeded(from: captureStore.storageURL)
+            // Quick Capture shares the workspace database so conversions commit
+            // atomically and the legacy JSON inbox is migrated on first launch.
+            captureStore = SQLiteCaptureStore(
+                database: database,
+                legacyInboxURL: CaptureStore.defaultStorageURL,
+                dateProvider: dateProvider
+            )
         } catch {
             presentCriticalDatabaseError(error)
             return
@@ -74,6 +82,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dateProvider: dateProvider
         )
         let pomodoroTimer = PomodoroTimer(recorder: focusStore)
+        let captureConverter = CaptureConverter(
+            calendarService: calendarService,
+            sqliteCaptureStore: captureStore,
+            localWorkspaceStore: localWorkspaceStore,
+            dateProvider: dateProvider
+        )
+        setUpPersistenceErrorAlerts(
+            pomodoroTimer: pomodoroTimer,
+            focusStore: focusStore,
+            captureStore: captureStore
+        )
 
         let notificationScheduler = LocalNotificationScheduler(
             notifications: notificationProvider,
@@ -126,7 +145,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         edgeDockController = viewController?.makeEdgeDockController(
             scheduler: MainScheduler.instance,
             refreshScheduler: MainScheduler.instance,
-            captureStore: captureStore
+            captureStore: captureStore,
+            captureConverter: captureConverter
         )
 
         notificationProvider.notificationTap
@@ -152,6 +172,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let viewController else { return }
             await viewController.unregisterLaunchAgentBeforeTermination()
         }
+    }
+
+    /// Persistence failures are non-fatal, so surface them without interrupting
+    /// tests or stacking modal alerts when several streams fail together.
+    private func setUpPersistenceErrorAlerts(
+        pomodoroTimer: PomodoroTimer,
+        focusStore: FocusStore,
+        captureStore: SQLiteCaptureStore
+    ) {
+        guard !BuildConfig.isTesting, !BuildConfig.isUITesting else { return }
+        Observable.merge(
+            pomodoroTimer.recordingErrors,
+            focusStore.writeErrors,
+            captureStore.persistenceErrors
+        )
+        .observe(on: MainScheduler.instance)
+        .subscribe(onNext: { [weak self] error in
+            guard let self, !self.isShowingPersistenceAlert else { return }
+            self.isShowingPersistenceAlert = true
+            defer { self.isShowingPersistenceAlert = false }
+            NSAlert(error: error).runModal()
+        })
+        .disposed(by: disposeBag)
     }
 
     private func presentCriticalDatabaseError(_ error: Error) {
