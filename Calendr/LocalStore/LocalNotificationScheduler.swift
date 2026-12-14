@@ -13,7 +13,7 @@ struct LocalWorkspaceAlert: Equatable {
 extension LocalWorkspaceStore {
     func upcomingAlerts(after start: Date, through end: Date) throws -> [LocalWorkspaceAlert] {
         // Filter on the alarm instant. An event outside the window can have an alarm inside it.
-        let clause = """
+        let eventClause = """
             WHERE start + json_extract(payload,'$.alertOffset') > ?
             AND start + json_extract(payload,'$.alertOffset') <= ?
             ORDER BY start + json_extract(payload,'$.alertOffset'), id LIMIT 50
@@ -21,12 +21,25 @@ extension LocalWorkspaceStore {
         let args: [LocalSQLValue] = [.date(start), .date(end)]
         return try database.readTransaction { _ in
             var alerts: [LocalWorkspaceAlert] = []
-            for event in try all(LocalEvent.self, clause, args) {
+            for event in try all(LocalEvent.self, eventClause, args) {
                 guard let offset = event.alertOffset else { continue }
                 alerts.append(.init(id: LocalWorkspaceAlert.prefix + "event." + event.id.uuidString, title: event.title,
                                     date: event.startDate.addingTimeInterval(offset)))
             }
-            for block in try all(LocalTimeBlock.self, clause, args) {
+            // Completed tasks and completed blocks are filtered in SQL before
+            // LIMIT, so they cannot crowd out active alerts. Query the joined
+            // rows directly because `all(_:)` cannot express a JOIN.
+            let blockPayloads = try database.rows("""
+                SELECT b.payload FROM blocks b
+                JOIN tasks t ON t.id = b.task_id
+                WHERE COALESCE(json_extract(t.payload,'$.isCompleted'), 0) = 0
+                AND COALESCE(json_extract(b.payload,'$.isCompleted'), 0) = 0
+                AND b.start + json_extract(b.payload,'$.alertOffset') > ?
+                AND b.start + json_extract(b.payload,'$.alertOffset') <= ?
+                ORDER BY b.start + json_extract(b.payload,'$.alertOffset'), b.id LIMIT 50
+                """, args)
+            for payload in blockPayloads {
+                let block = try JSONDecoder().decode(LocalTimeBlock.self, from: Data(payload.utf8))
                 guard let offset = block.alertOffset else { continue }
                 let task = try record(LocalTask.self, block.taskId)
                 guard !task.isCompleted, block.isCompleted != true else { continue }
@@ -54,18 +67,21 @@ final class LocalNotificationScheduler {
     private let center: PendingLocalNotificationScheduling
     private let bag = DisposeBag()
     private let notificationCenter: NotificationCenter
+    private let appNotificationCenter: NotificationCenter
     private var started = false
     private var refreshing = false
     private var dirty = false
 
     init(notifications: LocalNotificationProviding, store: LocalWorkspaceStoring, dateProvider: DateProviding,
          center: PendingLocalNotificationScheduling = UNUserNotificationCenter.current(),
-         notificationCenter: NotificationCenter = .default) {
+         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         appNotificationCenter: NotificationCenter = .default) {
         self.notifications = notifications
         self.store = store
         dates = dateProvider
         self.center = center
         self.notificationCenter = notificationCenter
+        self.appNotificationCenter = appNotificationCenter
     }
 
     func start() async {
@@ -77,8 +93,11 @@ final class LocalNotificationScheduler {
         }
         let wake = notificationCenter.rx.notification(NSWorkspace.didWakeNotification)
             .map { _ in () }
+        let timeZoneChange = appNotificationCenter.rx.notification(.NSSystemTimeZoneDidChange)
+            .map { _ in () }
         Observable.merge(store.changeObservable,
                          wake,
+                         timeZoneChange,
                          Observable<Int>.interval(.seconds(3600), scheduler: MainScheduler.instance).map { _ in () })
             .subscribe(onNext: { [weak self] in Task { await self?.refresh() } })
             .disposed(by: bag)
@@ -109,13 +128,13 @@ final class LocalNotificationScheduler {
         calendar.timeZone = .gmt
         // Calendar triggers truncate sub-second components; round up so an
         // alert less than a second away is never scheduled in the past.
-        for alert in alerts where alert.date.addingTimeInterval(1) > dates.now {
+        for alert in alerts where triggerDate(for: alert) > now {
             let content = UNMutableNotificationContent()
             content.title = alert.title
             content.sound = .default
             // Repeated firing must still follow the real due time, so schedule
             // the rounded timestamp rather than a drifting "now + 1".
-            let triggerDate = alert.date
+            let triggerDate = triggerDate(for: alert)
             let components = calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: triggerDate)
             if let request = existing[alert.id], request.content.title == alert.title,
                let trigger = request.trigger as? UNCalendarNotificationTrigger, trigger.dateComponents == components {
@@ -124,5 +143,9 @@ final class LocalNotificationScheduler {
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
             try await center.add(.init(identifier: alert.id, content: content, trigger: trigger))
         }
+    }
+
+    private func triggerDate(for alert: LocalWorkspaceAlert) -> Date {
+        Date(timeIntervalSinceReferenceDate: ceil(alert.date.timeIntervalSinceReferenceDate))
     }
 }
