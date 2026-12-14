@@ -80,9 +80,9 @@ class LaunchServiceProvider: LaunchServiceProviding {
         if let url = relaunchUrl {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
-            let didOpen = await withCheckedContinuation { continuation in
+            let didOpen: Bool = await withCheckedContinuation { continuation in
                 workspace.openApplication(at: url, configuration: configuration) { _, error in
-                    continuation.resume(error == nil)
+                    continuation.resume(returning: error == nil)
                 }
             }
             guard didOpen else {
