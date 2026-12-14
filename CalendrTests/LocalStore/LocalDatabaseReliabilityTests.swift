@@ -94,13 +94,15 @@ struct LocalDatabaseReliabilityTests {
 
         let upgraded = try LocalDatabase(url: url)
         let version = try upgraded.rows("PRAGMA user_version")
-        #expect(version == ["4"])
-        for table in ["focus_sessions", "note_files", "captures"] {
+        #expect(version == ["5"])
+        for table in ["focus_sessions", "note_files", "captures", "agent_operations"] {
             let rows = try upgraded.rows("SELECT name FROM sqlite_master WHERE type='table' AND name=?", [.text(table)])
             #expect(rows == [table])
         }
         let index = try upgraded.rows("SELECT name FROM sqlite_master WHERE type='index' AND name='captures_status_created'")
         #expect(index == ["captures_status_created"])
+        let agentIndex = try upgraded.rows("SELECT name FROM sqlite_master WHERE type='index' AND name='agent_operations_created'")
+        #expect(agentIndex == ["agent_operations_created"])
 
         for version in [2, 3] {
             let legacyURL = folder.appendingPathComponent("v\(version).sqlite")
@@ -110,13 +112,19 @@ struct LocalDatabaseReliabilityTests {
             try createLegacySnapshot(at: legacyURL, version: version)
             let migrated = try LocalDatabase(url: legacyURL)
             let migratedVersion = try migrated.rows("PRAGMA user_version")
-            #expect(migratedVersion == ["4"])
+            #expect(migratedVersion == ["5"])
             let captures = try migrated.rows("SELECT count(*) FROM captures")
             #expect(captures == ["0"])
+            let operations = try migrated.rows("SELECT count(*) FROM agent_operations")
+            #expect(operations == ["0"])
         }
 
-        try upgraded.execute("PRAGMA user_version = 99")
-        #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: url) }
+        for unsupported in [6, 99] {
+            let futureURL = folder.appendingPathComponent("future-\(unsupported).sqlite")
+            let future = try LocalDatabase(url: futureURL)
+            try future.execute("PRAGMA user_version = \(unsupported)")
+            #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: futureURL) }
+        }
     }
 
     @Test func backupRestoreRoundTripAndValidation() throws {
@@ -137,7 +145,7 @@ struct LocalDatabaseReliabilityTests {
 
         try live.restore(from: backupURL)
         #expect(try store.record(LocalTask.self, task.id).title == "Preserved")
-        #expect(try live.rows("PRAGMA user_version") == ["4"])
+        #expect(try live.rows("PRAGMA user_version") == ["5"])
 
         // Restoring older snapshots migrates them in-place.
         let legacyURL = folder.appendingPathComponent("legacy.sqlite")
@@ -150,19 +158,19 @@ struct LocalDatabaseReliabilityTests {
                                 .text(try String(decoding: JSONEncoder().encode(legacyTask), as: UTF8.self))])
         }
         try live.restore(from: legacyURL)
-        #expect(try live.rows("PRAGMA user_version") == ["4"])
+        #expect(try live.rows("PRAGMA user_version") == ["5"])
         #expect(try live.rows("SELECT payload FROM tasks WHERE id=?", [.text(legacyTask.id.uuidString)]).first?.contains("Legacy") == true)
 
         let corruptURL = folder.appendingPathComponent("corrupt.sqlite")
         try Data("not a database".utf8).write(to: corruptURL)
         #expect(throws: LocalStoreError.self) { try live.restore(from: corruptURL) }
-        #expect(try live.rows("PRAGMA user_version") == ["4"])
+        #expect(try live.rows("PRAGMA user_version") == ["5"])
 
         let futureURL = folder.appendingPathComponent("future.sqlite")
         let future = try LocalDatabase(url: futureURL)
         try future.execute("PRAGMA user_version = 99")
         #expect(throws: LocalStoreError.unsupportedSchema) { try live.restore(from: futureURL) }
-        #expect(try live.rows("PRAGMA user_version") == ["4"])
+        #expect(try live.rows("PRAGMA user_version") == ["5"])
     }
 
     @Test func narrowChangesAvoidUnrelatedRequeriesAndRetainLastGoodRead() throws {
