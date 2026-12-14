@@ -13,6 +13,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
+- Add an opt-in fixed self-signed `Margin Code Signing` release mode using GitHub Actions Secrets, a temporary Keychain, nested-launcher-first signing order and fail-closed identity checks. Ad-hoc stays the default and Developer ID notarization remains available.
+- Add a Homebrew Tap cask (`brew install --cask ber-ners/tap/margin`) generated for every release with the matching version and SHA-256.
 - Add a native Time Analytics workspace with real focus-session recording: core totals, an interactive trend/distribution layer, a 7-day heatmap with a daily-line switch, and live Edge Dock focus stats that open the matching period.
 - Replace the Edge Dock Pomodoro mock with a real timer that writes contiguous focus segments; pause/resume split segments so breaks never enter analytics. Upgrade the local SQLite store to `user_version = 2` with an incremental `focus_sessions` migration that preserves existing data.
 - Show event and task notes inside Workspace timeline cards; overflow is clipped automatically when a card is short.
@@ -54,6 +56,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Package DMGs with a standard drag-to-install layout (Margin.app beside an Applications shortcut) and document that every public build is not notarized, with explicit System Settings first-launch instructions.
 - Replace the Margin app icon (`AppIcon.appiconset`, `AppIcon.icns`, and `resources/app-icon.png`) with the translucent folded-ribbon M icon.
 - Split Workspace and Edge Dock translucency into independent frosted glass blur (`workspace_glass_blur`, `edge_dock_glass_blur`) and tint opacity (`workspace_glass_opacity`, `edge_dock_glass_opacity`) sliders in Appearance and Edge Dock preferences.
 - Unify the Workspace window surface so the sidebar and calendar share one continuous translucent or solid background instead of appearing as separate panels.

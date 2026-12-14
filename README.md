@@ -20,12 +20,24 @@ Margin is a **native macOS menu-bar calendar, screen-edge dock, and local-first 
 
 ## Installation
 
-Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases), then drag **Margin.app** into `/Applications`.
+### Homebrew (recommended)
 
-Public builds are ad-hoc signed without paid Apple notarization. On first launch, if macOS Gatekeeper blocks the app:
+```sh
+brew install --cask ber-ners/tap/margin
+```
 
-1. Attempt to open **Margin.app**, dismiss the prompt, then go to **System Settings → Privacy & Security → Open Anyway**, or
-2. Run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal.
+The cask uses the same versioned GitHub Release ZIP and SHA-256 as the manual download. It does **not** remove quarantine or bypass Gatekeeper; follow the first-launch step below.
+
+### Manual download
+
+Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases). The DMG is a standard drag-to-install layout: drag **Margin.app** to the **Applications** shortcut. From the ZIP, drag **Margin.app** into `/Applications` yourself.
+
+### First launch (not notarized)
+
+Public builds are **not notarized by Apple** — they are ad-hoc signed or signed with Margin's own self-signed `Margin Code Signing` certificate. If Gatekeeper blocks the first launch:
+
+1. Open **Margin.app**, dismiss the warning, then go to **System Settings → Privacy & Security → Open Anyway**; or
+2. If you choose to bypass Gatekeeper manually, run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal. This is optional and is never done automatically by the cask or the updater.
 
 Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching.
 

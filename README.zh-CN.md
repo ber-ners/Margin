@@ -20,12 +20,24 @@ Margin 是一款**原生 macOS 菜单栏日历、屏幕边缘停靠栏（Edge Do
 
 ## 安装
 
-从 [Releases](https://github.com/ber-ners/Margin/releases) 下载 `.dmg` 或 `.zip` 安装包，将 **Margin.app** 拖入「应用程序」即可。
+### Homebrew（推荐）
 
-公开发行版采用开源项目通用的 **Ad-hoc 签名**（未走付费 Apple 公证）。首次打开若被 macOS 门禁拦截，可任选其一放行：
+```sh
+brew install --cask ber-ners/tap/margin
+```
+
+该 Cask 使用与手动下载完全相同的 GitHub Release ZIP 与 SHA-256，且**不会**自动移除 quarantine 属性或绕过门禁；首次启动仍请按下方步骤放行。
+
+### 手动下载
+
+从 [Releases](https://github.com/ber-ners/Margin/releases) 下载 `.dmg` 或 `.zip`。DMG 采用标准拖拽安装布局：将 **Margin.app** 拖到 **Applications** 快捷方式；ZIP 则需自行把 **Margin.app** 拖入「应用程序」。
+
+### 首次启动（未经公证）
+
+公开发行版**未经 Apple 公证** —— 使用 Ad-hoc 签名，或项目自签名的 `Margin Code Signing` 证书。首次打开若被 macOS 门禁拦截：
 
 1. 先双击尝试打开 **Margin.app** 并关闭提示，随后前往 **系统设置 → 隐私与安全性 → 仍要打开**；或
-2. 在终端执行：`xattr -dr com.apple.quarantine /Applications/Margin.app`
+2. 由你自行决定是否执行：`xattr -dr com.apple.quarantine /Applications/Margin.app`。此为可选项，Cask 与更新器都不会自动执行。
 
 完成首次安装后，应用内自动更新（位于 **设置 → 关于**）会自动校验版本号、最低系统要求、`ARCHIVE_SHA256` 校验和与包体签名完整性，完成就地替换与重启。
 
