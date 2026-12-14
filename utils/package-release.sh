@@ -96,33 +96,3 @@ for file in "$zip" "$dmg"; do shasum -a 256 "$file" > "$file.sha256"; done
 zip_sha256=$(awk '{print $1}' "$zip.sha256")
 printf 'MARKETING_VERSION=%s\nMACOSX_DEPLOYMENT_TARGET=%s\nARCHIVE_SHA256=%s\n' \
     "$version" "$minimum" "$zip_sha256" > "update.txt"
-
-# Generate a Homebrew Cask that always matches this exact release asset.
-cat > "margin.rb" <<RUBY
-cask "margin" do
-  version "$version"
-  sha256 "$zip_sha256"
-
-  url "https://github.com/ber-ners/Margin/releases/download/margin-v#{version}/Margin-#{version}.zip"
-  name "Margin"
-  desc "Native macOS calendar, workspace, and edge dock"
-  homepage "https://github.com/ber-ners/Margin"
-
-  livecheck do
-    url :url
-    strategy :github_latest
-  end
-
-  app "Margin.app"
-
-  caveats do
-    <<~EOS
-      This build is not notarized by Apple. On first launch, open Margin.app,
-      dismiss the Gatekeeper warning, then approve it in System Settings >
-      Privacy & Security > Open Anyway. Removing quarantine is optional and
-      must be done by you, not by this cask.
-    EOS
-  end
-end
-RUBY
-echo "generated Cask with SHA-256 $zip_sha256"

@@ -52,8 +52,4 @@ If you later choose to ship a Developer ID–signed and notarized release via `w
 - `MARGIN_DEVELOPER_ID_PROFILE_BASE64` for `io.github.ber-ners.Margin` with WeatherKit
 - `MARGIN_NOTARY_TEAM_ID`, `MARGIN_NOTARY_APPLE_ID` and `MARGIN_NOTARY_APP_PASSWORD`
 
-### Homebrew tap
-
-Every release packages a generated `dist/margin.rb` cask using the exact release version and ZIP SHA-256. Publish it as `Casks/margin.rb` in `ber-ners/homebrew-tap` so `brew install --cask ber-ners/tap/margin` stays in sync, then verify with `brew audit --cask ber-ners/tap/margin`. The cask does not remove quarantine automatically; it only prints a first-launch caveat.
-
 For upgrades from the old bundle ID, follow [workspace migration](README.md#moving-from-an-earlier-margin-build).

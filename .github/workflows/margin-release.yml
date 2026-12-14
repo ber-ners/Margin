@@ -300,7 +300,6 @@ jobs:
             dist/Margin-${{ steps.version.outputs.version }}.dmg
             dist/Margin-${{ steps.version.outputs.version }}.dmg.sha256
             dist/update.txt
-            dist/margin.rb
             release-notes.md
           if-no-files-found: error
 
@@ -326,4 +325,4 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Margin $VERSION" --notes-file release-assets/release-notes.md \
-            release-assets/dist/Margin-"$VERSION".{zip,dmg,zip.sha256,dmg.sha256} release-assets/dist/update.txt release-assets/dist/margin.rb
+            release-assets/dist/Margin-"$VERSION".{zip,dmg,zip.sha256,dmg.sha256} release-assets/dist/update.txt
