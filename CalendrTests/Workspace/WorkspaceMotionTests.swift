@@ -29,7 +29,7 @@ struct WorkspaceMotionTests {
     }
 
     @Test func motionRunnerCancellationStopsUpdates() {
-        let runner = MotionRunner()
+        let runner = MotionRunner(reduceMotionProvider: { false })
         var updates: [CGFloat] = []
         runner.run("test", timing: .init(duration: 10, curve: .linear)) { updates.append($0) }
         runner.cancel("test")
@@ -38,11 +38,21 @@ struct WorkspaceMotionTests {
     }
 
     @Test func motionRunnerFinishAllCommitsTarget() {
-        let runner = MotionRunner()
+        let runner = MotionRunner(reduceMotionProvider: { false })
         var finalValue: CGFloat = 0
         var completions = 0
         runner.run("test", timing: .init(duration: 10, curve: .linear), update: { finalValue = $0 }, completion: { completions += 1 })
         runner.finishAll()
+        #expect(finalValue == 1)
+        #expect(completions == 1)
+        #expect(!runner.isAnimating("test"))
+    }
+
+    @Test func motionRunnerReduceMotionCommitsImmediately() {
+        let runner = MotionRunner(reduceMotionProvider: { true })
+        var finalValue: CGFloat = 0
+        var completions = 0
+        runner.run("test", timing: .init(duration: 10, curve: .linear), update: { finalValue = $0 }, completion: { completions += 1 })
         #expect(finalValue == 1)
         #expect(completions == 1)
         #expect(!runner.isAnimating("test"))

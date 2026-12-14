@@ -30,12 +30,12 @@ PROJECT_DIR="$PWD" TARGET_NAME=Calendr swiftgen --config Calendr/Config/swiftgen
 
 Run **Margin Release** on master with the default dry run first. Leave the version blank to compute it from reachable stable Margin tags and Conventional Commits. Breaking changes increment major, features increment minor, and fixes, performance changes and reverts increment patch. Use `python3 utils/release.py` to preview. An explicit stable X.Y.Z overrides calculation.
 
-For public builds, configure these GitHub Actions secrets.
+By default, **Margin Release** packages an **ad-hoc signed** release (`utils/AdHoc.xcconfig`) with **zero Apple Developer secrets required** and keeps App Sandbox + security-scoped bookmark entitlements (`Calendr/Config/Calendr.AdHoc.entitlements`) while omitting restricted provisioning capabilities such as WeatherKit. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256`) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, and bundle code signature.
+
+If you later choose to ship a Developer ID–signed and notarized release via `workflow_dispatch` (`notarize: true`), configure these GitHub Actions secrets:
 
 - `DEVELOPER_ID_APPLICATION_P12` (base64) and `DEVELOPER_ID_APPLICATION_P12_PASSWORD`
 - `MARGIN_DEVELOPER_ID_PROFILE_BASE64` for `io.github.ber-ners.Margin` with WeatherKit
 - `MARGIN_NOTARY_TEAM_ID`, `MARGIN_NOTARY_APPLE_ID` and `MARGIN_NOTARY_APP_PASSWORD`
-
-After CI passes and the dry-run archive has been reviewed, disable dry run to publish. An authorized push of a `margin-vX.Y.Z` tag also publishes. The workflow signs the Xcode archive, notarizes and staples the app and DMG, checks Gatekeeper and publishes the versioned ZIP, DMG, SHA-256 files and update.txt. Keep all assets together. The updater checks the exact version, minimum OS and current app's signing requirement.
 
 For upgrades from the old bundle ID, follow [workspace migration](README.md#moving-from-an-earlier-margin-build).

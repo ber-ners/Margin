@@ -20,7 +20,14 @@ Margin is a **native macOS menu-bar calendar, screen-edge dock, and local-first 
 
 ## Installation
 
-Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases), then drag **Margin.app** into `/Applications`. In-app updates (configured in **Preferences → About**) verify the release metadata and install the signed versioned `.zip` archive from the same repository.
+Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases), then drag **Margin.app** into `/Applications`.
+
+Public builds are ad-hoc signed without paid Apple notarization. On first launch, if macOS Gatekeeper blocks the app:
+
+1. Attempt to open **Margin.app**, dismiss the prompt, then go to **System Settings → Privacy & Security → Open Anyway**, or
+2. Run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal.
+
+Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching.
 
 Margin builds on [Calendr](https://github.com/pakerwreah/Calendr), and Edge Dock's interaction design takes inspiration from [Token Monitor](THIRD_PARTY_NOTICES.md#token-monitor). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) for full attribution.
 

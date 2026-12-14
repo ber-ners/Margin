@@ -1,4 +1,6 @@
-// Credential-free builds for CI tests and release rehearsals only.
+// Credential-free builds for CI tests, ad-hoc releases, and local verification.
+// Omits restricted provisioning capabilities (such as WeatherKit) while preserving
+// App Sandbox security-scoped bookmarks for in-app updates.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 CODE_SIGN_IDENTITY[sdk=macosx*] = -
@@ -6,4 +8,5 @@ DEVELOPMENT_TEAM =
 DEVELOPMENT_TEAM[sdk=macosx*] =
 PROVISIONING_PROFILE_SPECIFIER =
 PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*] =
-CODE_SIGN_ENTITLEMENTS =
+MARGIN_ADHOC_ENTITLEMENTS_Calendr = Calendr/Config/Calendr.AdHoc.entitlements
+CODE_SIGN_ENTITLEMENTS = $(MARGIN_ADHOC_ENTITLEMENTS_$(TARGET_NAME))

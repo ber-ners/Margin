@@ -150,11 +150,13 @@ class AutoUpdater: AutoUpdating {
         let version: String
         let name: String
         let downloadURL: URL
+        let expectedSHA256: String?
     }
 
     private enum ReleaseMetadata: String {
         case MARKETING_VERSION
         case MACOSX_DEPLOYMENT_TARGET
+        case ARCHIVE_SHA256
     }
 
     let notificationTap: Observable<NotificationAction>
@@ -304,6 +306,13 @@ class AutoUpdater: AutoUpdating {
         let archiveURL: URL
         do {
             archiveURL = try await networkProvider.download(from: release.downloadURL)
+            if let expectedSHA256 = release.expectedSHA256 {
+                let actualSHA256 = try FileProvider.sha256Hex(of: archiveURL)
+                guard actualSHA256 == expectedSHA256 else {
+                    try? fileProvider.removeItem(at: archiveURL)
+                    throw .unexpected("Release archive checksum mismatch")
+                }
+            }
         } catch {
             updateState.end()
             errorObserver.onNext(.download(error.localizedDescription))
@@ -378,7 +387,13 @@ class AutoUpdater: AutoUpdating {
             throw .unexpected("Missing release asset")
         }
 
-        return Release(tag: tag, version: version, name: "v\(version)", downloadURL: asset.browser_download_url)
+        return Release(
+            tag: tag,
+            version: version,
+            name: "v\(version)",
+            downloadURL: asset.browser_download_url,
+            expectedSHA256: nil
+        )
     }
 
     private func fetchReleaseMetadata(tag: String) async throws -> [ReleaseMetadata: String] {
@@ -433,7 +448,28 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
-        releaseState.set(release)
+        let expectedSHA256: String?
+        if let rawChecksum = env[.ARCHIVE_SHA256]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawChecksum.isEmpty {
+            let normalized = rawChecksum.lowercased()
+            guard normalized.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
+                statusObserver.onNext(.initial)
+                return
+            }
+            expectedSHA256 = normalized
+        } else {
+            expectedSHA256 = nil
+        }
+
+        releaseState.set(
+            Release(
+                tag: release.tag,
+                version: release.version,
+                name: release.name,
+                downloadURL: release.downloadURL,
+                expectedSHA256: expectedSHA256
+            )
+        )
         statusObserver.onNext(.newVersion(release.name))
 
         guard userInitiated else {

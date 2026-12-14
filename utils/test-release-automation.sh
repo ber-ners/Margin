@@ -351,6 +351,58 @@ assert_contains "tagged HEAD includes fix between tags" "$NOTES" 'correct panel 
 assert_contains "tagged HEAD includes perf between tags" "$NOTES" 'cache concave mask'
 assert_not_contains "tagged HEAD excludes previous release commit" "$NOTES" 'add shoulder geometry'
 
+if [[ "$(uname -s)" == Darwin ]]; then
+    section "package-release.sh"
+
+    PKG_WORK=$(mktemp -d "$TMP_ROOT/pkg-XXXXXX")
+    MOCK_APP="$PKG_WORK/Margin.app"
+    mkdir -p "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/MacOS" \
+             "$MOCK_APP/Contents/Library/LaunchAgents" \
+             "$MOCK_APP/Contents/Resources"
+    cat > "$MOCK_APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.ber-ners.Margin</string>
+<key>CFBundleExecutable</key><string>Margin</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+</dict></plist>
+PLIST
+    cat > "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.ber-ners.Margin.launcher</string>
+<key>CFBundleExecutable</key><string>MarginLauncher</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+    printf '#!/bin/sh\nexit 0\n' > "$MOCK_APP/Contents/MacOS/Margin"
+    printf '#!/bin/sh\nexit 0\n' > "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher"
+    chmod +x "$MOCK_APP/Contents/MacOS/Margin" "$MOCK_APP/Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher"
+    cp "$ROOT/Calendr/Config/io.github.ber-ners.Margin.launcher.plist" "$MOCK_APP/Contents/Library/LaunchAgents/"
+    cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$MOCK_APP/Contents/Resources/"
+    codesign --force --sign - "$MOCK_APP/Contents/MacOS/MarginLauncher.app" >/dev/null 2>&1
+    codesign --force --sign - "$MOCK_APP" >/dev/null 2>&1
+
+    PKG_OUT="$PKG_WORK/out"
+    OUTPUT=$(bash "$SCRIPTS/package-release.sh" --version 0.1.0 --app "$MOCK_APP" --output-dir "$PKG_OUT" 2>&1)
+    RC=$?
+    assert_exit_zero "ad-hoc packaging succeeds" "$RC" "$OUTPUT"
+    assert_contains "update.txt includes version" "$(cat "$PKG_OUT/update.txt")" "MARKETING_VERSION=0.1.0"
+    assert_contains "update.txt includes deployment target" "$(cat "$PKG_OUT/update.txt")" "MACOSX_DEPLOYMENT_TARGET=15.0"
+    ZIP_SHA=$(awk '{print $1}' "$PKG_OUT/Margin-0.1.0.zip.sha256")
+    assert_contains "update.txt includes matching archive sha256" "$(cat "$PKG_OUT/update.txt")" "ARCHIVE_SHA256=$ZIP_SHA"
+
+    OUTPUT=$(bash "$SCRIPTS/package-release.sh" --version 0.1.0 --app "$MOCK_APP" --output-dir "$PKG_WORK/notary" --require-notarized 2>&1)
+    RC=$?
+    assert_exit_nonzero "notarized packaging rejects ad-hoc bundle" "$RC" "$OUTPUT"
+    assert_contains "rejection explains ad-hoc signature" "$OUTPUT" "ad-hoc signature is not eligible"
+fi
+
 # ---------------------------------------------------------------------------
 printf '\nAutomation test summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 if (( FAILED > 0 )); then

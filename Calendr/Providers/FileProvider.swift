@@ -5,6 +5,7 @@
 //  Created by Paker on 16/06/2026.
 //
 
+import CryptoKit
 import Foundation
 import Security
 import ZIPFoundation
@@ -38,23 +39,78 @@ class FileProvider: FileProviding {
 
     func installUpdate(at url: URL, archive: URL, version: String) throws {
         try Self.stageUpdate(at: url, archive: archive) { candidate in
-            var current: SecStaticCode?
+            try Self.validateUpdateCandidate(at: candidate, expectedVersion: version)
+        }
+    }
+
+    static func validateUpdateCandidate(
+        at candidate: URL,
+        expectedVersion: String,
+        currentAppURL: URL = Bundle.main.bundleURL,
+        expectedBundleIdentifier: String = BuildConfig.bundleIdentifier
+    ) throws {
+        var current: SecStaticCode?
+        var incoming: SecStaticCode?
+        let flags = SecCSFlags()
+        let strictFlags = SecCSFlags(
+            rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate
+        )
+        guard let bundle = Bundle(url: candidate),
+              bundle.bundleIdentifier == expectedBundleIdentifier,
+              let shortVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              expectedVersion == "v\(shortVersion)",
+              SecStaticCodeCreateWithPath(currentAppURL as CFURL, flags, &current) == errSecSuccess,
+              let current,
+              SecStaticCodeCreateWithPath(candidate as CFURL, flags, &incoming) == errSecSuccess,
+              let incoming
+        else { throw .unexpected("Invalid Margin update identity, version or signature") }
+
+        if isAdHocSigned(current) {
+            guard SecStaticCodeCheckValidity(incoming, strictFlags, nil) == errSecSuccess,
+                  signingIdentifier(of: incoming) == expectedBundleIdentifier
+            else { throw .unexpected("Invalid Margin update identity, version or signature") }
+        } else {
             var requirement: SecRequirement?
-            var incoming: SecStaticCode?
-            let flags = SecCSFlags()
-            guard let bundle = Bundle(url: candidate),
-                  bundle.bundleIdentifier == BuildConfig.bundleIdentifier,
-                  let shortVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                  version == "v\(shortVersion)",
-                  SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, flags, &current) == errSecSuccess,
-                  let current,
-                  SecCodeCopyDesignatedRequirement(current, flags, &requirement) == errSecSuccess,
+            guard SecCodeCopyDesignatedRequirement(current, flags, &requirement) == errSecSuccess,
                   let requirement,
-                  SecStaticCodeCreateWithPath(candidate as CFURL, flags, &incoming) == errSecSuccess,
-                  let incoming,
-                  SecStaticCodeCheckValidity(incoming, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate), requirement) == errSecSuccess
+                  SecStaticCodeCheckValidity(incoming, strictFlags, requirement) == errSecSuccess
             else { throw .unexpected("Invalid Margin update identity, version or signature") }
         }
+    }
+
+    static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 64 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func signingInfo(of code: SecStaticCode) -> [String: Any]? {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(
+            code,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &info
+        ) == errSecSuccess else {
+            return nil
+        }
+        return info as? [String: Any]
+    }
+
+    private static func isAdHocSigned(_ code: SecStaticCode) -> Bool {
+        guard let flags = signingInfo(of: code)?[kSecCodeInfoFlags as String] as? UInt32 else {
+            return false
+        }
+        return (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
+    }
+
+    private static func signingIdentifier(of code: SecStaticCode) -> String? {
+        signingInfo(of: code)?[kSecCodeInfoIdentifier as String] as? String
     }
 
     static func stageUpdate(at url: URL, archive: URL, validate: (URL) throws -> Void) throws {
