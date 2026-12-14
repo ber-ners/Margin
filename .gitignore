@@ -4,7 +4,7 @@ xcuserdata
 .swiftpm
 Config.local.xcconfig
 sbxenv.local.yaml
-references/
+/references/
 /dist/
 *.p12
 *.provisionprofile
