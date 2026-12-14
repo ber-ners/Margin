@@ -61,6 +61,30 @@ class LaunchServiceProviderTests {
 
         await fulfillment(of: [unregisterExpectation, openExpectation, terminateExpectation], enforceOrder: true)
     }
+
+    @Test @MainActor func testRelaunch_failedToOpenNewInstance_preservesCurrentProcess() async throws {
+        let openExpectation = expectation(description: "Open")
+        let terminateExpectation = expectation(description: "Terminate")
+        terminateExpectation.isInverted = true
+
+        let expectedURL = URL(string: "file:///Applications/Margin.app")!
+        let workspace = MockApplicationLaunching { _, _, completion in
+            completion?(nil, UnexpectedError(message: "launch failed"))
+            openExpectation.fulfill()
+        }
+
+        let launchServices = LaunchServiceProvider(
+            terminator: terminateExpectation.fulfill,
+            workspace: workspace
+        )
+
+        await #expect(throws: (any Error).self) {
+            try await launchServices.relaunch(at: expectedURL)
+        }
+
+        await fulfillment(of: [openExpectation, terminateExpectation])
+        #expect(workspace.openCount == 1)
+    }
 }
 
 private final class MockApplicationLaunching: ApplicationLaunching {

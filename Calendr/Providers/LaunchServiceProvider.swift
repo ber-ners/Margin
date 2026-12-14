@@ -60,12 +60,12 @@ class LaunchServiceProvider: LaunchServiceProviding {
     }
 
     func relaunch(at url: URL) async throws {
-        await terminate(relaunchUrl: url)
+        try await terminate(relaunchUrl: url)
     }
 
     func terminate() {
         Task {
-            await terminate(relaunchUrl: nil)
+            try? await terminate(relaunchUrl: nil)
         }
     }
 
@@ -74,16 +74,20 @@ class LaunchServiceProvider: LaunchServiceProviding {
     }
 
     @MainActor
-    private func terminate(relaunchUrl: URL?) async {
+    private func terminate(relaunchUrl: URL?) async throws {
         await unregisterLaunchAgent()
 
         if let url = relaunchUrl {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
-            await withCheckedContinuation { continuation in
-                workspace.openApplication(at: url, configuration: configuration) { _, _ in
-                    continuation.resume()
+            let didOpen: Bool = await withCheckedContinuation { continuation in
+                workspace.openApplication(at: url, configuration: configuration) { _, error in
+                    continuation.resume(returning: error == nil)
                 }
+            }
+            guard didOpen else {
+                // Keep the running instance alive so the user can relaunch manually.
+                throw UnexpectedError(message: "Failed to launch the updated application")
             }
         }
 
