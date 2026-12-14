@@ -7,6 +7,9 @@ protocol CaptureStoring: AnyObject {
     var items: Observable<[CaptureItem]> { get }
     var pendingItems: Observable<[CaptureItem]> { get }
     var pendingCount: Observable<Int> { get }
+    /// Failed writes surface here so callers can report them instead of losing them silently.
+    /// The default keeps existing conformers (including test doubles) source-compatible.
+    var persistenceErrors: Observable<Error> { get }
 
     @discardableResult func add(text: String) -> CaptureItem?
     @discardableResult func update(id: UUID, text: String) -> Bool
@@ -17,11 +20,16 @@ protocol CaptureStoring: AnyObject {
     func search(query: String) -> Observable<[CaptureItem]>
 }
 
+extension CaptureStoring {
+    var persistenceErrors: Observable<Error> { .empty() }
+}
+
 final class CaptureStore: CaptureStoring {
     let storageURL: URL
     private let dateProvider: DateProviding
     private let lock = NSLock()
     private let changes: BehaviorSubject<[CaptureItem]>
+    private let errors = PublishSubject<Error>()
     private var canWrite: Bool
     private var currentItems: [CaptureItem]
     private var queuedChanges: [[CaptureItem]] = []
@@ -41,6 +49,8 @@ final class CaptureStore: CaptureStoring {
     }
 
     var items: Observable<[CaptureItem]> { changes.asObservable() }
+
+    var persistenceErrors: Observable<Error> { errors.asObservable() }
 
     var pendingItems: Observable<[CaptureItem]> {
         items.map { $0.filter { $0.status == .pending } }.distinctUntilChanged()
@@ -147,6 +157,7 @@ final class CaptureStore: CaptureStoring {
                 try writeSecureJSON(JSONEncoder().encode(updated), to: storageURL)
             } catch {
                 captureLogger.error("Could not save Inbox: \(error.localizedDescription, privacy: .private)")
+                errors.onNext(error)
                 return (nil, false)
             }
             currentItems = updated

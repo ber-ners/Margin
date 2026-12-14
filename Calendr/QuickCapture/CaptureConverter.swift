@@ -40,6 +40,10 @@ final class CaptureConverter: CaptureConverting {
     private let store: CaptureStoring
     private let dateProvider: DateProviding
     private let receiptURL: URL
+    /// When present, conversions run atomically against the shared SQLite database
+    /// instead of the receipt-backed calendar service path.
+    private let sqliteCaptureStore: SQLiteCaptureStore?
+    private let localWorkspaceStore: LocalWorkspaceStore?
     private let lock = NSLock()
     private var inFlight = Set<UUID>()
     private var savedConversions: [UUID: Conversion] = [:]
@@ -48,11 +52,56 @@ final class CaptureConverter: CaptureConverting {
         self.calendarService = calendarService
         self.store = store
         self.dateProvider = dateProvider
+        self.sqliteCaptureStore = nil
+        self.localWorkspaceStore = nil
         receiptURL = store.storageURL.deletingLastPathComponent().appending(path: "pending-conversions.json")
     }
 
+    /// SQLite path: the target record and the capture status change commit in one
+    /// `LocalDatabase` transaction, so a failure rolls back both together.
+    init(
+        calendarService: CalendarServiceProviding,
+        store: CaptureStoring,
+        dateProvider: DateProviding,
+        localWorkspaceStore: LocalWorkspaceStore,
+        sqliteCaptureStore: SQLiteCaptureStore
+    ) {
+        self.calendarService = calendarService
+        self.store = store
+        self.dateProvider = dateProvider
+        self.localWorkspaceStore = localWorkspaceStore
+        self.sqliteCaptureStore = sqliteCaptureStore
+        receiptURL = store.storageURL.deletingLastPathComponent().appending(path: "pending-conversions.json")
+    }
+
+    convenience init(
+        calendarService: CalendarServiceProviding,
+        sqliteCaptureStore: SQLiteCaptureStore,
+        localWorkspaceStore: LocalWorkspaceStore,
+        dateProvider: DateProviding
+    ) {
+        self.init(
+            calendarService: calendarService, store: sqliteCaptureStore, dateProvider: dateProvider,
+            localWorkspaceStore: localWorkspaceStore, sqliteCaptureStore: sqliteCaptureStore
+        )
+    }
+
     func convertToReminder(id: UUID, calendarId: String, date: Date, isAllDay: Bool, archive: Bool = true) -> Completable {
-        convert(id: id, conversion: .init(kind: .reminder, archive: archive)) { [calendarService] _, title, notes in
+        if let sqliteCaptureStore, let localWorkspaceStore {
+            return convertSQLite(id: id, kind: .reminder, archive: archive) { [dateProvider] item in
+                let list = try Self.collection(
+                    in: localWorkspaceStore.database, id: calendarId, kind: .taskList
+                )
+                let (title, notes) = conversionContent(for: item)
+                let task = LocalTask(
+                    collectionId: list, title: title, notes: notes, dueDate: date, isAllDayDue: isAllDay,
+                    sortOrder: try Self.nextTaskOrder(in: localWorkspaceStore.database, list: list),
+                    sourceCaptureId: item.id, createdAt: dateProvider.now, updatedAt: dateProvider.now
+                )
+                try Self.insert(localWorkspaceStore.database, task, id: task.id, into: "tasks")
+            }
+        }
+        return convert(id: id, conversion: .init(kind: .reminder, archive: archive)) { [calendarService] _, title, notes in
             calendarService.createReminder(title: title, calendar: calendarId, date: date, isAllDay: isAllDay, notes: notes)
         }
     }
@@ -60,7 +109,22 @@ final class CaptureConverter: CaptureConverting {
     func convertToEvent(
         id: UUID, calendarId: String, start: Date, end: Date, isAllDay: Bool, archive: Bool = true
     ) -> Completable {
-        convert(id: id, conversion: .init(kind: .event, archive: archive)) { [calendarService, dateProvider] item, title, notes in
+        if let sqliteCaptureStore, let localWorkspaceStore {
+            return convertSQLite(id: id, kind: .event, archive: archive) { [dateProvider] item in
+                let calendar = try Self.collection(
+                    in: localWorkspaceStore.database, id: calendarId, kind: .calendar
+                )
+                let (title, notes) = conversionContent(for: item)
+                let event = LocalEvent(
+                    collectionId: calendar, title: title, startDate: start, endDate: end, isAllDay: isAllDay,
+                    location: nil, url: item.detectedURLs.first, notes: notes, alertOffset: nil,
+                    timeZoneIdentifier: dateProvider.calendar.timeZone.identifier,
+                    createdAt: dateProvider.now, updatedAt: dateProvider.now
+                )
+                try Self.insert(localWorkspaceStore.database, event, id: event.id, into: "events")
+            }
+        }
+        return convert(id: id, conversion: .init(kind: .event, archive: archive)) { [calendarService, dateProvider] item, title, notes in
             calendarService.createEvent(
                 title: title,
                 calendar: calendarId,
@@ -154,6 +218,64 @@ final class CaptureConverter: CaptureConverting {
             // The system save can commit after the caller has stopped observing.
             return Disposables.create()
         }
+    }
+
+    /// Inserts the target record and updates the capture in a single database
+    /// transaction. Any failure (invalid collection, missing capture, constraint
+    /// violation) rolls back both; streams are notified only after commit and no
+    /// pending-conversions receipt is written on this path.
+    private func convertSQLite(
+        id: UUID,
+        kind: CaptureConversionKind,
+        archive: Bool,
+        prepare: @escaping (CaptureItem) throws -> Void
+    ) -> Completable {
+        Completable.deferred { [self] in
+            guard lock.withLock({ inFlight.insert(id).inserted }) else {
+                return .error(CaptureConversionError.conversionInProgress)
+            }
+            do {
+                guard let sqliteCaptureStore, let localWorkspaceStore else {
+                    throw CaptureConversionError.captureUnavailable
+                }
+                try localWorkspaceStore.database.inTransaction { _ in
+                    let item = try sqliteCaptureStore.pendingCaptureInTransaction(id: id)
+                    try prepare(item)
+                    try sqliteCaptureStore.markConvertedInTransaction(
+                        id: id, kind: kind, archive: archive, at: dateProvider.now
+                    )
+                }
+                sqliteCaptureStore.notifyChanges()
+                try localWorkspaceStore.mutate { () }
+                lock.withLock { inFlight.remove(id) }
+                return .empty()
+            } catch {
+                lock.withLock { inFlight.remove(id) }
+                return .error(error)
+            }
+        }
+    }
+
+    private static func collection(in database: LocalDatabase, id: String, kind: LocalCollectionKind) throws -> UUID {
+        guard let uuid = UUID(uuidString: id) else { throw LocalStoreError.invalidCollection }
+        let rows = try database.rows("SELECT payload FROM collections WHERE id=?", [.text(uuid.uuidString)])
+        guard let payload = rows.first else { throw LocalStoreError.invalidCollection }
+        let collection = try JSONDecoder().decode(LocalCollection.self, from: Data(payload.utf8))
+        guard collection.kind == kind else { throw LocalStoreError.invalidCollection }
+        return collection.id
+    }
+
+    private static func nextTaskOrder(in database: LocalDatabase, list: UUID) throws -> Int {
+        let rows = try database.rows(
+            "SELECT COALESCE(MAX(json_extract(payload,'$.sortOrder')), -1)+1 FROM tasks WHERE collection_id=?",
+            [.text(list.uuidString)]
+        )
+        return Int(rows[0]) ?? 0
+    }
+
+    private static func insert<T: Encodable>(_ database: LocalDatabase, _ value: T, id: UUID, into table: String) throws {
+        let payload = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        try database.execute("INSERT INTO \(table)(id,payload) VALUES (?,?)", [.text(id.uuidString), .text(payload)])
     }
 
     private func beginConversion(id: UUID, conversion: Conversion, canSave: Bool) throws -> Conversion? {

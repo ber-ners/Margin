@@ -107,6 +107,10 @@ final class EdgeDockViewModel {
     let isEnabled: Observable<Bool>
     let snapshot: Observable<EdgeDockDashboardSnapshot>
 
+    /// When wired by the controller, event opens reveal the event in the workspace
+    /// instead of opening the event's URL directly.
+    var onRevealEvent: ((EventModel) -> Void)?
+
     private let calendarService: CalendarServiceProviding
     private let dateProvider: DateProviding
     private let workspace: WorkspaceServiceProviding
@@ -528,7 +532,14 @@ final class EdgeDockViewModel {
         }
     }
 
-    func openEvent(_ event: EventModel) { }
+    func openEvent(_ event: EventModel) {
+        if let onRevealEvent {
+            onRevealEvent(event)
+            return
+        }
+        guard let url = event.url, CaptureLink.isSafe(url) else { return }
+        _ = workspace.open(url)
+    }
 
     @discardableResult
     func addCapture(text: String) -> CaptureItem? {

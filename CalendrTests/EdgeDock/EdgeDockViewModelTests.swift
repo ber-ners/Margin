@@ -285,6 +285,31 @@ struct EdgeDockViewModelTests {
         #expect(args?.timeZone == .utc)
     }
 
+    @Test func openEventRevealsWhenWiredAndOnlyOpensSafeURLsOtherwise() throws {
+        let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
+        let fixture = DashboardFixture(now: now)
+        let safeURL = URL(string: "https://example.com/meeting")!
+        let safe = EventModel.make(id: "safe", start: now, url: safeURL, calendar: fixture.list)
+        var openedURLs: [URL] = []
+        fixture.workspace.didOpenURL = { openedURLs.append($0) }
+
+        var revealed: EventModel?
+        fixture.viewModel.onRevealEvent = { revealed = $0 }
+        fixture.viewModel.openEvent(safe)
+        #expect(revealed == safe)
+        #expect(openedURLs.isEmpty)
+
+        fixture.viewModel.onRevealEvent = nil
+        fixture.viewModel.openEvent(safe)
+        #expect(openedURLs == [safeURL])
+
+        let file = EventModel.make(id: "file", start: now, url: URL(string: "file:///etc/passwd")!, calendar: fixture.list)
+        let script = EventModel.make(id: "script", start: now, url: URL(string: "javascript:alert(1)")!, calendar: fixture.list)
+        fixture.viewModel.openEvent(file)
+        fixture.viewModel.openEvent(script)
+        #expect(openedURLs == [safeURL])
+    }
+
     @Test func inboxSearchTracksPendingEditsWithoutFilteringTheRailCount() throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9, timeZone: .utc)
         let directory = FileManager.default.temporaryDirectory.appending(path: "EdgeDockInboxTests-\(UUID().uuidString)")
