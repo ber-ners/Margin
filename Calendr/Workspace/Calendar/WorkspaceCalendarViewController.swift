@@ -771,13 +771,15 @@ final class WorkspaceCalendarViewController: NSViewController {
         ) { [weak self, weak popover] title, listId, createAsTask, alertOffset in
             guard let self else { return }
             if createAsTask {
-                let task = viewModel.dataProvider.createTask(title: title, listId: listId, dueDate: nil)
-                viewModel.scheduleTask(
-                    taskId: task.id,
-                    startDate: start,
-                    duration: end.timeIntervalSince(start),
-                    alertOffset: alertOffset
-                )
+                do {
+                    let task = try viewModel.dataProvider.tryCreateTask(title: title, listId: listId, dueDate: nil)
+                    viewModel.scheduleTask(
+                        taskId: task.id,
+                        startDate: start,
+                        duration: end.timeIntervalSince(start),
+                        alertOffset: alertOffset
+                    )
+                } catch { viewModel.reportPersistenceError(error) }
             } else {
                 viewModel.createStandaloneEvent(
                     title: title,

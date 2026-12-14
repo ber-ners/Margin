@@ -69,6 +69,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 - Surface focus-recording write failures instead of silently dropping them, keep the last known good session snapshot when the store read fails, and discard unclosed zero-duration segments left by a force quit so interrupted sessions never count as focus time or block the next one.
 - Filter completed tasks and blocks out of upcoming alerts in SQL before the `LIMIT 50` so active alerts are never crowded out, and round sub-second alert times up to the next whole second so they are never scheduled in the past.
+- Surface workspace save failures instead of silently ignoring them: writes that fail no longer register undo steps or select fabricated items, and the cause is shown as a non-blocking alert. Batch scheduling now commits all time blocks in one transaction so a failure cannot leave a partial drop, and transient SQLite read failures keep the last good timeline instead of blanking it.
 - Label untitled focus sessions on the timeline with their chronological Pomodoro order instead of a generic focus title, while keeping task-linked sessions named after their task.
 - Show a running Pomodoro as one live timeline card instead of duplicating its already-persisted focus segment beside the planned task.
 - Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.

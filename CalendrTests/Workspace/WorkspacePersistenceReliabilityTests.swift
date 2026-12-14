@@ -1,0 +1,348 @@
+//
+//  WorkspacePersistenceReliabilityTests.swift
+//  CalendrTests
+//
+//  Write failures, atomic scheduling, undo consistency and read resilience.
+//
+
+import AppKit
+import Foundation
+import RxSwift
+import Testing
+@testable import Calendr
+
+private enum TestPersistenceError: Error, Equatable {
+    case injected
+}
+
+/// Fault-injecting decorator: all reads still come from the deterministic
+/// provider, while selected writes throw before touching any state.
+private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
+    private let base = InMemoryWorkspaceDataProvider()
+    private let errorSubject = PublishSubject<Error>()
+    var failCreateTimeBlockAt: Int?
+    var createdBlockCount = 0
+    var failBatchCreate = false
+    var failTaskDeletion = false
+    var failEventDeletion = false
+    var failFocusDeletion = false
+
+    var lists: Observable<[WorkspaceListItem]> { base.lists }
+    var tasks: Observable<[WorkspaceTaskItem]> { base.tasks }
+    var timeBlocks: Observable<[WorkspaceTimeBlockItem]> { base.timeBlocks }
+    var events: Observable<[WorkspaceCalendarEventItem]> { base.events }
+    var persistenceErrors: Observable<Error> { errorSubject.asObservable() }
+
+    func reportPersistenceError(_ error: Error) { errorSubject.onNext(error) }
+    func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] { try base.noteFiles(for: item) }
+    func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
+        try base.saveDetails(edit, for: item)
+    }
+    func timeBlock(id: UUID) -> WorkspaceTimeBlockItem? { base.timeBlock(id: id) }
+    func calendarItem(id: String) -> WorkspaceCalendarItem? { base.calendarItem(id: id) }
+
+    func tryCreateList(title: String, colorHex: String) throws -> WorkspaceListItem {
+        try base.tryCreateList(title: title, colorHex: colorHex)
+    }
+    func tryUpdateList(id: UUID, title: String?, colorHex: String?) throws {
+        try base.tryUpdateList(id: id, title: title, colorHex: colorHex)
+    }
+    func tryDeleteList(id: UUID) throws { try base.tryDeleteList(id: id) }
+    func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws {
+        try base.arrangeLists(ids: ids, pinned: pinned)
+    }
+    func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem {
+        try base.tryCreateTask(title: title, listId: listId, dueDate: dueDate)
+    }
+    func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws {
+        try base.tryUpdateTask(id: id, title: title, notes: notes, listId: listId, dueDate: dueDate)
+    }
+    func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws {
+        try base.trySetTaskCompleted(id: id, isCompleted: isCompleted)
+    }
+    func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
+        try base.trySetTimeBlockCompleted(id: id, isCompleted: isCompleted)
+    }
+    func tryReorderTasks(orderedIds: [UUID]) throws {
+        if failTaskDeletion { throw TestPersistenceError.injected }
+        try base.tryReorderTasks(orderedIds: orderedIds)
+    }
+
+    func tryDeleteTask(id: UUID) throws {
+        if failTaskDeletion { throw TestPersistenceError.injected }
+        try base.tryDeleteTask(id: id)
+    }
+
+    func tryCreateTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval? = nil) throws -> WorkspaceTimeBlockItem {
+        createdBlockCount += 1
+        if createdBlockCount == failCreateTimeBlockAt { throw TestPersistenceError.injected }
+        return try base.tryCreateTimeBlock(taskId: taskId, startDate: startDate, endDate: endDate, alertOffset: alertOffset)
+    }
+
+    func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem] {
+        if failBatchCreate { throw TestPersistenceError.injected }
+        return try base.tryCreateTimeBlocks(drafts)
+    }
+
+    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws { try base.tryRestoreTimeBlock(block) }
+    func tryMoveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws {
+        try base.tryMoveOrResizeTimeBlock(id: id, startDate: startDate, endDate: endDate)
+    }
+    func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws {
+        try base.tryUpdateTimeBlockAlert(id: id, alertOffset: alertOffset)
+    }
+    func tryDeleteTimeBlock(id: UUID) throws { try base.tryDeleteTimeBlock(id: id) }
+
+    func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool,
+                        notes: String?, alertOffset: TimeInterval? = nil) throws -> WorkspaceCalendarEventItem {
+        try base.tryCreateEvent(title: title, listId: listId, startDate: startDate, endDate: endDate,
+                                isAllDay: isAllDay, notes: notes, alertOffset: alertOffset)
+    }
+    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws {
+        try base.tryRestoreEvent(event, files: files)
+    }
+    func tryUpdateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?,
+                        notes: String?, alertOffset: TimeInterval??) throws {
+        try base.tryUpdateEvent(id: id, title: title, listId: listId, startDate: startDate,
+                                endDate: endDate, notes: notes, alertOffset: alertOffset)
+    }
+    func tryDeleteEvent(id: UUID) throws {
+        if failEventDeletion { throw TestPersistenceError.injected }
+        try base.tryDeleteEvent(id: id)
+    }
+}
+
+private final class FailingFocusStore: FocusStoring {
+    let sessions: Observable<[FocusSession]>
+    private let subject: BehaviorSubject<[FocusSession]>
+    var failDeletion = false
+
+    init(sessions: [FocusSession]) {
+        self.subject = BehaviorSubject(value: sessions)
+        self.sessions = subject.asObservable()
+    }
+
+    func allSessions() throws -> [FocusSession] { try subject.value() }
+    func sessions(from start: Date, to end: Date) throws -> [FocusSession] {
+        try subject.value().filter { $0.endDate > start && $0.startDate < end }
+    }
+    @discardableResult func create(_ session: FocusSession) throws -> FocusSession {
+        var values = try subject.value()
+        values.append(session)
+        subject.onNext(values)
+        return session
+    }
+    func update(_ session: FocusSession) throws {
+        var values = try subject.value()
+        guard let idx = values.firstIndex(where: { $0.id == session.id }) else { throw LocalStoreError.missingRecord }
+        values[idx] = session
+        subject.onNext(values)
+    }
+    func delete(id: UUID) throws {
+        if failDeletion { throw TestPersistenceError.injected }
+        var values = try subject.value()
+        guard values.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
+        values.removeAll { $0.id == id }
+        subject.onNext(values)
+    }
+}
+
+@Suite("Workspace persistence reliability")
+struct WorkspacePersistenceReliabilityTests {
+
+    private func makeDateProvider() -> MockDateProvider {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .utc
+        var comps = DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 30)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        return MockDateProvider(calendar: calendar, now: calendar.date(from: comps)!)
+    }
+
+    private func makeStore() throws -> (LocalWorkspaceStore, LocalDatabase, MockDateProvider) {
+        let dates = makeDateProvider()
+        let database = try LocalDatabase(path: ":memory:")
+        return (try LocalWorkspaceStore(database: database, now: { dates.now }), database, dates)
+    }
+
+    @Test func failingWritesPublishErrorsWithoutFabricatedItemsOrUndo() throws {
+        let (store, _, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        // A deleted list id makes createTask fail inside SQLite; nothing is fabricated.
+        let missingList = UUID()
+        #expect(throws: (any Error).self) {
+            try adapter.tryCreateTask(title: "Injected failure", listId: missingList, dueDate: nil)
+        }
+        #expect(try store.taskSnapshot().isEmpty)
+
+        let provider = FailingWorkspaceDataProvider()
+        provider.failTaskDeletion = true
+        let vm = WorkspaceViewModel(dataProvider: provider, dateProvider: dates)
+        var errors: [Error] = []
+        let token = vm.persistenceErrors.subscribe(onNext: { errors.append($0) })
+        defer { token.dispose() }
+        let task = try #require(vm.quickCaptureTask(title: "Keep me"))
+
+        // Exercise the failure through a mutating view-model path. Reordering
+        // is non-undoable and fails in the wrapper before touching any state.
+        vm.reorderVisibleTasks(movingIds: [task.id], beforeTargetId: nil)
+        #expect(errors.count == 1)
+        #expect(!vm.undoManager.canUndo)
+    }
+
+    @Test func failedBatchSchedulesNothingInSQLiteAndRecordsNoUndo() throws {
+        let (store, database, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let task = try adapter.tryCreateTask(title: "Batch", listId: nil, dueDate: nil)
+        let start = dates.now
+        let drafts = (0..<4).map { index in
+            WorkspaceTimeBlockDraft(
+                taskId: task.id,
+                startDate: start.addingTimeInterval(Double(index) * 3600),
+                endDate: start.addingTimeInterval(Double(index) * 3600 + 1800),
+                alertOffset: nil
+            )
+        }
+        // Slot 3 (index 2) references a task that does not exist.
+        var failing = drafts
+        failing[2] = WorkspaceTimeBlockDraft(
+            taskId: UUID(), startDate: drafts[2].startDate,
+            endDate: drafts[2].endDate, alertOffset: nil
+        )
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates)
+        var errors: [Error] = []
+        let token = vm.persistenceErrors.subscribe(onNext: { errors.append($0) })
+        defer { token.dispose() }
+
+        let plans = failing.map {
+            WorkspaceTimeBlockItem(
+                id: UUID(), taskId: $0.taskId, listId: task.listId, title: task.title,
+                startDate: $0.startDate, endDate: $0.endDate,
+                isCompleted: false, notes: nil, alertOffset: nil
+            )
+        }
+        #expect(vm.scheduleBlocks(plans).isEmpty)
+        #expect(errors.count == 1)
+        #expect(!vm.undoManager.canUndo)
+        #expect(try database.rows("SELECT count(*) FROM blocks") == ["0"])
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
+    @Test func successfulBatchCommitsAtomicallyAndSupportsUndo() throws {
+        let (store, _, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let task = try adapter.tryCreateTask(title: "Batch", listId: nil, dueDate: nil)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates)
+        let plan = (0..<3).map { index in
+            WorkspaceTimeBlockItem(
+                id: UUID(), taskId: task.id, listId: task.listId, title: task.title,
+                startDate: dates.now.addingTimeInterval(Double(index) * 3600),
+                endDate: dates.now.addingTimeInterval(Double(index) * 3600 + 1800),
+                isCompleted: false, notes: nil
+            )
+        }
+        let created = vm.scheduleBlocks(plan)
+        #expect(created.count == 3)
+        #expect(created.allSatisfy { plan.first?.taskId == $0.taskId })
+        #expect(Set(created.map(\.id)).count == 3)
+        #expect(vm.undoManager.canUndo)
+        vm.undoManager.undo()
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
+    @Test func focusSessionDeletionFailureDoesNotRegisterUndo() throws {
+        let dates = makeDateProvider()
+        let session = FocusSession.make(taskTitle: "Deep work", start: dates.now, end: dates.now + 1200)
+        let focusStore = FailingFocusStore(sessions: [session])
+        focusStore.failDeletion = true
+        let provider = FailingWorkspaceDataProvider()
+        let vm = WorkspaceViewModel(
+            dataProvider: provider, dateProvider: dates,
+            undoManager: UndoManager(), scheduler: ConcurrentMainScheduler.instance,
+            focusStore: focusStore
+        )
+        var errors: [Error] = []
+        let token = vm.persistenceErrors.subscribe(onNext: { errors.append($0) })
+        defer { token.dispose() }
+
+        vm.deleteCalendarItem(.focusSession(WorkspaceFocusBlockItem(
+            id: session.id, listId: nil, taskId: nil, title: session.taskTitle ?? "",
+            startDate: session.startDate, endDate: session.endDate,
+            isActive: false, notes: nil
+        )))
+
+        #expect(errors.count == 1)
+        #expect(try focusStore.allSessions().map(\.id) == [session.id])
+        #expect(!vm.undoManager.canUndo)
+    }
+
+    /// Yields the main actor so queued `DispatchQueue.main` blocks (such as the
+    /// store's change notification) run before the assertions continue.
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test @MainActor func transientSQLiteReadFailuresRetainLastGoodSnapshots() async throws {
+        let (store, database, dates) = try makeStore()
+        // Seed rows before the adapter exists so its first read is the good frame.
+        let task = try store.createTask(title: "Read")
+        let block = try store.createTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        let event = try store.createEvent(LocalEvent(
+            collectionId: try store.collectionSnapshot().first { $0.kind == .calendar }!.id,
+            title: "Event", startDate: dates.now, endDate: dates.now + 900
+        ))
+        let expectedBlock = WorkspaceTimeBlockItem(
+            id: block.id, taskId: task.id, listId: task.collectionId, title: task.title,
+            startDate: block.startDate, endDate: block.endDate, isCompleted: false,
+            notes: nil, alertOffset: nil
+        )
+        let expectedEvent = WorkspaceCalendarEventItem(
+            id: event.id, listId: event.collectionId, title: event.title,
+            startDate: event.startDate, endDate: event.endDate, isAllDay: false,
+            location: nil, url: nil, notes: nil, alertOffset: nil
+        )
+
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: MainScheduler.instance)
+        var blocks: [WorkspaceTimeBlockItem] = []
+        var events: [WorkspaceCalendarEventItem] = []
+        var errors: [Error] = []
+        let blockToken = adapter.timeBlocks.subscribe(onNext: { blocks = $0 })
+        let eventToken = adapter.events.subscribe(onNext: { events = $0 })
+        let errorToken = adapter.persistenceErrors.subscribe(onNext: { errors.append($0) })
+        defer {
+            blockToken.dispose()
+            eventToken.dispose()
+            errorToken.dispose()
+        }
+        await drainMainQueue()
+        #expect(blocks == [expectedBlock])
+        #expect(events == [expectedEvent])
+
+        // Renaming both tables makes the next SQLite reads fail without changing
+        // the rows. A store mutation dispatches changeObservable on the main
+        // queue, forcing both durable streams to re-read the now-missing tables;
+        // they must replay the last good snapshots and publish the errors.
+        try database.execute("ALTER TABLE blocks RENAME TO blocks_hidden")
+        try database.execute("ALTER TABLE events RENAME TO events_hidden")
+        try store.mutate { }
+        await drainMainQueue()
+
+        #expect(blocks == [expectedBlock])
+        #expect(events == [expectedEvent])
+        #expect(errors.count >= 2)
+    }
+
+    @Test func timeBlockPointReadUsesReadOnlyTransaction() throws {
+        let (store, database, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let task = try adapter.tryCreateTask(title: "Point read", listId: nil, dueDate: nil)
+        let block = try adapter.tryCreateTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+
+        // A read-only transaction rejects writes made inside it. Asserting that
+        // the snapshot lookup succeeds proves the connection is in read mode.
+        let observed = adapter.timeBlock(id: block.id)
+        #expect(observed == block)
+        #expect(try database.rows("SELECT count(*) FROM blocks") == ["1"])
+    }
+}

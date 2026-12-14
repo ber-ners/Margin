@@ -89,11 +89,14 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
 
     @objc private func contextAssignList(_ sender: NSMenuItem) {
         guard let pair = sender.representedObject as? (UUID, UUID) else { return }
-        viewModel.dataProvider.updateTask(id: pair.0, title: nil, notes: nil, listId: pair.1, dueDate: nil)
+        do {
+            try viewModel.dataProvider.tryUpdateTask(id: pair.0, title: nil, notes: nil, listId: pair.1, dueDate: nil)
+        } catch { viewModel.reportPersistenceError(error) }
     }
 
     @objc private func contextDeleteTask(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
-        viewModel.dataProvider.deleteTask(id: id)
+        do { try viewModel.dataProvider.tryDeleteTask(id: id) }
+        catch { viewModel.reportPersistenceError(error) }
     }
 }
