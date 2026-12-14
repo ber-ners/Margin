@@ -223,7 +223,7 @@ struct WorkspaceViewModelTests {
     }
 
     @Test @MainActor func scheduledRowExpandsInPlaceAndRevealsSessionsAfterRefresh() async throws {
-        let (_, dates, vm) = makeTestContext()
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let task = try #require(vm.quickCaptureTask(title: "111"))
         let nextWeek = try #require(dates.calendar.date(byAdding: .day, value: 9, to: dates.now))
         let plan = try #require(WorkspaceViewModel.sessionPlan(task: task, sessions: [(nextWeek, 45), (dates.now, 25)]))
@@ -233,7 +233,8 @@ struct WorkspaceViewModelTests {
             dateProvider: dates
         )
         let split = WorkspaceSplitViewController(viewModel: vm, analyticsProvider: analytics)
-        _ = split.view
+        split.view.setFrameSize(NSSize(width: 1100, height: 700))
+        split.view.layoutSubtreeIfNeeded()
         let sidebar = split.sidebarViewController
         let calendar = split.calendarViewController.view
         calendar.setFrameSize(NSSize(width: 840, height: 700))
@@ -277,6 +278,7 @@ struct WorkspaceViewModelTests {
         await waitUntil { table.numberOfRows == 1 }
         let collapsed = rowHeight()
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        #expect(table.selectedRow == 0)
         #expect(table.sendAction(table.action, to: table.target))
         await waitUntil { rowHeight() > collapsed + 1 }
         #expect(rowHeight() > collapsed + 1)
