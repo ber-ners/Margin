@@ -67,9 +67,13 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
-- Surface focus-recording write failures instead of silently dropping them, keep the last known good session snapshot when the store read fails, and discard unclosed zero-duration segments left by a force quit so interrupted sessions never count as focus time or block the next one.
-- Filter completed tasks and blocks out of upcoming alerts in SQL before the `LIMIT 50` so active alerts are never crowded out, and round sub-second alert times up to the next whole second so they are never scheduled in the past.
-- Surface workspace save failures instead of silently ignoring them: writes that fail no longer register undo steps or select fabricated items, and the cause is shown as a non-blocking alert. Batch scheduling now commits all time blocks in one transaction so a failure cannot leave a partial drop, and transient SQLite read failures keep the last good timeline instead of blanking it.
+- Harden the local SQLite store with transactional writes, narrow change notifications and last-known-good read fallbacks, so a transient read failure never blanks the Workspace timeline or its alerts.
+- Surface workspace, focus-recording, Pomodoro and Quick Capture persistence failures as non-blocking alerts instead of silently dropping them; failed writes no longer register Undo steps or select fabricated items.
+- Commit multi-block scheduling and capture conversions as single atomic transactions, so a failed slot rolls back the whole batch and a capture is never marked converted without its task or event.
+- Unify Quick Capture on the shared SQLite workspace database with one-time legacy inbox migration, keeping captures, conversions and their target records consistent across relaunches.
+- Recover interrupted Pomodoro sessions after sleep, wake or a force quit by discarding unclosed zero-duration segments and reconciling focus state on launch.
+- Keep upcoming alerts accurate by filtering completed tasks and blocks in SQL before the limit and rounding sub-second triggers up to the next whole second, so active alerts are never crowded out or scheduled in the past.
+- Open Edge Dock events in the Workspace timeline through a single reveal path, showing a highlighted card with a smooth scroll.
 - Label untitled focus sessions on the timeline with their chronological Pomodoro order instead of a generic focus title, while keeping task-linked sessions named after their task.
 - Show a running Pomodoro as one live timeline card instead of duplicating its already-persisted focus segment beside the planned task.
 - Resolve Time Analytics distribution bar hover and click by category id, so transitions between data sets never select the wrong category.
