@@ -280,6 +280,25 @@ jobs:
           fi
           bash utils/package-release.sh "${package_args[@]}"
 
+      - name: Verify fixed signature on the packaged app and launcher
+        if: steps.signmode.outputs.mode == 'fixed'
+        env:
+          IDENTITY: ${{ env.MARGIN_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          app="dist/Margin.app"
+          launcher="$app/Contents/MacOS/MarginLauncher.app"
+          [[ -d "$app" && -d "$launcher" ]] || { echo "missing packaged app or launcher" >&2; exit 1; }
+          for bundle in "$launcher" "$app"; do
+            signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
+            [[ "$signature" == *"Authority=$IDENTITY"* ]] || {
+              echo "$bundle is not signed by the fixed identity" >&2
+              exit 1
+            }
+            codesign --verify --deep --strict "$bundle"
+          done
+          echo "real Margin.app and nested launcher verified by fixed identity: $IDENTITY"
+
       - name: Verify release archive compatibility
         run: |
           set -euo pipefail

@@ -37,16 +37,17 @@ launcher="$app/Contents/MacOS/MarginLauncher.app"
 # by the caller from the CI secret; there is no ad-hoc fallback.
 if [[ -n "$identity" ]]; then
     [[ $public == 0 ]] || die "--fixed-identity and --require-notarized are mutually exclusive"
+    # Use a private temporary directory: the output directory may not exist yet,
+    # and entitlements must never leak into release artifacts.
+    sign_tmp=$(mktemp -d "${TMPDIR:-/tmp}/margin-sign.XXXXXX")
+    trap 'rm -rf "$sign_tmp"' EXIT
     sign_with_identity() {
         local bundle=$1
-        local entitlements="$out/$(basename "$bundle").entitlements"
-        rm -f "$entitlements"
-        if codesign -d --entitlements "$entitlements" "$bundle" 2>/dev/null && [[ -s "$entitlements" ]]; then
+        local entitlements="$sign_tmp/$(basename "$bundle").entitlements"
+        if codesign -d --entitlements "$entitlements" "$bundle" >/dev/null 2>&1 && [[ -s "$entitlements" ]]; then
             codesign --force --sign "$identity" --options runtime \
                 --entitlements "$entitlements" "$bundle"
-            rm -f "$entitlements"
         else
-            rm -f "$entitlements"
             codesign --force --sign "$identity" --options runtime "$bundle"
         fi
     }

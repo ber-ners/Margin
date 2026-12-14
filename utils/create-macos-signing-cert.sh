@@ -38,21 +38,33 @@ PY
     fi
 fi
 
+# Use the system OpenSSL deliberately: macOS `security import` accepts the
+# LibreSSL/PKCS#12 layout it produces. OpenSSL 3's defaults do not, so when a
+# Homebrew/other OpenSSL 3 is first in PATH, generate with `-legacy` (the
+# OpenSSL 3 provider that restores the compatible RC2/3DES/SHA-1 encodings).
+if [[ "$(uname -s)" == Darwin ]]; then
+    OPENSSL=/usr/bin/openssl
+else
+    OPENSSL=openssl
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
+"$OPENSSL" req -x509 -newkey rsa:2048 -sha256 -nodes \
     -keyout "$tmp/key.pem" -out "$tmp/cert.pem" -days "$DAYS" \
     -subj "/CN=$CERT_NAME/O=Margin" \
     -addext "basicConstraints=critical,CA:FALSE" \
     -addext "keyUsage=critical,digitalSignature" \
     -addext "extendedKeyUsage=critical,codeSigning"
 
-# OpenSSL 3 defaults to algorithms macOS `security import` cannot verify.
-# Pin legacy PBE/MAC so the same .p12 imports on macOS runners.
-openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
-    -out "$OUTPUT" -name "$CERT_NAME" -passout "pass:$PASSWORD" \
-    -macalg sha1 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES
+legacy_args=()
+if "$OPENSSL" version | grep -q '^OpenSSL 3'; then
+    legacy_args=(-legacy)
+fi
+"$OPENSSL" pkcs12 -export ${legacy_args[@]+"${legacy_args[@]}"} -inkey "$tmp/key.pem" \
+    -in "$tmp/cert.pem" -out "$OUTPUT" -name "$CERT_NAME" \
+    -passout "pass:$PASSWORD"
 
 printf 'Created %s (valid %s days, password protected).\n' "$OUTPUT" "$DAYS"
 printf 'Certificate SHA-256 fingerprint (safe to log):\n'
