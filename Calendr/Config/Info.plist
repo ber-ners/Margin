@@ -40,6 +40,18 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>MARGINAppName</key>
+	<string>Margin</string>
+	<key>MARGINAutoUpdatesEnabled</key>
+	<true/>
+	<key>MARGINDataDirectory</key>
+	<string>Margin</string>
+	<key>MARGINLauncherPlistName</key>
+	<string>io.github.ber-ners.Margin.launcher.plist</string>
+	<key>MARGINLoginLaunchDefaultEnabled</key>
+	<true/>
+	<key>MARGINURLScheme</key>
+	<string>margin</string>
 	<key>SENTRY_DSN</key>
 	<string>$(SENTRY_DSN)</string>
 </dict>
