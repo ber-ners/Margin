@@ -121,6 +121,41 @@ semver_field() {
 }
 
 # ---------------------------------------------------------------------------
+section "Environment configuration"
+
+ENV_CHECKS=$(python3 - <<'PY'
+import plistlib
+
+release = plistlib.load(open("Calendr/Config/Info.plist", "rb"))
+debug = plistlib.load(open("Calendr/Config/Info.Debug.plist", "rb"))
+
+def schemes(info):
+    return [s for t in info.get("CFBundleURLTypes", []) for s in t.get("CFBundleURLSchemes", [])]
+
+checks = [
+    ("Release keeps the production app name", release.get("MARGINAppName"), "Margin"),
+    ("Release keeps the production data root", release.get("MARGINDataDirectory"), "Margin"),
+    ("Release keeps the production updater", release.get("MARGINAutoUpdatesEnabled"), True),
+    ("Release keeps the launcher plist", release.get("MARGINLauncherPlistName"),
+     "io.github.ber-ners.Margin.launcher.plist"),
+    ("Debug uses its own app name", debug.get("MARGINAppName"), "Margin Dev"),
+    ("Debug uses its own data root", debug.get("MARGINDataDirectory"), "MarginDev"),
+    ("Debug disables official updates", debug.get("MARGINAutoUpdatesEnabled"), False),
+    ("Debug uses its own launcher plist", debug.get("MARGINLauncherPlistName"),
+     "io.github.ber-ners.Margin.debug.launcher.plist"),
+    ("Release keeps original URL schemes",
+     {"calendr", "margin"}.issubset(set(schemes(release))), True),
+    ("Debug registers only margin-dev", set(schemes(debug)) == {"margin-dev"}, True),
+]
+for label, actual, expected in checks:
+    print(f"{'OK' if actual == expected else 'FAIL'}\t{label}")
+PY
+) || exit 1
+while IFS=$'\t' read -r status label; do
+    if [[ "$status" == OK ]]; then ok "$label"; else bad "$label"; fi
+done <<< "$ENV_CHECKS"
+
+# ---------------------------------------------------------------------------
 section "SemVer"
 
 REPO=$(new_repo)
