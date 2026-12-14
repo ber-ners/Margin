@@ -528,6 +528,78 @@ internal enum Strings {
     internal static let nextEvent = Strings.tr("Localizable", "settings.next_event", fallback: "Next Event")
     /// Preferences
     internal static let title = Strings.tr("Localizable", "settings.title", fallback: "Preferences")
+    internal enum Agent {
+      /// Access mode
+      internal static let accessMode = Strings.tr("Localizable", "settings.agent.access_mode", fallback: "Access mode")
+      /// Read-Only
+      internal static let accessReadOnly = Strings.tr("Localizable", "settings.agent.access_read_only", fallback: "Read-Only")
+      /// Read & Write
+      internal static let accessReadWrite = Strings.tr("Localizable", "settings.agent.access_read_write", fallback: "Read & Write")
+      /// Allow delete operations
+      internal static let allowDelete = Strings.tr("Localizable", "settings.agent.allow_delete", fallback: "Allow delete operations")
+      /// Apply
+      internal static let apply = Strings.tr("Localizable", "settings.agent.apply", fallback: "Apply")
+      /// Authentication & CLI (marginctl)
+      internal static let authCli = Strings.tr("Localizable", "settings.agent.auth_cli", fallback: "Authentication & CLI (marginctl)")
+      /// Could not install marginctl to the selected folder.
+      internal static let cliInstallFailed = Strings.tr("Localizable", "settings.agent.cli_install_failed", fallback: "Could not install marginctl to the selected folder.")
+      /// CLI path
+      internal static let cliPath = Strings.tr("Localizable", "settings.agent.cli_path", fallback: "CLI path")
+      /// Not installed
+      internal static let cliUnavailable = Strings.tr("Localizable", "settings.agent.cli_unavailable", fallback: "Not installed")
+      /// Copy Auth Command
+      internal static let copyAuthCommand = Strings.tr("Localizable", "settings.agent.copy_auth_command", fallback: "Copy Auth Command")
+      /// Copy CLI Path
+      internal static let copyCliPath = Strings.tr("Localizable", "settings.agent.copy_cli_path", fallback: "Copy CLI Path")
+      /// Copy Token
+      internal static let copyToken = Strings.tr("Localizable", "settings.agent.copy_token", fallback: "Copy Token")
+      /// Enable local agent integration
+      internal static let enable = Strings.tr("Localizable", "settings.agent.enable", fallback: "Enable local agent integration")
+      /// Install CLI…
+      internal static let installCli = Strings.tr("Localizable", "settings.agent.install_cli", fallback: "Install CLI…")
+      /// Enter a port between 1024 and 65535.
+      internal static let invalidPort = Strings.tr("Localizable", "settings.agent.invalid_port", fallback: "Enter a port between 1024 and 65535.")
+      /// Local IPC Service
+      internal static let localIpc = Strings.tr("Localizable", "settings.agent.local_ipc", fallback: "Local IPC Service")
+      /// No recent agent operations
+      internal static let noOperations = Strings.tr("Localizable", "settings.agent.no_operations", fallback: "No recent agent operations")
+      /// Permissions
+      internal static let permissions = Strings.tr("Localizable", "settings.agent.permissions", fallback: "Permissions")
+      /// Port
+      internal static let port = Strings.tr("Localizable", "settings.agent.port", fallback: "Port")
+      /// Recent Operations & Undo
+      internal static let recentOperations = Strings.tr("Localizable", "settings.agent.recent_operations", fallback: "Recent Operations & Undo")
+      /// Regenerating the token invalidates the current marginctl authorization. Continue?
+      internal static let regenerateConfirm = Strings.tr("Localizable", "settings.agent.regenerate_confirm", fallback: "Regenerating the token invalidates the current marginctl authorization. Continue?")
+      /// Regenerate Token
+      internal static let regenerateToken = Strings.tr("Localizable", "settings.agent.regenerate_token", fallback: "Regenerate Token")
+      /// The service is reachable only from 127.0.0.1. Deletes stay blocked unless you enable read & write access and allow delete operations.
+      internal static let securityHint = Strings.tr("Localizable", "settings.agent.security_hint", fallback: "The service is reachable only from 127.0.0.1. Deletes stay blocked unless you enable read & write access and allow delete operations.")
+      /// Status
+      internal static let status = Strings.tr("Localizable", "settings.agent.status", fallback: "Status")
+      /// Error: %@
+      internal static func statusError(_ p1: Any) -> String {
+        return Strings.tr("Localizable", "settings.agent.status_error", String(describing: p1), fallback: "Error: %@")
+      }
+      /// Listening on 127.0.0.1:%ld
+      internal static func statusListening(_ p1: Int) -> String {
+        return Strings.tr("Localizable", "settings.agent.status_listening", p1, fallback: "Listening on 127.0.0.1:%ld")
+      }
+      /// Stopped
+      internal static let statusStopped = Strings.tr("Localizable", "settings.agent.status_stopped", fallback: "Stopped")
+      /// Token
+      internal static let token = Strings.tr("Localizable", "settings.agent.token", fallback: "Token")
+      /// Token configured (hidden)
+      internal static let tokenMasked = Strings.tr("Localizable", "settings.agent.token_masked", fallback: "Token configured (hidden)")
+      /// No token available
+      internal static let tokenMissing = Strings.tr("Localizable", "settings.agent.token_missing", fallback: "No token available")
+      /// Could not undo the last agent operation.
+      internal static let undoFailed = Strings.tr("Localizable", "settings.agent.undo_failed", fallback: "Could not undo the last agent operation.")
+      /// Undo Last Operation
+      internal static let undoLast = Strings.tr("Localizable", "settings.agent.undo_last", fallback: "Undo Last Operation")
+      /// Undone
+      internal static let undone = Strings.tr("Localizable", "settings.agent.undone", fallback: "Undone")
+    }
     internal enum Appearance {
       /// Accessibility
       internal static let accessibility = Strings.tr("Localizable", "settings.appearance.accessibility", fallback: "Accessibility")
@@ -765,6 +837,8 @@ internal enum Strings {
     internal enum Tab {
       /// About
       internal static let about = Strings.tr("Localizable", "settings.tab.about", fallback: "About")
+      /// Agent Integration
+      internal static let agentIntegration = Strings.tr("Localizable", "settings.tab.agent_integration", fallback: "Agent Integration")
       /// Appearance
       internal static let appearance = Strings.tr("Localizable", "settings.tab.appearance", fallback: "Appearance")
       /// Calendars

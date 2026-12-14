@@ -15,6 +15,7 @@ enum SettingsTab: Int, CaseIterable {
     case calendars
     case keyboard
     case edgeDock
+    case agentIntegration
     case about
 }
 
@@ -115,7 +116,8 @@ final class SettingsViewController: NSViewController {
         settingsViewModel: SettingsViewModel,
         calendarsViewModel: CalendarListViewModel,
         notificationCenter: NotificationCenter,
-        autoUpdater: AutoUpdating
+        autoUpdater: AutoUpdating,
+        agentIntegration: AgentIntegrationControlling? = nil
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
@@ -125,6 +127,10 @@ final class SettingsViewController: NSViewController {
             .calendars: CalendarListViewController(viewModel: calendarsViewModel, source: .settings),
             .keyboard: KeyboardViewController(),
             .edgeDock: EdgeDockSettingsViewController(viewModel: settingsViewModel),
+            .agentIntegration: AgentIntegrationSettingsViewController(
+                viewModel: settingsViewModel,
+                controller: agentIntegration
+            ),
             .about: AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
         ]
         super.init(nibName: nil, bundle: nil)
@@ -288,6 +294,7 @@ private extension SettingsTab {
         case .calendars: Strings.Settings.Tab.calendars
         case .keyboard: Strings.Settings.Tab.keyboard
         case .edgeDock: Strings.Settings.Tab.edgeDock
+        case .agentIntegration: Strings.Settings.Tab.agentIntegration
         case .about: Strings.Settings.Tab.about
         }
     }
@@ -299,6 +306,7 @@ private extension SettingsTab {
         case .calendars: "calendar"
         case .keyboard: "keyboard"
         case .edgeDock: "rectangle.rightthird.inset.filled"
+        case .agentIntegration: "terminal"
         case .about: "info.circle"
         }
     }

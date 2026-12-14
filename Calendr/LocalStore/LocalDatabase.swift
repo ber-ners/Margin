@@ -98,7 +98,7 @@ final class LocalDatabase {
 
     // MARK: - Schema migrations
 
-    /// Every version from an empty database through v4 is expressed as an
+    /// Every version from an empty database through v5 is expressed as an
     /// explicit step. Unexpected versions (including v99) are rejected so a
     /// newer build's schema is never downgraded by an older binary.
     private func migrateToCurrentVersion() throws {
@@ -108,7 +108,8 @@ final class LocalDatabase {
             case 1: try migrateFocusSessions()
             case 2: try migrateNoteFiles()
             case 3: try migrateCaptures()
-            case 4: return
+            case 4: try migrateAgentOperations()
+            case 5: return
             default: throw LocalStoreError.unsupportedSchema
             }
         }
@@ -116,11 +117,11 @@ final class LocalDatabase {
 
     private func schemaVersion() throws -> Int {
         guard let text = try rows("PRAGMA user_version").first else { return 0 }
-        guard let version = Int(text), (0...4).contains(version) else { throw LocalStoreError.unsupportedSchema }
+        guard let version = Int(text), (0...5).contains(version) else { throw LocalStoreError.unsupportedSchema }
         return version
     }
 
-    // v0 -> v4: create the original schema and every additive table in one
+    // v0 -> v5: create the original schema and every additive table in one
     // transaction, so a partially created database is never observed.
     private func migrate() throws {
         let common = "id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL CHECK(json_extract(payload,'$.id') = id)"
@@ -143,7 +144,8 @@ final class LocalDatabase {
         try createFocusSessions()
         try createNoteFiles()
         try createCaptures()
-        try execute("PRAGMA user_version = 4")
+        try createAgentOperations()
+        try execute("PRAGMA user_version = 5")
     }
 
     /// v1 -> v2: add focus tracking without touching any existing user table.
@@ -162,6 +164,12 @@ final class LocalDatabase {
     private func migrateCaptures() throws {
         try createCaptures()
         try execute("PRAGMA user_version = 4")
+    }
+
+    /// v4 -> v5: add the agent operation journal used for atomic undo.
+    private func migrateAgentOperations() throws {
+        try createAgentOperations()
+        try execute("PRAGMA user_version = 5")
     }
 
     private func createFocusSessions() throws {
@@ -199,6 +207,21 @@ final class LocalDatabase {
             )
             """)
         try execute("CREATE INDEX IF NOT EXISTS captures_status_created ON captures(status, created_at DESC)")
+    }
+
+    private func createAgentOperations() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS agent_operations (
+                id TEXT PRIMARY KEY NOT NULL,
+                created_at REAL AS (json_extract(payload,'$.createdAt')) NOT NULL,
+                undone_at REAL AS (json_extract(payload,'$.undoneAt')),
+                actor TEXT NOT NULL,
+                method TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                payload TEXT NOT NULL CHECK(json_extract(payload,'$.id') = id)
+            )
+            """)
+        try execute("CREATE INDEX IF NOT EXISTS agent_operations_created ON agent_operations(created_at DESC)")
     }
 
     // MARK: - Online backup and validated restore
@@ -251,7 +274,7 @@ final class LocalDatabase {
         let versionText: [String] = try query(on: source, "PRAGMA user_version", []) {
             sqlite3_column_text($0, 0).map { String(cString: $0) }
         }
-        guard let version = versionText.first.flatMap(Int.init), (1...4).contains(version) else {
+        guard let version = versionText.first.flatMap(Int.init), (1...5).contains(version) else {
             throw LocalStoreError.unsupportedSchema
         }
 

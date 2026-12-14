@@ -12,6 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     var viewController: MainViewController?
     private var edgeDockController: EdgeDockController?
+    private var agentIntegrationRuntime: AgentIntegrationRuntime?
     private var localNotificationScheduler: LocalNotificationScheduler?
     private var isShowingPersistenceAlert = false
 
@@ -58,14 +59,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let database: LocalDatabase
         let localWorkspaceStore: LocalWorkspaceStore
         let captureStore: SQLiteCaptureStore
+        #if DEBUG
+        let debugDBPath = ProcessInfo.processInfo.environment["MARGIN_DEBUG_DB_PATH"].flatMap { $0.isEmpty ? nil : $0 }
+        let legacyInboxURL: URL? = debugDBPath == nil ? CaptureStore.defaultStorageURL : nil
+        #else
+        let debugDBPath: String? = nil
+        let legacyInboxURL: URL? = CaptureStore.defaultStorageURL
+        #endif
         do {
-            database = try LocalDatabase()
+            if let debugDBPath {
+                database = try LocalDatabase(url: URL(fileURLWithPath: debugDBPath))
+            } else {
+                database = try LocalDatabase()
+            }
             localWorkspaceStore = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
             // Quick Capture shares the workspace database so conversions commit
             // atomically and the legacy JSON inbox is migrated on first launch.
             captureStore = SQLiteCaptureStore(
                 database: database,
-                legacyInboxURL: CaptureStore.defaultStorageURL,
+                legacyInboxURL: legacyInboxURL,
                 dateProvider: dateProvider
             )
         } catch {
@@ -82,6 +94,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dateProvider: dateProvider
         )
         let pomodoroTimer = PomodoroTimer(recorder: focusStore)
+
+        let tokenStore: AgentTokenStoring
+        #if DEBUG
+        if let debugDBPath {
+            let debugTokenURL = URL(fileURLWithPath: debugDBPath)
+                .deletingLastPathComponent()
+                .appendingPathComponent(".agent-token")
+            tokenStore = (try? FileAgentTokenStore(tokenURL: debugTokenURL)) ?? fallbackTokenStore()
+        } else {
+            tokenStore = (try? FileAgentTokenStore()) ?? fallbackTokenStore()
+        }
+        #else
+        tokenStore = (try? FileAgentTokenStore()) ?? fallbackTokenStore()
+        #endif
         let captureConverter = CaptureConverter(
             calendarService: calendarService,
             sqliteCaptureStore: captureStore,
@@ -103,6 +129,49 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await notificationScheduler.start()
         }
+
+        let operationStore = AgentOperationStore(database: database)
+        let agentService = MarginAgentService(
+            localWorkspaceStore: localWorkspaceStore,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { [weak self] in self?.agentIntegrationRuntime?.currentPolicy() ?? AgentIntegrationPolicy() }
+        )
+        let runtime = AgentIntegrationRuntime(
+            localStorage: localStorage,
+            tokenStore: tokenStore,
+            operationStore: operationStore,
+            serviceFactory: { agentService }
+        )
+        agentIntegrationRuntime = runtime
+
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        func debugBool(_ key: String) -> Bool? {
+            guard let value = env[key] else { return nil }
+            switch value.lowercased() {
+            case "1", "true": return true
+            case "0", "false": return false
+            default: return nil
+            }
+        }
+        let enabledOverride = debugBool("MARGIN_DEBUG_AGENT_ENABLED")
+        let portOverride = env["MARGIN_DEBUG_AGENT_PORT"].flatMap(Int.init)
+        let tokenOverride = env["MARGIN_DEBUG_AGENT_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        let modeOverride = env["MARGIN_DEBUG_AGENT_ACCESS_MODE"].flatMap(AgentAccessMode.init(rawValue:))
+        let deleteOverride = debugBool("MARGIN_DEBUG_AGENT_ALLOW_DELETE")
+        if enabledOverride != nil || portOverride != nil || tokenOverride != nil ||
+           modeOverride != nil || deleteOverride != nil {
+            runtime.applyDebugOverrides(
+                enabled: enabledOverride, port: portOverride, token: tokenOverride,
+                accessMode: modeOverride, allowDelete: deleteOverride
+            )
+        }
+        #endif
+        runtime.startObservingPreferences()
+        runtime.startIfEnabled()
 
         let autoUpdater = AutoUpdater(
             launchServices: launchServices,
@@ -136,7 +205,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             networkProvider: sharedNetworkProvider,
             localStorage: localStorage,
             notificationCenter: notificationCenter,
-            fileProvider: fileProvider
+            fileProvider: fileProvider,
+            agentIntegration: runtime
         )
 
         setUpEditShortcuts()
@@ -164,7 +234,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         edgeDockController?.stop()
+        agentIntegrationRuntime?.stop()
         unregisterLaunchAgentOnTermination()
+    }
+
+    private func fallbackTokenStore() -> AgentTokenStoring {
+        final class UnavailableTokenStore: AgentTokenStoring {
+            func loadToken() -> String? { nil }
+            func loadOrCreateToken() throws -> String {
+                throw AgentServiceError(code: .internalError, message: "Agent token storage is unavailable", retryable: true)
+            }
+            func rotateToken() throws -> String { try loadOrCreateToken() }
+            func saveToken(_ token: String) throws {
+                throw AgentServiceError(code: .internalError, message: "Agent token storage is unavailable", retryable: true)
+            }
+        }
+        NSLog("Margin agent token store could not be initialized; agent integration will remain unavailable.")
+        return UnavailableTokenStore()
     }
 
     private func unregisterLaunchAgentOnTermination() {

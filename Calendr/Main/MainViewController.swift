@@ -13,6 +13,7 @@ class MainViewController: NSViewController {
 
     // ViewControllers
     private var settingsWindowController: SettingsWindowController?
+    private let agentIntegration: AgentIntegrationControlling?
 
     // Views
     private let mainStatusItem: NSStatusItem
@@ -112,7 +113,8 @@ class MainViewController: NSViewController {
         networkProvider: NetworkServiceProviding,
         localStorage: LocalStorageProvider,
         notificationCenter: NotificationCenter,
-        fileProvider: FileProviding
+        fileProvider: FileProviding,
+        agentIntegration: AgentIntegrationControlling? = nil
     ) {
 
         self.deeplink = deeplink
@@ -129,6 +131,7 @@ class MainViewController: NSViewController {
         self.screenProvider = screenProvider
         self.localStorage = localStorage
         self.notificationCenter = notificationCenter
+        self.agentIntegration = agentIntegration
 
         mainStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         mainStatusItem.autosaveName = StatusItemName.main
@@ -700,7 +703,8 @@ class MainViewController: NSViewController {
             settingsViewModel: settingsViewModel,
             calendarsViewModel: calendarListViewModel,
             notificationCenter: notificationCenter,
-            autoUpdater: autoUpdater
+            autoUpdater: autoUpdater,
+            agentIntegration: agentIntegration
         )
         let controller = SettingsWindowController(contentViewController: viewController)
         settingsWindowController = controller

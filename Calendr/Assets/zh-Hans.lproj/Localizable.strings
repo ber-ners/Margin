@@ -38,7 +38,45 @@
 "settings.tab.calendars" = "日历";
 "settings.tab.keyboard" = "快捷键";
 "settings.tab.edge_dock" = "边缘停靠栏";
+"settings.tab.agent_integration" = "代理集成";
 "settings.tab.about" = "关于";
+
+"settings.agent.local_ipc" = "本地 IPC 服务";
+"settings.agent.enable" = "启用本地代理集成";
+"settings.agent.status" = "状态";
+"settings.agent.status_stopped" = "已停止";
+"settings.agent.status_listening" = "正在监听 127.0.0.1:%ld";
+"settings.agent.status_error" = "错误：%@";
+"settings.agent.port" = "端口";
+"settings.agent.apply" = "应用";
+"settings.agent.invalid_port" = "请输入 1024 到 65535 之间的端口。";
+
+"settings.agent.permissions" = "权限";
+"settings.agent.access_mode" = "访问模式";
+"settings.agent.access_read_only" = "只读";
+"settings.agent.access_read_write" = "读写";
+"settings.agent.allow_delete" = "允许删除操作";
+"settings.agent.security_hint" = "此服务仅可从 127.0.0.1 访问。除非开启读写访问并允许删除操作，否则删除操作始终被禁止。";
+
+"settings.agent.auth_cli" = "身份验证与命令行工具（marginctl）";
+"settings.agent.token" = "令牌";
+"settings.agent.token_missing" = "暂无令牌";
+"settings.agent.token_masked" = "令牌已配置（已隐藏）";
+"settings.agent.copy_token" = "复制令牌";
+"settings.agent.copy_auth_command" = "复制授权命令";
+"settings.agent.regenerate_token" = "重新生成令牌";
+"settings.agent.regenerate_confirm" = "重新生成令牌会使当前 marginctl 授权失效。是否继续？";
+"settings.agent.cli_path" = "命令行工具路径";
+"settings.agent.cli_unavailable" = "尚未安装";
+"settings.agent.install_cli" = "安装命令行工具…";
+"settings.agent.copy_cli_path" = "复制命令行工具路径";
+"settings.agent.cli_install_failed" = "无法将 marginctl 安装到所选目录。";
+
+"settings.agent.recent_operations" = "最近操作与撤销";
+"settings.agent.no_operations" = "暂无最近的代理操作";
+"settings.agent.undone" = "已撤销";
+"settings.agent.undo_last" = "撤销上一个操作";
+"settings.agent.undo_failed" = "无法撤销上一个代理操作。";
 "settings.edge_dock.no_writable_calendar" = "没有可写入的日历或提醒事项列表。";
 "settings.edge_dock.auto_hide" = "自动隐藏";
 "settings.edge_dock.always_visible" = "始终显示";
