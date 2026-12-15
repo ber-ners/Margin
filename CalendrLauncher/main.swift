@@ -9,7 +9,7 @@ import AppKit
 import OSLog
 import ServiceManagement
 
-let logger = Logger(subsystem: "io.github.ber-ners.Margin.launcher", category: "main")
+let logger = Logger(subsystem: BuildConfig.loggerSubsystem, category: "main")
 
 func isTargetApp(at url: URL) -> Bool {
     if BuildConfig.isDebug {
@@ -20,7 +20,7 @@ func isTargetApp(at url: URL) -> Bool {
 }
 
 func getRunningApp() -> NSRunningApplication? {
-    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.ber-ners.Margin").first {
+    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: BuildConfig.appBundleIdentifier).first {
         logger.log("Margin is already running.")
         return app
     }
@@ -29,7 +29,7 @@ func getRunningApp() -> NSRunningApplication? {
 
 func launchApp() async throws -> NSRunningApplication {
 
-    let apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: "io.github.ber-ners.Margin")
+    let apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: BuildConfig.appBundleIdentifier)
 
     guard let appURL = apps.first(where: isTargetApp(at:)) else {
         logger.error("Invalid URL: Margin app could not be found.")

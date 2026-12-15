@@ -49,7 +49,7 @@ class LaunchServiceProvider: LaunchServiceProviding {
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
-        launchAgent: LaunchService = SMAppService.agent(plistName: "io.github.ber-ners.Margin.launcher.plist"),
+        launchAgent: LaunchService = SMAppService.agent(plistName: BuildConfig.launcherPlistName),
         terminator: @escaping () -> Void = { NSApp.terminate(nil) },
         workspace: ApplicationLaunching = NSWorkspace.shared
     ) {
