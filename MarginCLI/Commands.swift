@@ -106,9 +106,9 @@ struct Commands {
         let target = executablePath()
         let symlinkURL = directoryURL.appendingPathComponent("marginctl")
         let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: symlinkURL.path) {
-            let attributes = try? fileManager.attributesOfItem(atPath: symlinkURL.path)
-            let isSymlink = (attributes?[.type] as? FileAttributeType) == .typeSymbolicLink
+        // `attributesOfItem` reports dangling symlinks too (fileExists would not).
+        if let attributes = try? fileManager.attributesOfItem(atPath: symlinkURL.path) {
+            let isSymlink = (attributes[.type] as? FileAttributeType) == .typeSymbolicLink
             guard isSymlink else {
                 throw CLIError.invalidState(
                     "\(symlinkURL.path) already exists and is not a symbolic link.",
@@ -138,7 +138,9 @@ struct Commands {
 
     private func executablePath() -> String {
         if let path = Bundle.main.executablePath, FileManager.default.isExecutableFile(atPath: path) {
-            return (path as NSString).standardizingPath
+            // Resolve symlinks so reinstalling from ~/.local/bin/marginctl does
+            // not point the link at itself.
+            return (path as NSString).resolvingSymlinksInPath
         }
         let argv0 = CommandLine.arguments.first ?? "marginctl"
         let url = URL(fileURLWithPath: argv0)
