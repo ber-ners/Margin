@@ -3,8 +3,8 @@
 `marginctl` is the bundled, local-only CLI for Margin.app on macOS. It calls a loopback HTTP/JSON-RPC 2.0 service inside the running app; it never touches the SQLite container file directly. This reference is the contract used by the [Margin Skill](../SKILL.md), Claude Code, Codex, Nuphos Local Runtime bots, and any other shell-capable agent. It reflects the shipped CLI parser and error model.
 
 - Binary shipped inside `Margin.app/Contents/MacOS/marginctl`; `marginctl install` (or `install-skill.sh`) can place a symlink in `~/.local/bin`. No Homebrew, no external backend.
-- Config: `~/.config/margin/agent.json` (mode `0600`, written by `marginctl auth set`). Token resolution order: `--token` flag → `MARGIN_AGENT_TOKEN` → config file → default.
-- Endpoint: `http://127.0.0.1:47821` by default; only `http://127.0.0.1`, `http://localhost`, and `http://[::1]` are accepted. `--url` / `--port` override; Host/Origin are validated by the app.
+- Config: `~/.config/margin/agent.json` (mode `0600`, written by `marginctl auth set`). Token resolution order: `--token` flag → `MARGIN_AGENT_TOKEN` → config file (no default token).
+- Endpoint: `http://127.0.0.1:47821` by default; the CLI accepts `http://127.0.0.1`, `http://localhost`, and `http://[::1]`, and the app's IPv4 loopback server validates `Host`/`Origin` against `127.0.0.1` and `localhost`. `--url` / `--port` override.
 - Every command prints one JSON object to stdout. Errors go to stderr. Exit codes are stable.
 
 ## Global invocation
@@ -120,6 +120,8 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 | `analytics report` | same as summary; includes `freeSlots` | `analytics.report` |
 | `history` | `--limit <n>`, `--include-undone` | `history.list` |
 
+`<date>` accepts ISO-8601 (`2026-12-15T09:00:00+08:00` or `Z`) or bare `YYYY-MM-DD` (interpreted as `00:00:00` in the app's local `timeZone`; keywords like `today` are not accepted). `--from` / `--to` use half-open interval matching (`endDate > from && startDate < to`), so query a full day with `--from YYYY-MM-DD --to <next-day>`. All output timestamps are UTC (`Z`); convert to `status.timeZone` before presenting local times.
+
 ## Mutating commands
 
 Mutating commands require `accessMode=readWrite`; deletes and delete-style undo also require `allowDelete`. Successful mutations return `operationId` and a new `revision` in `data`. `--if-match <rev>` enables optimistic concurrency; stale values return `CONFLICT_STALE_VERSION`.
@@ -149,7 +151,7 @@ Mutating commands require `accessMode=readWrite`; deletes and delete-style undo 
 | `plan apply` | `--input <file\|->`, `--conflict`, `--dry-run` → routes to `plan.preview` | `plan.apply` |
 | `undo [<operationId>]` | — (omitting ID undoes the last operation) | `undo.apply` |
 
-`--conflict fail` is the default for scheduling commands; agents should prefer `fail`, summarize warnings from `preview`, and only use `warn`/`allow` after user confirmation.
+When `--conflict` / `conflictPolicy` is omitted, the app server defaults to `warn`. Agents should explicitly pass `--conflict fail` (or set `"conflictPolicy": "fail"` in JSON) for scheduling commands, inspect overlaps with `preview` or `--dry-run`, and only use `warn`/`allow` after user confirmation.
 
 ## `plan.apply` payload
 
@@ -157,68 +159,80 @@ Send parameters via `--input <file|->`. A plan is one atomic transaction: either
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `operations` | array | yes | Ordered operations; 1–100 recommended. |
-| `operations[].op` | string | yes | JSON-RPC operation name (e.g. `tasks.create`, `blocks.create`, `events.move`). |
-| `operations[].tempId` | string | no | Session-local handle for later `taskRef`/`blockRef`. |
-| `operations[].taskRef` | string | no | Reference to a `tempId` task (or existing task ID); chains new tasks to new blocks atomically. |
-| `operations[].params` | object | no | Per-operation parameters (title, start/end, listId, ifMatch, etc.) when not flattened. |
-| `conflict` | `fail\|warn\|allow` | no | Overlap policy; default `fail`. |
-| `timeZone` | string (IANA) | no | Time zone for naive timestamps; defaults to app setting. |
+| `operations` | array | yes | Ordered list of flat operation objects. |
+| `operations[].type` | string | yes | Operation type (see supported types below). |
+| `operations[].ref` | string | no | Session-local handle set on `createTask`, `createTimeBlock`, or `createEvent` for later `taskRef`. |
+| `operations[].taskRef` | string | no | Used by `createTimeBlock` to reference a prior `createTask`'s `ref`. |
+| `conflictPolicy` | `fail\|warn\|allow` | no | Overlap policy; server default is `warn` when omitted (use `--conflict fail` or `"conflictPolicy": "fail"` for strict checks). |
+| `summary` | string | no | Human-readable plan label stored in operation history (default `"Agent plan"`). |
 
-The app's `MarginAgentService` owns the authoritative per-operation field list; `marginctl schema --method plan.apply` returns the live schema. The examples below follow the documented `tempId`/`taskRef` chaining contract.
+Supported `operations[].type` values (all parameters sit directly on the operation object, flat, not nested under `params`):
+
+- `createTask`: `title` (required), `ref`, `listId`, `notes`, `dueDate`, `isAllDayDue`
+- `updateTask`: `id` (required), `ifMatch`, `title`, `notes`, `clearNotes`, `listId`, `dueDate`, `clearDueDate`
+- `setTaskCompleted`: `id` (required), `ifMatch`, `isCompleted`
+- `createTimeBlock`: `taskId` or `taskRef` (required), `startDate` (required), `endDate` (required, ≥ 5 min), `ref`, `alertOffset`
+- `moveTimeBlock`: `id` (required), `ifMatch`, `startDate` (required), `endDate` (required, ≥ 5 min)
+- `deleteTimeBlock`: `id` (required), `ifMatch` (requires `allowDelete=true`)
+- `createEvent`: `title` (required), `startDate` (required), `endDate` (required), `ref`, `listId`, `isAllDay`, `location`, `url`, `notes`, `alertOffset`
+- `updateEvent`: `id` (required), `ifMatch`, `title`, `listId`, `startDate`, `endDate`, `isAllDay`, `location`, `clearLocation`, `url`, `clearUrl`, `notes`, `clearNotes`, `alertOffset`, `clearAlert`
+- `deleteEvent`: `id` (required), `ifMatch` (requires `allowDelete=true`)
+
+Note: Capture operations (`captures.add`, `captures.convert`) are standalone RPC methods and are not part of `plan.apply`. `marginctl schema --method plan.apply` returns the live top-level schema.
 
 ### Example A — chained new task + two time blocks
 
 ```json
 {
+  "summary": "Draft release notes blocks",
+  "conflictPolicy": "fail",
   "operations": [
-    { "op": "tasks.create", "tempId": "task-draft", "params": { "title": "Draft release notes" } },
+    { "type": "createTask", "ref": "task-draft", "title": "Draft release notes" },
     {
-      "op": "blocks.create",
+      "type": "createTimeBlock",
       "taskRef": "task-draft",
-      "params": {
-        "start": "2026-12-16T09:00:00+08:00",
-        "end": "2026-12-16T10:30:00+08:00"
-      }
+      "startDate": "2026-12-16T09:00:00+08:00",
+      "endDate": "2026-12-16T10:30:00+08:00"
     },
     {
-      "op": "blocks.create",
+      "type": "createTimeBlock",
       "taskRef": "task-draft",
-      "params": {
-        "start": "2026-12-17T09:00:00+08:00",
-        "end": "2026-12-17T10:00:00+08:00"
-      }
+      "startDate": "2026-12-17T09:00:00+08:00",
+      "endDate": "2026-12-17T10:00:00+08:00"
     }
-  ],
-  "conflict": "fail"
+  ]
 }
 ```
 
-`plan preview` on this input shows both blocks linked to the same task; `plan apply` either creates the task and both blocks or nothing.
+`plan preview` (without `--conflict fail`, or with `"conflictPolicy": "warn"`) returns `valid`, `operationsPlanned`, `resolvedRefs`, `conflicts`, and `warnings` without writing; with `"conflictPolicy": "fail"` (or `--conflict fail`), overlaps fail with `CONFLICT_SCHEDULE` (exit `4`). `plan apply` either creates the task and both blocks under one `operationId` or commits nothing.
 
-### Example B — capture triage inside a plan
+### Example B — update an existing event and create a follow-up block
 
 ```json
 {
+  "summary": "Reschedule sync and add prep block",
+  "conflictPolicy": "fail",
   "operations": [
-    { "op": "captures.add", "tempId": "cap-1", "params": { "text": "Book dentist" } },
     {
-      "op": "captures.convert",
-      "params": {
-        "id": "cap-1",
-        "kind": "event",
-        "start": "2026-12-18T11:00:00+08:00",
-        "end": "2026-12-18T11:30:00+08:00"
-      }
+      "type": "updateEvent",
+      "id": "11111111-2222-3333-4444-555555555555",
+      "ifMatch": "1734230400000",
+      "startDate": "2026-12-18T11:00:00+08:00",
+      "endDate": "2026-12-18T11:30:00+08:00"
+    },
+    {
+      "type": "createTimeBlock",
+      "taskId": "66666666-7777-8888-9999-000000000000",
+      "startDate": "2026-12-18T10:00:00+08:00",
+      "endDate": "2026-12-18T10:45:00+08:00"
     }
-  ],
-  "conflict": "fail"
+  ]
 }
 ```
 
 ## Wrapper error (structured, exit 6)
 
-If no binary is found, `skills/margin/scripts/marginctl-wrapper.sh` writes this to stderr and exits `6`:
+If no binary is found, `scripts/marginctl-wrapper.sh` (`skills/margin/scripts/marginctl-wrapper.sh` in the repository) writes this to stderr and exits `6`:
 
 ```json
 {

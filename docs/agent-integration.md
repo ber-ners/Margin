@@ -37,7 +37,7 @@ Key properties:
 - **Single source of truth.** The service layer calls the same providers the menu bar and Edge Dock use. No parallel cache or direct SQLite access; consistency and live GUI updates are preserved.
 - **Atomic operations.** `plan preview` simulates; `plan apply` commits all operations or none, and records one `operationId`.
 - **Undo.** `history` lists journal entries; `undo <operationId>` reverses them, subject to the same permission model.
-- **Optimistic concurrency.** Mutations accept `--if-match <revision>`; stale writes fail with `REVISION_CONFLICT` instead of clobbering newer changes.
+- **Optimistic concurrency.** Mutations accept `--if-match <revision>`; stale writes fail with `CONFLICT_STALE_VERSION` instead of clobbering newer changes.
 - **MCP-compatible by design.** `marginctl schema` calls `schema.get` to expose the tool catalog; a future MCP server maps it 1:1 without changing the skill or prompts.
 
 ## 2. Security and permission model
@@ -47,13 +47,13 @@ Agent Integration is **off by default**. It must be explicitly enabled in Margin
 | Control | Location | Effect |
 | :--- | :--- | :--- |
 | Enable integration (`enableIPC`) | Settings toggle | Starts the loopback listener. Disabled = no IPC at all. |
-| Bearer token | Generated in Settings; stored by `marginctl auth set --token-stdin` | Every request needs `Authorization: Bearer <token>`. Config file `~/.config/margin/agent.json` is mode `0600`; resolution order is `--token` → `MARGIN_AGENT_TOKEN` → config → default. |
+| Bearer token | Generated in Settings; stored by `marginctl auth set --token-stdin` | Every request needs `Authorization: Bearer <token>`. Config file `~/.config/margin/agent.json` is mode `0600`; resolution order is `--token` → `MARGIN_AGENT_TOKEN` → config. |
 | Loopback only | Server bind `127.0.0.1` | Not reachable from other machines or containers on a different network namespace. |
 | Host / Origin guards | Request validation | Rejects unexpected `Host` and browser `Origin` headers, mitigating DNS rebinding and unintended browser calls. |
 | `accessMode` | `readOnly` (default) / `readWrite` | `readOnly` permits status/list/get/analytics/history only. Mutations require `readWrite`. |
 | `allowDelete` | Independent toggle (default off) | Delete operations and delete-style undo require it even with `readWrite`. |
 | `ifMatch` revision | Per-item integer | Update/move fails with `CONFLICT_STALE_VERSION` if the item changed after it was read. |
-| Atomic plan | `plan apply` | All-or-nothing transaction with a single undo record; `options.conflict=fail` by default. |
+| Atomic plan | `plan apply` | All-or-nothing transaction with a single undo record; `conflictPolicy` defaults to `warn` on the server (pass `--conflict fail` or `"conflictPolicy": "fail"` for strict rejection). |
 | Journal window | Operation history | `undo` is only possible for reversible entries still inside the journal window. |
 
 Agents must branch on the JSON `error.code`, not on prose. On `UNAUTHORIZED`, `PERMISSION_DENIED`, or `DELETE_NOT_ALLOWED` (exit `3`), explain which Settings toggle needs authorization (or run `auth set`) and stop — no workarounds, no direct file edits. On `CONFLICT_SCHEDULE` / `CONFLICT_STALE_VERSION` (exit `4`), preview and refetch rather than forcing. On `APP_NOT_RUNNING` (exit `6`), ask the user to launch Margin. Data never leaves the Mac: the skill forbids reading `~/Library/Containers/io.github.ber-ners.Margin/.../margin.sqlite` directly.
@@ -148,8 +148,9 @@ Runtime checklist for a Nuphos Bot:
 
 ```text
 You are the Margin Scheduling Assistant. You run on the user's Mac via the Nuphos
-Local Runtime. Use the Margin Skill at skills/margin/SKILL.md and invoke CLI
-commands through skills/margin/scripts/marginctl-wrapper.sh.
+Local Runtime. Use the installed Margin Skill (`~/.agents/skills/margin/SKILL.md`,
+`~/.claude/skills/margin/SKILL.md`, or `skills/margin/SKILL.md` in the repo) and
+invoke CLI commands through its `scripts/marginctl-wrapper.sh`.
 
 Rules:
 1. Start every session with: marginctl-wrapper.sh status --json. Check running,
@@ -172,9 +173,9 @@ Rules:
 >
 > **Bot:** *(runs `status --json`)* “Margin is running, IPC is enabled, access is `readWrite`, and deletes are off. I'll plan with deletes disabled.”
 >
-> **Bot:** *(runs `tasks list`, `events list --from thursday --to friday`, `blocks list`, `analytics report --period week`)* “You have 2 free slots Thursday: 09:00–11:00 and 16:00–17:30. Your dentist event is at 14:00 with revision 3.”
+> **Bot:** *(runs `tasks list`, `events list --from 2026-12-17 --to 2026-12-19`, `blocks list --from 2026-12-17 --to 2026-12-19`, `analytics report --period week`)* “You have 2 free slots Thursday: 09:00–11:00 and 16:00–17:30. Your dentist event is at 14:00 with revision 3.”
 >
-> **Bot:** *(runs `plan preview` with a chained `createTask` + two `createBlock` operations, and `--conflict fail`)* “Preview proposes a new task ‘Draft release notes’ with two blocks on Thursday. No overlaps. Shall I apply?”
+> **Bot:** *(runs `plan preview` with a chained `createTask` + two `createTimeBlock` operations, and `--conflict fail`)* “Preview proposes a new task ‘Draft release notes’ with two blocks on Thursday. No overlaps. Shall I apply?”
 >
 > **User:** “Yes, and move the dentist to 16:00.”
 >

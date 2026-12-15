@@ -11,31 +11,39 @@ Read [references/cli-reference.md](references/cli-reference.md) for the complete
 
 ## Absolute rules
 
-1. **Stateless shell execution.** Never assume environment variables, shell functions, or `cd` persist between agent shell calls. Prefer `skills/margin/scripts/marginctl-wrapper.sh` (it locates the CLI and passes arguments through), or call `marginctl` directly; auth is read from flags → `MARGIN_AGENT_TOKEN` → `~/.config/margin/agent.json`, not from your shell session.
+1. **Stateless shell execution.** Never assume environment variables, shell functions, or `cd` persist between agent shell calls. Prefer `scripts/marginctl-wrapper.sh` inside this skill directory (`skills/margin/scripts/marginctl-wrapper.sh` in the Margin repository, or `~/.claude/skills/margin/scripts/marginctl-wrapper.sh` / `~/.agents/skills/margin/scripts/marginctl-wrapper.sh` when installed), or call `marginctl` directly; auth is read from flags → `MARGIN_AGENT_TOKEN` → `~/.config/margin/agent.json`, not from your shell session.
 2. **Never bypass `marginctl`.** NEVER read or write `~/Library/Containers/io.github.ber-ners.Margin/.../margin.sqlite` (or any other Margin container file) directly. All mutations must go through `marginctl` so transactions, conflict checks, the undo journal, and real-time GUI updates stay intact.
 3. **Preflight every session.** Run `marginctl status` first. Confirm `running` is true, `enabled` is true, and inspect `accessMode` (`readOnly` vs `readWrite`) and `allowDelete`. If the command exits `6` with `APP_NOT_RUNNING`, tell the user to launch Margin and enable **Agent Integration** in Settings; use `marginctl --launch status` only when the user asks you to open the app.
-4. **Preview before mutating schedules.** For multi-item scheduling (`plan`) or any potentially overlapping blocks/events, run `marginctl plan preview` (or the command's `--dry-run`) first. Summarize the proposed changes and any `CONFLICT_SCHEDULE` warnings/overlaps, ask for confirmation when the change is ambiguous or destructive, then run `marginctl plan apply` and report the returned `operationId`.
+4. **Preview before mutating schedules.** For multi-item scheduling (`plan`) or any potentially overlapping blocks/events, run `marginctl plan preview --conflict fail` (or `--dry-run --conflict fail` on single-item scheduling commands) first. Note that when `--conflict` / `conflictPolicy` is omitted, the server defaults to `warn`, so pass `--conflict fail` (or `"conflictPolicy": "fail"` in JSON) whenever overlaps should be rejected. Summarize the proposed changes and any `CONFLICT_SCHEDULE` overlaps/warnings, ask for confirmation when the change is ambiguous or destructive, then run `marginctl plan apply` and report the returned `operationId`.
 5. **Optimistic concurrency and undo.** When updating an item you fetched earlier, pass `--if-match <revision>`. Always surface the returned `operationId` so the user can revert with `marginctl undo <operationId>`.
 6. **Respect permissions.** On `PERMISSION_DENIED` or `DELETE_NOT_ALLOWED` (exit `3`), explain which toggle in Margin → Settings → Agent Integration must be authorized (Agent Integration enabled, `accessMode=readWrite`, or `allowDelete`). Do not attempt workarounds, direct file edits, or privilege escalation.
 7. **Read-only means read-only.** If `status` reports `accessMode: readOnly`, do not attempt mutations; explain how the user can switch to `readWrite` in Settings.
-8. **Attribution.** Data stays on the user's Mac. Never exfiltrate captures, events, or tokens; never print the bearer token in logs or user-facing output.
+8. **Attribution & timestamps.** Data stays on the user's Mac. Never exfiltrate captures, events, or tokens; never print the bearer token in logs or user-facing output. All output timestamps are UTC (`Z`); convert them to `status.timeZone` (e.g. `Asia/Shanghai` = UTC+8, where `2026-12-14T16:00:00.000Z` is `2026-12-15 00:00`) before reporting dates, and use `--from YYYY-MM-DD --to <next-day>` (never `--from D --to D`, and never literal `"today"`).
 
 ## Quick start
 
 ```bash
-SKILL="$PWD/skills/margin/scripts/marginctl-wrapper.sh"
+# Resolve the wrapper regardless of working directory (skill dir, repo root, or installed dir)
+for candidate in \
+  "scripts/marginctl-wrapper.sh" \
+  "skills/margin/scripts/marginctl-wrapper.sh" \
+  "$HOME/.claude/skills/margin/scripts/marginctl-wrapper.sh" \
+  "$HOME/.agents/skills/margin/scripts/marginctl-wrapper.sh"; do
+  [ -x "$candidate" ] && SKILL="$candidate" && break
+done
 
 # 1. Preflight
 "$SKILL" status --json
 
-# 2. Read context
-"$SKILL" tasks list --json
-"$SKILL" events list --json --from today --to today
+# 2. Read context (date ranges are half-open [from, to) in app local time; use YYYY-MM-DD)
+"$SKILL" tasks list --bucket today --json
+"$SKILL" events list --json --from 2026-12-15 --to 2026-12-16
+"$SKILL" blocks list --json --from 2026-12-15 --to 2026-12-16
 "$SKILL" analytics summary --json --period week
 
 # 3. Preview, confirm with the user, then apply a plan
-"$SKILL" plan preview --input plan.json --json
-"$SKILL" plan apply --input plan.json --json    # returns operationId
+"$SKILL" plan preview --input plan.json --conflict fail --json
+"$SKILL" plan apply --input plan.json --conflict fail --json    # returns operationId
 
 # 4. If needed, roll back
 "$SKILL" undo <operationId> --json
@@ -50,7 +58,7 @@ All commands emit a JSON envelope on stdout (`{"ok": true, "apiVersion": "1", "m
 Goal: turn tasks and free time into an atomic, undoable schedule. `analytics report` includes `freeSlots`.
 
 ```bash
-SKILL="$PWD/skills/margin/scripts/marginctl-wrapper.sh"
+# Use the resolved $SKILL wrapper path (see Quick start)
 
 # Gather inputs
 "$SKILL" tasks list --json
@@ -69,29 +77,30 @@ Plan input shape (see [full schema](references/cli-reference.md#planapply-payloa
 
 ```json
 {
+  "summary": "Release prep schedule",
+  "conflictPolicy": "fail",
   "operations": [
-    { "op": "tasks.create", "tempId": "task-draft", "title": "Draft release notes" },
+    { "type": "createTask", "ref": "task-draft", "title": "Draft release notes" },
     {
-      "op": "blocks.create",
+      "type": "createTimeBlock",
       "taskRef": "task-draft",
-      "start": "2026-12-16T09:00:00+08:00",
-      "end": "2026-12-16T10:30:00+08:00"
+      "startDate": "2026-12-16T09:00:00+08:00",
+      "endDate": "2026-12-16T10:30:00+08:00"
     }
-  ],
-  "conflict": "fail"
+  ]
 }
 ```
 
-`taskRef` links a newly created task (`tempId`) to new blocks inside one atomic transaction: all operations commit together or none do. Report the `operationId` returned by `plan apply`.
+`taskRef` links a newly created task (`ref`) to new time blocks inside one atomic transaction: all operations commit together or none do. Report the `operationId` returned by `plan apply`.
 
 ### 2. Rescheduling & conflict negotiation
 
 Goal: move a single event or time block without silently overriding conflicts.
 
 ```bash
-# Fetch current revision first
-"$SKILL" events list --json --from today --to today
-"$SKILL" blocks list --json --from today --to today
+# Fetch current revision first (use [from, next-day) for a full day; returned timestamps are UTC)
+"$SKILL" events list --json --from 2026-12-16 --to 2026-12-17
+"$SKILL" blocks list --json --from 2026-12-16 --to 2026-12-17
 
 # Update with optimistic concurrency; fail or warn on overlap
 "$SKILL" events update <eventId> \
@@ -163,4 +172,4 @@ Goal: inspect what changed and reverse a mistake.
 
 ## MCP-compatible mental model
 
-Treat each JSON-RPC method as a tool name, its `params` as the tool input schema, and the CLI envelope as the tool result. `marginctl schema --method <name>` exposes the machine-readable catalog; a future MCP server can map `MarginAgentService` methods one-to-one onto these tools and keep the skill, prompts, and safety guardrails unchanged. See [docs/agent-integration.md](../../docs/agent-integration.md) for architecture and deployment notes, including the Nuphos Local Runtime requirement.
+Treat each JSON-RPC method as a tool name, its `params` as the tool input schema, and the CLI envelope as the tool result. `marginctl schema --method <name>` exposes the machine-readable catalog; a future MCP server can map `MarginAgentService` methods one-to-one onto these tools and keep the skill, prompts, and safety guardrails unchanged. See `docs/agent-integration.md` in the Margin source repository for architecture and deployment notes, including the Nuphos Local Runtime requirement.
