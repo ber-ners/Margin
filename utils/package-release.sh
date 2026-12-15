@@ -59,8 +59,10 @@ PLIST
     for bundle in "$launcher" "$app"; do
         signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
         [[ "$signature" == *"Authority=$identity"* ]] || die "$bundle is not signed by the fixed identity"
-        bundle_entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
-        [[ "$bundle_entitlements" == *"com.apple.security.app-sandbox"* ]] || die "$bundle is missing app-sandbox entitlement"
+        ent="$sign_tmp/$(basename "$bundle").check.entitlements"
+        codesign -d --entitlements - "$bundle" > "$ent" 2>/dev/null || true
+        [[ -s "$ent" ]] && plutil -p "$ent" | grep -q 'com.apple.security.app-sandbox' ||
+            die "$bundle is missing app-sandbox entitlement"
     done
     codesign --verify --deep --strict "$app"
     echo "nested launcher and app signed by fixed identity: $identity"
