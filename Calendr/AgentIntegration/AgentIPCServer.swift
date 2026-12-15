@@ -71,7 +71,7 @@ final class AgentIPCServer {
     typealias StatusHandler = (AgentRuntimeServerStatus) -> Void
 
     private static let maxBodyBytes = 4 * 1024 * 1024
-    private static let allowedHosts: Set<String> = ["127.0.0.1", "localhost"]
+    private static let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
     private let tokenProvider: () -> String?
     private let policyProvider: () -> AgentIntegrationPolicy
@@ -144,6 +144,9 @@ final class AgentIPCServer {
                         self.isRunning = true
                         self.hasFailed = false
                     }
+                    if self.requestedPort == 0, let concrete = NWEndpoint.Port(rawValue: port) {
+                        self.startIPv6ListenerOnQueue(port: concrete)
+                    }
                     self.statusHandler(.listening(port: Int(port)))
                 case .failed(let error):
                     self.queue.async {
@@ -163,13 +166,17 @@ final class AgentIPCServer {
             }
             newListener.start(queue: queue)
             listener = newListener
-            startIPv6Listener(port: nwPort)
+            // An ephemeral (port 0) listener gets its concrete port only once
+            // ready, so the IPv6 companion starts from the state handler.
+            if requestedPort != 0 { startIPv6ListenerOnQueue(port: nwPort) }
         }
     }
 
     /// Best-effort companion listener on `::1`. Failure is non-fatal: the IPv4
     /// listener stays authoritative and the status is unchanged.
-    private func startIPv6Listener(port: NWEndpoint.Port) {
+    /// Must run on `queue`.
+    private func startIPv6ListenerOnQueue(port: NWEndpoint.Port) {
+        guard listener != nil, ipv6Listener == nil else { return }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv6(.loopback), port: port)
         parameters.allowLocalEndpointReuse = true
