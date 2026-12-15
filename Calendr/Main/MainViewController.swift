@@ -994,6 +994,14 @@ class MainViewController: NSViewController {
         openWorkspaceWindow()
     }
 
+    /// Dock click / `open -a Margin`: always bring the workspace window to the
+    /// front, even when it already exists, minimized, or behind other windows.
+    func reopenWorkspaceWindow() {
+        closeModals { [weak self] in
+            self?.workspaceWindowController.showOrFocus()
+        }
+    }
+
     private func setUpGlobalShortcuts() {
 
         KeyboardShortcuts.onKeyUp(for: .showMainPopover) { [weak self] in

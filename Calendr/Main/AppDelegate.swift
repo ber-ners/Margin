@@ -299,9 +299,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
 
+    /// The app is an `LSUIElement` (accessory) process: Dock clicks activate
+    /// the running instance and AppKit sends `reopen` even when the app shows
+    /// no regular Dock icon. Always show and focus the workspace window on a
+    /// real reopen so both Dock clicks and `open -a Margin` behave the same.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if let viewController, !skipReopen.current {
-            viewController.openWorkspaceWindowIfNeeded()
+            viewController.reopenWorkspaceWindow()
         }
         skipReopen.onNext(false)
         return false
