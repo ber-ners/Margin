@@ -41,22 +41,26 @@ if [[ -n "$identity" ]]; then
     # and entitlements must never leak into release artifacts.
     sign_tmp=$(mktemp -d "${TMPDIR:-/tmp}/margin-sign.XXXXXX")
     trap 'rm -rf "$sign_tmp"' EXIT
+    launcher_entitlements="$sign_tmp/MarginLauncher.entitlements"
+    cat > "$launcher_entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>
+PLIST
     sign_with_identity() {
         local bundle=$1
-        local entitlements="$sign_tmp/$(basename "$bundle").entitlements"
-        rm -f "$entitlements"
-        # Use the ad-hoc entitlements source preserved in the repository. Reading
-        # entitlements back from an ad-hoc signed bundle emits an unusable blob
-        # on current Xcode, which would otherwise strip the original rights.
+        local entitlements=$2
         codesign --force --sign "$identity" --options runtime \
-            --entitlements Calendr/Config/Calendr.AdHoc.entitlements "$bundle"
-        rm -f "$entitlements"
+            --entitlements "$entitlements" "$bundle"
     }
-    sign_with_identity "$launcher"
-    sign_with_identity "$app"
+    sign_with_identity "$launcher" "$launcher_entitlements"
+    sign_with_identity "$app" Calendr/Config/Calendr.AdHoc.entitlements
+    rm -f "$launcher_entitlements"
     for bundle in "$launcher" "$app"; do
         signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
         [[ "$signature" == *"Authority=$identity"* ]] || die "$bundle is not signed by the fixed identity"
+        bundle_entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
+        [[ "$bundle_entitlements" == *"com.apple.security.app-sandbox"* ]] || die "$bundle is missing app-sandbox entitlement"
     done
     codesign --verify --deep --strict "$app"
     echo "nested launcher and app signed by fixed identity: $identity"
