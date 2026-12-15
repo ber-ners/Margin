@@ -52,9 +52,11 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Remove Docker development sandboxes and duplicate build and release tooling.
 - Build, test and archive exclusively through Calendr.xcodeproj. Package the signed Xcode product and regenerate the distribution ZIP after stapling.
 - Localize the remaining Workspace, Edge Dock, color palette and menu text through `Strings.*`, with English, Simplified Chinese and Traditional Chinese translations and synchronized locale catalogs.
+- Add an opt-in fixed self-signed `Margin Code Signing` release mode using GitHub Actions Secrets, a temporary Keychain, nested-launcher-first signing order and fail-closed identity checks. Ad-hoc stays the default and Developer ID notarization remains available.
 
 ### Changed
 
+- Package DMGs with a standard drag-to-install layout (Margin.app beside an Applications shortcut) and document that every public build is not notarized, with explicit System Settings first-launch instructions.
 - Replace the Margin app icon (`AppIcon.appiconset`, `AppIcon.icns`, and `resources/app-icon.png`) with the translucent folded-ribbon M icon.
 - Split Workspace and Edge Dock translucency into independent frosted glass blur (`workspace_glass_blur`, `edge_dock_glass_blur`) and tint opacity (`workspace_glass_opacity`, `edge_dock_glass_opacity`) sliders in Appearance and Edge Dock preferences.
 - Unify the Workspace window surface so the sidebar and calendar share one continuous translucent or solid background instead of appearing as separate panels.

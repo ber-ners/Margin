@@ -14,8 +14,17 @@ on:
         required: false
         type: boolean
         default: true
+      sign_mode:
+        description: "Signing strategy (fixed uses the self-signed Margin certificate)"
+        required: false
+        type: choice
+        default: fixed
+        options:
+          - adhoc
+          - fixed
+          - developerid
       notarize:
-        description: "Sign with Developer ID and notarize (requires Apple secrets)"
+        description: "Deprecated alias for sign_mode=developerid"
         required: false
         type: boolean
         default: false
@@ -95,8 +104,59 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve signing mode
+        id: signmode
+        env:
+          SIGN_MODE: ${{ inputs.sign_mode }}
+          NOTARIZE: ${{ inputs.notarize }}
+        run: |
+          set -euo pipefail
+          mode="${SIGN_MODE:-fixed}"
+          if [[ "$NOTARIZE" == true ]]; then mode=developerid; fi
+          case "$mode" in
+            adhoc|fixed|developerid) ;;
+            *) echo "error: unsupported sign mode '$mode'" >&2; exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Signing mode: $mode"
+
+      - name: Import fixed Margin signing certificate
+        if: steps.signmode.outputs.mode == 'fixed'
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Fail closed: fixed mode must never silently fall back to ad-hoc.
+          : "${P12_BASE64:?missing MACOS_SIGN_P12_BASE64 secret}" \
+            "${P12_PASSWORD:?missing MACOS_SIGN_P12_PASSWORD secret}"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
+          KEYCHAIN_PATH="$RUNNER_TEMP/margin-fixed-signing.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/margin-code-signing.p12"
+          security import "$RUNNER_TEMP/margin-code-signing.p12" \
+            -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          EXISTING=$(security list-keychains -d user | tr -d '"')
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING
+          # The self-signed identity is untrusted by design, so the trust-filtered
+          # lookup returns nothing. codesign still signs by certificate name.
+          IDENTITY=$(security find-identity -p basic "$KEYCHAIN_PATH" \
+            | awk -F'"' '/Margin Code Signing/ { print $2; exit }')
+          if [ -z "$IDENTITY" ]; then
+            echo "error: no 'Margin Code Signing' identity found in the fixed certificate" >&2
+            exit 1
+          fi
+          # Keep the private key only for this import; never leave it on disk.
+          rm -f "$RUNNER_TEMP/margin-code-signing.p12" "$RUNNER_TEMP/margin-code-signing-cert.pem"
+          echo "MARGIN_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "Using fixed self-signed identity: $IDENTITY"
+
       - name: Import Developer ID signing certificate
-        if: github.event_name == 'workflow_dispatch' && inputs.notarize == true
+        if: steps.signmode.outputs.mode == 'developerid'
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
@@ -121,11 +181,12 @@ jobs:
             echo "error: no Developer ID Application identity found in imported certificate" >&2
             exit 1
           fi
+          rm -f "$RUNNER_TEMP/developer-id-application.p12"
           echo "MARGIN_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "Using Developer ID identity: $IDENTITY"
 
       - name: Store notarization credentials
-        if: github.event_name == 'workflow_dispatch' && inputs.notarize == true
+        if: steps.signmode.outputs.mode == 'developerid'
         env:
           NOTARY_APPLE_ID: ${{ secrets.MARGIN_NOTARY_APPLE_ID }}
           NOTARY_TEAM_ID: ${{ secrets.MARGIN_NOTARY_TEAM_ID }}
@@ -140,19 +201,24 @@ jobs:
       - name: Generate release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          NOTARIZED: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && '1' || '0' }}
+          SIGN_MODE: ${{ steps.signmode.outputs.mode }}
         run: |
           set -euo pipefail
           python3 utils/release.py --version "$VERSION" > release-notes.md
-          if [[ "$NOTARIZED" == 0 ]]; then
+          if [[ "$SIGN_MODE" != developerid ]]; then
+            if [[ "$SIGN_MODE" == fixed ]]; then
+              SIGN_TEXT="a fixed, project-owned self-signed certificate"
+            else
+              SIGN_TEXT="an ad-hoc signature"
+            fi
             printf '%s\n' \
               "" \
-              "### First Launch (Ad-Hoc Signed Build)" \
+              "### First Launch (Not Notarized)" \
               "" \
-              "This release is ad-hoc signed without Apple notarization. After dragging \`Margin.app\` to \`/Applications\`, if macOS Gatekeeper blocks the first launch:" \
+              "This release is signed with $SIGN_TEXT and is **not notarized by Apple**. macOS Gatekeeper may block the first launch. After installing \`Margin.app\`:" \
               "" \
-              "1. Try opening \`Margin.app\`, dismiss the warning, then open **System Settings → Privacy & Security → Open Anyway**, or" \
-              "2. Run \`xattr -dr com.apple.quarantine /Applications/Margin.app\` in Terminal." \
+              "1. Open \`Margin.app\`, dismiss the warning, then go to **System Settings → Privacy & Security → Open Anyway**, or" \
+              "2. Run \`xattr -dr com.apple.quarantine /Applications/Margin.app\` in Terminal only if you choose to bypass Gatekeeper manually." \
               "" \
               "Subsequent in-app updates verify the release SHA-256 checksum and bundle signature automatically." \
               >> release-notes.md
@@ -161,26 +227,36 @@ jobs:
       - name: Build and package release
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          TEAM_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
-          PROFILE_BASE64: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
-          MARGIN_REQUIRE_NOTARIZED: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize == true && '1' || '0' }}
+          SIGN_MODE: ${{ steps.signmode.outputs.mode }}
+          TEAM_ID: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
+          PROFILE_BASE64: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
+          MARGIN_REQUIRE_NOTARIZED: ${{ steps.signmode.outputs.mode == 'developerid' && '1' || '0' }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/Margin.xcarchive"
-          if [[ "$MARGIN_REQUIRE_NOTARIZED" == 1 ]]; then
-            : "${PROFILE_BASE64:?MARGIN_DEVELOPER_ID_PROFILE_BASE64 is required}"
-            profile="$RUNNER_TEMP/Margin.provisionprofile"
-            printf '%s' "$PROFILE_BASE64" | base64 --decode > "$profile"
-            security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
-            uuid=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")
-            profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-            mkdir -p "$profiles"
-            cp "$profile" "$profiles/$uuid.provisionprofile"
-            signing=("CODE_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY" "DEVELOPMENT_TEAM=$TEAM_ID"
-              "MARGIN_APP_PROFILE=$uuid")
-          else
-            signing=(-xcconfig utils/AdHoc.xcconfig)
-          fi
+          case "$SIGN_MODE" in
+            developerid)
+              : "${PROFILE_BASE64:?MARGIN_DEVELOPER_ID_PROFILE_BASE64 is required}"
+              : "${MARGIN_SIGN_IDENTITY:?Developer ID identity is required}"
+              profile="$RUNNER_TEMP/Margin.provisionprofile"
+              printf '%s' "$PROFILE_BASE64" | base64 --decode > "$profile"
+              security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+              uuid=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")
+              profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+              mkdir -p "$profiles"
+              cp "$profile" "$profiles/$uuid.provisionprofile"
+              signing=("CODE_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY" "DEVELOPMENT_TEAM=$TEAM_ID"
+                "MARGIN_APP_PROFILE=$uuid")
+              ;;
+            fixed)
+              # Fail closed: no identity means no package, never an ad-hoc fallback.
+              : "${MARGIN_SIGN_IDENTITY:?fixed signing identity is required}"
+              signing=(-xcconfig utils/FixedSigning.xcconfig "MARGIN_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY")
+              ;;
+            adhoc)
+              signing=(-xcconfig utils/AdHoc.xcconfig)
+              ;;
+          esac
           xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Release \
             -destination generic/platform=macOS -archivePath "$archive" -onlyUsePackageVersionsFromResolvedFile \
             "${signing[@]}" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
@@ -194,12 +270,55 @@ jobs:
             if output=$(bash utils/package-release.sh --version "$VERSION" --app "$app" \
                 --output-dir "$RUNNER_TEMP/ad-hoc-rejection" --require-notarized 2>&1) ||
                 [[ "$output" != *"ad-hoc signature is not eligible"* ]]; then
-              printf 'Expected notarized packaging to reject the ad-hoc archive.\n%s\n' "$output" >&2
+              printf 'Expected notarized packaging to reject this archive.\n%s\n' "$output" >&2
               exit 1
             fi
           fi
-          bash utils/package-release.sh --version "$VERSION" \
-            --app "$app" --output-dir dist
+          package_args=(--version "$VERSION" --app "$app" --output-dir dist)
+          if [[ "$SIGN_MODE" == fixed ]]; then
+            package_args+=(--fixed-identity "$MARGIN_SIGN_IDENTITY")
+          fi
+          bash utils/package-release.sh "${package_args[@]}"
+
+      - name: Verify fixed signature in release archives
+        if: steps.signmode.outputs.mode == 'fixed'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ env.MARGIN_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          archive_check="$RUNNER_TEMP/margin-release-check-$VERSION"
+          rm -rf "$archive_check"
+          mkdir -p "$archive_check/unzip" "$archive_check/dmg"
+          ditto -x -k "dist/Margin-$VERSION.zip" "$archive_check/unzip"
+          app="$archive_check/unzip/Margin.app"
+          launcher="$app/Contents/MacOS/MarginLauncher.app"
+          [[ -d "$app" && -d "$launcher" ]] || { echo "missing Margin.app or nested launcher in ZIP" >&2; exit 1; }
+          for bundle in "$launcher" "$app"; do
+            signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
+            [[ "$signature" == *"Authority=$IDENTITY"* ]] || {
+              echo "$bundle in ZIP is not signed by the fixed identity" >&2
+              exit 1
+            }
+            codesign --verify --deep --strict "$bundle"
+            entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
+            [[ "$entitlements" == *"com.apple.security.app-sandbox"* ]] || {
+              echo "$bundle is missing app-sandbox entitlement" >&2
+              exit 1
+            }
+          done
+          hdiutil attach "dist/Margin-$VERSION.dmg" -nobrowse -readonly -mountpoint "$archive_check/dmg" >/dev/null
+          dmg_app="$archive_check/dmg/Margin.app"
+          [[ -d "$dmg_app/Contents/MacOS/MarginLauncher.app" ]] || { echo "missing Margin.app or launcher in DMG" >&2; exit 1; }
+          codesign --verify --deep --strict "$dmg_app"
+          hdiutil detach "$archive_check/dmg" >/dev/null
+          rm -rf "$archive_check"
+          echo "real Margin.app and nested launcher verified in ZIP and DMG by fixed identity: $IDENTITY"
+
+      - name: Verify release archive compatibility
+        run: |
+          set -euo pipefail
+          bash utils/test-release-automation.sh
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

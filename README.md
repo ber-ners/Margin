@@ -20,14 +20,16 @@ Margin is a **native macOS menu-bar calendar, screen-edge dock, and local-first 
 
 ## Installation
 
-Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases), then drag **Margin.app** into `/Applications`.
+Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin/releases). The DMG is a standard drag-to-install layout: drag **Margin.app** to the **Applications** shortcut. From the ZIP, drag **Margin.app** into `/Applications` yourself.
 
-Public builds are ad-hoc signed without paid Apple notarization. On first launch, if macOS Gatekeeper blocks the app:
+### First launch (not notarized)
 
-1. Attempt to open **Margin.app**, dismiss the prompt, then go to **System Settings → Privacy & Security → Open Anyway**, or
-2. Run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal.
+Public builds are **not notarized by Apple** — they are signed with Margin's own fixed self-signed `Margin Code Signing` certificate. If Gatekeeper blocks the first launch:
 
-Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching.
+1. Open **Margin.app**, dismiss the warning, then go to **System Settings → Privacy & Security → Open Anyway**; or
+2. If you choose to bypass Gatekeeper manually, run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal. This is optional and is never done automatically by the updater.
+
+Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching. Fixed builds use a stable code identity so macOS permissions can survive an update.
 
 Margin builds on [Calendr](https://github.com/pakerwreah/Calendr), and Edge Dock's interaction design takes inspiration from [Token Monitor](THIRD_PARTY_NOTICES.md#token-monitor). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) for full attribution.
 
