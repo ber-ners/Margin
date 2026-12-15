@@ -16,7 +16,9 @@ import UserNotifications
 @MainActor
 struct LocalNotificationSchedulerTests {
 
-    private let date = Date.make(year: 2026, month: 12, day: 15, hour: 9)
+    // Calendar notification triggers only return `nextTriggerDate` when the
+    // requested calendar date is in the future relative to the host clock.
+    private let date = Date()
 
     private func makeStore() throws -> LocalWorkspaceStore {
         try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { self.date })

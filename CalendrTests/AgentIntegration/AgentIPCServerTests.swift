@@ -58,31 +58,34 @@ struct AgentIPCServerTests {
 
         deinit { server.stop(); session.invalidateAndCancel() }
 
+        private static let testPortLock = NSLock()
+        private static var nextTestPort = 47830
+
         static func availableTestPort() -> Int {
-            // Use a local bind to reserve a free non-privileged loopback port.
-            // NWListener on port 0 can delay state delivery on CI runners.
-            let fd = socket(AF_INET, SOCK_STREAM, 0)
-            guard fd >= 0 else { return 47822 }
-            defer { close(fd) }
-            var address = sockaddr_in()
-            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            address.sin_family = sa_family_t(AF_INET)
-            address.sin_port = 0
-            address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-            let bindResult = withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            // Keep each parallel harness on a distinct loopback port. Asking the
+            // kernel for port 0 and closing it before NWListener binds leaves a
+            // race on busy CI runners.
+            testPortLock.lock()
+            defer { testPortLock.unlock() }
+            while nextTestPort < 60000 {
+                let port = nextTestPort
+                nextTestPort += 1
+                let fd = socket(AF_INET, SOCK_STREAM, 0)
+                guard fd >= 0 else { continue }
+                defer { close(fd) }
+                var address = sockaddr_in()
+                address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                address.sin_family = sa_family_t(AF_INET)
+                address.sin_port = in_port_t(UInt16(port).bigEndian)
+                address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+                let bindResult = withUnsafePointer(to: &address) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
                 }
+                if bindResult == 0 { return port }
             }
-            guard bindResult == 0 else { return 47822 }
-            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let nameResult = withUnsafeMutablePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    getsockname(fd, $0, &length)
-                }
-            }
-            guard nameResult == 0 else { return 47822 }
-            return Int(UInt16(bigEndian: address.sin_port))
+            return 47822
         }
 
         var baseURL: URL {
