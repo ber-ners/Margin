@@ -206,7 +206,7 @@ class SettingsViewModel:
 
     var currentAgentIntegrationPort: Int {
         let port = localStorage.agentIntegrationPort
-        return (1024...65535).contains(port) ? port : 47821
+        return (1024...65535).contains(port) ? port : AgentIntegrationPolicy.defaultPortForBuild
     }
 
     // Observables
@@ -436,7 +436,7 @@ class SettingsViewModel:
         agentIntegrationEnabled = localStorage.rx.observe(\.agentIntegrationEnabled)
         agentIntegrationAccessMode = localStorage.rx.observe(\.agentIntegrationAccessMode)
         agentIntegrationAllowDelete = localStorage.rx.observe(\.agentIntegrationAllowDelete)
-        agentIntegrationPort = localStorage.rx.observe(\.agentIntegrationPort).map { (1024...65535).contains($0) ? $0 : 47821 }
+        agentIntegrationPort = localStorage.rx.observe(\.agentIntegrationPort).map { (1024...65535).contains($0) ? $0 : AgentIntegrationPolicy.defaultPortForBuild }
         holidayCalendars = localStorage.rx.observe(\.holidayCalendars)
         showDeclinedEvents = localStorage.rx.observe(\.showDeclinedEvents)
         preserveSelectedDate = localStorage.rx.observe(\.preserveSelectedDate)

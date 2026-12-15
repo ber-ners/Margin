@@ -700,6 +700,29 @@ extension AgentServiceTests {
         #expect(try Self.object(warned)["conflicts"]?.arrayValue?.isEmpty == false)
     }
 
+    @Test func undoRejectsStaleOperationAfterExternalEdit() throws {
+        let h = try Harness()
+        let created = try h.service.handle(method: "tasks.create", params: ["title": .string("Before")])
+        let taskID = try Self.id(created, "task")
+        let operationID = try #require(created.response.operationId)
+
+        // Simulate the user or another agent editing the row after the
+        // operation was journaled. Reversing the old operation must not
+        // restore the old snapshot over this newer state.
+        try h.store.mutate(changes: .tasks) {
+            var task = try h.store.record(LocalTask.self, taskID)
+            task.title = "Edited externally"
+            task.updatedAt = Self.now.addingTimeInterval(60)
+            try h.store.save(task)
+        }
+
+        Self.expectCode(.conflictStaleVersion) {
+            _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(operationID.uuidString)])
+        }
+        #expect(try h.task(taskID).title == "Edited externally")
+        #expect(try h.operationStore.operation(with: operationID)?.undoneAt == nil)
+    }
+
     @Test func undoRequiresDeleteAccess() throws {
         let h = try Harness(allowDelete: false)
         let created = try h.service.handle(method: "tasks.create", params: ["title": .string("Undo gate")])

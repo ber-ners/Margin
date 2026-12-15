@@ -51,6 +51,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Xcode unit tests
+        run: |
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
+            -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
+            -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
+
       - name: Compute and validate release version
         id: version
         env:

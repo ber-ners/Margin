@@ -16,7 +16,7 @@ extension AgentIntegrationRuntime: AgentIntegrationControlling {
             case .stopped:
                 return .stopped
             case .listening:
-                return .listening(port: status.port ?? AgentIntegrationPolicy.defaultPort)
+                return .listening(port: status.port ?? AgentIntegrationPolicy.defaultPortForBuild)
             case .failed:
                 return .failed(status.message ?? "Unknown error")
             }
