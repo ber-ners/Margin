@@ -44,12 +44,13 @@ if [[ -n "$identity" ]]; then
     sign_with_identity() {
         local bundle=$1
         local entitlements="$sign_tmp/$(basename "$bundle").entitlements"
-        if codesign -d --entitlements "$entitlements" "$bundle" >/dev/null 2>&1 && [[ -s "$entitlements" ]]; then
-            codesign --force --sign "$identity" --options runtime \
-                --entitlements "$entitlements" "$bundle"
-        else
-            codesign --force --sign "$identity" --options runtime "$bundle"
-        fi
+        rm -f "$entitlements"
+        # Use the ad-hoc entitlements source preserved in the repository. Reading
+        # entitlements back from an ad-hoc signed bundle emits an unusable blob
+        # on current Xcode, which would otherwise strip the original rights.
+        codesign --force --sign "$identity" --options runtime \
+            --entitlements Calendr/Config/Calendr.AdHoc.entitlements "$bundle"
+        rm -f "$entitlements"
     }
     sign_with_identity "$launcher"
     sign_with_identity "$app"
