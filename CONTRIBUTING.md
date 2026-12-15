@@ -8,7 +8,7 @@ Run once per clone to enable lightweight hooks.
 git config --local core.hooksPath .githooks
 ```
 
-Use a topic branch and a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Open a PR against master. Margin CI checks commits and release logic on Linux; documentation-only PRs skip the macOS UnitTests job, while any Swift, test, Xcode, dependency, signing or build change runs the full UnitTests suite in Debug. Archiving and packaging belong to Margin Release.
+Use a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Small, low-risk changes may be committed and pushed directly to `master`; use a topic branch for larger or risky changes, and a separate worktree when multiple Agents work in parallel. PR is optional; do not wait for cloud CI during routine development. Keep tests local and run the full `UnitTests` suite before a formal release. Margin CI uses native path filtering: documentation-only changes skip CI, while code changes run lint and the macOS UnitTests job. Archiving and packaging belong to Margin Release.
 
 For a credential-free local build, use the command below. Replace `build` with `-testPlan UnitTests test` when needed. Ad-hoc builds omit the WeatherKit entitlement.
 

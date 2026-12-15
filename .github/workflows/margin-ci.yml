@@ -2,8 +2,16 @@ name: Margin CI
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'skills/**'
   pull_request:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'skills/**'
   workflow_dispatch:
 
 permissions:
