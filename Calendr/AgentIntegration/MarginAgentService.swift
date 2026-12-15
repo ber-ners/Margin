@@ -454,6 +454,7 @@ final class MarginAgentService {
     private func commit(journal: AgentUndoJournal, actor: String, method: String,
                         summary: String, dryRun: Bool) throws -> UUID? {
         guard !dryRun else { return nil }
+        try journal.captureAfterImages(from: localWorkspaceStore.database)
         let operation = AgentOperationRecord(
             createdAt: now, actor: actor, method: method,
             summary: summary, steps: journal.steps
