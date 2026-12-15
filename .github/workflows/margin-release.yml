@@ -2,6 +2,7 @@ name: Margin Release
 
 on:
   push:
+    branches: [ master ]
     tags: [ 'margin-v*' ]
   workflow_dispatch:
     inputs:
@@ -38,24 +39,62 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Test, compute version, sign & package
-    runs-on: xcode-27
+  # The plan job gates automatic master releases on Margin CI for the exact
+  # same commit. Manual dispatch and tag pushes retain their explicit behavior.
+  plan:
+    name: Plan release from trusted master
+    runs-on: ubuntu-latest
     outputs:
+      skip: ${{ steps.version.outputs.skip }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       publish: ${{ steps.version.outputs.publish }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - name: Checkout full history
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - name: Xcode unit tests
+      - name: Require Margin CI success on this master SHA
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ github.sha }}
         run: |
-          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
-            -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
-            -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 1800 ))
+          while (( $(date +%s) < deadline )); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GIT_SHA/check-runs" \
+              --jq '[.check_runs[] | select(.name == "build-and-test" or .name == "lint-and-automation") | .status + ":" + (.conclusion // "null")] | join(" ")')
+            if [[ "$status" == *"completed:failure"* || "$status" == *"completed:cancelled"* ]]; then
+              echo "Margin CI did not pass for $GIT_SHA: $status" >&2
+              exit 1
+            fi
+            complete=$(printf '%s\n' "$status" | grep -o 'completed:success' | wc -l | tr -d ' ')
+            if (( complete >= 2 )); then
+              echo "Margin CI passed for $GIT_SHA"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "Timed out waiting for Margin CI on $GIT_SHA" >&2
+          exit 1
+
+      - name: Require release checkout to match current master tip
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          set -euo pipefail
+          git fetch origin master:refs/remotes/origin/master
+          tip=$(git rev-parse origin/master)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "master advanced while release was running: event=$GITHUB_SHA tip=$tip" >&2
+            exit 1
+          fi
+          git rev-parse HEAD | grep -qx "$GITHUB_SHA" || {
+            echo "release checkout sha does not match event sha" >&2
+            exit 1
+          }
 
       - name: Compute and validate release version
         id: version
@@ -65,24 +104,48 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           DRY_RUN: ${{ inputs.dry_run }}
           GIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION=$INPUT_VERSION_OVERRIDE
-          if [[ "$EVENT_NAME" == push ]]; then
+          PUBLISH=false
+          SKIP=false
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/master ]]; then
+            PLAN=$(python3 utils/release.py)
+            VERSION=$(printf '%s\n' "$PLAN" | sed -n 's/^NEXT_VERSION=//p')
+            BUMP=$(printf '%s\n' "$PLAN" | sed -n 's/^BUMP=//p')
+            if [[ "$BUMP" == none || -z "$VERSION" ]]; then
+              echo "No releasable version change on $GIT_SHA; skipping release."
+              SKIP=true
+            else
+              VERSION=${VERSION#v}
+              PUBLISH=true
+            fi
+          elif [[ "$EVENT_NAME" == push ]]; then
             VERSION=${REF_NAME#margin-v}
-          elif [[ -z "$VERSION" ]]; then
-            VERSION=$(python3 utils/release.py | sed -n 's/^NEXT_VERSION=//p')
+            PUBLISH=true
+          else
+            if [[ -z "$VERSION" ]]; then
+              VERSION=$(python3 utils/release.py | sed -n 's/^NEXT_VERSION=//p')
+            fi
+            if [[ "$DRY_RUN" == false ]]; then
+              PUBLISH=true
+              if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+                echo "Publish from master or a release tag" >&2
+                exit 1
+              fi
+            fi
+          fi
+          if [[ "$SKIP" == true ]]; then
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           TAG="margin-v$VERSION"
-          PUBLISH=false
-          if [[ "$EVENT_NAME" == push || "$DRY_RUN" == false ]]; then
-            PUBLISH=true
-            if [[ "$EVENT_NAME" != push && "$GITHUB_REF" != refs/heads/master ]]; then
-              echo "Publish from master or a release tag" >&2
-              exit 1
-            fi
-          fi
           if [[ "$PUBLISH" == true ]]; then
             git merge-base --is-ancestor "$GIT_SHA" origin/master
             latest=$(git tag --sort=-version:refname --list 'margin-v*' |
@@ -98,13 +161,64 @@ jobs:
             fi
           fi
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            [[ $(git rev-list -n 1 "$TAG") == "$GIT_SHA" ]] || exit 1
+            [[ $(git rev-list -n 1 "$TAG") == "$GIT_SHA" ]] || {
+              echo "tag $TAG already points to a different commit" >&2
+              exit 1
+            }
+            if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/master ]]; then
+              echo "tag $TAG already exists for $GIT_SHA; skipping duplicate automatic release."
+              echo "version=" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if [[ "$PUBLISH" == true ]] && gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/master ]]; then
+              echo "release $TAG already exists for this tag; skipping duplicate automatic release."
+              echo "version=" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "release $TAG already exists; refusing duplicate publish" >&2
+            exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Test, compute version, sign & package
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: xcode-27
+    outputs:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      publish: ${{ needs.plan.outputs.publish }}
+      skip: ${{ needs.plan.outputs.skip }}
+      sha: ${{ needs.plan.outputs.sha }}
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Xcode unit tests
+        run: |
+          xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
+            -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
+            -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
 
       - name: Resolve signing mode
+        if: needs.plan.outputs.skip != 'true'
         id: signmode
         env:
           SIGN_MODE: ${{ inputs.sign_mode }}
@@ -121,7 +235,7 @@ jobs:
           echo "Signing mode: $mode"
 
       - name: Import fixed Margin signing certificate
-        if: steps.signmode.outputs.mode == 'fixed'
+        if: needs.plan.outputs.skip != 'true' && steps.signmode.outputs.mode == 'fixed'
         env:
           P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
@@ -156,7 +270,7 @@ jobs:
           echo "Using fixed self-signed identity: $IDENTITY"
 
       - name: Import Developer ID signing certificate
-        if: steps.signmode.outputs.mode == 'developerid'
+        if: needs.plan.outputs.skip != 'true' && steps.signmode.outputs.mode == 'developerid'
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
@@ -186,7 +300,7 @@ jobs:
           echo "Using Developer ID identity: $IDENTITY"
 
       - name: Store notarization credentials
-        if: steps.signmode.outputs.mode == 'developerid'
+        if: needs.plan.outputs.skip != 'true' && steps.signmode.outputs.mode == 'developerid'
         env:
           NOTARY_APPLE_ID: ${{ secrets.MARGIN_NOTARY_APPLE_ID }}
           NOTARY_TEAM_ID: ${{ secrets.MARGIN_NOTARY_TEAM_ID }}
@@ -199,8 +313,9 @@ jobs:
           echo "MARGIN_NOTARY_KEYCHAIN_PROFILE=margin-notary" >> "$GITHUB_ENV"
 
       - name: Generate release notes
+        if: needs.plan.outputs.skip != 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           SIGN_MODE: ${{ steps.signmode.outputs.mode }}
         run: |
           set -euo pipefail
@@ -225,8 +340,9 @@ jobs:
           fi
 
       - name: Build and package release
+        if: needs.plan.outputs.skip != 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           SIGN_MODE: ${{ steps.signmode.outputs.mode }}
           TEAM_ID: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
           PROFILE_BASE64: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
@@ -281,9 +397,9 @@ jobs:
           bash utils/package-release.sh "${package_args[@]}"
 
       - name: Verify fixed signature in release archives
-        if: steps.signmode.outputs.mode == 'fixed'
+        if: needs.plan.outputs.skip != 'true' && steps.signmode.outputs.mode == 'fixed'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           IDENTITY: ${{ env.MARGIN_SIGN_IDENTITY }}
         run: |
           set -euo pipefail
@@ -316,27 +432,29 @@ jobs:
           echo "real Margin.app and nested launcher verified in ZIP and DMG by fixed identity: $IDENTITY"
 
       - name: Verify release archive compatibility
+        if: needs.plan.outputs.skip != 'true'
         run: |
           set -euo pipefail
           bash utils/test-release-automation.sh
 
       - name: Upload release artifacts
+        if: needs.plan.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: margin-release-${{ steps.version.outputs.version }}
+          name: margin-release-${{ needs.plan.outputs.version }}
           path: |
-            dist/Margin-${{ steps.version.outputs.version }}.zip
-            dist/Margin-${{ steps.version.outputs.version }}.zip.sha256
-            dist/Margin-${{ steps.version.outputs.version }}.dmg
-            dist/Margin-${{ steps.version.outputs.version }}.dmg.sha256
+            dist/Margin-${{ needs.plan.outputs.version }}.zip
+            dist/Margin-${{ needs.plan.outputs.version }}.zip.sha256
+            dist/Margin-${{ needs.plan.outputs.version }}.dmg
+            dist/Margin-${{ needs.plan.outputs.version }}.dmg.sha256
             dist/update.txt
             release-notes.md
           if-no-files-found: error
 
   publish:
     name: Create public GitHub Release
-    needs: build
-    if: needs.build.outputs.publish == 'true'
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -344,15 +462,66 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: margin-release-${{ needs.build.outputs.version }}
+          name: margin-release-${{ needs.plan.outputs.version }}
           path: release-assets
+
+      - name: Prevent duplicate release for this tag or commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PLAN_SHA:-}" ]]; then
+            echo "missing planned release SHA" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $TAG already exists; refusing duplicate publish" >&2
+            exit 1
+          fi
+          # An existing tag is valid for a tag/manual run only at this exact
+          # commit; an automatic master push has already verified no tag exists.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            existing=$(git ls-remote --exit-code --tags origin "refs/tags/$TAG" | awk '{print $1}')
+            [[ "$existing" == "$PLAN_SHA" ]] || {
+              echo "tag $TAG points to $existing, not planned SHA $PLAN_SHA" >&2
+              exit 1
+            }
+          fi
+          if [[ -z "${TAG:-}" || -z "${VERSION:-}" ]]; then
+            echo "missing release tag or version" >&2
+            exit 1
+          fi
+
+      - name: Create release tag for automatic master release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            existing=$(git ls-remote --exit-code --tags origin "refs/tags/$TAG" | awk '{print $1}')
+            [[ "$existing" == "$PLAN_SHA" ]] || {
+              echo "tag $TAG points to $existing, not planned SHA $PLAN_SHA" >&2
+              exit 1
+            }
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$PLAN_SHA" >/dev/null
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.build.outputs.tag }}
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PLAN_SHA: ${{ needs.plan.outputs.sha }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$PLAN_SHA" \
             --title "Margin $VERSION" --notes-file release-assets/release-notes.md \
             release-assets/dist/Margin-"$VERSION".{zip,dmg,zip.sha256,dmg.sha256} release-assets/dist/update.txt
