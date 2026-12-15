@@ -572,7 +572,7 @@ extension MarginAgentService {
         }
         let date = now
         let journal = AgentUndoJournal()
-        let operationId = try mutate(changes: [.collections, .tasks, .events]) {
+        let operationId = try mutate(changes: [.collections, .tasks, .timeBlocks, .events]) {
             if let target {
                 // Move tasks, preserving their relative order after the target's max.
                 let displaced = try localWorkspaceStore.all(
@@ -605,8 +605,13 @@ extension MarginAgentService {
                     )
                 }
             } else {
-                // Children cascade with the collection; snapshot them for undo.
+                // Children cascade with the collection; snapshot blocks and
+                // tasks (and their note files) so undo can restore all of them.
                 for task in try localWorkspaceStore.all(LocalTask.self, "WHERE collection_id=?", [.text(id.uuidString)]) {
+                    for block in try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(task.id.uuidString)]) {
+                        journal.capture(table: .blocks, recordId: block.id,
+                                        beforePayload: try record(table: "blocks", id: block.id))
+                    }
                     journal.capture(table: .tasks, recordId: task.id,
                                     beforePayload: try record(table: "tasks", id: task.id),
                                     beforeNoteFiles: try noteFilesIfAny(task: true, id: task.id))
@@ -1369,8 +1374,11 @@ extension MarginAgentService {
         }
         let date = now
         let archive = try optionalBool(params, "archive", default: true)
+        let convertPolicy = try optionalPolicy(params)
         let journal = AgentUndoJournal()
         var result: JSONValue = .object([:])
+        var warnings: [String] = []
+        var convertedConflicts: [AgentConflictWarning] = []
         let changes: WorkspaceChange = kindRaw == "task" ? [.captures, .tasks] : [.captures, .events]
         let operationId = try mutate(changes: changes) {
             journal.capture(table: .captures, recordId: id,
@@ -1400,7 +1408,9 @@ extension MarginAgentService {
                 let effective = effectiveEventInterval(start: start, end: end, isAllDay: isAllDay,
                                                        calendar: dateProvider.calendar)
                 let found = try conflicts(for: effective.start, end: effective.end, excluded: nil)
-                _ = try resolve(conflicts: found, policy: try optionalPolicy(params))
+                let resolved = try resolve(conflicts: found, policy: convertPolicy)
+                warnings = resolved.warnings
+                convertedConflicts = found
                 let event = LocalEvent(
                     collectionId: listId, title: source.text, startDate: start, endDate: end,
                     isAllDay: isAllDay,
@@ -1423,7 +1433,15 @@ extension MarginAgentService {
                               summary: "Converted capture to \(kindRaw)", dryRun: false)
         }
         captureStore.notifyChanges()
-        return AgentDispatchResult(makeResponse(data: result, operationId: operationId))
+        if !convertedConflicts.isEmpty {
+            var data = result.objectValue ?? [:]
+            data["conflicts"] = .array(convertedConflicts.compactMap { try? json($0) })
+            result = .object(data)
+        }
+        return AgentDispatchResult(
+            makeResponse(data: result, warnings: warnings, operationId: operationId),
+            conflicts: convertedConflicts
+        )
     }
 
     private func journalAndCommitCapture(actor: String, method: String, summary: String,
@@ -1555,9 +1573,13 @@ extension MarginAgentService {
             throw AgentServiceError(code: .invalidState, message: "Agent operation was already undone")
         }
         // Undo restores deleted rows or removes rows created by an agent, so
-        // it follows the same `allowDelete` gate as delete methods.
-        guard policyProvider().allowDelete else {
-            throw AgentServiceError(code: .deleteNotAllowed, message: "Undo requires delete access to be enabled")
+        // agent callers follow the same `allowDelete` gate as delete methods.
+        // The in-app "Undo last operation" button (actor "system") is the user
+        // acting directly and is not gated by the agent permission toggle.
+        if actor != "system" {
+            guard policyProvider().allowDelete else {
+                throw AgentServiceError(code: .deleteNotAllowed, message: "Undo requires delete access to be enabled")
+            }
         }
         let affected: WorkspaceChange = target.steps.reduce([]) { result, step in
             switch step.table {

@@ -38,7 +38,9 @@ struct AgentServiceTests {
         init(accessMode: AgentAccessMode = .readWrite, allowDelete: Bool = true) throws {
             database = try LocalDatabase(path: ":memory:")
             dateProvider = MockDateProvider(
-                calendar: .gregorian.with(locale: Locale(identifier: "en_US")),
+                // Pin UTC so bare `YYYY-MM-DD` inputs are timezone-independent
+                // on any machine running the suite.
+                calendar: .gregorian.with(timeZone: .utc).with(locale: Locale(identifier: "en_US")),
                 now: AgentServiceTests.now
             )
             store = try LocalWorkspaceStore(database: database, now: { AgentServiceTests.now })
@@ -277,6 +279,32 @@ extension AgentServiceTests {
         #expect(try h.list(listID).title == "Renamed list")
         #expect(try h.task(taskID).collectionId == listID)
         #expect(try h.database.noteFiles(task: true, id: taskID) == [taskFile])
+
+        // Deleting a non-default list cascades its tasks, blocks and note files;
+        // one undo restores the list, task, block and files together.
+        let scratch = try h.service.handle(method: "lists.create", params: [
+            "title": .string("Scratch"), "kind": .string("taskList")
+        ])
+        let scratchID = try Self.id(scratch, "list")
+        let scratchTask = try h.service.handle(method: "tasks.create", params: [
+            "title": .string("Scratch task"), "listId": .string(scratchID.uuidString)
+        ])
+        let scratchTaskID = try Self.id(scratchTask, "task")
+        let scratchBlock = try h.service.handle(method: "blocks.create", params: [
+            "taskId": .string(scratchTaskID.uuidString),
+            "startDate": Self.iso(Self.date12), "endDate": Self.iso(Self.date14),
+            "conflictPolicy": .string("allow")
+        ])
+        let scratchBlockID = try Self.id(scratchBlock, "block")
+        let scratchDelete = try h.service.handle(method: "lists.delete", params: [
+            "id": .string(scratchID.uuidString)
+        ])
+        let scratchUndo = try #require(scratchDelete.response.operationId)
+        #expect(try h.store.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(scratchTaskID.uuidString)]).isEmpty)
+        _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(scratchUndo.uuidString)])
+        #expect(try h.list(scratchID).title == "Scratch")
+        #expect(try h.task(scratchTaskID).title == "Scratch task")
+        #expect(try h.block(scratchBlockID).id == scratchBlockID)
 
         // Task completion propagates to its blocks.
         let completed = try h.service.handle(method: "tasks.setCompleted", params: [
@@ -647,8 +675,8 @@ extension AgentServiceTests {
         Self.expectCode(.conflictSchedule) {
             _ = try h.service.handle(method: "blocks.create", params: [
                 "taskId": .string(taskID.uuidString),
-                "startDate": .string("2026-06-16T10:00:00+08:00"),
-                "endDate": .string("2026-06-16T11:00:00+08:00"),
+                "startDate": .string("2026-06-16T10:00:00Z"),
+                "endDate": .string("2026-06-16T11:00:00Z"),
                 "conflictPolicy": .string("fail")
             ])
         }
@@ -657,11 +685,19 @@ extension AgentServiceTests {
         Self.expectCode(.conflictSchedule) {
             _ = try h.service.handle(method: "captures.convert", params: [
                 "id": .string(captureID.uuidString), "kind": .string("event"),
-                "startDate": .string("2026-06-16T12:00:00+08:00"),
-                "endDate": .string("2026-06-16T13:00:00+08:00"),
+                "startDate": .string("2026-06-16T12:00:00Z"),
+                "endDate": .string("2026-06-16T13:00:00Z"),
                 "conflictPolicy": .string("fail")
             ])
         }
+        let warned = try h.service.handle(method: "captures.convert", params: [
+            "id": .string(captureID.uuidString), "kind": .string("event"),
+            "startDate": .string("2026-06-16T12:00:00Z"),
+            "endDate": .string("2026-06-16T13:00:00Z"),
+            "conflictPolicy": .string("warn")
+        ])
+        #expect(warned.response.warnings.count == 1)
+        #expect(try Self.object(warned)["conflicts"]?.arrayValue?.isEmpty == false)
     }
 
     @Test func undoRequiresDeleteAccess() throws {
