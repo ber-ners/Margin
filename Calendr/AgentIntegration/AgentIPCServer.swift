@@ -82,6 +82,9 @@ final class AgentIPCServer {
     private let connectionLock = NSLock()
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var listener: NWListener?
+    /// Optional IPv6 loopback listener (`::1`) sharing the IPv4 port so
+    /// `http://localhost` and `http://[::1]` clients connect too.
+    private var ipv6Listener: NWListener?
     private var isRunning = false
     private var hasFailed = false
     private var ephemeralPort: Int?
@@ -111,7 +114,7 @@ final class AgentIPCServer {
         self.statusHandler = statusHandler
     }
 
-    deinit { listener?.cancel() }
+    deinit { listener?.cancel(); ipv6Listener?.cancel() }
 
     func start() throws {
         try queue.sync {
@@ -160,7 +163,34 @@ final class AgentIPCServer {
             }
             newListener.start(queue: queue)
             listener = newListener
+            startIPv6Listener(port: nwPort)
         }
+    }
+
+    /// Best-effort companion listener on `::1`. Failure is non-fatal: the IPv4
+    /// listener stays authoritative and the status is unchanged.
+    private func startIPv6Listener(port: NWEndpoint.Port) {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv6(.loopback), port: port)
+        parameters.allowLocalEndpointReuse = true
+        guard let v6 = try? NWListener(using: parameters) else { return }
+        v6.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.queue.async {
+                    self?.ipv6Listener?.cancel()
+                    self?.ipv6Listener = nil
+                }
+            default:
+                break
+            }
+        }
+        v6.newConnectionHandler = { [weak self] connection in
+            guard let self else { connection.cancel(); return }
+            self.accept(connection)
+        }
+        v6.start(queue: queue)
+        ipv6Listener = v6
     }
 
     func stop() {
@@ -168,6 +198,8 @@ final class AgentIPCServer {
             guard let listener else { return }
             listener.cancel()
             self.listener = nil
+            ipv6Listener?.cancel()
+            ipv6Listener = nil
             isRunning = false
             hasFailed = false
             ephemeralPort = nil
