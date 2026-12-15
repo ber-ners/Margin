@@ -18,7 +18,7 @@ on:
         description: "Signing strategy (fixed uses the self-signed Margin certificate)"
         required: false
         type: choice
-        default: adhoc
+        default: fixed
         options:
           - adhoc
           - fixed
@@ -111,7 +111,7 @@ jobs:
           NOTARIZE: ${{ inputs.notarize }}
         run: |
           set -euo pipefail
-          mode="${SIGN_MODE:-adhoc}"
+          mode="${SIGN_MODE:-fixed}"
           if [[ "$NOTARIZE" == true ]]; then mode=developerid; fi
           case "$mode" in
             adhoc|fixed|developerid) ;;
