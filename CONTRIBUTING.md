@@ -30,17 +30,18 @@ PROJECT_DIR="$PWD" TARGET_NAME=Calendr swiftgen --config Calendr/Config/swiftgen
 
 Run **Margin Release** on master with the default dry run first. Leave the version blank to compute it from reachable stable Margin tags and Conventional Commits. Breaking changes increment major, features increment minor, and fixes, performance changes and reverts increment patch. Use `python3 utils/release.py` to preview. An explicit stable X.Y.Z overrides calculation.
 
-By default, **Margin Release** packages an **ad-hoc signed** release (`utils/AdHoc.xcconfig`) with **zero Apple Developer secrets required** and keeps App Sandbox + security-scoped bookmark entitlements (`Calendr/Config/Calendr.AdHoc.entitlements`) while omitting restricted provisioning capabilities such as WeatherKit. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256`) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, and bundle code signature.
+**Margin Release** uses the fixed project-owned `Margin Code Signing` certificate by default for both manual `workflow_dispatch` and `margin-vX.Y.Z` tag releases. It keeps App Sandbox + security-scoped bookmark entitlements, omits restricted provisioning capabilities such as WeatherKit, and requires `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets. The packaging script re-signs the nested launcher before the app bundle; a missing secret or identity fails closed and never falls back to an ad-hoc package. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256`) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, and bundle code signature.
 
 ### Fixed self-signed certificate
 
-For a stable release identity without an Apple Developer account, generate the long-lived certificate once and keep it only in GitHub Actions Secrets:
+For a stable release identity without an Apple Developer account, generate the long-lived certificate once and keep it outside the repository and outside Margin's application data directories, for example in `~/Library/Application Support/MarginSigning/` with `0700` directory permissions:
 
 ```sh
-bash utils/create-macos-signing-cert.sh margin-code-signing.p12
+mkdir -p "$HOME/Library/Application Support/MarginSigning"
+bash utils/create-macos-signing-cert.sh "$HOME/Library/Application Support/MarginSigning/margin-code-signing.p12"
 ```
 
-Set `MACOS_SIGN_P12_BASE64` (base64 of the `.p12`) and `MACOS_SIGN_P12_PASSWORD`, then dispatch **Margin Release** with `sign_mode: fixed`. The workflow imports the certificate into a temporary Keychain, trusts it only for code signing in that ephemeral runner, re-signs the nested launcher before the app bundle, and fails closed if the identity or secrets are missing — it never falls back to ad-hoc. The default `sign_mode: adhoc` is unchanged until upgrade compatibility is verified.
+Store the `.p12` and password as `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets, and make a separate encrypted backup of both values. Never commit, paste, or upload the private key or password. **Margin Release** imports the certificate into a temporary Keychain in the ephemeral runner, looks up the untrusted `Margin Code Signing` identity by name without trusting it on the runner, re-signs the nested launcher before the app bundle, and verifies the packaged ZIP/DMG signatures and sandbox entitlements. Fixed signing is the default for both manual dispatch and tag releases; set `sign_mode: adhoc` only for an explicit local/ad-hoc dry run, or `sign_mode: developerid` when using Apple notarization.
 
 Releases signed this way are **not notarized**: first launch needs the System Settings approval documented in the README. The updater verifies the archive SHA-256 and bundle signature, so an ad-hoc v0.1.1 build can update to a fixed-certificate build and fixed builds can update to each other.
 

@@ -24,7 +24,7 @@ Margin 是一款**原生 macOS 菜单栏日历、屏幕边缘停靠栏（Edge Do
 
 ### 首次启动（未经公证）
 
-公开发行版**未经 Apple 公证** —— 使用 Ad-hoc 签名，或项目自签名的 `Margin Code Signing` 证书。首次打开若被 macOS 门禁拦截：
+公开发行版**未经 Apple 公证** —— 默认使用项目固定自签名的 `Margin Code Signing` 证书。首次打开若被 macOS 门禁拦截：
 
 1. 先双击尝试打开 **Margin.app** 并关闭提示，随后前往 **系统设置 → 隐私与安全性 → 仍要打开**；或
 2. 由你自行决定是否执行：`xattr -dr com.apple.quarantine /Applications/Margin.app`。此为可选项，更新器不会自动执行。

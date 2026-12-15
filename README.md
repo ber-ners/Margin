@@ -24,12 +24,12 @@ Download the `.dmg` or `.zip` from [Releases](https://github.com/ber-ners/Margin
 
 ### First launch (not notarized)
 
-Public builds are **not notarized by Apple** — they are ad-hoc signed or signed with Margin's own self-signed `Margin Code Signing` certificate. If Gatekeeper blocks the first launch:
+Public builds are **not notarized by Apple** — they are signed with Margin's own fixed self-signed `Margin Code Signing` certificate. If Gatekeeper blocks the first launch:
 
 1. Open **Margin.app**, dismiss the warning, then go to **System Settings → Privacy & Security → Open Anyway**; or
 2. If you choose to bypass Gatekeeper manually, run `xattr -dr com.apple.quarantine /Applications/Margin.app` in Terminal. This is optional and is never done automatically by the updater.
 
-Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching.
+Once installed, in-app updates (**Preferences → About**) verify the release version, minimum macOS requirement, `ARCHIVE_SHA256` checksum, and bundle code signature before replacing **Margin.app** and relaunching. Fixed builds use a stable code identity so macOS permissions can survive an update.
 
 Margin builds on [Calendr](https://github.com/pakerwreah/Calendr), and Edge Dock's interaction design takes inspiration from [Token Monitor](THIRD_PARTY_NOTICES.md#token-monitor). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) for full attribution.
 
