@@ -41,7 +41,26 @@ if [[ -n "$identity" ]]; then
     # and entitlements must never leak into release artifacts.
     sign_tmp=$(mktemp -d "${TMPDIR:-/tmp}/margin-sign.XXXXXX")
     trap 'rm -rf "$sign_tmp"' EXIT
-    launcher_entitlements="$sign_tmp/MarginLauncher.entitlements"
+    app_entitlements="$sign_tmp/Margin.entitlements.xml"
+    cat > "$app_entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+    <key>com.apple.security.files.user-selected.executable</key>
+    <true/>
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <key>com.apple.security.network.client</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+    launcher_entitlements="$sign_tmp/MarginLauncher.entitlements.xml"
     cat > "$launcher_entitlements" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,14 +73,15 @@ PLIST
             --entitlements "$entitlements" "$bundle"
     }
     sign_with_identity "$launcher" "$launcher_entitlements"
-    sign_with_identity "$app" Calendr/Config/Calendr.AdHoc.entitlements
-    rm -f "$launcher_entitlements"
+    sign_with_identity "$app" "$app_entitlements"
     for bundle in "$launcher" "$app"; do
         signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
         [[ "$signature" == *"Authority=$identity"* ]] || die "$bundle is not signed by the fixed identity"
-        ent="$sign_tmp/$(basename "$bundle").check.entitlements"
-        codesign -d --entitlements - "$bundle" > "$ent" 2>/dev/null || true
-        [[ -s "$ent" ]] && plutil -p "$ent" | grep -q 'com.apple.security.app-sandbox' ||
+    done
+    for bundle in "$launcher" "$app"; do
+        check="$sign_tmp/$(basename "$bundle").check.entitlements"
+        codesign -d --entitlements "$check" "$bundle" >/dev/null 2>&1 || true
+        grep -Fq 'com.apple.security.app-sandbox' "$check" ||
             die "$bundle is missing app-sandbox entitlement"
     done
     codesign --verify --deep --strict "$app"
