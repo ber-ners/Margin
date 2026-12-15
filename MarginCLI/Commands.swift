@@ -107,6 +107,14 @@ struct Commands {
         let symlinkURL = directoryURL.appendingPathComponent("marginctl")
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: symlinkURL.path) {
+            let attributes = try? fileManager.attributesOfItem(atPath: symlinkURL.path)
+            let isSymlink = (attributes?[.type] as? FileAttributeType) == .typeSymbolicLink
+            guard isSymlink else {
+                throw CLIError.invalidState(
+                    "\(symlinkURL.path) already exists and is not a symbolic link.",
+                    hint: "Remove it manually or pass --dir with another directory."
+                )
+            }
             do {
                 try fileManager.removeItem(at: symlinkURL)
             } catch {
@@ -452,7 +460,7 @@ struct Commands {
         case "convert":
             let flags = try CLIParser.parseFlags(
                 rest,
-                valueFlags: ["kind", "list", "due", "start", "end", "archive", "if-match"],
+                valueFlags: ["kind", "list", "due", "start", "end", "archive", "if-match", "conflict"],
                 boolFlags: ["all-day"]
             )
             let id = try requireID(flags, hint: "Run marginctl captures convert <id> --kind task|event.")
@@ -466,6 +474,7 @@ struct Commands {
             Params.string(flags.string("end"), for: "endDate", into: &params)
             Params.bool(flags.bool("all-day"), for: "isAllDay", into: &params)
             Params.bool(flags.bool("archive"), for: "archive", into: &params)
+            try addConflict(flags, &params, options: options)
             addIfMatch(flags, &params)
             return try call("captures.convert", params, options, input)
         default:
@@ -562,15 +571,13 @@ struct Commands {
     }
 
     private func addConflict(_ flags: CLIParser.FlagSet, _ params: inout [String: JSONValue], options: GlobalOptions) throws {
-        let value = flags.string("conflict") ?? "fail"
+        // Only set the key when the caller passed --conflict; otherwise let the
+        // server default (warn) or the --input payload decide.
+        guard let value = flags.string("conflict") else { return }
         guard ["fail", "warn", "allow"].contains(value) else {
             throw CLIError.invalidParams("Invalid --conflict value '\(value)'.", hint: "Use fail, warn, or allow.")
         }
-        if flags.string("conflict") != nil {
-            params["conflictPolicy"] = .string(value)
-        } else {
-            params["conflictPolicy"] = .null
-        }
+        params["conflictPolicy"] = .string(value)
     }
 }
 

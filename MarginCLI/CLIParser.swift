@@ -108,9 +108,8 @@ struct CLIParser {
         let subcommand = words.count > 1 ? words[1] : nil
 
         let commandTokenFlag = command == "auth" && subcommand == "set"
-        let eventTokenFlag = command == "events" && ["create", "update"].contains(subcommand ?? "")
         let inputValueFlag = command == "plan" && ["preview", "apply"].contains(subcommand ?? "")
-        let tokenIsCommandFlag = commandTokenFlag || eventTokenFlag
+        let tokenIsCommandFlag = commandTokenFlag
 
         var remainder: [ParsedToken] = []
         var index = 0
@@ -370,6 +369,7 @@ extension CLIParser {
               restore <id> [--if-match <rev>]
               convert <id> --kind task|event [--list <id>] [--due <date>] [--start <date>]
                       [--end <date>] [--all-day] [--archive true|false] [--if-match <rev>]
+                      [--conflict fail|warn|allow]
               delete  <id> [--if-match <rev>]
             """
         case ["plan"]:
