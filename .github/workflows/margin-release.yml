@@ -280,24 +280,40 @@ jobs:
           fi
           bash utils/package-release.sh "${package_args[@]}"
 
-      - name: Verify fixed signature on the packaged app and launcher
+      - name: Verify fixed signature in release archives
         if: steps.signmode.outputs.mode == 'fixed'
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           IDENTITY: ${{ env.MARGIN_SIGN_IDENTITY }}
         run: |
           set -euo pipefail
-          app="dist/Margin.app"
+          archive_check="$RUNNER_TEMP/margin-release-check-$VERSION"
+          rm -rf "$archive_check"
+          mkdir -p "$archive_check/unzip" "$archive_check/dmg"
+          ditto -x -k "dist/Margin-$VERSION.zip" "$archive_check/unzip"
+          app="$archive_check/unzip/Margin.app"
           launcher="$app/Contents/MacOS/MarginLauncher.app"
-          [[ -d "$app" && -d "$launcher" ]] || { echo "missing packaged app or launcher" >&2; exit 1; }
+          [[ -d "$app" && -d "$launcher" ]] || { echo "missing Margin.app or nested launcher in ZIP" >&2; exit 1; }
           for bundle in "$launcher" "$app"; do
             signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
             [[ "$signature" == *"Authority=$IDENTITY"* ]] || {
-              echo "$bundle is not signed by the fixed identity" >&2
+              echo "$bundle in ZIP is not signed by the fixed identity" >&2
               exit 1
             }
             codesign --verify --deep --strict "$bundle"
+            entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
+            [[ "$entitlements" == *"com.apple.security.app-sandbox"* ]] || {
+              echo "$bundle is missing app-sandbox entitlement" >&2
+              exit 1
+            }
           done
-          echo "real Margin.app and nested launcher verified by fixed identity: $IDENTITY"
+          hdiutil attach "dist/Margin-$VERSION.dmg" -nobrowse -readonly -mountpoint "$archive_check/dmg" >/dev/null
+          dmg_app="$archive_check/dmg/Margin.app"
+          [[ -d "$dmg_app/Contents/MacOS/MarginLauncher.app" ]] || { echo "missing Margin.app or launcher in DMG" >&2; exit 1; }
+          codesign --verify --deep --strict "$dmg_app"
+          hdiutil detach "$archive_check/dmg" >/dev/null
+          rm -rf "$archive_check"
+          echo "real Margin.app and nested launcher verified in ZIP and DMG by fixed identity: $IDENTITY"
 
       - name: Verify release archive compatibility
         run: |
