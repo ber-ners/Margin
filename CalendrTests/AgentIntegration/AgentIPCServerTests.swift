@@ -42,10 +42,11 @@ struct AgentIPCServerTests {
                 operationStore: operationStore,
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) }
             )
+            let port = Self.availableTestPort()
             server = try AgentIPCServer(
                 tokenProvider: { AgentIPCServerTests.token },
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) },
-                port: 0
+                port: port
             )
             let handlerService = self.service
             session = URLSession(configuration: .ephemeral)
@@ -57,9 +58,36 @@ struct AgentIPCServerTests {
 
         deinit { server.stop(); session.invalidateAndCancel() }
 
+        static func availableTestPort() -> Int {
+            // Use a local bind to reserve a free non-privileged loopback port.
+            // NWListener on port 0 can delay state delivery on CI runners.
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return 47822 }
+            defer { close(fd) }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = 0
+            address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bindResult = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bindResult == 0 else { return 47822 }
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let nameResult = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getsockname(fd, $0, &length)
+                }
+            }
+            guard nameResult == 0 else { return 47822 }
+            return Int(UInt16(bigEndian: address.sin_port))
+        }
+
         var baseURL: URL {
             get async throws {
-                let deadline = Date().addingTimeInterval(2)
+                let deadline = Date().addingTimeInterval(5)
                 while Date() < deadline {
                     if let port = server.boundPort, port > 0 {
                         return URL(string: "http://127.0.0.1:\(port)")!
