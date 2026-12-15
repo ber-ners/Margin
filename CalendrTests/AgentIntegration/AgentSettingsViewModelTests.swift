@@ -45,18 +45,18 @@ struct AgentSettingsViewModelTests {
         #expect(harness.viewModel.agentIntegrationEnabled.lastValue() == false)
         #expect(harness.viewModel.agentIntegrationAccessMode.lastValue() == "readOnly")
         #expect(harness.viewModel.agentIntegrationAllowDelete.lastValue() == false)
-        #expect(harness.viewModel.agentIntegrationPort.lastValue() == 47821)
+        #expect(harness.viewModel.agentIntegrationPort.lastValue() == AgentIntegrationPolicy.defaultPortForBuild)
 
         #expect(harness.storage.agentIntegrationEnabled == false)
         #expect(harness.storage.agentIntegrationAccessMode == "readOnly")
         #expect(harness.storage.agentIntegrationAllowDelete == false)
-        #expect(harness.storage.agentIntegrationPort == 47821)
-        #expect(harness.viewModel.currentAgentIntegrationPort == 47821)
+        #expect(harness.storage.agentIntegrationPort == AgentIntegrationPolicy.defaultPortForBuild)
+        #expect(harness.viewModel.currentAgentIntegrationPort == AgentIntegrationPolicy.defaultPortForBuild)
 
         #expect(harness.storage.object(forKey: Prefs.agentIntegrationEnabled) as? Bool == false)
         #expect(harness.storage.object(forKey: Prefs.agentIntegrationAccessMode) as? String == "readOnly")
         #expect(harness.storage.object(forKey: Prefs.agentIntegrationAllowDelete) as? Bool == false)
-        #expect(harness.storage.object(forKey: Prefs.agentIntegrationPort) as? Int == 47821)
+        #expect(harness.storage.object(forKey: Prefs.agentIntegrationPort) as? Int == AgentIntegrationPolicy.defaultPortForBuild)
     }
 
     @Test func agentObserversPersistChangesToStorageAndPublish() {
@@ -75,7 +75,7 @@ struct AgentSettingsViewModelTests {
         #expect(enabled == false)
         #expect(mode == "readOnly")
         #expect(allowDelete == false)
-        #expect(port == 47821)
+        #expect(port == AgentIntegrationPolicy.defaultPortForBuild)
 
         harness.viewModel.toggleAgentIntegrationEnabled.onNext(true)
         harness.viewModel.agentIntegrationAccessModeObserver.onNext("readWrite")
@@ -96,12 +96,12 @@ struct AgentSettingsViewModelTests {
         harness.viewModel.toggleAgentIntegrationEnabled.onNext(false)
         harness.viewModel.agentIntegrationAccessModeObserver.onNext("readOnly")
         harness.viewModel.toggleAgentIntegrationAllowDelete.onNext(false)
-        harness.viewModel.agentIntegrationPortObserver.onNext(47821)
+        harness.viewModel.agentIntegrationPortObserver.onNext(AgentIntegrationPolicy.defaultPortForBuild)
 
         #expect(enabled == false)
         #expect(mode == "readOnly")
         #expect(allowDelete == false)
-        #expect(port == 47821)
+        #expect(port == AgentIntegrationPolicy.defaultPortForBuild)
         #expect(harness.storage.agentIntegrationEnabled == false)
     }
 
@@ -125,9 +125,9 @@ struct AgentSettingsViewModelTests {
     }
 
     @Test(arguments: [
-        (80, 47821),
-        (70000, 47821),
-        (-10, 47821)
+        (80, AgentIntegrationPolicy.defaultPortForBuild),
+        (70000, AgentIntegrationPolicy.defaultPortForBuild),
+        (-10, AgentIntegrationPolicy.defaultPortForBuild)
     ])
     func storedPortFallsBackToDefaultWhenOutOfRange(stored: Int, expected: Int) {
         let storage = MockLocalStorageProvider()

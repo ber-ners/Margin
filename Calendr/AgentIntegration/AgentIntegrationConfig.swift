@@ -13,19 +13,26 @@ struct AgentIntegrationPolicy: Equatable, Sendable {
     var enabled: Bool = false
     var accessMode: AgentAccessMode = .readOnly
     var allowDelete: Bool = false
-    var port: Int = AgentIntegrationPolicy.defaultPort
+    var port: Int = AgentIntegrationPolicy.defaultPortForBuild
 
     static let defaultPort = 47821
+    static let debugDefaultPort = 47822
+
+    /// Debug builds run beside the production app and must not bind the
+    /// production endpoint. Release keeps 47821 for compatibility.
+    static var defaultPortForBuild: Int {
+        BuildConfig.isDebug ? debugDefaultPort : defaultPort
+    }
     static let validPortRange = 1024...65535
 
     /// Ephemeral port 0 is accepted by the IPC server for tests; persisted
     /// configuration always stores a concrete, routable loopback port.
     init(enabled: Bool = false, accessMode: AgentAccessMode = .readOnly,
-         allowDelete: Bool = false, port: Int = AgentIntegrationPolicy.defaultPort) {
+         allowDelete: Bool = false, port: Int = AgentIntegrationPolicy.defaultPortForBuild) {
         self.enabled = enabled
         self.accessMode = accessMode
         self.allowDelete = allowDelete
-        self.port = Self.validPortRange.contains(port) ? port : Self.defaultPort
+        self.port = Self.validPortRange.contains(port) ? port : Self.defaultPortForBuild
     }
 }
 

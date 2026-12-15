@@ -204,7 +204,7 @@ final class AgentIntegrationRuntime {
             enabled: overrides.enabled ?? localStorage.bool(forKey: PrefKey.enabled),
             accessMode: overrides.accessMode ?? storedMode,
             allowDelete: overrides.allowDelete ?? localStorage.bool(forKey: PrefKey.allowDelete),
-            port: overrides.port ?? (storedPort == 0 ? AgentIntegrationPolicy.defaultPort : storedPort)
+            port: overrides.port ?? (storedPort == 0 ? AgentIntegrationPolicy.defaultPortForBuild : storedPort)
         )
     }
 }

@@ -65,16 +65,22 @@ jobs:
           set -euo pipefail
           deadline=$(( $(date +%s) + 1800 ))
           while (( $(date +%s) < deadline )); do
-            status=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GIT_SHA/check-runs" \
-              --jq '[.check_runs[] | select(.name == "build-and-test" or .name == "lint-and-automation") | .status + ":" + (.conclusion // "null")] | join(" ")')
-            if [[ "$status" == *"completed:failure"* || "$status" == *"completed:cancelled"* ]]; then
-              echo "Margin CI did not pass for $GIT_SHA: $status" >&2
+            # Match both the workflow identity and the two expected jobs on
+            # the exact SHA. A similarly named external check cannot satisfy it.
+            run_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/margin-ci.yml/runs?head_sha=$GIT_SHA&per_page=1" \
+              --jq '.[0] | [.status, (.conclusion // "null")] | join(":")')
+            if [[ "$run_state" == *":failure" || "$run_state" == *":cancelled" ]]; then
+              echo "Margin CI run did not pass for $GIT_SHA: $run_state" >&2
               exit 1
             fi
-            complete=$(printf '%s\n' "$status" | grep -o 'completed:success' | wc -l | tr -d ' ')
-            if (( complete >= 2 )); then
-              echo "Margin CI passed for $GIT_SHA"
-              exit 0
+            if [[ "$run_state" == "completed:success" ]]; then
+              status=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GIT_SHA/check-runs" \
+                --jq '[.check_runs[] | select(.name == "build-and-test" or .name == "lint-and-automation") | .status + ":" + (.conclusion // "null")] | join(" ")')
+              complete=$(printf '%s\n' "$status" | grep -o 'completed:success' | wc -l | tr -d ' ')
+              if (( complete >= 2 )); then
+                echo "Margin CI passed for $GIT_SHA"
+                exit 0
+              fi
             fi
             sleep 20
           done
