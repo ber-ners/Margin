@@ -199,6 +199,15 @@ class SettingsViewModel:
     let edgeDockEnabledModulesObserver: AnyObserver<[String]>
     let edgeDockGlassBlurObserver: AnyObserver<Int>
     let edgeDockGlassOpacityObserver: AnyObserver<Int>
+    let toggleAgentIntegrationEnabled: AnyObserver<Bool>
+    let agentIntegrationAccessModeObserver: AnyObserver<String>
+    let toggleAgentIntegrationAllowDelete: AnyObserver<Bool>
+    let agentIntegrationPortObserver: AnyObserver<Int>
+
+    var currentAgentIntegrationPort: Int {
+        let port = localStorage.agentIntegrationPort
+        return (1024...65535).contains(port) ? port : 47821
+    }
 
     // Observables
     let autoLaunch: Observable<Bool>
@@ -249,6 +258,10 @@ class SettingsViewModel:
     let edgeDockEnabledModules: Observable<[String]>
     let edgeDockGlassBlur: Observable<Int>
     let edgeDockGlassOpacity: Observable<Int>
+    let agentIntegrationEnabled: Observable<Bool>
+    let agentIntegrationAccessMode: Observable<String>
+    let agentIntegrationAllowDelete: Observable<Bool>
+    let agentIntegrationPort: Observable<Int>
     let holidayCalendars: Observable<[String]>
     let showDeclinedEvents: Observable<Bool>
     let preserveSelectedDate: Observable<Bool>
@@ -371,6 +384,10 @@ class SettingsViewModel:
         edgeDockEnabledModulesObserver = localStorage.rx.observer(for: \.edgeDockEnabledModules)
         edgeDockGlassBlurObserver = localStorage.rx.observer(for: \.edgeDockGlassBlur)
         edgeDockGlassOpacityObserver = localStorage.rx.observer(for: \.edgeDockGlassOpacity)
+        toggleAgentIntegrationEnabled = localStorage.rx.observer(for: \.agentIntegrationEnabled)
+        agentIntegrationAccessModeObserver = localStorage.rx.observer(for: \.agentIntegrationAccessMode)
+        toggleAgentIntegrationAllowDelete = localStorage.rx.observer(for: \.agentIntegrationAllowDelete)
+        agentIntegrationPortObserver = localStorage.rx.observer(for: \.agentIntegrationPort).mapObserver { max(1024, min(65535, $0)) }
 
         // MARK: - Observables
 
@@ -416,6 +433,10 @@ class SettingsViewModel:
         edgeDockEnabledModules = localStorage.rx.observe(\.edgeDockEnabledModules)
         edgeDockGlassBlur = localStorage.rx.observe(\.edgeDockGlassBlur).map { max(0, min(100, $0)) }
         edgeDockGlassOpacity = localStorage.rx.observe(\.edgeDockGlassOpacity).map { max(0, min(100, $0)) }
+        agentIntegrationEnabled = localStorage.rx.observe(\.agentIntegrationEnabled)
+        agentIntegrationAccessMode = localStorage.rx.observe(\.agentIntegrationAccessMode)
+        agentIntegrationAllowDelete = localStorage.rx.observe(\.agentIntegrationAllowDelete)
+        agentIntegrationPort = localStorage.rx.observe(\.agentIntegrationPort).map { (1024...65535).contains($0) ? $0 : 47821 }
         holidayCalendars = localStorage.rx.observe(\.holidayCalendars)
         showDeclinedEvents = localStorage.rx.observe(\.showDeclinedEvents)
         preserveSelectedDate = localStorage.rx.observe(\.preserveSelectedDate)

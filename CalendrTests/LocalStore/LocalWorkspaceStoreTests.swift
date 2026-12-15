@@ -21,7 +21,8 @@ struct LocalWorkspaceStoreTests {
         let store = try LocalWorkspaceStore(database: db)
         #expect(try db.rows("PRAGMA journal_mode") == ["wal"])
         #expect(try db.rows("PRAGMA foreign_keys") == ["1"])
-        #expect(try db.rows("PRAGMA user_version") == ["4"])
+        #expect(try db.rows("PRAGMA user_version") == ["5"])
+        #expect(try db.rows("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_operations'") == ["agent_operations"])
         let initial = try store.collectionSnapshot()
         #expect(initial.count == 4)
         var first = try store.createTask(title: "One")
@@ -221,16 +222,19 @@ struct LocalWorkspaceStoreTests {
                                 .text(try String(decoding: JSONEncoder().encode(preserved), as: UTF8.self))])
         }
         let migrated = try LocalDatabase(url: legacyURL)
-        #expect(try migrated.rows("PRAGMA user_version") == ["4"])
+        #expect(try migrated.rows("PRAGMA user_version") == ["5"])
         let reopened = try LocalWorkspaceStore(database: migrated)
         #expect(try reopened.record(LocalTask.self, preserved.id).title == "Preserved")
         #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='table' AND name='focus_sessions'").count == 1)
         #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='index' AND name='focus_group'").count == 1)
+        #expect(try migrated.rows("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_operations'").count == 1)
 
-        let futureURL = folder.appendingPathComponent("future.sqlite")
-        let future = try LocalDatabase(url: futureURL)
-        try future.execute("PRAGMA user_version = 99")
-        #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: futureURL) }
+        for unsupported in [6, 99] {
+            let futureURL = folder.appendingPathComponent("future-\(unsupported).sqlite")
+            let future = try LocalDatabase(url: futureURL)
+            try future.execute("PRAGMA user_version = \(unsupported)")
+            #expect(throws: LocalStoreError.unsupportedSchema) { try LocalDatabase(url: futureURL) }
+        }
         let store = try LocalWorkspaceStore(database: migrated, now: { self.date })
         let task = try store.createTask(title: "Interval")
         #expect(throws: LocalStoreError.database("")) {

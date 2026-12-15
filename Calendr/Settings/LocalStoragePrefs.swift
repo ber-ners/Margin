@@ -99,6 +99,12 @@ enum Prefs {
     static let defaultBrowserPerCalendar = "default_browser_per_calendar"
     static let autoCheckForUpdates = "auto_check_for_updates"
 
+    // Agent Integration
+    static let agentIntegrationEnabled = "agent_integration_enabled"
+    static let agentIntegrationAccessMode = "agent_integration_access_mode"
+    static let agentIntegrationAllowDelete = "agent_integration_allow_delete"
+    static let agentIntegrationPort = "agent_integration_port"
+
     // Security Scope Bookmarks
     static let installationBookmark = "installation_bookmark"
 
@@ -202,6 +208,12 @@ func registerDefaultPrefs(
         Prefs.workspaceGlassOpacity: 35,
         Prefs.transparencyLevel: 2,
         Prefs.textScaling: 1,
+
+        // Agent Integration (default OFF, read-only, delete disallowed)
+        Prefs.agentIntegrationEnabled: false,
+        Prefs.agentIntegrationAccessMode: "readOnly",
+        Prefs.agentIntegrationAllowDelete: false,
+        Prefs.agentIntegrationPort: 47821,
 
         // Misc
         Prefs.defaultBrowserPerCalendar: [:],
@@ -629,6 +641,31 @@ extension LocalStorageProvider {
     @objc dynamic var autoCheckForUpdates: Bool {
         get { bool(forKey: Prefs.autoCheckForUpdates) }
         set { set(newValue, forKey: Prefs.autoCheckForUpdates) }
+    }
+
+    // Agent Integration
+
+    @objc dynamic var agentIntegrationEnabled: Bool {
+        get { bool(forKey: Prefs.agentIntegrationEnabled) }
+        set { set(newValue, forKey: Prefs.agentIntegrationEnabled) }
+    }
+
+    @objc dynamic var agentIntegrationAccessMode: String {
+        get { string(forKey: Prefs.agentIntegrationAccessMode) ?? "readOnly" }
+        set { set(newValue, forKey: Prefs.agentIntegrationAccessMode) }
+    }
+
+    @objc dynamic var agentIntegrationAllowDelete: Bool {
+        get { bool(forKey: Prefs.agentIntegrationAllowDelete) }
+        set { set(newValue, forKey: Prefs.agentIntegrationAllowDelete) }
+    }
+
+    @objc dynamic var agentIntegrationPort: Int {
+        get {
+            let port = integer(forKey: Prefs.agentIntegrationPort)
+            return (1024...65535).contains(port) ? port : 47821
+        }
+        set { set(newValue, forKey: Prefs.agentIntegrationPort) }
     }
 
     // Security Scope Bookmarks

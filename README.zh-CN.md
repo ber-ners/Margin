@@ -43,8 +43,9 @@ Margin 基于 [Calendr](https://github.com/pakerwreah/Calendr) 构建，Edge Doc
 | 📊 | **时间分析** | 按日、周、月对比「计划时长」与「实际专注 / 已完成排期任务」，支持按清单分布统计，以及近 7 天热力图与每日折线切换。 |
 | 🎨 | **毛玻璃与外观** | 支持浅色 / 深色 / 跟随系统外观、工作区「毛玻璃 / 纯色」背景切换，以及工作区与 Edge Dock 各自独立的**背景模糊度与透明度**滑块。 |
 | 🔒 | **本地优先 SQLite** | 所有清单、任务、时间块、日程、笔记附件、专注记录与捕捉内容均保存在本地 `margin.sqlite` 中 —— 无 WebView、无 Electron、无外部后端。 |
+| 🤖 | **Agent 集成与 CLI（`marginctl`）** | 仅限本机的回环 HTTP/JSON-RPC 接口，使用持有者令牌认证；默认关闭，提供只读 / 读写模式与独立的删除保护。随应用分发的 `marginctl` 命令行工具和通用 [skills/margin](skills/margin/SKILL.md) 技能兼容 Claude Code、Codex、Nuphos 等智能体客户端。详见 [Agent 集成指南](docs/agent-integration.md)。 |
 
-所有交互行为、Edge Dock 模块、外观参数与快捷键均可在 **设置**（`⌘,`）中配置。
+所有交互行为、Edge Dock 模块、外观参数与快捷键均可在 **设置**（`⌘,`）中配置。Agent 访问权限在 **设置 → Agent 集成** 中单独配置，未显式开启前始终保持关闭。
 
 ## 界面预览
 

@@ -38,7 +38,45 @@
 "settings.tab.calendars" = "Takvimler";
 "settings.tab.keyboard" = "Kısayollar";
 //"settings.tab.edge_dock" = "Edge Dock";
+//"settings.tab.agent_integration" = "Agent Integration";
 "settings.tab.about" = "Hakkında";
+
+//"settings.agent.local_ipc" = "Local IPC Service";
+//"settings.agent.enable" = "Enable local agent integration";
+//"settings.agent.status" = "Status";
+//"settings.agent.status_stopped" = "Stopped";
+//"settings.agent.status_listening" = "Listening on 127.0.0.1:%ld";
+//"settings.agent.status_error" = "Error: %@";
+//"settings.agent.port" = "Port";
+//"settings.agent.apply" = "Apply";
+//"settings.agent.invalid_port" = "Enter a port between 1024 and 65535.";
+
+//"settings.agent.permissions" = "Permissions";
+//"settings.agent.access_mode" = "Access mode";
+//"settings.agent.access_read_only" = "Read-Only";
+//"settings.agent.access_read_write" = "Read & Write";
+//"settings.agent.allow_delete" = "Allow delete operations";
+//"settings.agent.security_hint" = "The service is reachable only from 127.0.0.1. Deletes stay blocked unless you enable read & write access and allow delete operations.";
+
+//"settings.agent.auth_cli" = "Authentication & CLI (marginctl)";
+//"settings.agent.token" = "Token";
+//"settings.agent.token_missing" = "No token available";
+//"settings.agent.token_masked" = "Token configured (hidden)";
+//"settings.agent.copy_token" = "Copy Token";
+//"settings.agent.copy_auth_command" = "Copy Auth Command";
+//"settings.agent.regenerate_token" = "Regenerate Token";
+//"settings.agent.regenerate_confirm" = "Regenerating the token invalidates the current marginctl authorization. Continue?";
+//"settings.agent.cli_path" = "CLI path";
+//"settings.agent.cli_unavailable" = "Not installed";
+//"settings.agent.install_cli" = "Install CLI…";
+//"settings.agent.copy_cli_path" = "Copy CLI Path";
+//"settings.agent.cli_install_failed" = "Could not install marginctl to the selected folder.";
+
+//"settings.agent.recent_operations" = "Recent Operations & Undo";
+//"settings.agent.no_operations" = "No recent agent operations";
+//"settings.agent.undone" = "Undone";
+//"settings.agent.undo_last" = "Undo Last Operation";
+//"settings.agent.undo_failed" = "Could not undo the last agent operation.";
 //"settings.edge_dock.no_writable_calendar" = "No calendar or reminder list is available for writing.";
 //"settings.edge_dock.auto_hide" = "Auto-Hide";
 //"settings.edge_dock.always_visible" = "Always Visible";

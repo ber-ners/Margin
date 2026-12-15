@@ -30,6 +30,7 @@ minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
 agent="$app/Contents/Library/LaunchAgents/$id.launcher.plist"
 program=$(plutil -extract BundleProgram raw "$agent")
 [[ $(plutil -extract Label raw "$agent") == "$id.launcher" && "$program" == Contents/MacOS/MarginLauncher.app/Contents/MacOS/MarginLauncher && -x "$app/$program" ]] || die "invalid launcher"
+[[ -x "$app/Contents/MacOS/marginctl" ]] || die "missing bundled marginctl"
 launcher="$app/Contents/MacOS/MarginLauncher.app"
 
 # Fixed self-signed mode: re-sign the nested launcher BEFORE the outer bundle so
@@ -56,6 +57,8 @@ if [[ -n "$identity" ]]; then
     <key>com.apple.security.files.user-selected.read-write</key>
     <true/>
     <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
     <true/>
 </dict>
 </plist>

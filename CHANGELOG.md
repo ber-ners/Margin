@@ -13,6 +13,9 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
+- Add Phase 1–3 Agent Integration: a unified local agent service with a SQLite `user_version = 5` undo journal and a loopback HTTP/JSON-RPC endpoint with bearer authentication, Settings controls, read-only/read-write permissions, and independent delete protection.
+- Bundle the `marginctl` CLI inside `Margin.app/Contents/MacOS` for lists, tasks, events, time blocks, captures, plans, analytics, history, and undo operations.
+- Add the universal `skills/margin` skill so agent-agnostic clients including Claude Code, Codex, and Nuphos can discover and drive the local CLI.
 - Separate Debug and Release environments: `Margin Dev` uses its own identity, launcher agent, `margin-dev` URL scheme, DEV icon and `MarginDev` data root, and never checks the official update channel. Both builds can run side by side without sharing data or preferences.
 - Add a native Time Analytics workspace with real focus-session recording: core totals, an interactive trend/distribution layer, a 7-day heatmap with a daily-line switch, and live Edge Dock focus stats that open the matching period.
 - Replace the Edge Dock Pomodoro mock with a real timer that writes contiguous focus segments; pause/resume split segments so breaks never enter analytics. Upgrade the local SQLite store to `user_version = 2` with an incremental `focus_sessions` migration that preserves existing data.

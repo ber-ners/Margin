@@ -43,8 +43,9 @@ Margin builds on [Calendr](https://github.com/pakerwreah/Calendr), and Edge Dock
 | 📊 | **Time Analytics** | Compare planned hours against recorded Pomodoro focus and completed scheduled tasks across Day, Week, and Month periods, broken down by list alongside a 7-day heatmap and daily trend line. |
 | 🎨 | **Frosted glass & appearance** | Light, Dark, and System themes, Translucent or Solid Workspace backgrounds, plus independent blur and tint opacity sliders for Workspace and Edge Dock. |
 | 🔒 | **Local-first SQLite** | All lists, tasks, time blocks, events, notes, attachments, focus segments, and captures live locally in `margin.sqlite` — no WebView, Electron, or external backend. |
+| 🤖 | **Agent Integration & CLI (`marginctl`)** | A local-only loopback HTTP/JSON-RPC endpoint with bearer authentication, disabled by default, read-only/read-write modes, and independent delete protection. The bundled `marginctl` CLI and universal [skills/margin](skills/margin/SKILL.md) skill work with Claude Code, Codex, Nuphos, and other agent-agnostic clients. See the [Agent Integration Guide](docs/agent-integration.md). |
 
-All behaviors, modules, appearance sliders, and global shortcuts can be configured in **Preferences** (`⌘,`).
+All behaviors, modules, appearance sliders, and global shortcuts can be configured in **Preferences** (`⌘,`). Agent access is configured separately in **Preferences → Agent Integration** and stays off until explicitly enabled.
 
 ## Screenshots
 
