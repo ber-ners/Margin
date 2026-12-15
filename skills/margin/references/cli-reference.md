@@ -54,7 +54,7 @@ Failure (stderr):
     "code": "CONFLICT_SCHEDULE",
     "rpcCode": -32009,
     "message": "Block overlaps an existing event",
-    "retryable": true,
+    "retryable": false,
     "hint": "Use --conflict allow or choose a different time range.",
     "details": { "conflicts": [{ "id": "event-42" }] }
   }
@@ -124,7 +124,7 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 
 ## Mutating commands
 
-Mutating commands require `accessMode=readWrite`; deletes and delete-style undo also require `allowDelete`. Successful mutations return `operationId` and a new `revision` in `data`. `--if-match <rev>` enables optimistic concurrency; stale values return `CONFLICT_STALE_VERSION`.
+Mutating commands require `accessMode=readWrite`; deletes and `undo` (which restores or removes rows) also require `allowDelete`. Successful mutations return `operationId` and a new `revision` in `data`. `--if-match <rev>` enables optimistic concurrency; stale values return `CONFLICT_STALE_VERSION`.
 
 | Command | Exact flags | JSON-RPC method |
 | :--- | :--- | :--- |
@@ -145,7 +145,7 @@ Mutating commands require `accessMode=readWrite`; deletes and delete-style undo 
 | `captures add` | `--text <text>` (or trailing positional text) | `captures.add` |
 | `captures update <id>` | `--text <text>`, `--if-match <rev>` | `captures.update` |
 | `captures archive <id>` / `captures restore <id>` | `--if-match <rev>` | `captures.archive` / `captures.restore` |
-| `captures convert <id>` | `--kind task\|event`, `--list <id>`, `--due <date>`, `--start <date>`, `--end <date>`, `--all-day`, `--archive true\|false`, `--if-match <rev>` | `captures.convert` |
+| `captures convert <id>` | `--kind task\|event`, `--list <id>`, `--due <date>`, `--start <date>`, `--end <date>`, `--all-day`, `--archive true\|false`, `--if-match <rev>`, `--conflict fail\|warn\|allow` | `captures.convert` |
 | `captures delete <id>` | `--if-match <rev>` | `captures.delete` |
 | `plan preview` | `--input <file\|->`, `--conflict`, `--dry-run` (no-op for preview) | `plan.preview` |
 | `plan apply` | `--input <file\|->`, `--conflict`, `--dry-run` → routes to `plan.preview` | `plan.apply` |
