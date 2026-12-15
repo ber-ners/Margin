@@ -213,7 +213,7 @@ func registerDefaultPrefs(
         Prefs.agentIntegrationEnabled: false,
         Prefs.agentIntegrationAccessMode: "readOnly",
         Prefs.agentIntegrationAllowDelete: false,
-        Prefs.agentIntegrationPort: 47821,
+        Prefs.agentIntegrationPort: AgentIntegrationPolicy.defaultPortForBuild,
 
         // Misc
         Prefs.defaultBrowserPerCalendar: [:],
@@ -663,7 +663,7 @@ extension LocalStorageProvider {
     @objc dynamic var agentIntegrationPort: Int {
         get {
             let port = integer(forKey: Prefs.agentIntegrationPort)
-            return (1024...65535).contains(port) ? port : 47821
+            return (1024...65535).contains(port) ? port : AgentIntegrationPolicy.defaultPortForBuild
         }
         set { set(newValue, forKey: Prefs.agentIntegrationPort) }
     }

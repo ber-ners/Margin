@@ -103,7 +103,7 @@ final class AgentIPCServer {
     init(
         tokenProvider: @escaping () -> String?,
         policyProvider: @escaping () -> AgentIntegrationPolicy,
-        port: Int = AgentIntegrationPolicy.defaultPort,
+        port: Int = AgentIntegrationPolicy.defaultPortForBuild,
         handlerQueue: DispatchQueue = .main,
         statusHandler: @escaping StatusHandler = { _ in }
     ) throws {

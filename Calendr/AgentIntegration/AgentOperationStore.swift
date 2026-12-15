@@ -36,6 +36,19 @@ struct AgentUndoStep: Codable, Equatable, Sendable {
         self.afterPayload = afterPayload
         self.beforeNoteFiles = beforeNoteFiles
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case table, recordId, beforePayload, afterPayload, beforeNoteFiles
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        table = try container.decode(AgentUndoTable.self, forKey: .table)
+        recordId = try container.decode(UUID.self, forKey: .recordId)
+        beforePayload = try container.decodeIfPresent(String.self, forKey: .beforePayload)
+        afterPayload = try container.decodeIfPresent(String.self, forKey: .afterPayload)
+        beforeNoteFiles = try container.decodeIfPresent([NoteFile].self, forKey: .beforeNoteFiles)
+    }
 }
 
 struct AgentOperationRecord: Codable, Equatable, Identifiable, Sendable {
@@ -113,6 +126,26 @@ final class AgentUndoJournal {
                                    beforePayload: beforePayload,
                                    afterPayload: afterPayload,
                                    beforeNoteFiles: beforeNoteFiles))
+    }
+
+    /// Captures the post-mutation state for every recorded row, inside the
+    /// same transaction as `record(operation:)`. This is the stable witness
+    /// that undo uses to detect later user or agent edits.
+    func captureAfterImages(from database: LocalDatabase) throws {
+        for index in steps.indices {
+            let step = steps[index]
+            let payload = try database.rows(
+                "SELECT payload FROM \(step.table.rawValue) WHERE id=?",
+                [.text(step.recordId.uuidString)]
+            ).first
+            steps[index] = AgentUndoStep(
+                table: step.table,
+                recordId: step.recordId,
+                beforePayload: step.beforePayload,
+                afterPayload: payload,
+                beforeNoteFiles: step.beforeNoteFiles
+            )
+        }
     }
 }
 
@@ -210,6 +243,21 @@ final class AgentOperationStore {
             throw AgentServiceError(code: .permissionDenied, message: "Operation belongs to a different actor")
         }
 
+        // Undo restores snapshots, so every row affected by this operation
+        // must still be in the exact post-operation state. Otherwise a later
+        // user or agent edit would be overwritten by this stale reversal.
+        for step in operation.steps {
+            let current = try currentPayload(for: step)
+            let expected = step.afterPayload
+            guard current == expected else {
+                throw AgentServiceError(
+                    code: .conflictStaleVersion,
+                    message: "Record changed after the agent operation and cannot be undone safely",
+                    hint: "Read the current record and resolve the newer change before retrying."
+                )
+            }
+        }
+
         // Foreign keys: deletions go children first, insertions/updates go
         // parents first. Note files follow their owning task/event row.
         let ordered = operation.steps.sorted { lhs, rhs in
@@ -241,6 +289,14 @@ final class AgentOperationStore {
     }
 
     // MARK: - Internals
+
+    private func currentPayload(for step: AgentUndoStep) throws -> String? {
+        guard let payload = try database.rows(
+            "SELECT payload FROM \(step.table.rawValue) WHERE id=?",
+            [.text(step.recordId.uuidString)]
+        ).first else { return nil }
+        return payload
+    }
 
     private func decode(_ payload: String) throws -> AgentOperationRecord {
         try JSONDecoder().decode(AgentOperationRecord.self, from: Data(payload.utf8))

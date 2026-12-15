@@ -22,6 +22,11 @@ struct EnvironmentIsolationTests {
         #expect(BuildConfig.launcherPlistName == "io.github.ber-ners.Margin.debug.launcher.plist")
     }
 
+    @Test func debugConfigurationUsesItsOwnAgentIPCPort() {
+        #expect(AgentIntegrationPolicy.defaultPortForBuild == 47822)
+        #expect(AgentIntegrationPolicy.defaultPort == 47821)
+    }
+
     @Test func debugConfigurationDisablesOfficialUpdates() {
         #expect(!BuildConfig.autoUpdatesEnabled)
     }

@@ -2,8 +2,16 @@ name: Margin CI
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'skills/**'
   pull_request:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'skills/**'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +44,12 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Calendr.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-
       - name: Build and test Margin
         run: |
           xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \

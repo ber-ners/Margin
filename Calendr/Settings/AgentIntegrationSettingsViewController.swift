@@ -37,7 +37,7 @@ protocol AgentIntegrationControlling: AnyObject {
 
 final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI {
 
-    private static let defaultPort = 47821
+    private static var defaultPort: Int { AgentIntegrationPolicy.defaultPortForBuild }
     private static let validPortRange = 1024...65535
 
     private let disposeBag = DisposeBag()

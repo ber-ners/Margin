@@ -8,7 +8,7 @@ Run once per clone to enable lightweight hooks.
 git config --local core.hooksPath .githooks
 ```
 
-Use a topic branch and a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Open a PR against master. Margin CI checks commits and release logic on Linux. The macOS job runs UnitTests in Debug. Archiving and packaging belong to Margin Release.
+Use a specific Conventional Commit such as `fix(inbox): preserve captures across relaunch`. Small, low-risk changes may be committed and pushed directly to `master`; use a topic branch for larger or risky changes, and a separate worktree when multiple Agents work in parallel. PR is optional; do not wait for cloud CI during routine development. Keep tests local and run the full `UnitTests` suite before a formal release. Margin CI uses native path filtering: documentation-only changes skip CI, while code changes run lint and the macOS UnitTests job. Archiving and packaging belong to Margin Release.
 
 For a credential-free local build, use the command below. Replace `build` with `-testPlan UnitTests test` when needed. Ad-hoc builds omit the WeatherKit entitlement.
 
@@ -29,6 +29,8 @@ PROJECT_DIR="$PWD" TARGET_NAME=Calendr swiftgen --config Calendr/Config/swiftgen
 ## Release
 
 Run **Margin Release** on master with the default dry run first. Leave the version blank to compute it from reachable stable Margin tags and Conventional Commits. Breaking changes increment major, features increment minor, and fixes, performance changes and reverts increment patch. Use `python3 utils/release.py` to preview. An explicit stable X.Y.Z overrides calculation.
+
+Formal releases are driven by a pushed `margin-vX.Y.Z` tag on a verified master commit. For an Agent-assisted release, the user's instruction **“发布新版本” / “publish a new release”** means: fetch latest `origin/master` and all tags, verify the target commit's Margin CI is green, run `utils/release.py` to compute the next SemVer version and notes, stop if there is no releasable change (`BUMP=none`), verify the version exceeds the latest stable tag and no tag/Release conflicts exist, then create and push the annotated `margin-vX.Y.Z` tag. Do not create the GitHub Release manually: the tag-triggered **Margin Release** workflow uploads the existing Release notes and packages to GitHub Releases.
 
 **Margin Release** uses the fixed project-owned `Margin Code Signing` certificate by default for both manual `workflow_dispatch` and `margin-vX.Y.Z` tag releases. It keeps App Sandbox + security-scoped bookmark entitlements, omits restricted provisioning capabilities such as WeatherKit, and requires `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets. The packaging script re-signs the nested launcher before the app bundle; a missing secret or identity fails closed and never falls back to an ad-hoc package. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256`) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, and bundle code signature.
 
