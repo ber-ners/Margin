@@ -614,6 +614,67 @@ extension AgentServiceTests {
     }
 }
 
+// MARK: - 6b. Conflict parity and destructive-undo gate
+
+extension AgentServiceTests {
+    @Test func completedBlocksAndAllDayEventsParticipateInConflictChecks() throws {
+        let h = try Harness()
+        let task = try h.service.handle(method: "tasks.create", params: ["title": .string("Work")])
+        let taskID = try Self.id(task, "task")
+        let block = try h.service.handle(method: "blocks.create", params: [
+            "taskId": .string(taskID.uuidString),
+            "startDate": Self.iso(Self.date10), "endDate": Self.iso(Self.date11)
+        ])
+        let blockID = try Self.id(block, "block")
+        _ = try h.service.handle(method: "blocks.setCompleted", params: [
+            "id": .string(blockID.uuidString), "isCompleted": .bool(true)
+        ])
+        // A completed block no longer conflicts with new events or blocks.
+        let event = try h.service.handle(method: "events.create", params: [
+            "title": .string("Overlaps completed"),
+            "startDate": Self.iso(Self.date1030), "endDate": Self.iso(Self.date1130),
+            "conflictPolicy": .string("fail")
+        ])
+        #expect(event.response.warnings.isEmpty)
+
+        // An all-day event occupies the full day and conflicts with timed items.
+        let allDay = try h.service.handle(method: "events.create", params: [
+            "title": .string("Holiday"),
+            "startDate": .string("2026-06-16"), "endDate": .string("2026-06-17"),
+            "isAllDay": .bool(true), "conflictPolicy": .string("fail")
+        ])
+        #expect(allDay.response.operationId != nil)
+        Self.expectCode(.conflictSchedule) {
+            _ = try h.service.handle(method: "blocks.create", params: [
+                "taskId": .string(taskID.uuidString),
+                "startDate": .string("2026-06-16T10:00:00+08:00"),
+                "endDate": .string("2026-06-16T11:00:00+08:00"),
+                "conflictPolicy": .string("fail")
+            ])
+        }
+        let conversions = try h.service.handle(method: "captures.add", params: ["text": .string("Book dentist")])
+        let captureID = try Self.id(conversions, "capture")
+        Self.expectCode(.conflictSchedule) {
+            _ = try h.service.handle(method: "captures.convert", params: [
+                "id": .string(captureID.uuidString), "kind": .string("event"),
+                "startDate": .string("2026-06-16T12:00:00+08:00"),
+                "endDate": .string("2026-06-16T13:00:00+08:00"),
+                "conflictPolicy": .string("fail")
+            ])
+        }
+    }
+
+    @Test func undoRequiresDeleteAccess() throws {
+        let h = try Harness(allowDelete: false)
+        let created = try h.service.handle(method: "tasks.create", params: ["title": .string("Undo gate")])
+        #expect(created.response.operationId != nil)
+        Self.expectCode(.deleteNotAllowed) {
+            _ = try h.service.handle(method: "undo.apply", params: nil)
+        }
+        #expect(try h.store.taskSnapshot().count == 1)
+    }
+}
+
 // MARK: - 7. Analytics parity & free slots
 
 extension AgentServiceTests {

@@ -118,10 +118,31 @@ final class AgentUndoJournal {
 
 final class AgentOperationStore {
     private let database: LocalDatabase
-    private let changeSubject = PublishSubject<Void>()
+    /// Internal so `MarginAgentService` can schedule an emit that runs after
+    /// the enclosing `mutate` transaction commits.
+    let changeSubject = PublishSubject<Void>()
+    private var pendingCommit: (() -> Void)?
 
     init(database: LocalDatabase) {
         self.database = database
+    }
+
+    /// Schedules a callback that runs once, right after the current write
+    /// transaction commits (or is dropped if the transaction rolls back).
+    func onCommit(_ work: @escaping () -> Void) {
+        pendingCommit = work
+    }
+
+    /// Called by `MarginAgentService` after `mutate` returns successfully.
+    func flushPendingCommit() {
+        guard let work = pendingCommit else { return }
+        pendingCommit = nil
+        DispatchQueue.main.async(execute: work)
+    }
+
+    /// Drops any callback scheduled inside a transaction that failed.
+    func discardPendingCommit() {
+        pendingCommit = nil
     }
 
     var operationsChanged: Observable<Void> { changeSubject.asObservable() }
@@ -146,9 +167,8 @@ final class AgentOperationStore {
                 .text(payload),
             ]
         ) == 1 else { throw LocalStoreError.database("Could not record agent operation") }
-        // Emit after the caller's transaction commits: scheduling on the main
-        // queue defers observers until the current SQLite `mutate` returns.
-        DispatchQueue.main.async { [weak self] in self?.changeSubject.onNext(()) }
+        // The emit itself is scheduled by `MarginAgentService` after `mutate`
+        // commits so a rollback can never publish a phantom operation.
     }
 
     func listOperations(limit: Int, includeUndone: Bool) throws -> [AgentOperationSummary] {
@@ -217,7 +237,6 @@ final class AgentOperationStore {
             "UPDATE agent_operations SET payload=? WHERE id=?",
             [.text(payload), .text(operation.id.uuidString)]
         ) == 1 else { throw LocalStoreError.database("Could not mark agent operation undone") }
-        DispatchQueue.main.async { [weak self] in self?.changeSubject.onNext(()) }
         return changes
     }
 

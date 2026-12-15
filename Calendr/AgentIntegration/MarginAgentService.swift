@@ -459,7 +459,23 @@ final class MarginAgentService {
             summary: summary, steps: journal.steps
         )
         try operationStore.record(operation: operation)
+        operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
+            changeSubject.onNext(())
+        }
         return operation.id
+    }
+
+    /// Runs a write transaction and only publishes the deferred observer
+    /// notification once SQLite has committed; a throw discards it.
+    private func mutate<T>(changes: WorkspaceChange, _ work: () throws -> T) throws -> T {
+        do {
+            let value = try localWorkspaceStore.mutate(changes: changes, work)
+            operationStore.flushPendingCommit()
+            return value
+        } catch {
+            operationStore.discardPendingCommit()
+            throw error
+        }
     }
 }
 
@@ -491,14 +507,15 @@ extension MarginAgentService {
         guard let kind = LocalCollectionKind(rawValue: kindRaw) else { throw invalid("kind must be taskList or calendar") }
         let colorHex = try optionalString(params, "colorHex") ?? "#4285F4"
         let date = now
+        let existing = try localWorkspaceStore.collectionSnapshot().filter { $0.kind == kind }
         let value = LocalCollection(
             kind: kind, title: title, colorHex: colorHex,
-            sortOrder: (try localWorkspaceStore.collectionSnapshot().filter { $0.kind == kind }.last?.sortOrder ?? -1) + 1,
-            isDefault: !(try localWorkspaceStore.collectionSnapshot().contains { $0.kind == kind }),
+            sortOrder: (existing.map(\.sortOrder).max() ?? -1) + 1,
+            isDefault: existing.isEmpty,
             createdAt: date, updatedAt: date
         )
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .collections) {
+        let operationId = try mutate(changes: .collections) {
             journal.capture(table: .collections, recordId: value.id, beforePayload: nil)
             try localWorkspaceStore.database.execute(
                 "INSERT INTO collections(id,payload) VALUES (?,?)",
@@ -527,7 +544,7 @@ extension MarginAgentService {
         guard !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw invalid("title must not be empty") }
         value.updatedAt = now
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .collections) {
+        let operationId = try mutate(changes: .collections) {
             journal.capture(table: .collections, recordId: id,
                             beforePayload: try record(table: "collections", id: id))
             try localWorkspaceStore.database.execute(
@@ -555,7 +572,7 @@ extension MarginAgentService {
         }
         let date = now
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: [.collections, .tasks, .events]) {
+        let operationId = try mutate(changes: [.collections, .tasks, .events]) {
             if let target {
                 // Move tasks, preserving their relative order after the target's max.
                 let displaced = try localWorkspaceStore.all(
@@ -695,7 +712,7 @@ extension MarginAgentService {
             createdAt: date, updatedAt: date
         )
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .tasks) {
+        let operationId = try mutate(changes: .tasks) {
             journal.capture(table: .tasks, recordId: value.id, beforePayload: nil)
             try localWorkspaceStore.database.execute(
                 "INSERT INTO tasks(id,payload) VALUES (?,?)",
@@ -727,7 +744,7 @@ extension MarginAgentService {
         }
         value.updatedAt = now
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .tasks) {
+        let operationId = try mutate(changes: .tasks) {
             journal.capture(table: .tasks, recordId: id,
                             beforePayload: try record(table: "tasks", id: id),
                             beforeNoteFiles: try noteFilesIfAny(task: true, id: id))
@@ -749,7 +766,7 @@ extension MarginAgentService {
         let date = now
         let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: [.tasks, .timeBlocks]) {
+        let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
             for var block in blocks {
                 journal.capture(table: .blocks, recordId: block.id,
                                 beforePayload: try record(table: "blocks", id: block.id))
@@ -787,7 +804,7 @@ extension MarginAgentService {
         let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
         let files = try localWorkspaceStore.database.noteFiles(task: true, id: id)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: [.tasks, .timeBlocks]) {
+        let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
             // Child blocks disappear via ON DELETE CASCADE; snapshot them first.
             for block in blocks {
                 journal.capture(table: .blocks, recordId: block.id,
@@ -833,12 +850,24 @@ extension MarginAgentService {
     /// ignore (used by plan batches for rows scheduled to be deleted).
     private func conflicts(for start: Date, end: Date, excluded: UUID?,
                            ignoring: Set<UUID> = []) throws -> [AgentConflictWarning] {
+        let calendar = dateProvider.calendar
         var candidates: [ScheduleCandidate] = []
-        for event in try localWorkspaceStore.all(LocalEvent.self) where !event.isAllDay {
+        for event in try localWorkspaceStore.all(LocalEvent.self) {
+            // All-day events occupy their whole calendar days, matching the calendar UI.
+            let range = effectiveEventInterval(start: event.startDate, end: event.endDate,
+                                               isAllDay: event.isAllDay, calendar: calendar)
             candidates.append(ScheduleCandidate(id: event.id, kind: "event", title: event.title,
-                                                start: event.startDate, end: event.endDate))
+                                                start: range.start, end: range.end))
         }
-        for block in try localWorkspaceStore.all(LocalTimeBlock.self) {
+        let allBlocks = try localWorkspaceStore.all(LocalTimeBlock.self)
+        let tasks = try localWorkspaceStore.tasks(with: Set(allBlocks.map(\.taskId)))
+        for block in allBlocks {
+            // A block drops out of conflict checks once its own session or its
+            // owning task is explicitly completed; legacy blocks with no
+            // per-session flag (nil) follow the task's completion state.
+            let completed = block.isCompleted == true
+                || (block.isCompleted == nil && tasks[block.taskId]?.isCompleted == true)
+            guard !completed else { continue }
             candidates.append(ScheduleCandidate(id: block.id, kind: "timeBlock", title: blockTitle(block),
                                                 start: block.startDate, end: block.endDate))
         }
@@ -886,6 +915,26 @@ extension MarginAgentService {
             throw invalid("url must use http, https, or mailto")
         }
         return url
+    }
+
+    /// All-day events occupy whole calendar days for conflict purposes.
+    /// Mirrors `LocalCalendarServiceProvider.eventDates`: an `end` at local
+    /// midnight is exclusive (so `--start 06-16 --end 06-17` is one day);
+    /// any other end time includes that whole day.
+    private func effectiveEventInterval(start: Date, end: Date, isAllDay: Bool, calendar: Calendar) -> (start: Date, end: Date) {
+        guard isAllDay else { return (start, end) }
+        let dayStart = calendar.startOfDay(for: start)
+        let endIsMidnight = calendar.component(.hour, from: end) == 0
+            && calendar.component(.minute, from: end) == 0
+            && calendar.component(.second, from: end) == 0
+        let lastDayStart = calendar.startOfDay(for: end)
+        let endDay: Date
+        if endIsMidnight && end > dayStart {
+            endDay = lastDayStart
+        } else {
+            endDay = calendar.date(byAdding: .day, value: 1, to: lastDayStart) ?? lastDayStart
+        }
+        return (dayStart, max(dayStart, endDay))
     }
 
     private func validateInterval(_ start: Date, _ end: Date, minimum: TimeInterval, hint: String) throws {
@@ -947,10 +996,12 @@ extension MarginAgentService {
         )
         let policy = try optionalPolicy(params)
         let dryRun = try optionalBool(params, "dryRun")
-        let found = isAllDay ? [] : try conflicts(for: start, end: end, excluded: nil)
+        let effective = effectiveEventInterval(start: value.startDate, end: value.endDate,
+                                               isAllDay: value.isAllDay, calendar: dateProvider.calendar)
+        let found = try conflicts(for: effective.start, end: effective.end, excluded: nil)
         let resolved = try resolve(conflicts: found, policy: policy)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .events) {
+        let operationId = try mutate(changes: .events) {
             if !dryRun {
                 journal.capture(table: .events, recordId: value.id, beforePayload: nil)
                 try localWorkspaceStore.database.execute(
@@ -993,10 +1044,12 @@ extension MarginAgentService {
         value.updatedAt = now
         let policy = try optionalPolicy(params)
         let dryRun = try optionalBool(params, "dryRun")
-        let found = value.isAllDay ? [] : try conflicts(for: value.startDate, end: value.endDate, excluded: id)
+        let effective = effectiveEventInterval(start: value.startDate, end: value.endDate,
+                                               isAllDay: value.isAllDay, calendar: dateProvider.calendar)
+        let found = try conflicts(for: effective.start, end: effective.end, excluded: id)
         let resolved = try resolve(conflicts: found, policy: policy)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .events) {
+        let operationId = try mutate(changes: .events) {
             if !dryRun {
                 journal.capture(table: .events, recordId: id,
                                 beforePayload: try record(table: "events", id: id),
@@ -1023,7 +1076,7 @@ extension MarginAgentService {
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         let files = try localWorkspaceStore.database.noteFiles(task: false, id: id)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .events) {
+        let operationId = try mutate(changes: .events) {
             journal.capture(table: .events, recordId: id,
                             beforePayload: try record(table: "events", id: id),
                             beforeNoteFiles: files.isEmpty ? nil : files)
@@ -1085,7 +1138,7 @@ extension MarginAgentService {
         let found = try conflicts(for: start, end: end, excluded: nil)
         let resolved = try resolve(conflicts: found, policy: policy)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .timeBlocks) {
+        let operationId = try mutate(changes: .timeBlocks) {
             if !dryRun {
                 journal.capture(table: .blocks, recordId: value.id, beforePayload: nil)
                 try localWorkspaceStore.database.execute(
@@ -1119,7 +1172,7 @@ extension MarginAgentService {
         let found = try conflicts(for: start, end: end, excluded: id)
         let resolved = try resolve(conflicts: found, policy: policy)
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .timeBlocks) {
+        let operationId = try mutate(changes: .timeBlocks) {
             if !dryRun {
                 journal.capture(table: .blocks, recordId: id,
                                 beforePayload: try record(table: "blocks", id: id))
@@ -1149,7 +1202,7 @@ extension MarginAgentService {
         var allBlocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(task.id.uuidString)])
         let journal = AgentUndoJournal()
         var result: LocalTimeBlock = target
-        let operationId = try localWorkspaceStore.mutate(changes: [.tasks, .timeBlocks]) {
+        let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
             var allDone = true
             for index in allBlocks.indices {
                 journal.capture(table: .blocks, recordId: allBlocks[index].id,
@@ -1188,7 +1241,7 @@ extension MarginAgentService {
         let value = try localWorkspaceStore.record(LocalTimeBlock.self, id)
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: .timeBlocks) {
+        let operationId = try mutate(changes: .timeBlocks) {
             journal.capture(table: .blocks, recordId: id,
                             beforePayload: try record(table: "blocks", id: id))
             try localWorkspaceStore.database.execute("DELETE FROM blocks WHERE id=?", [.text(id.uuidString)])
@@ -1319,7 +1372,7 @@ extension MarginAgentService {
         let journal = AgentUndoJournal()
         var result: JSONValue = .object([:])
         let changes: WorkspaceChange = kindRaw == "task" ? [.captures, .tasks] : [.captures, .events]
-        let operationId = try localWorkspaceStore.mutate(changes: changes) {
+        let operationId = try mutate(changes: changes) {
             journal.capture(table: .captures, recordId: id,
                             beforePayload: try record(table: "captures", id: id))
             if kindRaw == "task" {
@@ -1343,9 +1396,14 @@ extension MarginAgentService {
                 let start = try requireDate(params, "startDate")
                 let end = try requireDate(params, "endDate")
                 try validateInterval(start, end, minimum: 1, hint: "endDate must be later than startDate")
+                let isAllDay = try optionalBool(params, "isAllDay")
+                let effective = effectiveEventInterval(start: start, end: end, isAllDay: isAllDay,
+                                                       calendar: dateProvider.calendar)
+                let found = try conflicts(for: effective.start, end: effective.end, excluded: nil)
+                _ = try resolve(conflicts: found, policy: try optionalPolicy(params))
                 let event = LocalEvent(
                     collectionId: listId, title: source.text, startDate: start, endDate: end,
-                    isAllDay: try optionalBool(params, "isAllDay"),
+                    isAllDay: isAllDay,
                     location: nil, url: nil, notes: source.text,
                     alertOffset: nil, timeZoneIdentifier: dateProvider.calendar.timeZone.identifier,
                     createdAt: date, updatedAt: date
@@ -1373,7 +1431,7 @@ extension MarginAgentService {
                                          journalWork: (AgentUndoJournal) throws -> Void,
                                          responseData: () throws -> JSONValue) throws -> AgentDispatchResult {
         let journal = AgentUndoJournal()
-        let operationId = try localWorkspaceStore.mutate(changes: changes) {
+        let operationId = try mutate(changes: changes) {
             try journalWork(journal)
             return try commit(journal: journal, actor: actor, method: method,
                               summary: summary, dryRun: false)
@@ -1448,8 +1506,13 @@ extension MarginAgentService {
                            blocks: [WorkspaceTimeBlockItem], events: [LocalEvent]) throws -> [AgentFreeSlot] {
         let calendar = calendar
         var busy: [(Date, Date)] = []
+        // Completed sessions still count as busy here, matching the analytics
+        // snapshot and the test contract that free slots never straddle a block.
         busy += blocks.map { ($0.startDate, $0.endDate) }
-        busy += events.filter { !$0.isAllDay }.map { ($0.startDate, $0.endDate) }
+        busy += events.map { event in
+            effectiveEventInterval(start: event.startDate, end: event.endDate,
+                                   isAllDay: event.isAllDay, calendar: calendar)
+        }
         var day = calendar.startOfDay(for: range.start)
         var slots: [AgentFreeSlot] = []
         while day < range.end {
@@ -1491,6 +1554,11 @@ extension MarginAgentService {
         guard target.undoneAt == nil else {
             throw AgentServiceError(code: .invalidState, message: "Agent operation was already undone")
         }
+        // Undo restores deleted rows or removes rows created by an agent, so
+        // it follows the same `allowDelete` gate as delete methods.
+        guard policyProvider().allowDelete else {
+            throw AgentServiceError(code: .deleteNotAllowed, message: "Undo requires delete access to be enabled")
+        }
         let affected: WorkspaceChange = target.steps.reduce([]) { result, step in
             switch step.table {
             case .collections: return result.union(.collections)
@@ -1502,9 +1570,12 @@ extension MarginAgentService {
         }
         let capturedAffected = affected
         let date = now
-        try localWorkspaceStore.mutate(changes: affected) {
+        try mutate(changes: affected) {
             try operationStore.undo(operationId: operationId, actor: actor, now: date,
                                     captureStore: captureStore)
+            operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
+                changeSubject.onNext(())
+            }
         }
         if capturedAffected.contains(.captures) { captureStore.notifyChanges() }
         return AgentDispatchResult(makeResponse(data: .object([
@@ -1654,7 +1725,7 @@ extension MarginAgentService {
         if !outcome.effects.deletedBlocks.isEmpty || !outcome.effects.createdBlocks.isEmpty || !outcome.effects.updatedBlocks.isEmpty { plannedChanges.insert(.timeBlocks) }
         if !outcome.effects.deletedEvents.isEmpty || !outcome.effects.createdEvents.isEmpty || !outcome.effects.updatedEvents.isEmpty { plannedChanges.insert(.events) }
         if !outcome.effects.deletedTasks.isEmpty || !outcome.effects.createdTasks.isEmpty || !outcome.effects.updatedTasks.isEmpty { plannedChanges.insert(.tasks) }
-        let operationId = try localWorkspaceStore.mutate(changes: plannedChanges) {
+        let operationId = try mutate(changes: plannedChanges) {
             // FK-safe deletions first: blocks and events, then tasks.
             for block in outcome.effects.deletedBlocks {
                 journal.capture(table: .blocks, recordId: block.id,
@@ -1972,37 +2043,54 @@ extension MarginAgentService {
         }
 
         // Final-state schedule conflicts cover both external overlaps and
-        // overlaps introduced inside the batch itself.
-        let scheduledBlocks = Array(blocks.values)
-        let scheduledEvents = Array(events.values).filter { !$0.isAllDay }
-        let targets = Array(outcome.effects.createdBlocks + outcome.effects.updatedBlocks).map {
-            (id: $0.id, kind: "timeBlock", title: blockTitle($0), start: $0.startDate, end: $0.endDate)
-        } + Array(outcome.effects.createdEvents + outcome.effects.updatedEvents).map {
-            (id: $0.id, kind: "event", title: $0.title, start: $0.startDate, end: $0.endDate)
+        // overlaps introduced inside the batch itself. Candidates are the
+        // transactions that remain after the batch (skipping completed blocks
+        // and expanding all-day events to their calendar days).
+        let calendar = dateProvider.calendar
+        struct PlanSchedule {
+            let id: UUID
+            let kind: String
+            let title: String
+            let start: Date
+            let end: Date
         }
-        for target in targets where target.kind == "timeBlock" || events[target.id]?.isAllDay != true {
-            for other in scheduledBlocks where other.id != target.id {
-                let seconds = max(0, min(target.end, other.endDate).timeIntervalSince(max(target.start, other.startDate)))
-                if seconds > 0 {
-                    outcome.conflicts.append(AgentConflictWarning(
-                        itemId: other.id, kind: "timeBlock", title: blockTitle(other),
-                        startDate: other.startDate, endDate: other.endDate,
-                        overlapSeconds: seconds, targetRef: target.id.uuidString
-                    ))
-                }
-            }
-            for other in scheduledEvents where other.id != target.id {
-                let seconds = max(0, min(target.end, other.endDate).timeIntervalSince(max(target.start, other.startDate)))
-                if seconds > 0 {
-                    outcome.conflicts.append(AgentConflictWarning(
-                        itemId: other.id, kind: "event", title: other.title,
-                        startDate: other.startDate, endDate: other.endDate,
-                        overlapSeconds: seconds, targetRef: target.id.uuidString
-                    ))
-                }
+        let blockTasks = Dictionary(uniqueKeysWithValues: blocks.values.compactMap { block in
+            tasks[block.taskId].map { (block.id, $0) }
+        })
+        var finalCandidates: [PlanSchedule] = []
+        for block in blocks.values {
+            let completed = block.isCompleted == true
+                || (block.isCompleted == nil && blockTasks[block.id]?.isCompleted == true)
+            guard !completed else { continue }
+            let title = blockTasks[block.id]?.title ?? "Time block"
+            finalCandidates.append(PlanSchedule(id: block.id, kind: "timeBlock", title: title,
+                                                start: block.startDate, end: block.endDate))
+        }
+        for event in events.values {
+            let range = effectiveEventInterval(start: event.startDate, end: event.endDate,
+                                               isAllDay: event.isAllDay, calendar: calendar)
+            finalCandidates.append(PlanSchedule(id: event.id, kind: "event", title: event.title,
+                                                start: range.start, end: range.end))
+        }
+        let targets: [(id: UUID, start: Date, end: Date)] = Array(outcome.effects.createdBlocks + outcome.effects.updatedBlocks).map {
+            ($0.id, $0.startDate, $0.endDate)
+        } + Array(outcome.effects.createdEvents + outcome.effects.updatedEvents).map { event in
+            let range = effectiveEventInterval(start: event.startDate, end: event.endDate,
+                                               isAllDay: event.isAllDay, calendar: calendar)
+            return (event.id, range.start, range.end)
+        }
+        for target in targets {
+            for other in finalCandidates where other.id != target.id {
+                let seconds = max(0, min(target.end, other.end).timeIntervalSince(max(target.start, other.start)))
+                guard seconds > 0 else { continue }
+                outcome.conflicts.append(AgentConflictWarning(
+                    itemId: other.id, kind: other.kind, title: other.title,
+                    startDate: other.start, endDate: other.end,
+                    overlapSeconds: seconds, targetRef: target.id.uuidString
+                ))
             }
         }
-        // De-duplicate symmetric pairs reported from both created rows.
+        // De-duplicate symmetric pairs reported from both changed rows.
         var seen = Set<String>()
         outcome.conflicts = outcome.conflicts.filter { conflict in
             let key = [conflict.itemId.uuidString, conflict.targetRef ?? ""].sorted().joined(separator: "|")
