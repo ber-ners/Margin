@@ -84,9 +84,11 @@
 				AGENTS.md,
 				CLAUDE.md,
 				Config/io.github.ber-ners.Margin.launcher.plist,
+				Config/io.github.ber-ners.Margin.debug.launcher.plist,
 				Config/Config.local.xcconfig,
 				Config/Config.xcconfig,
 				Config/Info.plist,
+				Config/Info.Debug.plist,
 				Config/swiftgen.yml,
 				Tools/SyncLocalizations.swift,
 			);
@@ -493,7 +495,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin.launcher;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin.debug.launcher;
 				PRODUCT_NAME = MarginLauncher;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -662,7 +664,7 @@
 			baseConfigurationReferenceAnchor = 343F1A782F534401000BFD2E /* Calendr */;
 			baseConfigurationReferenceRelativePath = Config/Config.xcconfig;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconDev;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = Calendr/Config/Calendr.entitlements;
 				CODE_SIGN_IDENTITY = "-";
@@ -676,15 +678,15 @@
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
-				INFOPLIST_FILE = Calendr/Config/Info.plist;
+				INFOPLIST_FILE = Calendr/Config/Info.Debug.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.ber-ners.Margin.debug;
 				PRODUCT_MODULE_NAME = Calendr;
-				PRODUCT_NAME = Margin;
+				PRODUCT_NAME = "Margin Dev";
 				SWIFT_OBJC_BRIDGING_HEADER = "Calendr/ObjC/Calendr-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -745,7 +747,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Margin.app/Contents/MacOS/Margin";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Margin Dev.app/Contents/MacOS/Margin Dev";
 			};
 			name = Debug;
 		};

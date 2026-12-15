@@ -1,0 +1,15 @@
+// Release builds signed with the project-owned self-signed "Margin Code Signing"
+// identity. MARGIN_SIGN_IDENTITY is injected by CI from the imported certificate;
+// no value here means the build cannot sign and must fail closed.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = $(MARGIN_SIGN_IDENTITY)
+CODE_SIGN_IDENTITY[sdk=macosx*] = $(MARGIN_SIGN_IDENTITY)
+DEVELOPMENT_TEAM =
+DEVELOPMENT_TEAM[sdk=macosx*] =
+PROVISIONING_PROFILE_SPECIFIER =
+PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*] =
+// Apple-only capabilities (e.g. WeatherKit) are unavailable to a self-signed
+// identity; keep the same App Sandbox + security-scoped bookmark entitlements
+// used by ad-hoc releases.
+MARGIN_ADHOC_ENTITLEMENTS_Calendr = Calendr/Config/Calendr.AdHoc.entitlements
+CODE_SIGN_ENTITLEMENTS = $(MARGIN_ADHOC_ENTITLEMENTS_$(TARGET_NAME))

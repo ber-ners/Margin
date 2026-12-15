@@ -37,9 +37,7 @@ final class LocalDatabase {
     private var transactionIsReadOnly = false
 
     convenience init() throws {
-        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                  appropriateFor: nil, create: true)
-        try self.init(url: support.appendingPathComponent("Margin/margin.sqlite"))
+        try self.init(url: BuildConfig.dataRootURL.appendingPathComponent("margin.sqlite"))
     }
 
     convenience init(url: URL) throws {
