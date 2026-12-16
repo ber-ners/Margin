@@ -363,30 +363,49 @@ struct WorkspaceViewModelTests {
         #expect(provider.timeBlock(id: block.id) == block)
     }
 
-    @Test @MainActor func liveFocusKeepsItsOwnTaskFullWidth() throws {
+    @Test @MainActor func linkedLiveFocusHasItsOwnGreenCardFromTheStart() throws {
         let (_, dates, vm) = makeTestContext()
         let task = try #require(vm.quickCaptureTask(title: "Review"))
         let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now, duration: 5400))
-        let item = WorkspaceCalendarItem.timeBlock(block)
+        let plan = WorkspaceCalendarItem.timeBlock(block)
+        let liveStart = block.startDate.addingTimeInterval(1500)
         var timer = WorkspaceFocusBlockItem(id: UUID(), listId: task.listId, taskId: task.id,
-                                            title: task.title, startDate: dates.now.addingTimeInterval(1500),
-                                            endDate: dates.now.addingTimeInterval(3000), isActive: true, notes: nil)
-        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 180, height: 1440))
-        func width(_ items: [WorkspaceCalendarItem]) throws -> CGFloat {
+            title: task.title, startDate: liveStart, endDate: liveStart.addingTimeInterval(2), isActive: true, notes: nil)
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 240, height: 1440))
+        func show(_ items: [WorkspaceCalendarItem]) {
             canvas.configure(days: [dates.now], items: items, calendar: dates.calendar, weights: [1])
-            return try #require(canvas.frame(forItemId: item.id)).width
         }
-        let original = try width([item])
-        #expect(try width([item, .focusSession(timer)]) == original)
-        timer.isActive = false
-        #expect(try width([item, .focusSession(timer)]) < original)
-        timer.isActive = true
-        timer.taskId = UUID()
-        #expect(try width([item, .focusSession(timer)]) < original)
+        show([plan])
+        let full = try #require(canvas.frame(forItemId: plan.id))
+        show([plan, .focusSession(timer)])
+        let blue = try #require(canvas.frame(forItemId: plan.id))
+        let greenItem = WorkspaceCalendarItem.focusSession(timer)
+        let green = try #require(canvas.frame(forItemId: greenItem.id))
+        let day = dates.calendar.startOfDay(for: liveStart)
+        #expect(blue.width < full.width)
+        #expect(blue.maxX < green.minX)
+        #expect(green.width == blue.width)
+        #expect(green.minY == TimelineLayout.yOffset(for: liveStart, dayStart: day, calendar: dates.calendar) + 1)
+        #expect(green.height >= 28 && TimelineLayout.showsFocusCardText(green))
+        #expect(canvas.hitTestItem(at: .init(x: green.midX, y: green.midY))?.item.id == greenItem.id)
+        #expect(canvas.renderedItems.values.filter(\.isActiveFocus).count == 1)
+
+        // Free/unlinked focus uses the same independent right lane when it
+        // overlaps a plan, but receives the normal whole width on its own.
+        timer.taskId = nil
+        show([plan, .focusSession(timer)])
+        let freeBlue = try #require(canvas.frame(forItemId: plan.id))
+        let freeGreen = try #require(canvas.frame(forItemId: greenItem.id))
+        #expect(freeBlue.maxX < freeGreen.minX)
+        show([.focusSession(timer)])
+        #expect(try #require(canvas.frame(forItemId: greenItem.id)).width == full.width)
+
         timer.taskId = task.id
-        timer.startDate = block.endDate
-        timer.endDate = block.endDate.addingTimeInterval(1500)
-        #expect(TimelineLayout.linkedTimer(in: [item, .focusSession(timer)]) == nil)
+        timer.startDate = block.endDate.addingTimeInterval(1800)
+        timer.endDate = timer.startDate.addingTimeInterval(1500)
+        show([plan, .focusSession(timer)])
+        #expect(canvas.frame(forItemId: plan.id) == full)
+        #expect(try #require(canvas.frame(forItemId: greenItem.id)).width == full.width)
     }
 
     @Test func quickCaptureAndMultipleTimeBlocksPerTask() throws {
@@ -881,16 +900,20 @@ struct WorkspaceViewModelTests {
 
         let shortSession = FocusSession.make(
             taskTitle: "Mis-tap",
-            start: dateProvider.now,
-            end: dateProvider.now.addingTimeInterval(20)
+            start: dateProvider.now.addingTimeInterval(-20),
+            end: dateProvider.now
         )
         let validSession = FocusSession.make(
             taskTitle: "Deep Work",
-            start: dateProvider.now.addingTimeInterval(300),
-            end: dateProvider.now.addingTimeInterval(1500)
+            start: dateProvider.now.addingTimeInterval(-1500),
+            end: dateProvider.now.addingTimeInterval(-300)
         )
         try focusStore.create(shortSession)
         try focusStore.create(validSession)
+        let future = try focusStore.create(.make(
+            taskTitle: "Future Record", start: dateProvider.now.addingTimeInterval(60),
+            end: dateProvider.now.addingTimeInterval(180)
+        ))
 
         var timelineItems: [WorkspaceCalendarItem] = []
         let loaded = expectation(description: "focus items loaded")
@@ -904,6 +927,7 @@ struct WorkspaceViewModelTests {
         await fulfillment(of: [loaded])
 
         #expect(!timelineItems.contains(where: { $0.rawUUID == shortSession.id }))
+        #expect(!timelineItems.contains(where: { $0.rawUUID == future.id }))
         let focusItem = try #require(timelineItems.first { $0.rawUUID == validSession.id })
 
         vm.deleteCalendarItem(focusItem)

@@ -31,7 +31,12 @@ final class FocusStore: FocusStoring, FocusRecording {
         let errors = writeErrorsSubject
         let initial = (try? observableStore.allFocusSessions().map(\.asFocusSession)) ?? []
         let lastGood = BehaviorSubject(value: initial)
-        self.sessions = observableStore.changeObservable
+        // The typed notification arrives after the transaction commits.
+        // Follow only focus edits rather than waiting for the generic async
+        // UI refresh: a paused card and its saved row can then hand off together.
+        self.sessions = observableStore.typedChanges
+            .filter { $0.contains(.focusSessions) }
+            .map { _ in () }
             .startWith(())
             .map { _ -> [FocusSession] in
                 do {
@@ -39,7 +44,7 @@ final class FocusStore: FocusStoring, FocusRecording {
                     lastGood.onNext(snapshot)
                     return snapshot
                 } catch {
-                    NSLog("Margin focus session write failed: %@", error.localizedDescription)
+                    NSLog("Margin focus session read failed: %@", error.localizedDescription)
                     errors.onNext(error)
                     return (try? lastGood.value()) ?? []
                 }
@@ -69,7 +74,7 @@ final class FocusStore: FocusStoring, FocusRecording {
     func create(_ session: FocusSession) throws -> FocusSession {
         let local = LocalFocusSession(
             id: session.id,
-            groupId: session.id,
+            groupId: session.groupId ?? session.id,
             taskId: session.taskId,
             listId: session.listId,
             taskTitle: session.taskTitle,
@@ -133,7 +138,8 @@ final class FocusStore: FocusStoring, FocusRecording {
             createdAt: date,
             updatedAt: date
         )
-        try performWrite { try store.createFocusSession(segment) }
+        // The timer presents command errors so one failure does not open two alerts.
+        try store.createFocusSession(segment)
         return groupId
     }
 
@@ -141,26 +147,24 @@ final class FocusStore: FocusStoring, FocusRecording {
         try closeOpenSegment(groupId: sessionId, at: date)
     }
 
-    func resume(sessionId: UUID, at date: Date) throws {
-        guard let template = try lastSegment(groupId: sessionId) else { return }
-        let segment = LocalFocusSession(
-            groupId: sessionId,
-            taskId: template.taskId,
-            listId: template.listId,
-            taskTitle: template.taskTitle,
-            startDate: date,
-            endDate: date,
-            source: template.source,
-            createdAt: date,
-            updatedAt: date
-        )
-        try performWrite {
-            try store.mutate(changes: .focusSessions) {
-                let existing = try store.focusSessions(groupId: sessionId)
-                guard existing.contains(where: { $0.id == template.id }),
-                      !existing.contains(where: { $0.endDate == $0.startDate }) else { return }
-                try store.createFocusSession(segment)
+    func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget? = nil) throws {
+        try store.mutate(changes: .focusSessions) {
+            let existing = try store.focusSessions(groupId: sessionId)
+            guard !existing.contains(where: { $0.endDate == $0.startDate }) else {
+                throw FocusRecordingError.unsavedSegment
             }
+            let previous = existing.last
+            guard target != nil || previous != nil else { throw LocalStoreError.missingRecord }
+            // Keep the running timer's starting target, including intentional nils.
+            let identity = target ?? FocusRecordingTarget(
+                taskId: previous?.taskId, listId: previous?.listId, taskTitle: previous?.taskTitle
+            )
+            let segment = LocalFocusSession(
+                groupId: sessionId, taskId: identity.taskId, listId: identity.listId,
+                taskTitle: identity.taskTitle, startDate: date, endDate: date,
+                source: previous?.source ?? .pomodoro, createdAt: date, updatedAt: date
+            )
+            try store.createFocusSession(segment)
         }
     }
 
@@ -194,25 +198,23 @@ final class FocusStore: FocusStoring, FocusRecording {
 
     // MARK: - Segment helpers
 
-    private func lastSegment(groupId: UUID) throws -> LocalFocusSession? {
-        try performWrite { try store.focusSessions(groupId: groupId).max { $0.startDate < $1.startDate } }
-    }
-
     private func closeOpenSegment(groupId: UUID, at date: Date) throws {
-        try performWrite {
-            try store.mutate(changes: .focusSessions) {
-                guard let open = try store.focusSessions(groupId: groupId)
-                    .filter({ $0.endDate == $0.startDate })
-                    .max(by: { $0.startDate < $1.startDate }) else { return }
-                let end = max(open.startDate, date)
-                if end > open.startDate {
-                    var updated = open
-                    updated.endDate = end
-                    updated.updatedAt = date
-                    try store.updateFocusSession(updated)
-                } else {
-                    try store.deleteFocusSession(id: open.id)
-                }
+        try store.mutate(changes: .focusSessions) {
+            guard let open = try store.focusSessions(groupId: groupId)
+                .last(where: { $0.endDate == $0.startDate }) else { throw LocalStoreError.missingRecord }
+            let end = max(open.startDate, date)
+            let elapsed = end.timeIntervalSince(open.startDate)
+            let shouldKeep = open.source == .pomodoro
+                ? FocusTimeAccounting.retainsNewPomodoroSegment(elapsed) : elapsed > 0
+            // Only the zero-length open placeholder can be discarded here.
+            // Earlier closed fragments and legacy history are never re-tested.
+            if shouldKeep {
+                var updated = open
+                updated.endDate = end
+                updated.updatedAt = date
+                try store.updateFocusSession(updated)
+            } else {
+                try store.deleteFocusSession(id: open.id)
             }
         }
     }

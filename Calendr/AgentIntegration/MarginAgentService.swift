@@ -1496,7 +1496,8 @@ extension MarginAgentService {
     private func analytics(_ params: [String: JSONValue], report: Bool) throws -> AgentDispatchResult {
         let periodRaw = try optionalString(params, "period") ?? "week"
         guard let period = AnalyticsPeriod(rawValue: periodRaw) else { throw invalid("period must be day, week, or month") }
-        let selected = try optionalDate(params, "date") ?? dateProvider.now
+        let now = dateProvider.now
+        let selected = try optionalDate(params, "date") ?? now
         let filterId = try optionalUUID(params, "listId")
         let calendar = dateProvider.calendar
         let collections = try localWorkspaceStore.collectionSnapshot()
@@ -1516,11 +1517,19 @@ extension MarginAgentService {
             )
         }
         let sessions = try focusStore.allSessions()
-        let snapshot = TimeAnalyticsService.makeSnapshot(
-            period: period, selected: selected, filterId: filterId,
-            sessions: sessions, blocks: blocks, lists: lists,
-            now: dateProvider.now, calendar: calendar
-        )
+        let taskLists = Set(collections.filter { $0.kind == .taskList }.map(\.id))
+        func makeSnapshot(includeCompletedEstimates: Bool) -> AnalyticsSnapshot {
+            let categories = includeCompletedEstimates ? lists : lists.filter { taskLists.contains($0.id) }
+            return TimeAnalyticsService.makeSnapshot(
+                period: period, selected: selected, filterId: filterId,
+                sessions: sessions, blocks: blocks, lists: categories,
+                now: now, calendar: calendar, includeCompletedEstimates: includeCompletedEstimates
+            )
+        }
+        // Keep inferred completed-block coverage for clients of the original
+        // fields. The new actual fields match the Workspace's recorded focus.
+        let snapshot = makeSnapshot(includeCompletedEstimates: true)
+        let actual = makeSnapshot(includeCompletedEstimates: false)
         var data: [String: JSONValue] = [
             "period": .string(snapshot.period.rawValue),
             "range": .object(["start": .string(AgentDateCodec.string(from: snapshot.range.start)),
@@ -1528,6 +1537,10 @@ extension MarginAgentService {
             "effectiveSeconds": .double(snapshot.effectiveSeconds),
             "plannedSeconds": .double(snapshot.plannedSeconds),
             "dailyAverageSeconds": .double(snapshot.dailyAverageSeconds),
+            "actualFocusSeconds": .double(actual.effectiveSeconds),
+            "actualFocusDailyAverageSeconds": .double(actual.dailyAverageSeconds),
+            "actualFocusDistribution": try jsonArray(actual.distribution.map(AgentAnalyticsCategoryTotal.init)),
+            "completedPlannedSeconds": .double(actual.completedPlannedSeconds),
             "plannedAverageSeconds": .double(snapshot.plannedAverageSeconds),
             "plannedTaskCount": .int(snapshot.plannedTaskCount),
             "completionRatio": .double(snapshot.plannedSeconds > 0
@@ -1538,9 +1551,14 @@ extension MarginAgentService {
         if report {
             data["trend"] = try jsonArray(snapshot.trend.map(AgentAnalyticsTrendPoint.init))
             data["daily"] = try json(AgentAnalyticsDailyDetail(snapshot.daily))
+            data["actualFocusTrend"] = try jsonArray(actual.trend.map(AgentAnalyticsTrendPoint.init))
+            data["actualFocusDaily"] = try json(AgentAnalyticsDailyDetail(actual.daily))
             data["plannedDaily"] = try json(AgentAnalyticsDailyDetail(snapshot.plannedDaily))
             let sessionsInRange = sessions.filter {
-                $0.endDate > snapshot.range.start && $0.startDate < snapshot.range.end
+                // Do not list an unclosed timer row as completed history.
+                let observedEnd = min($0.endDate, now)
+                return observedEnd > $0.startDate && observedEnd > snapshot.range.start
+                    && $0.startDate < snapshot.range.end
             }
             data["focusSessions"] = try jsonArray(sessionsInRange.map(AgentFocusSessionDTO.init))
             data["freeSlots"] = try jsonArray(freeSlots(in: snapshot.range, calendar: calendar,

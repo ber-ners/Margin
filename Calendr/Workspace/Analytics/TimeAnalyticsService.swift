@@ -12,18 +12,19 @@ import RxSwift
 
 final class TimeAnalyticsService: TimeAnalyticsProviding {
 
-    /// Segments shorter than a minute are timer mis-taps, not real focus.
-    static let minimumFocusSeconds: TimeInterval = 60
-
     let snapshot: Observable<AnalyticsSnapshot>
     let period: Observable<AnalyticsPeriod>
     let selectedDate: Observable<Date>
     let filterCategoryId: Observable<UUID?>
     let bottomMode: Observable<AnalyticsBottomMode>
 
-    private let periodSubject = BehaviorSubject<AnalyticsPeriod>(value: .week)
-    private let selectedDateSubject: BehaviorSubject<Date>
-    private let filterSubject = BehaviorSubject<UUID?>(value: nil)
+    private struct Selection: Equatable {
+        var period: AnalyticsPeriod
+        var date: Date
+        var category: UUID?
+    }
+
+    private let selection: BehaviorSubject<Selection>
     private let bottomModeSubject = BehaviorSubject<AnalyticsBottomMode>(value: .heatmap)
 
     private let refreshSubject = PublishSubject<Void>()
@@ -40,19 +41,17 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         self.focusStore = focusStore
         self.dataProvider = dataProvider
         self.dateProvider = dateProvider
-        self.selectedDateSubject = BehaviorSubject(
-            value: dateProvider.calendar.startOfDay(for: dateProvider.now)
-        )
+        self.selection = BehaviorSubject(value: Selection(
+            period: .week, date: dateProvider.calendar.startOfDay(for: dateProvider.now)
+        ))
 
-        period = periodSubject.asObservable()
-        selectedDate = selectedDateSubject.asObservable()
-        filterCategoryId = filterSubject.asObservable()
+        period = selection.map(\.period).distinctUntilChanged()
+        selectedDate = selection.map(\.date).distinctUntilChanged()
+        filterCategoryId = selection.map(\.category).distinctUntilChanged()
         bottomMode = bottomModeSubject.asObservable()
 
-        let state = Observable.combineLatest(
-            periodSubject.distinctUntilChanged(), selectedDateSubject.distinctUntilChanged(),
-            filterSubject.distinctUntilChanged(), refreshSubject.startWith(())
-        )
+        let state = Observable.combineLatest(selection.distinctUntilChanged(), refreshSubject.startWith(()))
+            .map { value, _ in value }
         let calendar = dateProvider.calendarUpdated.startWith(dateProvider.calendar)
 
         snapshot = Observable.combineLatest(
@@ -64,9 +63,9 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         )
         .map { [dateProvider] state, sessions, blocks, lists, cal in
             Self.makeSnapshot(
-                period: state.0,
-                selected: state.1,
-                filterId: state.2,
+                period: state.period,
+                selected: state.date,
+                filterId: state.category,
                 sessions: sessions,
                 blocks: blocks,
                 lists: lists,
@@ -81,25 +80,35 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
 
     // MARK: - TimeAnalyticsProviding
 
-    func setPeriod(_ period: AnalyticsPeriod) { periodSubject.onNext(period) }
+    private func changeSelection(_ update: (inout Selection) -> Void) {
+        guard var value = try? selection.value() else { return }
+        update(&value)
+        selection.onNext(value)
+    }
+
+    func setPeriod(_ period: AnalyticsPeriod) { changeSelection { $0.period = period } }
 
     func refreshTime() { refreshSubject.onNext(()) }
 
     func selectDate(_ date: Date) {
-        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: date))
+        changeSelection { $0.date = dateProvider.calendar.startOfDay(for: date) }
     }
 
     func stepDay(_ delta: Int) {
-        let current = (try? selectedDateSubject.value()) ?? dateProvider.now
+        let current = (try? selection.value().date) ?? dateProvider.now
         guard let next = dateProvider.calendar.date(byAdding: .day, value: delta, to: current) else { return }
         selectDate(next)
     }
 
-    func goToday() {
-        selectedDateSubject.onNext(dateProvider.calendar.startOfDay(for: dateProvider.now))
-    }
+    func goToday() { selectDate(dateProvider.now) }
 
-    func selectCategory(_ id: UUID?) { filterSubject.onNext(id) }
+    func selectCategory(_ id: UUID?) { changeSelection { $0.category = id } }
+
+    func openFocus(period: AnalyticsPeriod) {
+        let today = dateProvider.calendar.startOfDay(for: dateProvider.now)
+        // One value: no intermediate "today but with yesterday's filter" redraw.
+        selection.onNext(Selection(period: period, date: today))
+    }
 
     func setBottomMode(_ mode: AnalyticsBottomMode) { bottomModeSubject.onNext(mode) }
 
@@ -121,7 +130,8 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         blocks: [WorkspaceTimeBlockItem],
         lists: [WorkspaceListItem],
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        includeCompletedEstimates: Bool = false
     ) -> AnalyticsSnapshot {
         let range = self.range(for: period, selected: selected, calendar: calendar)
         let selectedDay = calendar.startOfDay(for: selected)
@@ -130,54 +140,44 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         let start = min(range.start, heatStart)
         let end = max(range.end, heatEnd)
         let blocks = blocks.filter { $0.endDate > start && $0.startDate < end }
-        // Discard mis-taps before matching real sessions to completed work.
-        // Include the entire span of a completed block crossing the window edge
-        // when checking whether it has already been recorded.
-        let completedBlocks = blocks.filter(\.isCompleted)
-        let matchStart = min(start, completedBlocks.map(\.startDate).min() ?? start)
-        let matchEnd = max(end, completedBlocks.map(\.endDate).max() ?? end)
-        let recorded = sessions.filter {
-            $0.endDate > matchStart && $0.startDate < matchEnd && $0.duration >= minimumFocusSeconds
-        }
-        let completed = completedTaskSessions(blocks: completedBlocks, sessions: recorded, now: now)
-        // Clip completed-task intervals by any recorded focus, rather than
-        // discarding an entire task because a short Pomodoro overlapped it.
-        let clipped = unionIntervals(subtractIntervals(completed, covering: recorded))
-            .filter { $0.duration >= minimumFocusSeconds }
-        let sessions = recorded + clipped
         let categories = self.categories(from: lists)
         let byId = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
 
-        func matches(_ listId: UUID?) -> Bool {
-            guard let filterId else { return true }
-            return (listId.flatMap { byId[$0] } ?? .uncategorized).id == filterId
+        func categoryID(_ listID: UUID?) -> UUID {
+            listID.flatMap { byId[$0]?.id } ?? AnalyticsCategory.uncategorized.id
+        }
+        func matches(_ listID: UUID?) -> Bool {
+            filterId.map { $0 == categoryID(listID) } ?? true
         }
 
-        func category(of session: FocusSession) -> AnalyticsCategory {
-            guard let id = session.listId, let match = byId[id] else { return .uncategorized }
-            return match
+        let recorded = FocusTimeAccounting.recorded(sessions, before: now, in: DateInterval(start: start, end: end))
+        // The legacy Agent API can still opt in to inferred time. The UI and
+        // Dock never treat checking off a plan as a measurement.
+        let estimates = includeCompletedEstimates ? completedTaskEstimates(blocks: blocks, now: now) : []
+        let focusSlices = FocusTimeAccounting.slices(recorded: recorded, estimates: estimates, categoryID: categoryID)
+
+        func totals(from lower: Date, to upper: Date) -> [UUID: TimeInterval] {
+            var result: [UUID: TimeInterval] = [:]
+            for slice in focusSlices where slice.start < upper && slice.end > lower {
+                let perList = slice.secondsPerShare(from: lower, to: upper)
+                for share in slice.shares where filterId == nil || share.categoryID == filterId {
+                    result[share.categoryID, default: 0] += perList
+                }
+            }
+            return result
         }
 
-        let inRange = sessions.filter { $0.endDate > range.start && $0.startDate < range.end }
-        let relevant = inRange.filter { matches($0.listId) }
         let filteredBlocks = blocks.filter { matches($0.listId) }
         let plannedBlocks = filteredBlocks.filter { $0.endDate > range.start && $0.startDate < range.end }
 
-        // Core totals use the same range-clipped overlap as the trend buckets,
-        // so a single snapshot never reports a headline number that disagrees
-        // with the sum of its own buckets.
-        let effective = relevant.reduce(0) {
-            $0 + overlap($1.startDate, $1.endDate, range.start, range.end)
-        }
+        // Every chart uses the same normalized wall-clock slices and distinct
+        // list shares. Filtering shows a list's share rather than re-counting
+        // the same clock time for each list independently.
+        let distributionTotals = totals(from: range.start, to: range.end)
+        let effective = distributionTotals.values.reduce(0, +)
         let dayCount = max(1, calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 1)
         let average = effective / Double(dayCount)
 
-        var distributionTotals: [UUID: TimeInterval] = [:]
-        for session in relevant {
-            distributionTotals[category(of: session).id, default: 0] += overlap(
-                session.startDate, session.endDate, range.start, range.end
-            )
-        }
         let distribution = categories.compactMap { category -> AnalyticsCategoryTotal? in
             guard let seconds = distributionTotals[category.id], seconds > 0 else { return nil }
             return AnalyticsCategoryTotal(
@@ -186,16 +186,11 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 ratio: effective > 0 ? seconds / effective : 0
             )
         }
-        .sorted { $0.seconds > $1.seconds }
+        .sorted { $0.seconds == $1.seconds ? $0.id.uuidString < $1.id.uuidString : $0.seconds > $1.seconds }
 
         let trend = buckets(for: period, range: range, calendar: calendar).map { bucket in
-            let segments = relevant.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
-            var perCategory: [UUID: TimeInterval] = [:]
-            for session in segments {
-                perCategory[category(of: session).id, default: 0] += overlap(
-                    session.startDate, session.endDate, bucket.start, bucket.end
-                )
-            }
+            let perCategory = totals(from: bucket.start, to: bucket.end)
+            let pointTotal = perCategory.values.reduce(0, +)
             let scheduled = plannedBlocks.filter { $0.endDate > bucket.start && $0.startDate < bucket.end }
             let plan = plannedTime(from: bucket.start, to: bucket.end, blocks: scheduled, categories: byId)
             let plannedItems = scheduled
@@ -225,9 +220,6 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 plannedItems: plannedItems,
                 effectiveByCategory: categories.compactMap { category in
                     guard let seconds = perCategory[category.id], seconds > 0 else { return nil }
-                    let pointTotal = segments.reduce(0) {
-                        $0 + overlap($1.startDate, $1.endDate, bucket.start, bucket.end)
-                    }
                     return AnalyticsCategoryTotal(
                         category: category,
                         seconds: seconds,
@@ -255,12 +247,13 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
                 cursor = interval.end
             }
         }
-        for session in sessions where matches(session.listId) {
-            let id = category(of: session).id
-            visitHours(from: session.startDate, to: session.endDate) { hour, index in
-                let seconds = overlap(session.startDate, session.endDate, hour.start, hour.end)
-                focusHours.add(seconds, category: id, at: index)
-                focusHours.addTitle(session.taskTitle, at: index)
+        for slice in focusSlices {
+            visitHours(from: slice.start, to: slice.end) { hour, index in
+                let seconds = slice.secondsPerShare(from: hour.start, to: hour.end)
+                for share in slice.shares where filterId == nil || share.categoryID == filterId {
+                    focusHours.add(seconds, category: share.categoryID, at: index)
+                    for title in share.titles { focusHours.addTitle(title, at: index) }
+                }
             }
         }
         for block in filteredBlocks {
@@ -295,7 +288,10 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             plannedHeatmap: schedule.heatmap,
             plannedDaily: schedule.daily,
             plannedAverageSeconds: planned / Double(dayCount),
-            plannedTaskCount: Set(plannedBlocks.map(\.taskId)).count
+            plannedTaskCount: Set(plannedBlocks.map(\.taskId)).count,
+            completedPlannedSeconds: plannedTime(
+                from: range.start, to: range.end, blocks: plannedBlocks.filter(\.isCompleted), categories: byId
+            ).total
         )
     }
 
@@ -336,82 +332,19 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         }
     }
 
-    /// Completed scheduled tasks count as effective time even when no Pomodoro
-    /// ran. They are derived on the fly (never persisted), clipped to `now`, and
-    /// skipped when a real focus session for the same task already covers them,
-    /// so the same work is not counted twice.
-    private static func completedTaskSessions(
-        blocks: [WorkspaceTimeBlockItem], sessions: [FocusSession], now: Date
+    /// Inferred coverage for backward compatibility with Agent API clients.
+    /// Not stored and never included in the workbench's recorded focus.
+    private static func completedTaskEstimates(
+        blocks: [WorkspaceTimeBlockItem], now: Date
     ) -> [FocusSession] {
-        guard !blocks.isEmpty else { return [] }
-        return blocks.compactMap { block in
+        blocks.compactMap { block in
             let end = min(block.endDate, now)
-            guard end > block.startDate else { return nil }
+            guard block.isCompleted, end > block.startDate else { return nil }
             return FocusSession(
                 id: block.id, taskId: block.taskId, listId: block.listId,
                 taskTitle: block.title, startDate: block.startDate, endDate: end,
                 source: .manual, createdAt: block.startDate, updatedAt: block.startDate
             )
-        }
-    }
-
-    /// Subtract focus intervals from derived completed-task intervals.
-    /// Collapse overlapping derived intervals so simultaneous scheduled work
-    /// is counted once. Recorded focus is kept separate to preserve its own
-    /// list attribution.
-    private static func unionIntervals(_ intervals: [FocusSession]) -> [FocusSession] {
-        guard let first = intervals.max(by: { $0.startDate < $1.startDate }) else { return [] }
-        var merged: [FocusSession] = []
-        var current = first
-        for interval in intervals.sorted(by: { $0.startDate < $1.startDate }).dropFirst() {
-            if interval.startDate <= current.endDate {
-                current.endDate = max(current.endDate, interval.endDate)
-            } else {
-                merged.append(current)
-                current = interval
-            }
-        }
-        merged.append(current)
-        return merged
-    }
-
-    private static func subtractIntervals(
-        _ intervals: [FocusSession], covering sessions: [FocusSession]
-    ) -> [FocusSession] {
-        let merged: [(Date, Date)] = {
-            guard let first = sessions.max(by: { $0.startDate < $1.startDate }) else { return [] }
-            var result: [(Date, Date)] = []
-            var current = (first.startDate, first.endDate)
-            for session in sessions.sorted(by: { $0.startDate < $1.startDate }).dropFirst() {
-                if session.startDate <= current.1 {
-                    current.1 = max(current.1, session.endDate)
-                } else {
-                    result.append(current)
-                    current = (session.startDate, session.endDate)
-                }
-            }
-            result.append(current)
-            return result
-        }()
-        return intervals.flatMap { interval -> [FocusSession] in
-            var pieces: [(Date, Date)] = [(interval.startDate, interval.endDate)]
-            for cover in merged where cover.1 > interval.startDate && cover.0 < interval.endDate {
-                pieces = pieces.flatMap { start, end -> [(Date, Date)] in
-                    guard cover.1 > start, cover.0 < end else { return [(start, end)] }
-                    var remaining: [(Date, Date)] = []
-                    if start < cover.0 { remaining.append((start, cover.0)) }
-                    if cover.1 < end { remaining.append((cover.1, end)) }
-                    return remaining
-                }
-            }
-            return pieces.compactMap { start, end in
-                guard end > start else { return nil }
-                var result = interval
-                result.id = UUID()
-                result.startDate = start
-                result.endDate = end
-                return result
-            }
         }
     }
 
@@ -458,7 +391,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             + [.uncategorized]
     }
 
-    private static func range(
+    static func range(
         for period: AnalyticsPeriod, selected: Date, calendar: Calendar
     ) -> DateInterval {
         let day = calendar.startOfDay(for: selected)

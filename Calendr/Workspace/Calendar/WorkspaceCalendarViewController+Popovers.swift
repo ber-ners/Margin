@@ -86,7 +86,7 @@ final class CalendarItemInspectorViewController: NSViewController {
         let headerRow: NSView
         if item.isFocusSession {
             let range = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
-            let duration = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
+            let duration = WorkspaceViewModel.formattedRecordedFocusDuration(item.endDate.timeIntervalSince(item.startDate))
             let timeLabel = NSTextField(labelWithString: "\(range) · \(duration)")
             timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             timeLabel.textColor = .secondaryLabelColor

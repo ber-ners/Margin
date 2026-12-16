@@ -263,8 +263,28 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         RunLoop.main.add(timer!, forMode: .common)
     }
 
+    func openFocus(period: AnalyticsPeriod) {
+        metric = .focus
+        highlightHour = nil
+        provider.openFocus(period: period)
+        render(animated: false)
+    }
+
+    func setPaneVisible(_ visible: Bool) {
+        if visible {
+            startTimer()
+            refreshTime()
+        } else {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
     func refreshTime() {
         provider.refreshTime()
+        // The latest snapshot may already have arrived while hidden. The
+        // provider won't emit it again when an identical refresh is deduped.
+        render(animated: false)
     }
 
     // MARK: - Rendering

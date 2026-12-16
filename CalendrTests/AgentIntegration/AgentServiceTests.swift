@@ -833,6 +833,8 @@ extension AgentServiceTests {
 extension AgentServiceTests {
     @Test func analyticsParityAndFreeSlots() throws {
         let h = try Harness()
+        let now = Date.make(year: 2026, month: 6, day: 17, hour: 9)
+        h.dateProvider.now = now
         let day = Date.make(year: 2026, month: 6, day: 15)
         let laterDay = Date.make(year: 2026, month: 6, day: 16)
         let task = try h.store.createTask(title: "Focused work")
@@ -856,9 +858,14 @@ extension AgentServiceTests {
             taskId: task.id, listId: listID, taskTitle: task.title,
             start: Date.make(year: 2026, month: 6, day: 15, hour: 9, minute: 30),
             end: Date.make(year: 2026, month: 6, day: 15, hour: 10, minute: 30),
-            now: Self.now
+            now: now
         )
         _ = try h.focusStore.create(session)
+        // Running intervals are stored as zero-length placeholders and must
+        // not show up as completed records in the same week's CLI report.
+        let unclosedGroup = try h.focusStore.start(
+            taskId: task.id, listId: listID, taskTitle: task.title, at: now.addingTimeInterval(-60)
+        )
 
         let collections = try h.store.collectionSnapshot()
         let lists = collections.map {
@@ -876,11 +883,21 @@ extension AgentServiceTests {
             )
         }
         let sessions = try h.focusStore.allSessions()
+        #expect(sessions.contains { $0.groupId == unclosedGroup && $0.duration == 0 })
         let calendar = h.dateProvider.calendar
         let snapshot = TimeAnalyticsService.makeSnapshot(
             period: .week, selected: day, filterId: nil, sessions: sessions,
-            blocks: blocks, lists: lists, now: Self.now, calendar: calendar
+            blocks: blocks, lists: lists, now: now, calendar: calendar, includeCompletedEstimates: true
         )
+        let actual = TimeAnalyticsService.makeSnapshot(
+            period: .week, selected: day, filterId: nil, sessions: sessions,
+            blocks: blocks, lists: lists, now: now, calendar: calendar
+        )
+
+        // The completed Tuesday block was not timed; only the Monday session is actual.
+        #expect(snapshot.effectiveSeconds == 7_200)
+        #expect(actual.effectiveSeconds == 3_600)
+        #expect(actual.completedPlannedSeconds == 3_600)
 
         let params = ["period": JSONValue.string("week"), "date": Self.iso("2026-06-15")]
         let summary = try Self.object(try h.service.handle(method: "analytics.summary", params: params))
@@ -888,6 +905,12 @@ extension AgentServiceTests {
         #expect(summary["plannedSeconds"]?.doubleValue == snapshot.plannedSeconds)
         #expect(summary["plannedTaskCount"]?.intValue == snapshot.plannedTaskCount)
         #expect(summary["dailyAverageSeconds"]?.doubleValue == snapshot.dailyAverageSeconds)
+        #expect(summary["actualFocusSeconds"]?.doubleValue == actual.effectiveSeconds)
+        #expect(summary["actualFocusDailyAverageSeconds"]?.doubleValue == actual.dailyAverageSeconds)
+        #expect(summary["completedPlannedSeconds"]?.doubleValue == actual.completedPlannedSeconds)
+        let recordedCategory = try #require(summary["actualFocusDistribution"]?.arrayValue?.first?.objectValue)
+        #expect(recordedCategory["categoryId"]?.stringValue == listID.uuidString)
+        #expect(recordedCategory["seconds"]?.doubleValue == 3_600)
         #expect(summary["plannedAverageSeconds"]?.doubleValue == snapshot.plannedAverageSeconds)
         #expect(summary["range"]?.objectValue?["start"]?.stringValue == AgentDateCodec.string(from: snapshot.range.start))
 
@@ -895,8 +918,14 @@ extension AgentServiceTests {
         #expect(report["effectiveSeconds"]?.doubleValue == snapshot.effectiveSeconds)
         #expect(report["plannedSeconds"]?.doubleValue == snapshot.plannedSeconds)
         #expect(report["plannedTaskCount"]?.intValue == snapshot.plannedTaskCount)
+        #expect(report["actualFocusSeconds"]?.doubleValue == actual.effectiveSeconds)
+        let reportedTrend = try #require(report["actualFocusTrend"]?.arrayValue)
+        #expect(reportedTrend.compactMap { $0.objectValue?["effectiveSeconds"]?.doubleValue }.reduce(0, +) == 3_600)
+        let legacyTrend = try #require(report["trend"]?.arrayValue)
+        #expect(legacyTrend.compactMap { $0.objectValue?["effectiveSeconds"]?.doubleValue }.reduce(0, +) == 7_200)
         let reportedSessions = try #require(report["focusSessions"]?.arrayValue)
         #expect(reportedSessions.count == 1)
+        #expect(reportedSessions.first?.objectValue?["id"]?.stringValue == session.id.uuidString)
         let freeSlots = try #require(report["freeSlots"]?.arrayValue)
         #expect(!freeSlots.isEmpty)
         var parser = ISO8601DateFormatter()
@@ -915,6 +944,22 @@ extension AgentServiceTests {
         // For a single-day report the entire free window is inside that day.
         let dayReportParams = ["period": JSONValue.string("day"), "date": Self.iso("2026-06-16")]
         let dayReport = try Self.object(try h.service.handle(method: "analytics.report", params: dayReportParams))
+        #expect(dayReport["daily"]?.objectValue?["totalSeconds"]?.doubleValue == 3_600)
+        #expect(dayReport["actualFocusDaily"]?.objectValue?["totalSeconds"]?.doubleValue == 0)
+        let calendarCollection = try #require(h.store.collectionSnapshot().first { $0.kind == .calendar })
+        try h.focusStore.create(.make(
+            listId: calendarCollection.id, taskTitle: "Calendar focus",
+            start: .make(year: 2026, month: 6, day: 16, hour: 17),
+            end: .make(year: 2026, month: 6, day: 16, hour: 17, minute: 10)
+        ))
+        let calendarFilter = dayReportParams.merging(["listId": .string(calendarCollection.id.uuidString)]) { _, value in value }
+        let calendarReport = try Self.object(try h.service.handle(method: "analytics.summary", params: calendarFilter))
+        #expect(calendarReport["effectiveSeconds"]?.doubleValue == 600)
+        #expect(calendarReport["actualFocusSeconds"]?.doubleValue == 0)
+        let unknownFilter = dayReportParams.merging(["listId": .string(AnalyticsCategory.uncategorized.id.uuidString)]) { _, value in value }
+        let unknownReport = try Self.object(try h.service.handle(method: "analytics.summary", params: unknownFilter))
+        #expect(unknownReport["actualFocusSeconds"]?.doubleValue == 600)
+
         let daySlots = try #require(dayReport["freeSlots"]?.arrayValue)
         #expect(daySlots.contains { slot in
             guard let text = slot.objectValue?["start"]?.stringValue,

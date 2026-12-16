@@ -40,6 +40,15 @@ extension TimelineCanvasView {
 
         let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight, calendar: calendar)
         drawHourGrid(isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
+        if bounds.height > TimelineLayout.totalHeight {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
+                .foregroundColor: MarginTheme.subtleText(isDark: isDark)
+            ]
+            let label = Strings.focusOverflow as NSString
+            label.draw(with: .init(x: 4, y: TimelineLayout.totalHeight + 4, width: TimelineLayout.rulerWidth - 8, height: 32),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+        }
         drawDayDividers(isDark: isDark, columnFrames: columnFrames)
         if let todayIndex, columnFrames.indices.contains(todayIndex) {
             drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
@@ -51,10 +60,8 @@ extension TimelineCanvasView {
         context?.translateBy(x: contentOffsetX, y: 0)
         context?.setAlpha(contentAlpha)
 
-        drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0))
-        if let linkedTimer {
-            drawTimerRail(linkedTimer, columns: columnFrames)
-        }
+        drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0),
+                  now: now, columnFrames: columnFrames)
         if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
             drawDragTime(preview, isDark: isDark)
         }
@@ -103,20 +110,6 @@ extension TimelineCanvasView {
             path.move(to: NSPoint(x: x + 0.5, y: 0))
             path.line(to: NSPoint(x: x + 0.5, y: bounds.height))
             path.stroke()
-        }
-    }
-
-    // Keep the entire interval visible, including overtime past the task or midnight.
-    private func drawTimerRail(_ timer: WorkspaceFocusBlockItem, columns: [CGRect]) {
-        for (index, date) in days.enumerated() where columns.indices.contains(index) {
-            let column = columns[index]
-            guard column.width >= 10, let day = calendar.dateInterval(of: .day, for: date),
-                  timer.startDate < day.end, timer.endDate > day.start else { continue }
-            let y = TimelineLayout.yOffset(for: max(timer.startDate, day.start), dayStart: day.start, calendar: calendar)
-            let end = TimelineLayout.yOffset(for: min(timer.endDate, day.end), dayStart: day.start, calendar: calendar)
-            let rail = CGRect(x: column.maxX - 7, y: y, width: 5, height: max(3, end - y))
-            MarginTheme.pomodoroGreen.setFill()
-            NSBezierPath(roundedRect: rail, xRadius: 2.5, yRadius: 2.5).fill()
         }
     }
 
@@ -172,13 +165,32 @@ extension TimelineCanvasView {
         }, completion: { [weak self] in self?.settling.removeAll() })
     }
 
-    private func drawItems(isDark: Bool, dirtyRect: CGRect) {
+    private func drawItems(isDark: Bool, dirtyRect: CGRect, now: Date, columnFrames: [CGRect]) {
         let previews = Set(dropPlan.map(\.id))
         for id in renderOrder {
-            guard let item = renderedItems[id], let rect = displayedFrames[id] else { continue }
+            guard let item = renderedItems[id], let rect = displayedFrames[id],
+                  TimelineLayout.canDrawCard(rect) else { continue }
+            let widthAlpha = item.isActiveFocus ? 1 : min(1, rect.width / 16)
             let sourceOpacity: CGFloat = item.id == sidebarDragID ? 0.35 : 1
-            let alpha = sourceOpacity * (displayedAlpha[id] ?? 1) * contentAlpha * min(1, rect.width / 16)
-            guard alpha > 0.01, rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset).intersects(dirtyRect) else { continue }
+            let alpha = sourceOpacity * (displayedAlpha[id] ?? 1) * contentAlpha * widthAlpha
+            guard alpha > 0.01 else { continue }
+            let focusAnchor: (y: CGFloat, column: CGRect)? = {
+                guard item.isFocusSession, let dayIndex = displayedDayIndex[id],
+                      days.indices.contains(dayIndex), columnFrames.indices.contains(dayIndex) else { return nil }
+                let dayStart = calendar.startOfDay(for: days[dayIndex])
+                let anchor = TimelineLayout.yOffset(for: max(item.startDate, dayStart), dayStart: dayStart, calendar: calendar)
+                return abs(rect.minY - anchor - 1) > 1 ? (anchor, columnFrames[dayIndex]) : nil
+            }()
+            let startMarker: CGRect? = focusAnchor.flatMap { anchor, dayColumn in
+                guard dayColumn.width >= 40 else { return nil }
+                // Keep the actual start inside the same gutter used by the
+                // layout; a narrow week's padding can be less than four.
+                let size = min(3, dayColumn.width * 0.05 - 0.5)
+                return CGRect(x: dayColumn.maxX - size - 0.25, y: max(0, anchor - size / 2),
+                              width: size, height: size)
+            }
+            let dirtyCard = rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset)
+            guard dirtyCard.intersects(dirtyRect) || startMarker?.intersects(dirtyRect) == true else { continue }
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
             defer { NSGraphicsContext.current?.cgContext.restoreGState() }
@@ -189,6 +201,40 @@ extension TimelineCanvasView {
                 rawAccent = listColors[item.listId] ?? NSColor.systemBlue
             }
             let accent = MarginTheme.readableAccent(rawAccent, isDark: isDark)
+            if let startMarker {
+                accent.setFill()
+                NSBezierPath(ovalIn: startMarker).fill()
+            }
+            if item.isFocusSession && rect.height >= 14 && (rect.height < 22 || rect.width < 48) {
+                // Keep a complete outlined card and its measured time even
+                // on narrow week columns; the timestamp is never inferred
+                // from the visual label's position.
+                let radius = min(7, rect.height / 2, rect.width / 2)
+                let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: item.id == hoveredItemId).setFill()
+                path.fill()
+                accent.withAlphaComponent(0.67).setStroke()
+                path.lineWidth = 1
+                path.addClip()
+                path.stroke()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: rect.width < 42 ? 8 : 9, weight: .medium),
+                    .foregroundColor: MarginTheme.primaryText(isDark: isDark)
+                ]
+                if let label = bestTimeLabel(for: item, now: now, maxWidth: rect.width - 2, attributes: attrs,
+                                             showsStart: focusAnchor != nil) {
+                    MarginTheme.drawGlyphCentered(label.text, attributes: attrs, centerX: rect.midX, centerY: rect.midY)
+                }
+                continue
+            }
+            if item.isFocusSession && !TimelineLayout.showsFocusCardText(rect) {
+                // A tiny but clickable mark instead of trying to fit a label
+                // bigger than the interval. Never clip/draw an empty path.
+                accent.setFill()
+                let radius = min(1.5, rect.width / 2, rect.height / 2)
+                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                continue
+            }
             let isPreview: Bool
             if case .timeBlock(let block) = item {
                 isPreview = previews.contains(block.id)
@@ -220,7 +266,7 @@ extension TimelineCanvasView {
                 NSGraphicsContext.restoreGraphicsState()
             }
             // Sidebar-style highlight: a soft accent halo that fades with the selection animator.
-            if selected > 0 {
+            if selected > 0 && !item.isFocusSession {
                 NSGraphicsContext.saveGraphicsState()
                 let glow = NSShadow()
                 glow.shadowColor = accent.withAlphaComponent(0.85 * selected)
@@ -288,7 +334,7 @@ extension TimelineCanvasView {
                 .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
             ]
 
-            let titleText = item.title as NSString
+            let titleText = (item.isActiveFocus ? Strings.focusNote : item.title) as NSString
             let noteY: CGFloat
             if !isSingleLine {
                 let titleTop = rect.minY + (rect.height >= 40 ? 5 : (rect.height >= 34 ? 3 : 1))
@@ -301,7 +347,8 @@ extension TimelineCanvasView {
                 let timeRect = Self.twoLineTimeRect(
                     in: rect, top: timeTop, height: isCompactTwoLine ? 12 : 14, completionRect: completionRect
                 )
-                if let timeLabel = bestTimeLabel(for: item, maxWidth: timeRect.width, attributes: timeAttrs) {
+                if let timeLabel = bestTimeLabel(for: item, now: now, maxWidth: timeRect.width, attributes: timeAttrs,
+                                                 showsStart: focusAnchor != nil) {
                     (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
                 }
                 noteY = rect.height >= 40 ? rect.minY + 37 : rect.maxY
@@ -313,7 +360,7 @@ extension TimelineCanvasView {
                 let titleMinimum: CGFloat = 12
                 let labelGap: CGFloat = 4
                 if lineWidth >= 28,
-                   let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth - titleMinimum - labelGap, attributes: timeAttrs) {
+                   let timeLabel = bestTimeLabel(for: item, now: now, maxWidth: lineWidth - titleMinimum - labelGap, attributes: timeAttrs) {
                     let titleWidth = lineWidth - timeLabel.width - labelGap
                     let titleRect = NSRect(x: textLeading, y: lineY, width: titleWidth, height: lineHeight)
                     titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
@@ -321,7 +368,7 @@ extension TimelineCanvasView {
                     let timeY = lineY + max(0, (lineHeight - 12) / 2)
                     let timeRect = NSRect(x: rightEdge - timeLabel.width, y: timeY, width: timeLabel.width, height: 12)
                     (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
-                } else if item.isFocusSession, let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth, attributes: timeAttrs) {
+                } else if item.isFocusSession, let timeLabel = bestTimeLabel(for: item, now: now, maxWidth: lineWidth, attributes: timeAttrs) {
                     let timeY = lineY + max(0, (lineHeight - 12) / 2)
                     let timeRect = NSRect(x: textLeading, y: timeY, width: lineWidth, height: 12)
                     (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
@@ -333,7 +380,8 @@ extension TimelineCanvasView {
             }
             var noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 15),
                                   height: max(0, rect.maxY - noteY - 4))
-            let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let notes = (item.isActiveFocus ? item.title : item.notes)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if noteRect.height >= 16, let owner = NoteOwner(item), let images = noteImages[owner], !images.isEmpty {
                 let imageWidth = notes.isEmpty ? noteRect.width : noteRect.width * 0.48
                 let count = min(images.count, max(1, Int(imageWidth / 52)))
@@ -372,16 +420,39 @@ extension TimelineCanvasView {
         return CGRect(x: leading, y: top, width: max(0, card.maxX - leading - 4), height: height)
     }
 
-    private func bestTimeLabel(
+    static func liveFocusElapsed(start: Date, now: Date) -> String {
+        let seconds = Int(max(0, now.timeIntervalSince(start)))
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+        }
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    static func liveFocusStartTime(_ start: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute, .second], from: start)
+        return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+    }
+
+    func bestTimeLabel(
         for item: WorkspaceCalendarItem,
+        now: Date,
         maxWidth: CGFloat,
-        attributes: [NSAttributedString.Key: Any]
+        attributes: [NSAttributedString.Key: Any],
+        showsStart: Bool = false
     ) -> (text: String, width: CGFloat)? {
         guard maxWidth > 0 else { return nil }
         let candidates: [String]
         if item.isFocusSession {
-            // Focus cards are narrow; show only the elapsed minutes (e.g. 30m).
-            candidates = [WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))]
+            let duration = item.isActiveFocus ? Self.liveFocusElapsed(start: item.startDate, now: now)
+                : WorkspaceViewModel.formattedRecordedFocusDuration(item.endDate.timeIntervalSince(item.startDate))
+            // Saved cards display only recorded duration, regardless of
+            // displacement. Their real times remain in the tooltip/detail.
+            if item.isActiveFocus && showsStart {
+                let start = Self.liveFocusStartTime(item.startDate, calendar: calendar)
+                candidates = ["\(start) · \(duration)", "\(start.prefix(5)) · \(duration)", duration]
+            } else {
+                candidates = [duration]
+            }
         } else {
             let timeRange = self.timeRange(start: item.startDate, end: item.endDate)
             let startText = String(timeRange.prefix(5))

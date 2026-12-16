@@ -81,21 +81,29 @@ final class WorkspaceRightPaneViewController: NSViewController {
         apply(calendarVisible: pane == .calendar, animated: true)
     }
 
+    func showFocusAnalytics(period: AnalyticsPeriod) {
+        _ = view
+        analyticsViewController.openFocus(period: period)
+        show(.analytics)
+    }
+
     private func apply(calendarVisible: Bool, animated: Bool) {
         current = calendarVisible ? .calendar : .analytics
         let canAnimate = animated && MarginMotion.canAnimate(in: view)
         calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
 
-        // Resume from the last displayed frame, including when a click reverses the fade.
-        if !calendarVisible { analyticsViewController.refreshTime() }
+        // Unhide first so pending data can actually be drawn at the start
+        // of the fade. Keep the current visual opacity for reversals.
         let analytics = analyticsViewController.view
+        if !calendarVisible { analytics.isHidden = false }
+        analyticsViewController.setPaneVisible(!calendarVisible)
         let start = analytics.alphaValue
         let end: CGFloat = calendarVisible ? 0 : 1
         let timing = MarginMotion.selection.remaining(from: start, to: end, animated: canAnimate)
         paneMotion.run("analytics", timing: timing, update: { [weak self] progress in
             let opacity = MarginMotion.lerp(start, end, progress)
             analytics.alphaValue = opacity
-            analytics.isHidden = opacity == 0
+            analytics.isHidden = calendarVisible && opacity == 0
             self?.calendarViewController.setCalendarOpacity(1 - opacity)
         })
     }

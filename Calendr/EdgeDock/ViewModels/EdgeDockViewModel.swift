@@ -322,6 +322,7 @@ final class EdgeDockViewModel {
                 return EdgeDockPomodoroState(
                     isRunning: state.isRunning,
                     hasSession: state.hasSession,
+                    hasPendingSave: state.hasPendingSave,
                     remainingSeconds: state.remainingSeconds,
                     totalSeconds: state.totalSeconds,
                     durationMinutes: state.durationMinutes,
@@ -341,30 +342,20 @@ final class EdgeDockViewModel {
         let focusStatsState: Observable<EdgeDockFocusStatsState> = focusStore.map { store in
             Observable.combineLatest(store.sessions, clock)
                 .map { sessions, time -> EdgeDockFocusStatsState in
-                    var mondayFirst = time.day.calendar
-                    mondayFirst.firstWeekday = 2
-                    let todayStart = time.day.calendar.startOfDay(for: time.now)
-                    let todayEnd = time.day.calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
-                    let weekStart = mondayFirst.dateInterval(of: .weekOfYear, for: time.now)?.start ?? todayStart
-                    let weekEnd = mondayFirst.date(byAdding: .day, value: 7, to: weekStart) ?? todayStart
-                    let month = time.day.calendar.dateInterval(of: .month, for: time.now)
-                    // Match Time Analytics: ignore mis-taps, then clip each session to the
-                    // requested window so a focus block crossing midnight is not double counted.
-                    func total(from start: Date, to end: Date) -> TimeInterval {
-                        sessions.filter { session in
-                            session.duration >= TimeAnalyticsService.minimumFocusSeconds
-                                && session.endDate > start && session.startDate < end
-                        }
-                        .reduce(0) { sum, session in
-                            sum + max(0, min(session.endDate, end).timeIntervalSince(max(session.startDate, start)))
-                        }
+                    let calendar = time.day.calendar
+                    let day = TimeAnalyticsService.range(for: .day, selected: time.now, calendar: calendar)
+                    let week = TimeAnalyticsService.range(for: .week, selected: time.now, calendar: calendar)
+                    let month = TimeAnalyticsService.range(for: .month, selected: time.now, calendar: calendar)
+                    let window = DateInterval(start: min(day.start, week.start, month.start),
+                                              end: max(day.end, week.end, month.end))
+                    let recorded = FocusTimeAccounting.recorded(sessions, before: time.now, in: window)
+                    let pieces = FocusTimeAccounting.slices(recorded: recorded)
+                    func total(in period: DateInterval) -> String {
+                        AnalyticsFormat.duration(pieces.reduce(0) { $0 + $1.seconds(from: period.start, to: period.end) })
                     }
-                    return EdgeDockFocusStatsState(
-                        todayText: AnalyticsFormat.duration(total(from: todayStart, to: todayEnd)),
-                        weekText: AnalyticsFormat.duration(total(from: weekStart, to: weekEnd)),
-                        monthText: AnalyticsFormat.duration(total(from: month?.start ?? todayStart,
-                                                                 to: month?.end ?? todayEnd))
-                    )
+                    return EdgeDockFocusStatsState(todayText: total(in: day),
+                                                  weekText: total(in: week),
+                                                  monthText: total(in: month))
                 }
                 .distinctUntilChanged()
                 .share(replay: 1)
@@ -719,7 +710,6 @@ final class EdgeDockViewModel {
     ) -> (targets: [EdgeDockPomodoroTarget], selectedTarget: EdgeDockPomodoroTarget?) {
         let planTargets = activePomodoroTargets(at: now, blocks: blocks, events: events, calendar: calendar)
         guard !planTargets.isEmpty else { return ([], nil) }
-        guard planTargets.count >= 2 else { return (planTargets, planTargets[0]) }
 
         let freeTarget = EdgeDockPomodoroTarget(
             id: freeFocusTargetId,
@@ -730,7 +720,9 @@ final class EdgeDockViewModel {
             isFreeFocus: true
         )
         let allTargets = planTargets + [freeTarget]
-        let selected = preferredTargetId.flatMap { id in allTargets.first(where: { $0.id == id }) } ?? planTargets[0]
+        let completed = Set(blocks.lazy.filter(\.isCompleted).map { "tb:\($0.id.uuidString)" })
+        let suggested = planTargets.first { !completed.contains($0.id) } ?? freeTarget
+        let selected = preferredTargetId.flatMap { id in allTargets.first(where: { $0.id == id }) } ?? suggested
         return (allTargets, selected)
     }
 

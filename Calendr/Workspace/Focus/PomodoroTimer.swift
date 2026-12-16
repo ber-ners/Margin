@@ -14,6 +14,7 @@ import RxSwift
 struct PomodoroSnapshot: Equatable {
     let isRunning: Bool
     let hasSession: Bool
+    let hasPendingSave: Bool
     let remainingSeconds: Int
     let totalSeconds: Int
     let durationMinutes: Int
@@ -74,6 +75,18 @@ final class PomodoroTimer {
     private var taskTitle: String?
     private var focusDuration: TimeInterval
 
+    private enum CloseAction { case pause, finish }
+    private struct PendingClose {
+        let at: Date
+        var action: CloseAction
+    }
+    private var pendingClose: PendingClose?
+
+    func contains(groupId: UUID?) -> Bool {
+        guard let groupId else { return false }
+        return sessionId == groupId
+    }
+
     init(
         recorder: FocusRecording,
         focusDuration: TimeInterval? = nil,
@@ -126,37 +139,73 @@ final class PomodoroTimer {
     }
 
     private func pause(at date: Date?) {
-        guard let date, let sessionId, let deadline else { return }
-        let end = min(date, deadline)
-        remaining = max(0, deadline.timeIntervalSince(end))
-        do {
-            if timer != nil { try recorder.pause(sessionId: sessionId, at: end) }
-        } catch {
-            reportRecordingFailure(error)
-        }
-        segmentStartDate = nil
-        self.deadline = nil
-        stopTicking()
-        publish()
+        guard let date, let deadline else { return }
+        // A late pause is a natural finish, not a resumable 00:00 session.
+        closeSegment(at: date, action: date >= deadline ? .finish : .pause)
     }
 
     private func reconcileAfterWake() {
-        // Sleep pauses the segment at the sleep timestamp; a late wake tick
-        // must never turn the sleeping interval into focus time.
-        guard deadline == nil, sessionId != nil, timer == nil, remaining > 0 else { return }
-        segmentStartDate = nil
-        publish()
+        // The segment was frozen at the sleep timestamp. Never record the
+        // sleeping interval, even if persisting the pause initially failed.
+        if pendingClose != nil { savePendingClose() }
     }
 
     private func flushOnTermination() {
-        guard let sessionId else { return }
-        let date = now()
-        let end = deadline.map { min(date, $0) } ?? date
-        if timer != nil || (segmentStartDate != nil && end > segmentStartDate!) {
-            do { try recorder.stop(sessionId: sessionId, at: end) }
-            catch { reportRecordingFailure(error) }
+        guard sessionId != nil else { return }
+        closeSegment(at: now(), action: .finish)
+    }
+
+    private func closeSegment(at date: Date, action: CloseAction) {
+        guard sessionId != nil else { return }
+        if pendingClose != nil {
+            // An explicit end while the pause still needs saving may finish
+            // the session, but must use the original (earlier) stop timestamp.
+            if action == .finish { pendingClose?.action = .finish }
+        } else if let deadline, let start = segmentStartDate {
+            let end = max(start, min(date, deadline))
+            remaining = max(0, deadline.timeIntervalSince(end))
+            pendingClose = PendingClose(at: end, action: action)
+            stopTicking()
+            self.deadline = nil
+        } else {
+            // Paused successfully: every elapsed segment is already persisted.
+            if action == .finish { finishSession() }
+            return
         }
-        clearSession()
+        savePendingClose()
+    }
+
+    private func savePendingClose() {
+        guard let close = pendingClose, let sessionId else { return }
+        do {
+            switch close.action {
+            case .pause: try recorder.pause(sessionId: sessionId, at: close.at)
+            case .finish: try recorder.stop(sessionId: sessionId, at: close.at)
+            }
+        } catch {
+            // Freeze the UI and keep this exact closing time until a retry
+            // succeeds. A resume must never extend the unclosed old segment.
+            publish()
+            reportRecordingFailure(error)
+            return
+        }
+        pendingClose = nil
+        segmentStartDate = nil
+        if close.action == .finish { finishSession() }
+        else { publish() }
+    }
+
+    private func finishSession() {
+        stopTicking()
+        sessionId = nil
+        taskId = nil
+        listId = nil
+        taskTitle = nil
+        segmentStartDate = nil
+        deadline = nil
+        pendingClose = nil
+        remaining = focusDuration
+        publish()
     }
 
     // MARK: - Controls
@@ -202,31 +251,29 @@ final class PomodoroTimer {
     }
 
     func resume() {
-        // A paused timer keeps its sessionId; a completed/reset timer does not.
+        if pendingClose != nil {
+            // The same control retries saving. Resume requires another press
+            // after an unsuccessful pause has been safely written.
+            savePendingClose()
+            return
+        }
         guard let sessionId, timer == nil, remaining > 0 else { return }
         let date = now()
-        do { try recorder.resume(sessionId: sessionId, at: date) }
+        let target = FocusRecordingTarget(taskId: taskId, listId: listId, taskTitle: taskTitle)
+        do { try recorder.resume(sessionId: sessionId, at: date, target: target) }
         catch {
             reportRecordingFailure(error)
             return
         }
-        self.segmentStartDate = date
-        self.deadline = date.addingTimeInterval(remaining)
+        segmentStartDate = date
+        deadline = date.addingTimeInterval(remaining)
         startTicking()
         publish()
     }
 
     func reset() {
-        if let sessionId, timer != nil || remaining < focusDuration {
-            let date = now()
-            do { try recorder.stop(sessionId: sessionId, at: deadline.map { min(date, $0) } ?? date) }
-            catch { reportRecordingFailure(error) }
-        }
-        stopTicking()
-        clearSession()
-        remaining = focusDuration
-        deadline = nil
-        publish()
+        guard sessionId != nil else { return }
+        closeSegment(at: now(), action: .finish)
     }
 
     func toggle() {
@@ -256,30 +303,13 @@ final class PomodoroTimer {
     @objc func tick() {
         guard let deadline else { return }
         let current = now()
-        let left = deadline.timeIntervalSince(current)
-        if left <= 0 {
+        if current >= deadline {
             // Late ticks must never persist time beyond the planned deadline.
-            if let sessionId {
-                do { try recorder.stop(sessionId: sessionId, at: deadline) }
-                catch { reportRecordingFailure(error) }
-            }
-            stopTicking()
-            clearSession()
-            remaining = focusDuration
+            closeSegment(at: deadline, action: .finish)
         } else {
-            remaining = left
+            remaining = min(focusDuration, deadline.timeIntervalSince(current))
+            publish()
         }
-        publish()
-    }
-
-    private func clearSession() {
-        stopTicking()
-        sessionId = nil
-        taskId = nil
-        listId = nil
-        taskTitle = nil
-        segmentStartDate = nil
-        deadline = nil
     }
 
     private func reportRecordingFailure(_ error: Error) {
@@ -290,20 +320,22 @@ final class PomodoroTimer {
     private func publish() {
         let isRunning = timer != nil
         let left = isRunning
-            ? max(0, deadline?.timeIntervalSince(now()) ?? remaining)
+            ? max(0, min(focusDuration, deadline?.timeIntervalSince(now()) ?? remaining))
             : remaining
         let mins = Self.durationMinutes(for: focusDuration)
         subject.onNext(PomodoroSnapshot(
             isRunning: isRunning,
             hasSession: sessionId != nil,
+            hasPendingSave: pendingClose != nil,
             remainingSeconds: max(0, Int(ceil(left))),
             totalSeconds: Int(focusDuration),
             durationMinutes: mins,
             progress: min(1, max(0, 1 - left / focusDuration)),
             phaseTitle: Self.phaseTitle(minutes: mins),
-            statusText: isRunning
-                ? Strings.EdgeDock.Pomodoro.focusing
-                : (sessionId == nil ? Strings.EdgeDock.Pomodoro.title : Strings.EdgeDock.Pomodoro.paused),
+            statusText: pendingClose != nil
+                ? Strings.EdgeDock.Pomodoro.unsaved
+                : (isRunning ? Strings.EdgeDock.Pomodoro.focusing
+                   : (sessionId == nil ? Strings.EdgeDock.Pomodoro.title : Strings.EdgeDock.Pomodoro.paused)),
             taskTitle: taskTitle,
             taskId: taskId,
             listId: listId,
@@ -332,6 +364,7 @@ final class PomodoroTimer {
         return PomodoroSnapshot(
             isRunning: false,
             hasSession: false,
+            hasPendingSave: false,
             remainingSeconds: Int(duration),
             totalSeconds: Int(duration),
             durationMinutes: mins,

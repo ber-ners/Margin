@@ -29,7 +29,7 @@ struct PomodoroAndFocusStoreTests {
         let scheduler = TestPomodoroScheduler()
         let timer = PomodoroTimer(
             recorder: focus,
-            focusDuration: 600,
+            focusDuration: 900,
             now: { clock },
             defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
             notificationCenter: center,
@@ -42,21 +42,21 @@ struct PomodoroAndFocusStoreTests {
         timer.start()
         #expect(try focus.allSessions().map(\.duration) == [0])
 
-        clock = start.addingTimeInterval(120)
+        clock = start.addingTimeInterval(360)
         center.post(name: NSWorkspace.willSleepNotification, object: NSWorkspace.shared)
-        #expect(try focus.allSessions().map(\.duration) == [120])
+        #expect(try focus.allSessions().map(\.duration) == [360])
 
         // A wake tick after two hours of sleep must not extend the segment.
         clock = start.addingTimeInterval(7200)
         timer.tickForTesting()
         center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
-        #expect(try focus.allSessions().map(\.duration) == [120])
+        #expect(try focus.allSessions().map(\.duration) == [360])
 
         timer.resume()
-        clock = start.addingTimeInterval(7300)
+        clock = start.addingTimeInterval(7550)
         timer.tickForTesting()
         center.post(name: NSApplication.willTerminateNotification, object: NSApplication.shared)
-        #expect(try focus.allSessions().map(\.duration) == [120, 100])
+        #expect(try focus.allSessions().map(\.duration) == [360, 350])
     }
 
     @Test @MainActor func defaultTimerUsesWorkspaceCenterForSleepWake() throws {
@@ -93,7 +93,7 @@ struct PomodoroAndFocusStoreTests {
         let scheduler = TestPomodoroScheduler()
         let timer = PomodoroTimer(
             recorder: focus,
-            focusDuration: 60,
+            focusDuration: 360,
             now: { clock },
             defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
             notificationCenter: center,
@@ -103,19 +103,19 @@ struct PomodoroAndFocusStoreTests {
         )
 
         timer.start()
-        clock = start.addingTimeInterval(300)
+        clock = start.addingTimeInterval(600)
         timer.tickForTesting()
-        #expect(try focus.allSessions().map(\.duration) == [60])
+        #expect(try focus.allSessions().map(\.duration) == [360])
         #expect(timer.state.lastValue()?.isRunning == false)
 
         timer.start()
         let flushed = expectation(description: "quit flushes the segment")
         let token = focus.sessions.filter { $0.count == 2 }.take(1).subscribe(onNext: { _ in flushed.fulfill() })
         defer { token.dispose() }
-        clock = start.addingTimeInterval(310)
+        clock = start.addingTimeInterval(950)
         center.post(name: NSApplication.willTerminateNotification, object: NSApplication.shared)
         await fulfillment(of: [flushed])
-        #expect(try focus.allSessions().map(\.duration) == [60, 10])
+        #expect(try focus.allSessions().map(\.duration) == [360, 350])
         #expect(try focus.allSessions().allSatisfy { $0.endDate >= $0.startDate })
     }
 
@@ -126,7 +126,12 @@ struct PomodoroAndFocusStoreTests {
         try focus.pause(sessionId: groupId, at: start)
         #expect(try store.allFocusSessions().isEmpty)
 
-        try focus.resume(sessionId: groupId, at: start)
+        #expect(throws: LocalStoreError.missingRecord) {
+            try focus.resume(sessionId: groupId, at: start)
+        }
+        let target = FocusRecordingTarget(taskId: nil, listId: nil, taskTitle: nil)
+        try focus.resume(sessionId: groupId, at: start, target: target)
+        #expect(try store.allFocusSessions().count == 1)
         try focus.stop(sessionId: groupId, at: start)
         #expect(try store.allFocusSessions().isEmpty)
         #expect(try focus.allSessions().isEmpty)
@@ -136,15 +141,15 @@ struct PomodoroAndFocusStoreTests {
         let store = try makeStore()
         let focus = FocusStore(store: store)
         let groupId = try focus.start(taskId: UUID(), listId: nil, taskTitle: "Study", at: start)
-        try focus.pause(sessionId: groupId, at: start.addingTimeInterval(60))
-        try focus.resume(sessionId: groupId, at: start.addingTimeInterval(120))
-        try focus.stop(sessionId: groupId, at: start.addingTimeInterval(180))
-        try focus.recordManual(taskId: nil, listId: nil, taskTitle: "Manual", from: start.addingTimeInterval(300), to: start.addingTimeInterval(360))
+        try focus.pause(sessionId: groupId, at: start.addingTimeInterval(360))
+        try focus.resume(sessionId: groupId, at: start.addingTimeInterval(420))
+        try focus.stop(sessionId: groupId, at: start.addingTimeInterval(780))
+        try focus.recordManual(taskId: nil, listId: nil, taskTitle: "Manual", from: start.addingTimeInterval(900), to: start.addingTimeInterval(960))
 
         let segments = try store.focusSessions(groupId: groupId)
-        #expect(segments.map { $0.endDate.timeIntervalSince($0.startDate) } == [60, 60])
+        #expect(segments.map { $0.endDate.timeIntervalSince($0.startDate) } == [360, 360])
         #expect(segments.allSatisfy { $0.groupId == groupId })
-        #expect(try focus.sessions(from: start, to: start.addingTimeInterval(200)).map(\.duration) == [60, 60])
+        #expect(try focus.sessions(from: start, to: start.addingTimeInterval(800)).map(\.duration) == [360, 360])
         #expect(try focus.allSessions().map(\.source) == [.pomodoro, .pomodoro, .manual])
 
         let original = try #require(try focus.allSessions().first)
@@ -256,12 +261,12 @@ struct PomodoroAndFocusStoreTests {
         #expect(try focus.allSessions().reduce(0) { $0 + $1.duration } == 0)
 
         let groupId = try focus.start(taskId: nil, listId: nil, taskTitle: nil, at: start)
-        try focus.pause(sessionId: groupId, at: start.addingTimeInterval(60))
-        #expect(try focus.allSessions().map(\.duration) == [60])
+        try focus.pause(sessionId: groupId, at: start.addingTimeInterval(360))
+        #expect(try focus.allSessions().map(\.duration) == [360])
 
         let reopened = FocusStore(store: store)
         #expect(reopened.recoveredInterruptedSessionCount == 0)
-        #expect(try reopened.allSessions().map(\.duration) == [60])
+        #expect(try reopened.allSessions().map(\.duration) == [360])
     }
 
     @Test @MainActor func recoveryCanBeDisabledForAnExistingStore() throws {
@@ -288,7 +293,7 @@ private final class FailingFocusRecorder: FocusRecording {
         throw RecordingFailure.failed
     }
     func pause(sessionId: UUID, at date: Date) throws { pauseCount += 1 }
-    func resume(sessionId: UUID, at date: Date) throws { resumeCount += 1 }
+    func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget?) throws { resumeCount += 1 }
     func stop(sessionId: UUID, at date: Date) throws { stopCount += 1 }
     func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID {
         throw RecordingFailure.failed
@@ -314,9 +319,9 @@ private final class SelectiveFailingRecorder: FocusRecording {
         guard failsOn != .pause else { throw RecordingFailure.failed }
         try wrapped.pause(sessionId: sessionId, at: date)
     }
-    func resume(sessionId: UUID, at date: Date) throws {
+    func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget?) throws {
         guard failsOn != .resume else { throw RecordingFailure.failed }
-        try wrapped.resume(sessionId: sessionId, at: date)
+        try wrapped.resume(sessionId: sessionId, at: date, target: target)
     }
     func stop(sessionId: UUID, at date: Date) throws {
         guard failsOn != .stop else { throw RecordingFailure.failed }

@@ -120,6 +120,7 @@ struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
 
 struct WorkspaceFocusBlockItem: Equatable, Identifiable, Sendable {
     let id: UUID
+    var groupId: UUID? = nil
     var listId: UUID?
     var taskId: UUID?
     var title: String

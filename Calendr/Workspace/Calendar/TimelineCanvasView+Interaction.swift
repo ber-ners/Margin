@@ -35,13 +35,13 @@ extension TimelineCanvasView {
         NSRect(x: cardRect.minX + 11, y: cardRect.minY + 7, width: 12, height: 12)
     }
 
-    private func hitTestItem(at point: NSPoint) -> TimelinePositionedItem? {
+    func hitTestItem(at point: NSPoint) -> TimelinePositionedItem? {
         for id in renderOrder.reversed() {
             guard let item = renderedItems[id],
                   destination[id] != nil, (displayedAlpha[id] ?? 0) > 0.01,
                   point.x >= TimelineLayout.rulerWidth,
                   let frame = displayedFrames[id]?.offsetBy(dx: contentOffsetX, dy: 0),
-                  frame.contains(point) else { continue }
+                  TimelineLayout.canDrawCard(frame), frame.contains(point) else { continue }
             return TimelinePositionedItem(
                 item: item,
                 dayIndex: displayedDayIndex[id] ?? 0,
@@ -60,9 +60,17 @@ extension TimelineCanvasView {
             hoveredItemId = hit?.item.id
             toolTip = hit.map {
                 let range = timeRange(start: $0.item.startDate, end: $0.item.endDate)
+                if $0.item.isActiveFocus {
+                    let now = nowProvider()
+                    let elapsed = Self.liveFocusElapsed(start: $0.item.startDate, now: now)
+                    let start = Self.liveFocusStartTime($0.item.startDate, calendar: calendar)
+                    return "\($0.item.title) · \(Strings.focusNote) · \(start) · \(elapsed)"
+                }
                 if $0.item.isFocusSession {
-                    let duration = WorkspaceViewModel.formattedDuration($0.item.endDate.timeIntervalSince($0.item.startDate))
-                    return "\($0.item.title) · \(range) · \(duration)"
+                    let duration = WorkspaceViewModel.formattedRecordedFocusDuration($0.item.endDate.timeIntervalSince($0.item.startDate))
+                    let start = Self.liveFocusStartTime($0.item.startDate, calendar: calendar)
+                    let end = Self.liveFocusStartTime($0.item.endDate, calendar: calendar)
+                    return "\($0.item.title) · \(start)–\(end) · \(duration)"
                 }
                 return $0.item.title + " · " + range + ($0.item.isTimeBlock ? "\n" + Strings.Workspace.dayCopy : "")
             }
@@ -136,7 +144,7 @@ extension TimelineCanvasView {
         }
 
         onSelectItem?(nil)
-        if let dayIdx = dayIndex(forX: pt.x) {
+        if TimelineLayout.canSchedule(atY: pt.y), let dayIdx = dayIndex(forX: pt.x) {
             let anchorMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
             gesture = .selectRange(dayIndex: dayIdx, anchorMinutes: anchorMinutes)
         }
@@ -188,6 +196,12 @@ extension TimelineCanvasView {
         }
         autoScrollIfNeeded(at: pt)
         pt = convert(event.locationInWindow, from: nil)
+        if pt.y > TimelineLayout.totalHeight {
+            dragPreview = nil
+            selectionPreview = nil
+            needsDisplay = true
+            return
+        }
 
         switch gesture {
         case .none:
@@ -300,6 +314,8 @@ extension TimelineCanvasView {
             return
         }
 
+        guard convert(event.locationInWindow, from: nil).y <= TimelineLayout.totalHeight else { return }
+
         switch currentGesture {
         case .move(let item, _, _), .resizeTop(let item), .resizeBottom(let item):
             guard dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
@@ -400,7 +416,7 @@ extension TimelineCanvasView {
 
     private func taskDropPlan(for info: NSDraggingInfo) -> [WorkspaceTimeBlockItem] {
         let point = convert(info.draggingLocation, from: nil)
-        guard let index = dayIndex(forX: point.x),
+        guard TimelineLayout.canSchedule(atY: point.y), let index = dayIndex(forX: point.x),
               let raw = info.draggingPasteboard.string(forType: .marginTaskIds) else { return [] }
         let ids = raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
         let tasks = ids.compactMap { sidebarTasks[$0] }

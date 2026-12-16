@@ -437,7 +437,7 @@ struct EdgeDockViewModelTests {
     }
 
     @MainActor
-    @Test func singleActivePlanPreviewsTargetWithoutShowingMultiPlanPicker() async throws {
+    @Test func singleActivePlanIsSuggestedButCanOptOut() async throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9, minute: 30, timeZone: .utc)
         let listId = UUID()
         let taskId = UUID()
@@ -464,7 +464,8 @@ struct EdgeDockViewModelTests {
         fixture.subscribe()
         await Task.yield()
         let pomodoro = try #require(fixture.latest?.pomodoro)
-        #expect(pomodoro.targets.count == 1)
+        #expect(pomodoro.targets.count == 2)
+        #expect(pomodoro.targets.last?.isFreeFocus == true)
         #expect(pomodoro.selectedTargetId == "tb:\(block.id.uuidString)")
         #expect(pomodoro.taskTitle == "Deep Work")
 
@@ -477,6 +478,11 @@ struct EdgeDockViewModelTests {
         #expect(started.taskTitle == "Deep Work")
         #expect(started.targets.isEmpty)
         #expect(started.selectedTargetId == nil)
+        timer.reset()
+        fixture.viewModel.selectPomodoroTarget(EdgeDockViewModel.freeFocusTargetId)
+        fixture.viewModel.togglePomodoro()
+        #expect(timer.state.lastValue()?.isRunning == true)
+        #expect(timer.state.lastValue()?.taskId == nil)
         timer.reset()
     }
 

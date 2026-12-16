@@ -133,6 +133,8 @@
 //"edge_dock.pomodoro.title" = "Pomodoro";
 //"edge_dock.pomodoro.focusing" = "Focusing";
 //"edge_dock.pomodoro.paused" = "Paused";
+"edge_dock.pomodoro.unsaved" = "未儲存";
+"edge_dock.pomodoro.retry_save" = "重試儲存";
 //"edge_dock.pomodoro.focus_cycle" = "25 min Focus";
 //"edge_dock.pomodoro.today_focus" = "Today";
 //"edge_dock.pomodoro.week_focus" = "This Week";
@@ -412,8 +414,9 @@
 //"workspace.view.week" = "Week";
 //"workspace.view.month" = "Month";
 "workspace.analytics.plan" = "計畫";
+"workspace.analytics.completed_plan" = "已完成計畫";
 "workspace.analytics.focus" = "專注";
-"workspace.analytics.focus_time" = "有效專注";
+"workspace.analytics.focus_time" = "實際專注";
 "workspace.analytics.task_count" = "已安排任務數";
 "workspace.analytics.plan_average" = "日均計畫";
 "workspace.analytics.focus_average" = "日均專注";
@@ -534,8 +537,13 @@
 "focus.phase_minutes" = "%ld 分鐘專注";
 "focus.default_title" = "番茄專注";
 "focus.note" = "專注中";
+"focus.overflow" = "更多專注";
 "focus.command_subtitle" = "專注記錄";
 "focus.delete" = "刪除";
+"focus.save_failed" = "上一段專注尚未儲存，請先重試儲存。";
+"focus.finish_before_editing" = "請先結束目前的番茄鐘，再編輯這輪紀錄。";
+"focus.ended_time_required" = "專注的結束時間必須晚於開始時間，且不能在未來。";
+"undo.edit_focus" = "編輯專注紀錄";
 "undo.schedule_task" = "安排任務";
 "undo.adjust_time_block" = "調整時間區塊";
 "undo.adjust_event" = "調整行程";

@@ -24,6 +24,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private var progress: Double = 0
     private var isFocusing = false
     private var hasSession = false
+    private var hasPendingSave = false
     private var phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
     private var taskTitle: String?
     private var targets: [EdgeDockPomodoroTarget] = []
@@ -85,6 +86,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         progress: Double = 0,
         isFocusing: Bool = false,
         hasSession: Bool = false,
+        hasPendingSave: Bool = false,
         phaseTitle: String = Strings.EdgeDock.Pomodoro.focusCycle,
         taskTitle: String? = nil,
         targets: [EdgeDockPomodoroTarget] = [],
@@ -94,7 +96,8 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         monthFocusText: String = "0s"
     ) {
         let shouldAnimate = window?.isVisible == true && !isHiddenOrHasHiddenAncestor
-        let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing || self.hasSession != hasSession
+        let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing
+            || self.hasSession != hasSession || self.hasPendingSave != hasPendingSave
         let oldHasTask = !(self.taskTitle?.isEmpty ?? true)
         let newHasTask = !(taskTitle?.isEmpty ?? true)
         let oldShowsPicker = !self.hasSession && self.targets.count >= 2
@@ -106,6 +109,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         self.progress = progress
         self.isFocusing = isFocusing
         self.hasSession = hasSession
+        self.hasPendingSave = hasPendingSave
         self.phaseTitle = phaseTitle
         self.taskTitle = taskTitle
         self.targets = targets
@@ -324,7 +328,9 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private func applyState(animated: Bool) {
         let readyLabel = Strings.edgeDockPomodoroReady
         let badgeTitle: String
-        if isFocusing {
+        if hasPendingSave {
+            badgeTitle = Strings.EdgeDock.Pomodoro.unsaved
+        } else if isFocusing {
             badgeTitle = Strings.EdgeDock.Pomodoro.focusing
         } else if hasSession {
             badgeTitle = Strings.EdgeDock.Pomodoro.paused
@@ -407,10 +413,12 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             [todayCaption, weekCaption, monthCaption].forEach { $0.textColor = muted }
             [todayValue, weekValue, monthValue].forEach { $0.textColor = primary }
 
-            let toggleLabel = isFocusing
-                ? Strings.EdgeDock.Pomodoro.pause
-                : (hasSession ? Strings.EdgeDock.Pomodoro.resume : Strings.EdgeDock.Pomodoro.start)
-            setIcon(pauseResumeButton, symbol: isFocusing ? "pause.fill" : "play.fill", label: toggleLabel)
+            let toggleLabel = hasPendingSave
+                ? Strings.EdgeDock.Pomodoro.retrySave
+                : (isFocusing ? Strings.EdgeDock.Pomodoro.pause
+                   : (hasSession ? Strings.EdgeDock.Pomodoro.resume : Strings.EdgeDock.Pomodoro.start))
+            let toggleSymbol = hasPendingSave ? "arrow.clockwise" : (isFocusing ? "pause.fill" : "play.fill")
+            setIcon(pauseResumeButton, symbol: toggleSymbol, label: toggleLabel)
             pauseResumeButton.toolTip = toggleLabel
             pauseResumeButton.layer?.backgroundColor = pomodoroMintColor.cgColor
             pauseResumeButton.contentTintColor = .black.withAlphaComponent(0.8)

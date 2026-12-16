@@ -91,7 +91,7 @@ struct LocalFocusSession: Codable, Equatable, Identifiable, Sendable {
 
     var asFocusSession: FocusSession {
         FocusSession(
-            id: id, taskId: taskId, listId: listId, taskTitle: taskTitle,
+            id: id, groupId: groupId, taskId: taskId, listId: listId, taskTitle: taskTitle,
             startDate: startDate, endDate: endDate, source: source,
             createdAt: createdAt, updatedAt: updatedAt
         )

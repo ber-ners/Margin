@@ -83,7 +83,7 @@ private final class MockFocusStore: FocusStoring, FocusRecording {
     @discardableResult
     func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) throws -> UUID { UUID() }
     func pause(sessionId: UUID, at date: Date) throws {}
-    func resume(sessionId: UUID, at date: Date) throws {}
+    func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget?) throws {}
     func stop(sessionId: UUID, at date: Date) throws {}
     @discardableResult
     func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID { UUID() }
@@ -123,7 +123,8 @@ private final class MockTimeAnalyticsService: TimeAnalyticsProviding {
             plannedHeatmap: [],
             plannedDaily: AnalyticsDailyDetail(date: today, points: [], totalSeconds: 0, peakHour: nil, peakSeconds: 0),
             plannedAverageSeconds: 0,
-            plannedTaskCount: 0
+            plannedTaskCount: 0,
+            completedPlannedSeconds: 0
         ))
 
         snapshot = snapshotSubject.asObservable()
