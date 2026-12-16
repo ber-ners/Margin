@@ -9,7 +9,6 @@ import RxSwift
 
 extension NSPasteboard.PasteboardType {
     static let marginTaskIds = NSPasteboard.PasteboardType("com.margin.workspace.task-ids")
-    static let marginTimeBlockId = NSPasteboard.PasteboardType("com.margin.workspace.timeblock-id")
 }
 
 enum SidebarRowMetrics {
@@ -59,20 +58,8 @@ final class TaskSelectionRowView: NSTableRowView {
 
 // MARK: - Sidebar Subviews
 
-final class DropAcceptingSidebarView: NSView {
-
-    var onUnscheduleTimeBlock: ((UUID) -> Void)?
+final class WorkspaceSidebarRootView: NSView {
     var onAppearanceChanged: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        registerForDraggedTypes([.marginTimeBlockId])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -82,19 +69,6 @@ final class DropAcceptingSidebarView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         onAppearanceChanged?()
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.types?.contains(.marginTimeBlockId) == true ? .move : []
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let raw = sender.draggingPasteboard.string(forType: .marginTimeBlockId),
-              let blockId = UUID(uuidString: raw) else {
-            return false
-        }
-        onUnscheduleTimeBlock?(blockId)
-        return true
     }
 }
 

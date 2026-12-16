@@ -207,12 +207,20 @@ final class TimelineCanvasView: NSView {
     }
     var calendar: Calendar = .current {
         didSet {
+            guard oldValue != calendar else { return }
+            rangeFormatter = DateFormatter(format: "HH:mm", calendar: calendar)
             timeFormatter.calendar = calendar
             timeFormatter.timeZone = calendar.timeZone
             dateFormatter.calendar = calendar
             dateFormatter.timeZone = calendar.timeZone
         }
     }
+    private lazy var rangeFormatter = DateFormatter(format: "HH:mm", calendar: calendar)
+
+    func timeRange(start: Date, end: Date) -> String {
+        "\(rangeFormatter.string(from: start)) - \(rangeFormatter.string(from: end))"
+    }
+
     let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
@@ -243,17 +251,22 @@ final class TimelineCanvasView: NSView {
     let motionRunner = MotionRunner()
     let reflowKey = "timeline.reflow"
 
+    weak var sidebarDropTarget: NSView?
+    let sidebarPreview = CalendarSnapshot()
+    var sidebarDragID: String? {
+        didSet { if oldValue != sidebarDragID { needsDisplay = true } }
+    }
     var hoveredItemId: String?
     var dragPreview: WorkspaceCalendarItem? {
         didSet {
-            if oldValue != dragPreview { relayout() }
+            if oldValue != dragPreview { relayout(immediate: sidebarDragID != nil) }
         }
     }
     var selectionPreview: DragPreview?
 
     enum GestureMode {
         case none
-        case move(item: WorkspaceCalendarItem, offsetMinutes: Int, duration: TimeInterval, startPoint: NSPoint)
+        case move(item: WorkspaceCalendarItem, grabbedDay: DateInterval, startPoint: NSPoint)
         case resizeTop(item: WorkspaceCalendarItem)
         case resizeBottom(item: WorkspaceCalendarItem)
         case selectRange(dayIndex: Int, anchorMinutes: Int)
@@ -293,7 +306,13 @@ final class TimelineCanvasView: NSView {
         scheduleCurrentTimeTimer()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, sidebarDragID != nil { cancelOperation(nil) }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func viewDidHide() {
+        if sidebarDragID != nil { cancelOperation(nil) }
         super.viewDidHide()
         currentTimeRefreshTimer?.invalidate()
         currentTimeRefreshTimer = nil

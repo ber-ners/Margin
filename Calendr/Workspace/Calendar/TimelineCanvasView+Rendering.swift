@@ -144,7 +144,7 @@ extension TimelineCanvasView {
         guard let key = renderOrder.first(where: { renderedItems[$0]?.id == item.id }),
               let frame = displayedFrames[key] else { return }
         let date = dateFormatter.string(from: item.startDate)
-        let range = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+        let range = timeRange(start: item.startDate, end: item.endDate)
         let duration = WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))
         let label = "\(date)   \(range) · \(duration)" as NSString
         let attributes: [NSAttributedString.Key: Any] = [
@@ -176,7 +176,8 @@ extension TimelineCanvasView {
         let previews = Set(dropPlan.map(\.id))
         for id in renderOrder {
             guard let item = renderedItems[id], let rect = displayedFrames[id] else { continue }
-            let alpha = (displayedAlpha[id] ?? 1) * contentAlpha * min(1, rect.width / 16)
+            let sourceOpacity: CGFloat = item.id == sidebarDragID ? 0.35 : 1
+            let alpha = sourceOpacity * (displayedAlpha[id] ?? 1) * contentAlpha * min(1, rect.width / 16)
             guard alpha > 0.01, rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset).intersects(dirtyRect) else { continue }
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
@@ -367,7 +368,7 @@ extension TimelineCanvasView {
             // Focus cards are narrow; show only the elapsed minutes (e.g. 30m).
             candidates = [WorkspaceViewModel.formattedDuration(item.endDate.timeIntervalSince(item.startDate))]
         } else {
-            let timeRange = WorkspaceViewModel.formattedTimeRange(start: item.startDate, end: item.endDate, calendar: calendar)
+            let timeRange = self.timeRange(start: item.startDate, end: item.endDate)
             let startText = String(timeRange.prefix(5))
             candidates = [timeRange, startText]
         }
@@ -411,7 +412,7 @@ extension TimelineCanvasView {
         )
 
         if rect.height >= 38 {
-            let rangeText = WorkspaceViewModel.formattedTimeRange(start: preview.startDate, end: preview.endDate, calendar: calendar)
+            let rangeText = timeRange(start: preview.startDate, end: preview.endDate)
             let timeAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium),
                 .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
