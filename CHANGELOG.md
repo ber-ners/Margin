@@ -75,6 +75,8 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Show a right-aligned note thumbnail on short calendar cards while keeping larger previews below the time on tall cards.
+
 - Open calendar card details in a native child panel so keyboard input and paste stay in the notes editor.
 - Let Return confirm input method composition or insert a new line in calendar notes. Use Command-Return to save.
 - Restore keyboard focus when clicking calendar card notes and keep the selected reminder when saving edits.

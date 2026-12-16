@@ -289,17 +289,24 @@ extension TimelineCanvasView {
                 .foregroundColor: MarginTheme.secondaryText(isDark: isDark)
             ]
 
+            let images = NoteOwner(item).flatMap { noteImages[$0] } ?? []
+            var textRight = rect.maxX
+            if let image = images.first, let tile = Self.compactThumbnail(in: rect, textLeading: textLeading) {
+                drawThumbnail(image, in: tile)
+                textRight = tile.minX
+            }
+
             let titleText = item.title as NSString
             let noteY: CGFloat
             if !isSingleLine {
                 let titleTop = rect.minY + (rect.height >= 40 ? 5 : (rect.height >= 34 ? 3 : 1))
                 let titleHeight: CGFloat = rect.height >= 40 ? 16 : (rect.height >= 34 ? 15 : 13)
-                let availableWidth = max(12, rect.maxX - textLeading - 6)
+                let availableWidth = max(12, textRight - textLeading - 6)
                 let titleRect = NSRect(x: textLeading, y: titleTop, width: availableWidth, height: titleHeight)
                 titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
 
                 let timeTop = isCompactTwoLine ? titleTop + titleHeight : rect.minY + 22
-                let timeRect = NSRect(x: rect.minX + 9, y: timeTop, width: max(0, rect.width - 13), height: isCompactTwoLine ? 12 : 14)
+                let timeRect = NSRect(x: rect.minX + 9, y: timeTop, width: max(0, textRight - rect.minX - 13), height: isCompactTwoLine ? 12 : 14)
                 if let timeLabel = bestTimeLabel(for: item, maxWidth: timeRect.width, attributes: timeAttrs) {
                     (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
                 }
@@ -307,7 +314,7 @@ extension TimelineCanvasView {
             } else {
                 let lineHeight = min(15, max(11, rect.height - 2))
                 let lineY = rect.minY + max(1, (rect.height - lineHeight) / 2)
-                let rightEdge = rect.maxX - 5
+                let rightEdge = textRight - 5
                 let lineWidth = max(12, rightEdge - textLeading)
                 if lineWidth >= 28, let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth - 15, attributes: timeAttrs) {
                     let titleWidth = max(12, lineWidth - timeLabel.width - 4)
@@ -327,10 +334,10 @@ extension TimelineCanvasView {
                 }
                 noteY = rect.maxY
             }
-            var noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, rect.width - 15),
+            var noteRect = NSRect(x: rect.minX + 9, y: noteY, width: max(0, textRight - rect.minX - 15),
                                   height: max(0, rect.maxY - noteY - 4))
             let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if noteRect.height >= 16, let owner = NoteOwner(item), let images = noteImages[owner], !images.isEmpty {
+            if textRight == rect.maxX, noteRect.height >= 16, !images.isEmpty {
                 let imageWidth = notes.isEmpty ? noteRect.width : noteRect.width * 0.48
                 let count = min(images.count, max(1, Int(imageWidth / 52)))
                 let slot = (imageWidth - CGFloat(count - 1) * 4) / CGFloat(count)
@@ -338,11 +345,7 @@ extension TimelineCanvasView {
                     let scale = min(slot / image.size.width, min(120, noteRect.height) / image.size.height)
                     let box = NSRect(x: noteRect.minX, y: noteRect.minY,
                                      width: image.size.width * scale, height: image.size.height * scale)
-                    NSGraphicsContext.saveGraphicsState()
-                    NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).addClip()
-                    image.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
-                               respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
-                    NSGraphicsContext.restoreGraphicsState()
+                    drawThumbnail(image, in: box)
                     noteRect.origin.x += box.width + 5
                     noteRect.size.width -= box.width + 5
                 }
@@ -355,6 +358,27 @@ extension TimelineCanvasView {
                 (notes as NSString).draw(with: noteRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: noteAttrs)
             }
         }
+    }
+
+    // Short cards cannot fit a useful preview below the title and time.
+    static func compactThumbnail(in card: CGRect, textLeading: CGFloat) -> CGRect? {
+        guard card.height < 90 else { return nil }
+        let side = floor(min(card.height - 8, card.width * 0.36, card.maxX - textLeading - 32))
+        guard side >= 12 else { return nil }
+        return CGRect(x: card.maxX - side - 4, y: card.midY - side / 2, width: side, height: side)
+    }
+
+    private func drawThumbnail(_ image: NSImage, in box: CGRect) {
+        guard image.size.width > 0, image.size.height > 0 else { return }
+        let scale = max(box.width / image.size.width, box.height / image.size.height)
+        let width = image.size.width * scale
+        let height = image.size.height * scale
+        let destination = CGRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).addClip()
+        image.draw(in: destination, from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
     }
 
     private func bestTimeLabel(

@@ -4,6 +4,37 @@ import Testing
 
 @MainActor
 struct WorkspaceNotesTests {
+    @Test(arguments: [22, 28, 58, 120])
+    func calendarNotesRenderImagesAtDifferentCardHeights(_ height: Int) throws {
+        let date = Date(timeIntervalSinceReferenceDate: 123456)
+        let event = WorkspaceCalendarEventItem(id: UUID(), listId: UUID(), title: "Meet",
+                                              startDate: date, endDate: date + 1800, isAllDay: false,
+                                              notes: height == 28 ? nil : "Notes")
+        let item = WorkspaceCalendarItem.event(event)
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 280, height: 160))
+        let card = CGRect(x: 90, y: 10, width: 154, height: CGFloat(height))
+        canvas.renderOrder = [item.id]
+        canvas.renderedItems[item.id] = item
+        canvas.displayedFrames[item.id] = card
+        canvas.noteImages[.event(event.id)] = [NSImage(size: NSSize(width: 60, height: 30), flipped: false) { rect in
+            NSColor.magenta.setFill()
+            rect.fill()
+            return true
+        }]
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 280, pixelsHigh: 160, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        canvas.render(in: canvas.bounds)
+        let x = height < 90 ? Int(card.maxX) - 10 : Int(card.minX) + 20
+        let y = height < 90 ? Int(card.midY) : Int(card.minY) + 47
+        let pixel = try #require(bitmap.colorAt(x: x, y: 159 - y)?.usingColorSpace(.deviceRGB))
+        #expect(pixel.redComponent > 0.9 && pixel.greenComponent < 0.1 && pixel.blueComponent > 0.9)
+    }
+
     @Test func emptyCardNotesAcceptClicksAndText() throws {
         let date = Date(timeIntervalSinceReferenceDate: 123456)
         let list = WorkspaceListItem(id: UUID(), title: "List", colorHex: "#000000", sortOrder: 0, isDefault: true)
