@@ -4,6 +4,119 @@ import Testing
 
 @MainActor
 struct WorkspaceNotesTests {
+    @Test(arguments: [22, 28, 58, 120])
+    func calendarNotesRenderImagesAtDifferentCardHeights(_ height: Int) throws {
+        let date = Date(timeIntervalSinceReferenceDate: 123456)
+        let event = WorkspaceCalendarEventItem(id: UUID(), listId: UUID(), title: "Meet",
+                                              startDate: date, endDate: date + 1800, isAllDay: false,
+                                              notes: height == 28 ? nil : "Notes")
+        let item = WorkspaceCalendarItem.event(event)
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 280, height: 160))
+        let card = CGRect(x: 90, y: 10, width: 154, height: CGFloat(height))
+        canvas.renderOrder = [item.id]
+        canvas.renderedItems[item.id] = item
+        canvas.displayedFrames[item.id] = card
+        canvas.noteImages[.event(event.id)] = [NSImage(size: NSSize(width: 60, height: 30), flipped: false) { rect in
+            NSColor.magenta.setFill()
+            rect.fill()
+            return true
+        }]
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 280, pixelsHigh: 160, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        canvas.render(in: canvas.bounds)
+        let x = height < 90 ? Int(card.maxX) - 10 : Int(card.minX) + 20
+        let y = height < 90 ? Int(card.midY) : Int(card.minY) + 47
+        let pixel = try #require(bitmap.colorAt(x: x, y: 159 - y)?.usingColorSpace(.deviceRGB))
+        #expect(pixel.redComponent > 0.9 && pixel.greenComponent < 0.1 && pixel.blueComponent > 0.9)
+    }
+
+    @Test func emptyCardNotesAcceptClicksAndText() throws {
+        let date = Date(timeIntervalSinceReferenceDate: 123456)
+        let list = WorkspaceListItem(id: UUID(), title: "List", colorHex: "#000000", sortOrder: 0, isDefault: true)
+        let event = WorkspaceCalendarEventItem(id: UUID(), listId: list.id, title: "Meet",
+                                              startDate: date, endDate: date + 600, isAllDay: false, alertOffset: -300)
+        var saved: String?
+        let inspector = CalendarItemInspectorViewController(
+            item: .event(event), files: [], lists: [list], calendar: Calendar(identifier: .gregorian),
+            onSave: { _, _, _, _, notes, alert, _ in
+                saved = notes
+                #expect(alert == event.alertOffset)
+            }, onDelete: {}
+        )
+        let window = CalendarInspectorPanel()
+        defer { window.close() }
+        let visible = NSRect(x: -1200, y: 30, width: 1200, height: 700)
+        let anchor = NSRect(x: -1190, y: 40, width: 130, height: 30)
+        window.configure(inspector, anchor: anchor, visible: visible)
+        #expect(window.canBecomeKey)
+        #expect(visible.contains(window.frame))
+        #expect(window.frame.minX > anchor.maxX)
+        let view = inspector.view
+        view.layoutSubtreeIfNeeded()
+        let stack = try #require(view.subviews.first as? NSStackView)
+        let notes = try #require(stack.arrangedSubviews.compactMap { $0 as? WorkspaceNotesEditor }.first)
+        let editor = notes.editor
+        let clip = try #require(editor.enclosingScrollView?.contentView)
+        #expect(editor.visibleRect.height >= 50)
+        let point = NSPoint(x: clip.bounds.midX, y: clip.bounds.midY)
+        #expect(view.hitTest(clip.convert(point, to: view.superview)) === editor)
+        let title = try #require(stack.arrangedSubviews.compactMap { $0 as? NSTextField }.last)
+        #expect(window.makeFirstResponder(title))
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: clip.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+        }
+        NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
+        editor.mouseDown(with: try mouse(.leftMouseDown))
+        #expect(window.firstResponder === editor)
+        let responder = try #require(window.firstResponder as? NSTextView)
+        let enter = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        responder.setMarkedText("huiyi", selectedRange: NSRange(location: 5, length: 0),
+                                replacementRange: responder.selectedRange())
+        notes.editor.refreshLinks()
+        #expect(responder.hasMarkedText())
+        #expect(!view.performKeyEquivalent(with: enter))
+        #expect(saved == nil)
+        responder.insertText("会议", replacementRange: responder.markedRange())
+        #expect(!responder.hasMarkedText())
+        #expect(!view.performKeyEquivalent(with: enter))
+        responder.keyDown(with: enter)
+        #expect(saved == nil)
+        responder.insertText("记录", replacementRange: responder.selectedRange())
+        let actions = try #require(stack.arrangedSubviews.last as? NSStackView)
+        let save = try #require(actions.arrangedSubviews.last as? NSButton)
+        #expect(save.keyEquivalentModifierMask == .command)
+        let saveShortcut = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        #expect(view.performKeyEquivalent(with: saveShortcut))
+        #expect(saved == "会议\n记录")
+
+        let initialHeight = window.frame.height
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        board.setData(image, forType: .tiff)
+        editor.pasteContents(from: board)
+        #expect(window.frame.height > initialHeight)
+        #expect(visible.contains(window.frame))
+        #expect(window.firstResponder === editor)
+    }
+
     @Test func pasteImageAndLinkWithoutReplacingNoteText() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
