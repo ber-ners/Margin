@@ -3,8 +3,8 @@
 //  CalendrTests
 //
 //  Deterministic, real-store coverage for the local agent service. Every test
-//  uses an in-memory SQLite database and a fixed date provider; no user data
-//  store is touched.
+//  uses an in-memory or disposable SQLite database and a fixed date provider;
+//  no user data store is touched.
 //
 
 import Foundation
@@ -35,8 +35,8 @@ struct AgentServiceTests {
         let policy: PolicyBox
         let service: MarginAgentService
 
-        init(accessMode: AgentAccessMode = .readWrite, allowDelete: Bool = true) throws {
-            database = try LocalDatabase(path: ":memory:")
+        init(databasePath: String = ":memory:", accessMode: AgentAccessMode = .readWrite, allowDelete: Bool = true) throws {
+            database = try LocalDatabase(path: databasePath)
             dateProvider = MockDateProvider(
                 // Pin UTC so bare `YYYY-MM-DD` inputs are timezone-independent
                 // on any machine running the suite.
@@ -307,6 +307,8 @@ extension AgentServiceTests {
         #expect(try h.block(scratchBlockID).id == scratchBlockID)
 
         // Task completion propagates to its blocks.
+        let previousRevision = AgentRevision.forUpdatedAt(try h.block(blockID).updatedAt)
+        h.dateProvider.add(1, .second)
         let completed = try h.service.handle(method: "tasks.setCompleted", params: [
             "id": .string(taskID.uuidString), "isCompleted": .bool(true)
         ])
@@ -314,9 +316,17 @@ extension AgentServiceTests {
         #expect(try h.block(blockID).isCompleted == true)
         let blocksJSON = try #require(try Self.object(completed)["blocks"]?.arrayValue)
         #expect(blocksJSON.count == 1)
-        _ = try h.service.handle(method: "tasks.setCompleted", params: [
+        #expect(blocksJSON.first?.objectValue?["isCompleted"]?.boolValue == true)
+        #expect(blocksJSON.first?.objectValue?["revision"]?.stringValue != previousRevision)
+        let persistedBlock = try h.service.handle(method: "blocks.get", params: ["id": .string(blockID.uuidString)])
+        #expect(blocksJSON.first == (try Self.object(persistedBlock))["block"])
+        h.dateProvider.add(1, .second)
+        let reopened = try h.service.handle(method: "tasks.setCompleted", params: [
             "id": .string(taskID.uuidString), "isCompleted": .bool(false)
         ])
+        let reopenedBlocks = try #require(try Self.object(reopened)["blocks"]?.arrayValue)
+        #expect(reopenedBlocks.count == 1)
+        #expect(reopenedBlocks.first?.objectValue?["isCompleted"]?.boolValue == false)
 
         // Deleting a task removes its blocks and note files; one undo restores all three.
         let deleteTask = try h.service.handle(method: "tasks.delete", params: ["id": .string(taskID.uuidString)])
@@ -433,7 +443,7 @@ extension AgentServiceTests {
         let history = try #require(try Self.object(try h.service.handle(method: "history.list", params: nil))["operations"]?.arrayValue)
         #expect(history.count == 1)
 
-        _ = try h.service.handle(method: "undo.apply", params: nil)
+        _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(operationID.uuidString)])
         #expect(h.captureStore.items.take(1).lastValue()?.isEmpty == true)
         let afterUndo = try #require(try Self.object(try h.service.handle(method: "history.list", params: nil))["operations"]?.arrayValue)
         #expect(afterUndo.isEmpty)
@@ -608,6 +618,69 @@ extension AgentServiceTests {
         #expect(try h.operationStore.latestOperation() == nil)
     }
 
+    @Test func planRequestReceiptSurvivesRestartAndRejectsDifferentPayload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("test-only.sqlite").path
+        let requestID = UUID()
+        let params: [String: JSONValue] = [
+            "requestId": .string(requestID.uuidString),
+            "conflictPolicy": .string("fail"),
+            "operations": .array([
+                .object(["type": .string("createTask"), "ref": .string("study"), "title": .string("Study")]),
+                .object(["type": .string("createTimeBlock"), "taskRef": .string("study"),
+                         "startDate": Self.iso(Self.date10), "endDate": Self.iso(Self.date1030)])
+            ])
+        ]
+        let first: AgentDispatchResult
+        do {
+            let h = try Harness(databasePath: path)
+            first = try h.service.handle(method: "plan.apply", params: params)
+            #expect(first.response.operationId == requestID)
+        }
+
+        let reopened = try Harness(databasePath: path)
+        let replay = try reopened.service.handle(method: "plan.apply", params: params)
+        #expect(replay == first)
+        #expect(try reopened.store.taskSnapshot().count == 1)
+        #expect(try reopened.store.all(LocalTimeBlock.self).count == 1)
+        #expect(try reopened.operationStore.listOperations(limit: 10, includeUndone: true).count == 1)
+
+        var different = params
+        different["summary"] = .string("Changed payload")
+        Self.expectCode(.invalidParams) {
+            _ = try reopened.service.handle(method: "plan.apply", params: different)
+        }
+        #expect(try reopened.store.taskSnapshot().count == 1)
+        _ = try reopened.service.handle(method: "undo.apply", params: ["operationId": .string(requestID.uuidString)])
+        Self.expectCode(.invalidState) {
+            _ = try reopened.service.handle(method: "plan.apply", params: params)
+        }
+        #expect(try reopened.store.taskSnapshot().isEmpty)
+    }
+
+    @Test func failedJournalWriteRollsBackPlanAndDoesNotReserveRequestID() throws {
+        let h = try Harness()
+        let requestID = UUID()
+        let params: [String: JSONValue] = [
+            "requestId": .string(requestID.uuidString),
+            "operations": .array([.object(["type": .string("createTask"), "title": .string("Test only")])])
+        ]
+        try h.database.execute("""
+            CREATE TEMP TRIGGER fail_test_receipt BEFORE INSERT ON agent_operations BEGIN
+                SELECT RAISE(ABORT, 'test receipt failure');
+            END
+            """)
+        #expect(throws: LocalStoreError.self) { try h.service.handle(method: "plan.apply", params: params) }
+        #expect(try h.store.taskSnapshot().isEmpty)
+        #expect(try h.operationStore.operation(with: requestID) == nil)
+        try h.database.execute("DROP TRIGGER fail_test_receipt")
+        let retry = try h.service.handle(method: "plan.apply", params: params)
+        #expect(retry.response.operationId == requestID)
+        #expect(try h.store.taskSnapshot().count == 1)
+    }
+
     @Test func planPreviewDetectsExternalAndInternalOverlapsWithoutMutating() throws {
         let h = try Harness()
         _ = try h.service.handle(method: "events.create", params: [
@@ -726,11 +799,32 @@ extension AgentServiceTests {
     @Test func undoRequiresDeleteAccess() throws {
         let h = try Harness(allowDelete: false)
         let created = try h.service.handle(method: "tasks.create", params: ["title": .string("Undo gate")])
-        #expect(created.response.operationId != nil)
+        let id = try #require(created.response.operationId)
         Self.expectCode(.deleteNotAllowed) {
+            _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(id.uuidString)])
+        }
+        #expect(try h.store.taskSnapshot().count == 1)
+        _ = try h.service.handle(method: "undo.apply", params: nil, actor: "system")
+        #expect(try h.store.taskSnapshot().isEmpty)
+    }
+
+    @Test func agentUndoRequiresAnExplicitOperationID() throws {
+        let h = try Harness()
+        _ = try h.service.handle(method: "tasks.create", params: ["title": .string("Keep this")])
+        Self.expectCode(.invalidParams) {
             _ = try h.service.handle(method: "undo.apply", params: nil)
         }
         #expect(try h.store.taskSnapshot().count == 1)
+    }
+
+    @Test func discoveryReturnsOnlyTheRequestedMethod() throws {
+        let h = try Harness()
+        let result = try h.service.handle(method: "schema.get", params: ["method": .string("plan.apply")])
+        let methods = try #require(result.response.data.objectValue?["methods"]?.arrayValue)
+        #expect(methods.compactMap { $0.objectValue?["name"]?.stringValue } == ["plan.apply"])
+        Self.expectCode(.methodNotFound) {
+            _ = try h.service.handle(method: "schema.get", params: ["method": .string("unavailable")])
+        }
     }
 }
 

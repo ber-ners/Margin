@@ -75,6 +75,9 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Return a non-retryable `NOT_FOUND` for deleted or unknown workspace records, and stop undo when it would remove data added after the original operation.
+- Make Margin's agent planning safe to retry with an explicit request UUID, return the saved time-block state after task completion, and require a specific receipt for CLI undo.
+- Fix piped plan input and separate the agent endpoint from event links. Keep existing Skill installs intact by default and preserve replacements as backups.
 - Track calendar cards through mouse release over the visible sidebar so returning a task to the inbox no longer depends on a second drag session.
 - Keep overnight calendar drags anchored to the grabbed segment, allow resizing to midnight, and cancel out-of-column drops. Reuse time formatters during redraws and keep Option copies separate from their source.
 - Preserve the insertion position when dragging sidebar tasks onto their own selection.

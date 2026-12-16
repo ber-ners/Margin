@@ -8,6 +8,7 @@
 //  Public macOS APIs only.
 //
 
+import CryptoKit
 import Foundation
 import RxSwift
 
@@ -72,7 +73,7 @@ final class MarginAgentService {
         }
         switch method {
         case "system.status": return try systemStatus()
-        case "schema.get": return schemaGet()
+        case "schema.get": return try schemaGet(arguments)
         case "lists.list": return try listsList(arguments)
         case "lists.get": return try listsGet(arguments)
         case "lists.create": return try listsCreate(arguments, actor: actor)
@@ -144,6 +145,7 @@ final class MarginAgentService {
         let data: JSONValue = .object([
             "app": .string("Margin"),
             "appVersion": .string(version),
+            "buildVariant": .string(BuildConfig.isDebug ? "debug" : "release"),
             "apiVersion": .string("1"),
             "accessMode": .string(policy.accessMode.rawValue),
             "allowDelete": .bool(policy.allowDelete),
@@ -166,7 +168,7 @@ final class MarginAgentService {
     }
 
     /// Static, machine-readable method catalog for MCP tool discovery.
-    private func schemaGet() -> AgentDispatchResult {
+    private func schemaGet(_ args: [String: JSONValue]) throws -> AgentDispatchResult {
         func param(_ name: String, _ type: String, _ required: Bool, _ description: String) -> JSONValue {
             .object(["name": .string(name), "type": .string(type),
                      "required": .bool(required), "description": .string(description)])
@@ -181,7 +183,7 @@ final class MarginAgentService {
         let dryRun = param("dryRun", "boolean", false, "Validate without writing")
         let methods: [JSONValue] = [
             op("system.status", .read, []),
-            op("schema.get", .read, []),
+            op("schema.get", .read, [param("method", "string", false, "Return only this method")]),
             op("lists.list", .read, [param("kind", "'taskList'|'calendar'|'all'", false, "List kind (default all)")]),
             op("lists.get", .read, [id]),
             op("lists.create", .write, [param("title", "string", true, "List title"),
@@ -277,6 +279,7 @@ final class MarginAgentService {
                                        param("operations", "array", true, "Ordered operation list")]),
             op("plan.apply", .write, [param("summary", "string", false, "Plan label"),
                                       param("conflictPolicy", "'fail'|'warn'|'allow'", false, "Conflict handling"),
+                                      param("requestId", "uuid", false, "Stable idempotency key for this exact plan"),
                                       param("operations", "array", true, "Ordered operation list")]),
             op("analytics.summary", .read, [param("period", "'day'|'week'|'month'", false, "Period (default week)"),
                                             param("date", "date", false, "Selected date"),
@@ -286,11 +289,20 @@ final class MarginAgentService {
                                            param("listId", "uuid", false, "List filter")]),
             op("history.list", .read, [param("limit", "integer", false, "Maximum results (default 20)"),
                                        param("includeUndone", "boolean", false, "Include undone operations")]),
-            op("undo.apply", .write, [param("operationId", "uuid", false, "Operation (default newest)")])
+            op("undo.apply", .delete, [param("operationId", "uuid", true, "Exact operation to undo")])
         ]
+        let selectedMethods: [JSONValue]
+        if let name = try optionalString(args, "method") {
+            selectedMethods = methods.filter { $0.objectValue?["name"]?.stringValue == name }
+            guard !selectedMethods.isEmpty else {
+                throw AgentServiceError(code: .methodNotFound, message: "Unknown method: \(name)")
+            }
+        } else {
+            selectedMethods = methods
+        }
         let data: JSONValue = .object([
             "apiVersion": .string("1"),
-            "methods": .array(methods),
+            "methods": .array(selectedMethods),
             "permissionTiers": .array(["read", "write", "delete"]),
             "errorCodes": .object(Dictionary(uniqueKeysWithValues: AgentErrorCode.allCases.map {
                 ($0.rawValue, JSONValue.object(["rpcCode": .int($0.rpcCode), "description": .string($0.description)]))
@@ -417,10 +429,18 @@ final class MarginAgentService {
 
     private var now: Date { dateProvider.now }
 
-    private func collection(_ id: UUID, kind: LocalCollectionKind) throws -> LocalCollection {
-        guard let value = try localWorkspaceStore.all(LocalCollection.self, "WHERE id=?", [.text(id.uuidString)]).first else {
-            throw AgentServiceError(code: .notFound, message: "List \(id.uuidString) was not found")
+    /// Normalize missing user-supplied IDs at the service boundary, but do not
+    /// swallow query/decoding errors or an unexpected missing internal relation.
+    private func requestedRecord<T: WorkspaceRecord>(_ type: T.Type, _ id: UUID, kind: String) throws -> T {
+        do {
+            return try localWorkspaceStore.record(type, id)
+        } catch LocalStoreError.missingRecord {
+            throw AgentServiceError(code: .notFound, message: "\(kind) \(id.uuidString) was not found")
         }
+    }
+
+    private func collection(_ id: UUID, kind: LocalCollectionKind) throws -> LocalCollection {
+        let value = try requestedRecord(LocalCollection.self, id, kind: "List")
         guard value.kind == kind else {
             throw invalid("List \(id.uuidString) is not a \(kind.rawValue)")
         }
@@ -452,12 +472,13 @@ final class MarginAgentService {
     }
 
     private func commit(journal: AgentUndoJournal, actor: String, method: String,
-                        summary: String, dryRun: Bool) throws -> UUID? {
+                        summary: String, dryRun: Bool, operationID: UUID = UUID(),
+                        planReceipt: AgentPlanReceipt? = nil) throws -> UUID? {
         guard !dryRun else { return nil }
         try journal.captureAfterImages(from: localWorkspaceStore.database)
         let operation = AgentOperationRecord(
-            createdAt: now, actor: actor, method: method,
-            summary: summary, steps: journal.steps
+            id: operationID, createdAt: now, actor: actor, method: method,
+            summary: summary, steps: journal.steps, planReceipt: planReceipt
         )
         try operationStore.record(operation: operation)
         operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
@@ -469,8 +490,12 @@ final class MarginAgentService {
     /// Runs a write transaction and only publishes the deferred observer
     /// notification once SQLite has committed; a throw discards it.
     private func mutate<T>(changes: WorkspaceChange, _ work: () throws -> T) throws -> T {
+        try mutate(changesForResult: { _ in changes }, work)
+    }
+
+    private func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
         do {
-            let value = try localWorkspaceStore.mutate(changes: changes, work)
+            let value = try localWorkspaceStore.mutate(changesForResult: changesForResult, work)
             operationStore.flushPendingCommit()
             return value
         } catch {
@@ -496,9 +521,7 @@ extension MarginAgentService {
 
     func listsGet(_ params: [String: JSONValue]) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        guard let value = try localWorkspaceStore.all(LocalCollection.self, "WHERE id=?", [.text(id.uuidString)]).first else {
-            throw AgentServiceError(code: .notFound, message: "List \(id.uuidString) was not found")
-        }
+        let value = try requestedRecord(LocalCollection.self, id, kind: "List")
         return AgentDispatchResult(makeResponse(data: .object(["list": try json(ListDTO(value))])))
     }
 
@@ -530,7 +553,7 @@ extension MarginAgentService {
 
     func listsUpdate(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        var value = try localWorkspaceStore.record(LocalCollection.self, id)
+        var value = try requestedRecord(LocalCollection.self, id, kind: "List")
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         if let title = try optionalString(params, "title") { value.title = title }
         if let colorHex = try optionalString(params, "colorHex") { value.colorHex = colorHex }
@@ -560,20 +583,21 @@ extension MarginAgentService {
 
     func listsDelete(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let source = try localWorkspaceStore.record(LocalCollection.self, id)
-        try validateRevision(source.updatedAt, try optionalString(params, "ifMatch"))
+        let revision = try optionalString(params, "ifMatch")
         let destination = try optionalUUID(params, "reassignTo")
-        let remaining = try localWorkspaceStore.collectionSnapshot().filter { $0.id != id && $0.kind == source.kind }
-        guard !remaining.isEmpty else { throw invalid("Cannot delete the last \(source.kind.rawValue) list") }
-        let target = destination ?? (source.isDefault ? remaining[0].id : nil)
-        // Reassignment must target a list of the same kind.
-        if let target {
-            _ = try collection(target, kind: source.kind)
-            guard target != id else { throw invalid("reassignTo must differ from id") }
-        }
-        let date = now
-        let journal = AgentUndoJournal()
         let operationId = try mutate(changes: [.collections, .tasks, .timeBlocks, .events]) {
+            let source = try requestedRecord(LocalCollection.self, id, kind: "List")
+            try validateRevision(source.updatedAt, revision)
+            let remaining = try localWorkspaceStore.collectionSnapshot().filter { $0.id != id && $0.kind == source.kind }
+            guard !remaining.isEmpty else { throw invalid("Cannot delete the last \(source.kind.rawValue) list") }
+            let target = destination ?? (source.isDefault ? remaining[0].id : nil)
+            // Reassignment must target a list of the same kind.
+            if let target {
+                _ = try collection(target, kind: source.kind)
+                guard target != id else { throw invalid("reassignTo must differ from id") }
+            }
+            let date = now
+            let journal = AgentUndoJournal()
             if let target {
                 // Move tasks, preserving their relative order after the target's max.
                 let displaced = try localWorkspaceStore.all(
@@ -695,7 +719,7 @@ extension MarginAgentService {
     func tasksGet(_ params: [String: JSONValue]) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
         let includeBlocks = try optionalBool(params, "includeBlocks", default: true)
-        let task = try localWorkspaceStore.record(LocalTask.self, id)
+        let task = try requestedRecord(LocalTask.self, id, kind: "Task")
         var data: [String: JSONValue] = ["task": try json(TaskDTO(task))]
         if includeBlocks {
             let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
@@ -732,7 +756,7 @@ extension MarginAgentService {
 
     func tasksUpdate(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        var value = try localWorkspaceStore.record(LocalTask.self, id)
+        var value = try requestedRecord(LocalTask.self, id, kind: "Task")
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         if let title = try optionalString(params, "title") { value.title = title }
         if let notes = try optionalString(params, "notes") { value.notes = notes }
@@ -767,13 +791,14 @@ extension MarginAgentService {
     func tasksSetCompleted(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
         let completed = try optionalBool(params, "isCompleted")
-        var task = try localWorkspaceStore.record(LocalTask.self, id)
+        var task = try requestedRecord(LocalTask.self, id, kind: "Task")
         try validateRevision(task.updatedAt, try optionalString(params, "ifMatch"))
         let date = now
-        let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
+        var blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
         let journal = AgentUndoJournal()
         let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
-            for var block in blocks {
+            for index in blocks.indices {
+                var block = blocks[index]
                 journal.capture(table: .blocks, recordId: block.id,
                                 beforePayload: try record(table: "blocks", id: block.id))
                 block.isCompleted = completed
@@ -782,6 +807,7 @@ extension MarginAgentService {
                     "UPDATE blocks SET payload=? WHERE id=?",
                     [.text(try payloadString(block)), .text(block.id.uuidString)]
                 )
+                blocks[index] = block
             }
             journal.capture(table: .tasks, recordId: id,
                             beforePayload: try record(table: "tasks", id: id),
@@ -805,13 +831,15 @@ extension MarginAgentService {
 
     func tasksDelete(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let task = try localWorkspaceStore.record(LocalTask.self, id)
-        try validateRevision(task.updatedAt, try optionalString(params, "ifMatch"))
-        let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
-        let files = try localWorkspaceStore.database.noteFiles(task: true, id: id)
-        let journal = AgentUndoJournal()
+        let revision = try optionalString(params, "ifMatch")
         let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
-            // Child blocks disappear via ON DELETE CASCADE; snapshot them first.
+            let task = try requestedRecord(LocalTask.self, id, kind: "Task")
+            try validateRevision(task.updatedAt, revision)
+            // Snapshot dependent rows while holding the same write transaction
+            // as the cascade, so a concurrent edit cannot escape the journal.
+            let blocks = try localWorkspaceStore.all(LocalTimeBlock.self, "WHERE task_id=?", [.text(id.uuidString)])
+            let files = try localWorkspaceStore.database.noteFiles(task: true, id: id)
+            let journal = AgentUndoJournal()
             for block in blocks {
                 journal.capture(table: .blocks, recordId: block.id,
                                 beforePayload: try record(table: "blocks", id: block.id))
@@ -978,7 +1006,7 @@ extension MarginAgentService {
 
     func eventsGet(_ params: [String: JSONValue]) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let value = try localWorkspaceStore.record(LocalEvent.self, id)
+        let value = try requestedRecord(LocalEvent.self, id, kind: "Event")
         return AgentDispatchResult(makeResponse(data: .object(["event": try json(EventDTO(value))])))
     }
 
@@ -1028,7 +1056,7 @@ extension MarginAgentService {
 
     func eventsUpdate(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        var value = try localWorkspaceStore.record(LocalEvent.self, id)
+        var value = try requestedRecord(LocalEvent.self, id, kind: "Event")
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         if let title = try optionalString(params, "title") { value.title = title }
         if let listId = try optionalUUID(params, "listId") { _ = try collection(listId, kind: .calendar); value.collectionId = listId }
@@ -1078,11 +1106,12 @@ extension MarginAgentService {
 
     func eventsDelete(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let value = try localWorkspaceStore.record(LocalEvent.self, id)
-        try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
-        let files = try localWorkspaceStore.database.noteFiles(task: false, id: id)
-        let journal = AgentUndoJournal()
+        let revision = try optionalString(params, "ifMatch")
         let operationId = try mutate(changes: .events) {
+            let value = try requestedRecord(LocalEvent.self, id, kind: "Event")
+            try validateRevision(value.updatedAt, revision)
+            let files = try localWorkspaceStore.database.noteFiles(task: false, id: id)
+            let journal = AgentUndoJournal()
             journal.capture(table: .events, recordId: id,
                             beforePayload: try record(table: "events", id: id),
                             beforeNoteFiles: files.isEmpty ? nil : files)
@@ -1123,13 +1152,13 @@ extension MarginAgentService {
 
     func blocksGet(_ params: [String: JSONValue]) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let value = try localWorkspaceStore.record(LocalTimeBlock.self, id)
+        let value = try requestedRecord(LocalTimeBlock.self, id, kind: "Time block")
         return AgentDispatchResult(makeResponse(data: .object(["block": try json(TimeBlockDTO(value))])))
     }
 
     func blocksCreate(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let taskId = try requireUUID(params, "taskId")
-        let task = try localWorkspaceStore.record(LocalTask.self, taskId)
+        let task = try requestedRecord(LocalTask.self, taskId, kind: "Task")
         let start = try requireDate(params, "startDate")
         let end = try requireDate(params, "endDate")
         try validateInterval(start, end, minimum: 300, hint: "Time blocks require at least 5 minutes")
@@ -1165,7 +1194,7 @@ extension MarginAgentService {
 
     func blocksMove(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        var value = try localWorkspaceStore.record(LocalTimeBlock.self, id)
+        var value = try requestedRecord(LocalTimeBlock.self, id, kind: "Time block")
         try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
         let start = try requireDate(params, "startDate")
         let end = try requireDate(params, "endDate")
@@ -1201,7 +1230,7 @@ extension MarginAgentService {
     func blocksSetCompleted(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
         let completed = try optionalBool(params, "isCompleted")
-        let target = try localWorkspaceStore.record(LocalTimeBlock.self, id)
+        let target = try requestedRecord(LocalTimeBlock.self, id, kind: "Time block")
         try validateRevision(target.updatedAt, try optionalString(params, "ifMatch"))
         var task = try localWorkspaceStore.record(LocalTask.self, target.taskId)
         let date = now
@@ -1244,10 +1273,11 @@ extension MarginAgentService {
 
     func blocksDelete(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let value = try localWorkspaceStore.record(LocalTimeBlock.self, id)
-        try validateRevision(value.updatedAt, try optionalString(params, "ifMatch"))
-        let journal = AgentUndoJournal()
+        let revision = try optionalString(params, "ifMatch")
         let operationId = try mutate(changes: .timeBlocks) {
+            let value = try requestedRecord(LocalTimeBlock.self, id, kind: "Time block")
+            try validateRevision(value.updatedAt, revision)
+            let journal = AgentUndoJournal()
             journal.capture(table: .blocks, recordId: id,
                             beforePayload: try record(table: "blocks", id: id))
             try localWorkspaceStore.database.execute("DELETE FROM blocks WHERE id=?", [.text(id.uuidString)])
@@ -1567,6 +1597,9 @@ extension MarginAgentService {
 
     func undoApply(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let operationId = try optionalUUID(params, "operationId")
+        if actor != "system", operationId == nil {
+            throw invalid("operationId is required", hint: "Use history.list to find the exact operation.")
+        }
         guard let target = operationId == nil ? try operationStore.latestOperation() : try operationStore.operation(with: operationId!) else {
             throw AgentServiceError(code: .notFound, message: "No agent operation is available to undo")
         }
@@ -1741,14 +1774,37 @@ extension MarginAgentService {
     }
 
     func planApply(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
-        let summary = (try? optionalString(params, "summary")) ?? "Agent plan"
-        let outcome = try simulatePlan(params, apply: true)
-        let journal = AgentUndoJournal()
-        var plannedChanges: WorkspaceChange = []
-        if !outcome.effects.deletedBlocks.isEmpty || !outcome.effects.createdBlocks.isEmpty || !outcome.effects.updatedBlocks.isEmpty { plannedChanges.insert(.timeBlocks) }
-        if !outcome.effects.deletedEvents.isEmpty || !outcome.effects.createdEvents.isEmpty || !outcome.effects.updatedEvents.isEmpty { plannedChanges.insert(.events) }
-        if !outcome.effects.deletedTasks.isEmpty || !outcome.effects.createdTasks.isEmpty || !outcome.effects.updatedTasks.isEmpty { plannedChanges.insert(.tasks) }
-        let operationId = try mutate(changes: plannedChanges) {
+        let summary = try optionalString(params, "summary") ?? "Agent plan"
+        let requestID = try optionalUUID(params, "requestId")
+        let operationID = requestID ?? UUID()
+        let fingerprint = try requestID.map { _ in
+            var body = params
+            body.removeValue(forKey: "requestId")
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return Data(SHA256.hash(data: try encoder.encode(body))).base64EncodedString()
+        }
+        // Look up and record the receipt in the same SQLite transaction as the
+        // workspace changes. A lost response or restart cannot result in a second write.
+        let committed: (result: AgentDispatchResult, changes: WorkspaceChange) = try mutate(changesForResult: { $0.changes }) {
+            if let fingerprint, let existing = try operationStore.operation(with: operationID) {
+                guard existing.actor == actor, existing.method == "plan.apply",
+                      let receipt = existing.planReceipt, receipt.fingerprint == fingerprint else {
+                    throw invalid("requestId is already in use for a different operation or plan")
+                }
+                guard existing.undoneAt == nil else {
+                    throw AgentServiceError(code: .invalidState, message: "This plan was already applied and undone",
+                                            hint: "Review history; start a new plan only if the user asks to apply it again.")
+                }
+                return (receipt.result, [])
+            }
+            let outcome = try simulatePlan(params, apply: true)
+            let journal = AgentUndoJournal()
+            var plannedChanges: WorkspaceChange = []
+            if !outcome.effects.deletedBlocks.isEmpty || !outcome.effects.createdBlocks.isEmpty || !outcome.effects.updatedBlocks.isEmpty { plannedChanges.insert(.timeBlocks) }
+            if !outcome.effects.deletedEvents.isEmpty || !outcome.effects.createdEvents.isEmpty || !outcome.effects.updatedEvents.isEmpty { plannedChanges.insert(.events) }
+            if !outcome.effects.deletedTasks.isEmpty || !outcome.effects.createdTasks.isEmpty || !outcome.effects.updatedTasks.isEmpty { plannedChanges.insert(.tasks) }
+
             // FK-safe deletions first: blocks and events, then tasks.
             for block in outcome.effects.deletedBlocks {
                 journal.capture(table: .blocks, recordId: block.id,
@@ -1823,20 +1879,23 @@ extension MarginAgentService {
                     [.text(block.id.uuidString), .text(try payloadString(block))]
                 )
             }
-            return try commit(journal: journal, actor: actor, method: "plan.apply",
-                              summary: summary, dryRun: false)
+            let data: JSONValue = .object([
+                "applied": .bool(true),
+                "operationId": .string(operationID.uuidString),
+                "operationsPlanned": .int(outcome.operationsPlanned),
+                "resolvedRefs": .object(outcome.refs.mapValues { .string($0.uuidString) }),
+                "conflicts": .array(outcome.conflicts.compactMap { try? json($0) })
+            ])
+            let result = AgentDispatchResult(
+                makeResponse(data: data, warnings: outcome.warnings, operationId: operationID),
+                conflicts: outcome.conflicts
+            )
+            let receipt = fingerprint.map { AgentPlanReceipt(fingerprint: $0, result: result) }
+            _ = try commit(journal: journal, actor: actor, method: "plan.apply", summary: summary,
+                           dryRun: false, operationID: operationID, planReceipt: receipt)
+            return (result, plannedChanges)
         }
-        let data: JSONValue = .object([
-            "applied": .bool(true),
-            "operationId": .string(operationId?.uuidString ?? ""),
-            "operationsPlanned": .int(outcome.operationsPlanned),
-            "resolvedRefs": .object(outcome.refs.mapValues { .string($0.uuidString) }),
-            "conflicts": .array(outcome.conflicts.compactMap { try? json($0) })
-        ])
-        return AgentDispatchResult(
-            makeResponse(data: data, warnings: outcome.warnings, operationId: operationId),
-            conflicts: outcome.conflicts
-        )
+        return committed.result
     }
 
     /// Validates every operation against a mutable in-memory projection of the
