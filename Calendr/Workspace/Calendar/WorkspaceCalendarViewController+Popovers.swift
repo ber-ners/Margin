@@ -96,6 +96,8 @@ final class CalendarItemInspectorViewController: NSViewController {
         }
 
         titleField.stringValue = item.title
+        titleField.target = self
+        titleField.action = #selector(handleSave)
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
 
         // Focus sessions can be uncategorized. Keep an explicit uncategorized
@@ -131,7 +133,9 @@ final class CalendarItemInspectorViewController: NSViewController {
 
         let saveButton = NSButton(title: Strings.Workspace.save, target: self, action: #selector(handleSave))
         saveButton.bezelStyle = .rounded
+        // Leave plain Return to the input method and multiline notes editor.
         saveButton.keyEquivalent = "\r"
+        saveButton.keyEquivalentModifierMask = .command
 
         let actions = NSStackView(views: [deleteButton, .spacer, saveButton]).with(alignment: .centerY)
         let popups = NSStackView(views: [listPopup, alertPopup])

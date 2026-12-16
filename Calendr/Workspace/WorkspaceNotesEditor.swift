@@ -140,7 +140,7 @@ final class WorkspaceNotesTextView: NSTextView {
     }
 
     func refreshLinks() {
-        guard let storage = textStorage else { return }
+        guard !hasMarkedText(), let storage = textStorage else { return }
         let range = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.removeAttribute(.link, range: range)

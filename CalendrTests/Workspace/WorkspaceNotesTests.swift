@@ -40,11 +40,33 @@ struct WorkspaceNotesTests {
         editor.mouseDown(with: try mouse(.leftMouseDown))
         #expect(window.firstResponder === editor)
         let responder = try #require(window.firstResponder as? NSTextView)
-        responder.insertText("会议记录", replacementRange: responder.selectedRange())
+        let enter = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        responder.setMarkedText("huiyi", selectedRange: NSRange(location: 5, length: 0),
+                                replacementRange: responder.selectedRange())
+        notes.editor.refreshLinks()
+        #expect(responder.hasMarkedText())
+        #expect(!view.performKeyEquivalent(with: enter))
+        #expect(saved == nil)
+        responder.insertText("会议", replacementRange: responder.markedRange())
+        #expect(!responder.hasMarkedText())
+        #expect(!view.performKeyEquivalent(with: enter))
+        responder.keyDown(with: enter)
+        #expect(saved == nil)
+        responder.insertText("记录", replacementRange: responder.selectedRange())
         let actions = try #require(stack.arrangedSubviews.last as? NSStackView)
         let save = try #require(actions.arrangedSubviews.last as? NSButton)
-        save.performClick(nil)
-        #expect(saved == "会议记录")
+        #expect(save.keyEquivalentModifierMask == .command)
+        let saveShortcut = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        #expect(view.performKeyEquivalent(with: saveShortcut))
+        #expect(saved == "会议\n记录")
     }
 
     @Test func pasteImageAndLinkWithoutReplacingNoteText() throws {
