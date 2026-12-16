@@ -11,7 +11,6 @@
 
 <p align="center">
   <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat-square&label=release&color=4285f4" alt="Latest release"></a>
-  <a href="https://github.com/ber-ners/Margin/releases"><img src="https://img.shields.io/github/downloads/ber-ners/Margin/total?style=flat-square&label=downloads&color=4285f4" alt="Total downloads"></a>
   <a href="https://github.com/ber-ners/Margin"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat-square&label=stars&color=4285f4" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-4285f4?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 or later">
   <a href="https://github.com/ber-ners/Margin/actions/workflows/margin-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ber-ners/Margin/margin-ci.yml?style=flat-square&label=CI&color=4285f4" alt="CI status"></a>

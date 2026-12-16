@@ -11,7 +11,6 @@
 
 <p align="center">
   <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=4285f4" alt="最新版本"></a>
-  <a href="https://github.com/ber-ners/Margin/releases"><img src="https://img.shields.io/github/downloads/ber-ners/Margin/total?style=flat-square&label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=4285f4" alt="累计下载"></a>
   <a href="https://github.com/ber-ners/Margin"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat-square&label=Stars&color=4285f4" alt="GitHub Stars"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-4285f4?style=flat-square&logo=apple&logoColor=white" alt="需要 macOS 15 或更高版本">
   <a href="https://github.com/ber-ners/Margin/actions/workflows/margin-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ber-ners/Margin/margin-ci.yml?style=flat-square&label=CI&color=4285f4" alt="CI 构建状态"></a>
