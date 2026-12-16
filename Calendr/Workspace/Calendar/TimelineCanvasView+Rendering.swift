@@ -254,9 +254,9 @@ extension TimelineCanvasView {
             NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
 
             // Optional inline completion circle for TimeBlocks
-            var textLeading = rect.minX + 9
-            if showsCompletion(item: item, rect: rect) {
-                let checkRect = completionHitRect(for: rect)
+            let completionRect = showsCompletion(item: item, rect: rect) ? completionHitRect(for: rect) : nil
+            let textLeading = completionRect.map { $0.maxX + 4 } ?? rect.minX + 9
+            if let checkRect = completionRect {
                 let checkPath = NSBezierPath(ovalIn: checkRect)
                 if item.isCompleted {
                     accent.setFill()
@@ -266,7 +266,6 @@ extension TimelineCanvasView {
                     checkPath.lineWidth = 1.2
                     checkPath.stroke()
                 }
-                textLeading = checkRect.maxX + 4
             }
 
             let titleColor = item.isCompleted
@@ -299,7 +298,9 @@ extension TimelineCanvasView {
                 titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
 
                 let timeTop = isCompactTwoLine ? titleTop + titleHeight : rect.minY + 22
-                let timeRect = NSRect(x: rect.minX + 9, y: timeTop, width: max(0, rect.width - 13), height: isCompactTwoLine ? 12 : 14)
+                let timeRect = Self.twoLineTimeRect(
+                    in: rect, top: timeTop, height: isCompactTwoLine ? 12 : 14, completionRect: completionRect
+                )
                 if let timeLabel = bestTimeLabel(for: item, maxWidth: timeRect.width, attributes: timeAttrs) {
                     (timeLabel.text as NSString).draw(with: timeRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: timeAttrs)
                 }
@@ -309,8 +310,11 @@ extension TimelineCanvasView {
                 let lineY = rect.minY + max(1, (rect.height - lineHeight) / 2)
                 let rightEdge = rect.maxX - 5
                 let lineWidth = max(12, rightEdge - textLeading)
-                if lineWidth >= 28, let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth - 15, attributes: timeAttrs) {
-                    let titleWidth = max(12, lineWidth - timeLabel.width - 4)
+                let titleMinimum: CGFloat = 12
+                let labelGap: CGFloat = 4
+                if lineWidth >= 28,
+                   let timeLabel = bestTimeLabel(for: item, maxWidth: lineWidth - titleMinimum - labelGap, attributes: timeAttrs) {
+                    let titleWidth = lineWidth - timeLabel.width - labelGap
                     let titleRect = NSRect(x: textLeading, y: lineY, width: titleWidth, height: lineHeight)
                     titleText.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
 
@@ -355,6 +359,17 @@ extension TimelineCanvasView {
                 (notes as NSString).draw(with: noteRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: noteAttrs)
             }
         }
+    }
+
+    static func twoLineTimeRect(in card: CGRect, top: CGFloat, height: CGFloat, completionRect: CGRect?) -> CGRect {
+        // Only indent when the time shares vertical space with the completion circle.
+        let leading: CGFloat
+        if let completionRect, completionRect.maxY + 1 > top, completionRect.minY < top + height {
+            leading = completionRect.maxX + 4
+        } else {
+            leading = card.minX + 9
+        }
+        return CGRect(x: leading, y: top, width: max(0, card.maxX - leading - 4), height: height)
     }
 
     private func bestTimeLabel(

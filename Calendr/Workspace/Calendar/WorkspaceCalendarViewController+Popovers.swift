@@ -226,12 +226,33 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         createButton.bezelStyle = .rounded
         createButton.keyEquivalent = "\r"
 
-        let stack = NSStackView(views: [rangeLabel, titleField, listPopup, alertPopup, asTaskCheckbox, createButton])
+        let margin: CGFloat = 14
+        let pickerFont = NSFont.systemFont(ofSize: 12)
+        let pickers = [listPopup, alertPopup]
+        let longestLabel = pickers.flatMap(\.itemArray)
+            .map { ($0.title as NSString).size(withAttributes: [.font: pickerFont]).width }
+            .max() ?? 0
+        // Size the pair once from the menu contents, leaving room for native arrows.
+        let pickerWidth = min(view.bounds.width - 2 * margin, max(112, ceil(longestLabel) + 34))
+        for picker in pickers {
+            picker.controlSize = .small
+            picker.font = pickerFont
+            picker.translatesAutoresizingMaskIntoConstraints = false
+            picker.widthAnchor.constraint(equalToConstant: pickerWidth).isActive = true
+            picker.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        let pickerColumn = NSStackView(views: pickers)
+            .with(orientation: .vertical)
+            .with(alignment: .leading)
+            .with(spacing: 6)
+
+        let stack = NSStackView(views: [rangeLabel, titleField, pickerColumn, asTaskCheckbox, createButton])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 8)
         view.addSubview(stack)
-        stack.edges(equalTo: view, margins: .init(horizontal: 14, vertical: 14))
+        stack.edges(equalTo: view, margins: .init(horizontal: margin, vertical: margin))
+        pickerColumn.leadingAnchor.constraint(equalTo: stack.leadingAnchor).isActive = true
     }
 
     override func viewDidAppear() {
