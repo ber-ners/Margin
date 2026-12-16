@@ -46,6 +46,19 @@ class MainViewController: NSViewController {
     private let calendarListViewModel: CalendarListViewModel
     private let eventListViewModel: EventListViewModel
 
+    // Onboarding (Task-based interactive guide)
+    private var onboarding: OnboardingWiring?
+    private var isOnboardingWired = false
+    /// Hook set by `AppDelegate` after the real controllers exist. Wires the
+    /// onboarding targets and business events without the view model knowing.
+    var onboardingWiring: OnboardingWiring? {
+        didSet {
+            guard onboardingWiring !== oldValue else { return }
+            isOnboardingWired = false
+            setUpOnboarding()
+        }
+    }
+
     // Reactive
     private let disposeBag = DisposeBag()
     private var popoverDisposeBag = DisposeBag()
@@ -85,6 +98,9 @@ class MainViewController: NSViewController {
         )
         controller.onVisibilityChanged = { [weak self] isVisible in
             self?.dockPolicyManager.setMainWindowVisible(isVisible)
+            if isVisible {
+                self?.onboarding?.workspaceDidShow()
+            }
         }
         controller.onOpenSettings = { [weak self] in
             self?.openSettings()
@@ -319,6 +335,8 @@ class MainViewController: NSViewController {
         setUpDeeplink()
 
         setUpAutoUpdater()
+
+        setUpOnboarding()
 
         calendarService.requestAccess()
 
@@ -688,6 +706,10 @@ class MainViewController: NSViewController {
 
         mainViewModel.openSettings
             .bind { [weak self] tab, _ in
+                // Settings is a real window of its own. Close any transient
+                // calendar/popover before it appears so it never lingers on top
+                // of (or behind) the Settings window.
+                Popover.closeAll()
                 self?.openSettingsWindow(tab: tab)
             }
             .disposed(by: disposeBag)
@@ -704,11 +726,21 @@ class MainViewController: NSViewController {
             calendarsViewModel: calendarListViewModel,
             notificationCenter: notificationCenter,
             autoUpdater: autoUpdater,
-            agentIntegration: agentIntegration
+            agentIntegration: agentIntegration,
+            onboarding: onboardingWiring,
+            onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
         settingsWindowController = controller
         return controller
+    }
+
+    private func openWorkspaceGuideFromSettings() {
+        guard let wiring = onboardingWiring else { return }
+        settingsWindowController?.dismissForWorkspaceGuide()
+        // The Settings button has finished tracking its click and AppKit has
+        // processed the window's order-out before focus moves to Workspace.
+        DispatchQueue.main.async { [weak wiring] in wiring?.start(.full) }
     }
 
     @objc func terminate() {
@@ -782,6 +814,7 @@ class MainViewController: NSViewController {
     private func setUpAndShow(_ popover: Popover, from button: NSStatusBarButton) {
 
         popover.contentViewController = self
+        popover.delegate = self
 
         mainViewModel.pinnedObservable
             .map { $0 ? .permanent : .transient }
@@ -849,6 +882,10 @@ class MainViewController: NSViewController {
             menu.show(in: statusBarButton)
         }
         .disposed(by: disposeBag)
+
+        clickHandler.leftClick
+            .subscribe(onNext: { [weak self] in self?.onboarding?.statusItemWasClicked() })
+            .disposed(by: disposeBag)
 
         clickHandler.add(to: statusBarButton)
 
@@ -1302,6 +1339,82 @@ private enum Constants {
                 vertical: MainStackView.margin
             )
         }
+    }
+}
+
+// MARK: - Interactive onboarding wiring
+
+extension MainViewController {
+
+    /// Wires the real controls and real business events to the onboarding coordinator.
+    /// Called once `onboardingWiring` is set by `AppDelegate`; also safe to call
+    /// during `init` (it is a no-op until the wiring exists).
+    func setUpOnboarding() {
+        guard let wiring = onboardingWiring, !isOnboardingWired else { return }
+        isOnboardingWired = true
+        onboarding = wiring
+
+        // Menu bar icon is the first real target.
+        if let button = mainStatusItem.button {
+            wiring.setStatusItemButton(button)
+        }
+
+        // Workspace window + its real controls.
+        let workspace = workspaceWindowController
+        workspace.onWorkspaceStarterHidden = { [weak wiring] in wiring?.workspaceDidHide() }
+        wiring.setWorkspaceWindow(workspace.window)
+        wiring.setTaskInputView(workspace.onboardingTaskInputView)
+        wiring.setTimelineView(workspace.onboardingTimelineView)
+        wiring.setTimeAnalyticsView(workspace.onboardingAnalyticsView)
+        workspace.onAnalyticsVisibilityChanged = { [weak wiring, weak workspace] visible in
+            wiring?.setTimeAnalyticsView(visible ? workspace?.onboardingAnalyticsView : nil)
+            if visible { wiring?.timeAnalyticsDidOpen() }
+        }
+
+        // Real Workspace writes, independent of how the user commits the plan.
+        workspace.viewModel.onTimeBlocksScheduled = { [weak wiring] blocks in
+            wiring?.timeBlocksWereSaved(blocks)
+        }
+        workspace.viewModel.onTimeBlockDurationChanged = { [weak wiring] id in
+            wiring?.timeBlockDurationDidChange(id)
+        }
+        workspace.viewModel.onWorkspaceGuideTargetsChanged = { [weak wiring] in wiring?.workspaceStarterTargetsDidChange() }
+        let sidebar = workspace.onboardingSidebarViewController
+        sidebar.onTaskCaptured = { [weak wiring] task in
+            wiring?.taskWasCreated(task)
+        }
+        sidebar.onBackWorkspaceStarter = { [weak wiring] in wiring?.goBackInWorkspaceStarter() }
+        sidebar.onContinueWorkspaceStarter = { [weak wiring] in wiring?.continueWorkspaceStarterReview() }
+        sidebar.onExitWorkspaceStarter = { [weak wiring] in wiring?.skipWorkspaceStarter() }
+        sidebar.onOpenWorkspaceStarterFocus = { [weak wiring] in wiring?.openFocusForWorkspaceGuide() ?? false }
+        wiring.renderWorkspaceStarter = { [weak sidebar, weak workspace, weak wiring] step in
+            sidebar?.showWorkspaceStarterStep(
+                step, canContinue: wiring?.workspaceStarterCanContinue ?? false,
+                focusHasSession: wiring?.pomodoroGuideHasSession?() ?? false
+            )
+            workspace?.showWorkspaceStarterTarget(step, reviewing: wiring?.workspaceStarterCanContinue ?? false)
+        }
+        wiring.showWorkspaceStarter = { [weak workspace, weak wiring] step in
+            workspace?.showWorkspaceStarter(step, reviewing: wiring?.workspaceStarterCanContinue ?? false)
+        }
+        wiring.workspaceStarterTaskExists = { [weak workspace] id in
+            workspace?.viewModel.hasWorkspaceGuideTask(id) ?? true
+        }
+        wiring.workspaceStarterBlockExists = { [weak workspace] id in
+            workspace?.viewModel.hasWorkspaceGuideBlock(id) ?? true
+        }
+        wiring.openWorkspaceGuideTarget = { [weak workspace] target in workspace?.showGuideTarget(target) }
+    }
+}
+
+extension MainViewController: PopoverDelegate {
+
+    func popoverDidShow() {
+        onboarding?.popoverDidShow(view)
+    }
+
+    func popoverDidClose() {
+        onboarding?.popoverDidHide()
     }
 }
 

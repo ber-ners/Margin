@@ -48,6 +48,11 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onPomodoroMenuVisibilityChange: ((Bool) -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
+
+    /// The live Pomodoro module view, used by interactive onboarding to highlight it.
+    var onboardingPomodoroView: NSView? {
+        currentKind == .pomodoro ? pomodoroView : nil
+    }
     private var latestSnapshot: EdgeDockDashboardSnapshot?
 
     private let dateView = DateModuleBubbleView()
@@ -75,6 +80,14 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Play, pause and resume share the existing button. Only the recorder's
+    /// successful creation of a new session may notify the guided path.
+    func bindPomodoroControl(toggle: @escaping () -> Bool, didStartNew: @escaping () -> Void) {
+        onPomodoroPauseResume = {
+            if toggle() { didStartNew() }
+        }
     }
 
     func preferredContentHeight(maxHeight: CGFloat) -> CGFloat {

@@ -15,6 +15,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var agentIntegrationRuntime: AgentIntegrationRuntime?
     private var localNotificationScheduler: LocalNotificationScheduler?
     private var isShowingPersistenceAlert = false
+    private var onboardingWiring: OnboardingWiring?
 
     private let deeplink = BehaviorSubject<URL?>(value: nil)
 
@@ -66,12 +67,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let debugDBPath: String? = nil
         let legacyInboxURL: URL? = CaptureStore.defaultStorageURL
         #endif
+        let databaseURL = debugDBPath.map { URL(fileURLWithPath: $0) }
+            ?? BuildConfig.dataRootURL.appendingPathComponent("margin.sqlite")
+        // Check before opening: initialization itself creates the store and
+        // seeds its standard lists. A legacy inbox can also contain user data
+        // to import, even if the SQLite file is absent.
+        let isFreshWorkspace = !FileManager.default.fileExists(atPath: databaseURL.path)
+            && !(legacyInboxURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
         do {
-            if let debugDBPath {
-                database = try LocalDatabase(url: URL(fileURLWithPath: debugDBPath))
-            } else {
-                database = try LocalDatabase()
-            }
+            database = try LocalDatabase(url: databaseURL)
             localWorkspaceStore = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
             // Quick Capture shares the workspace database so conversions commit
             // atomically and the legacy JSON inbox is migrated on first launch.
@@ -219,6 +223,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             captureConverter: captureConverter
         )
 
+        setUpOnboardingIfNeeded(isFreshWorkspace: isFreshWorkspace)
+
         notificationProvider.notificationTap
             .map(true)
             .bind(to: skipReopen)
@@ -262,6 +268,82 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Persistence failures are non-fatal, so surface them without interrupting
     /// tests or stacking modal alerts when several streams fail together.
+    /// Builds the interactive onboarding and connects it to the real app UI.
+    /// Never creates, deletes or changes user data and never asks for permissions.
+    @MainActor
+    private func setUpOnboardingIfNeeded(isFreshWorkspace: Bool) {
+        guard let viewController else { return }
+
+        let onboardingStore: OnboardingStore
+        #if DEBUG
+        // Manual verification with MARGIN_DEBUG_ONBOARDING writes to an isolated
+        // suite so a smoke test never touches the real user defaults.
+        if !(ProcessInfo.processInfo.environment["MARGIN_DEBUG_ONBOARDING"] ?? "").isEmpty {
+            onboardingStore = UserDefaultsOnboardingStore(
+                defaults: UserDefaults(suiteName: "margin.onboarding.debug") ?? .standard
+            )
+        } else {
+            onboardingStore = UserDefaultsOnboardingStore()
+        }
+        #else
+        onboardingStore = UserDefaultsOnboardingStore()
+        #endif
+
+        let wiring = OnboardingWiring(
+            store: onboardingStore,
+            notificationCenter: NotificationCenter.default,
+            scheduler: MainScheduler.instance
+        )
+        onboardingWiring = wiring
+        viewController.onboardingWiring = wiring
+
+        // Real Edge Dock controls and events.
+        if let edgeDock = edgeDockController {
+            edgeDock.onOnboardingReveal = { [weak wiring] railView in
+                if let railView { wiring?.edgeDockDidReveal(railView) }
+            }
+            edgeDock.onOnboardingQuickCaptureSaved = { [weak wiring] in
+                wiring?.quickCaptureDidSave()
+            }
+            edgeDock.onOnboardingPomodoroStarted = { [weak wiring] in
+                wiring?.pomodoroDidStart()
+            }
+            wiring.openPomodoroGuideTarget = { [weak edgeDock] onStarted in
+                edgeDock?.openPomodoroForGuide(onStarted: onStarted) ?? false
+            }
+            wiring.closePomodoroGuideTarget = { [weak edgeDock] in edgeDock?.closePomodoroForGuide() }
+            wiring.pomodoroGuideHasSession = { [weak edgeDock] in edgeDock?.onboardingHasPomodoroSession ?? false }
+            wiring.setEdgeDockView(edgeDock.onboardingRailView)
+            wiring.openQuickCaptureGuideTarget = { [weak edgeDock] in edgeDock?.openQuickCapture() }
+            edgeDock.onOnboardingQuickCaptureShown = { [weak wiring] view in
+                wiring?.setQuickCaptureView(view)
+            }
+            edgeDock.onOnboardingPomodoroShown = { [weak wiring] view in
+                wiring?.setPomodoroView(view)
+            }
+        }
+
+        // First launch: offer the interactive guide once.
+        wiring.inviteIfFirstLaunch(
+            isUITesting: BuildConfig.isUITesting,
+            isTesting: BuildConfig.isTesting,
+            isPreview: BuildConfig.isPreview,
+            isFreshWorkspace: isFreshWorkspace
+        )
+
+        #if DEBUG
+        // Manual verification hook: MARGIN_DEBUG_ONBOARDING=full|status_item|popover|...
+        if let requested = ProcessInfo.processInfo.environment["MARGIN_DEBUG_ONBOARDING"],
+           !requested.isEmpty {
+            if requested == "full" {
+                wiring.start(.full)
+            } else if let target = OnboardingTarget(rawValue: requested) {
+                wiring.start(.single(target))
+            }
+        }
+        #endif
+    }
+
     private func setUpPersistenceErrorAlerts(
         pomodoroTimer: PomodoroTimer,
         focusStore: FocusStore,

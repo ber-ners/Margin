@@ -23,6 +23,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let calendarContentView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var isAnalyticsActive = false
+    private var emphasizesGuideAnalytics = false
     private var workspaceGlassOpacity: Int = 35
 
     // Top Header
@@ -61,6 +62,9 @@ final class WorkspaceCalendarViewController: NSViewController {
     }
     private lazy var timelineHeight = timelineCanvas.heightAnchor.constraint(equalToConstant: TimelineLayout.totalHeight)
     private let monthGridView = WorkspaceMonthGridView()
+
+    /// The real timeline canvas, used by interactive onboarding to highlight it.
+    var onboardingTimelineView: NSView? { timelineScrollView }
 
     private var currentLists: [WorkspaceListItem] = []
     private var currentMode: WorkspaceCalendarMode = .week
@@ -571,8 +575,13 @@ final class WorkspaceCalendarViewController: NSViewController {
             : MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06)
         MarginMotion.fill(button.layer, with: fill, timing: MarginMotion.selection,
                           animated: animated && MarginMotion.canAnimate(in: button))
-        button.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: active).cgColor
-        button.contentTintColor = active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark)
+        let guided = button === schedulingButton && emphasizesGuideAnalytics
+        button.layer?.borderColor = guided
+            ? NSColor.controlAccentColor.cgColor
+            : MarginTheme.hairlineColor(isDark: isDark, elevated: active).cgColor
+        button.contentTintColor = guided
+            ? .controlAccentColor
+            : (active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark))
     }
 
     private func configureNavButton(_ button: NSButton, symbol: String, pointSize: CGFloat, accessibility: String, action: Selector) {
@@ -850,6 +859,20 @@ final class WorkspaceCalendarViewController: NSViewController {
         }, completion: { [weak self] in
             if highlight { self?.timelineCanvas.flashCurrentTime() }
         })
+    }
+
+    func showWorkspaceStarterTarget(_ step: OnboardingWorkspaceStarter.Step?) {
+        if case .adjust(let id) = step {
+            timelineCanvas.guideResizeItemID = "tb:\(id.uuidString)"
+        } else {
+            timelineCanvas.guideResizeItemID = nil
+        }
+        let highlightAnalytics = step == .statistics
+        if emphasizesGuideAnalytics != highlightAnalytics {
+            emphasizesGuideAnalytics = highlightAnalytics
+            styleCircleIconButton(schedulingButton, isDark: MarginTheme.isDark(view.effectiveAppearance),
+                                  active: isAnalyticsActive)
+        }
     }
 
     func setAnalyticsActive(_ active: Bool, animated: Bool) {

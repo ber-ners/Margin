@@ -16,6 +16,7 @@ enum SettingsTab: Int, CaseIterable {
     case keyboard
     case edgeDock
     case agentIntegration
+    case guide
     case about
 }
 
@@ -117,7 +118,9 @@ final class SettingsViewController: NSViewController {
         calendarsViewModel: CalendarListViewModel,
         notificationCenter: NotificationCenter,
         autoUpdater: AutoUpdating,
-        agentIntegration: AgentIntegrationControlling? = nil
+        agentIntegration: AgentIntegrationControlling? = nil,
+        onboarding: OnboardingWiring? = nil,
+        onOpenWorkspaceGuide: @escaping () -> Void
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
@@ -130,6 +133,10 @@ final class SettingsViewController: NSViewController {
             .agentIntegration: AgentIntegrationSettingsViewController(
                 viewModel: settingsViewModel,
                 controller: agentIntegration
+            ),
+            .guide: OnboardingSettingsViewController(
+                onOpenWorkspaceGuide: onOpenWorkspaceGuide,
+                isWorkspaceStarterRunning: onboarding?.isWorkspaceStarterRunning ?? .just(false)
             ),
             .about: AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
         ]
@@ -157,11 +164,21 @@ final class SettingsViewController: NSViewController {
         sidebar.spacing = 4
         sidebar.alignment = .leading
         view.addSubview(sidebar)
+
+        // Keep the window from auto-shrinking below its minimum width when a
+        // page with less intrinsic width (e.g. Guide) becomes the document.
+        // Without this, AppKit decreases the frame to the new fitting width
+        // and the fixed sidebar leaves almost nothing for the right column.
+        view.width(greaterThanOrEqualTo: 660)
+
         sidebar.leading(equalTo: view, constant: 12)
         sidebar.top(equalTo: view, constant: 12)
         sidebar.bottom(equalTo: view, constant: -12)
         sidebar.width(greaterThanOrEqualTo: 166)
-        sidebar.width(equalTo: 166, priority: .defaultLow)
+        // Required: with a low priority this competes with the content's
+        // horizontal compression resistance and a tall page (Guide) can blow
+        // the sidebar up to most of the window, squeezing the right column.
+        sidebar.width(equalTo: 166)
 
         for tab in SettingsTab.allCases {
             if tab == .about {
@@ -295,6 +312,7 @@ private extension SettingsTab {
         case .keyboard: Strings.Settings.Tab.keyboard
         case .edgeDock: Strings.Settings.Tab.edgeDock
         case .agentIntegration: Strings.Settings.Tab.agentIntegration
+        case .guide: OnboardingL10n.string("settings.tab.guide")
         case .about: Strings.Settings.Tab.about
         }
     }
@@ -307,6 +325,7 @@ private extension SettingsTab {
         case .keyboard: "keyboard"
         case .edgeDock: "rectangle.rightthird.inset.filled"
         case .agentIntegration: "terminal"
+        case .guide: "sparkles"
         case .about: "info.circle"
         }
     }

@@ -287,6 +287,25 @@ struct WorkspaceViewModelTests {
         #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
     }
 
+    @Test @MainActor func analyticsVisibilityOnlyNotifiesAfterTheRealPaneIsShown() throws {
+        let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let analytics = TimeAnalyticsService(focusStore: EmptyFocusStore(), dataProvider: provider, dateProvider: dates)
+        let split = WorkspaceSplitViewController(viewModel: vm, analyticsProvider: analytics)
+        _ = split.view
+        var visibility: [Bool] = []
+        split.onAnalyticsVisibilityChanged = { visible in
+            if visible {
+                #expect(split.onboardingAnalyticsView?.isHidden == false)
+                #expect(split.onboardingAnalyticsView?.alphaValue == 1)
+            }
+            visibility.append(visible)
+        }
+        split.showAnalytics(period: .day)
+        #expect(visibility == [true])
+        split.showCalendar()
+        #expect(visibility == [true, false])
+    }
+
     @Test @MainActor func calendarDragToSidebarUnschedulesOnReleaseAndSupportsUndo() throws {
         let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let task = try #require(vm.quickCaptureTask(title: "Review"))

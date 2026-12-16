@@ -482,7 +482,7 @@ class MainViewModelTests {
         #expect(isPinned == false)
     }
 
-    @Test func testSettingsPresented_isNotPinned_shouldPin() {
+    @Test func testSettingsPresented_doesNotPinCalendarPopover() {
 
         var isPinned: Bool?
 
@@ -494,10 +494,12 @@ class MainViewModelTests {
 
         settings.toggleIsPresented.onNext(true)
 
-        #expect(isPinned == true)
+        // Settings is a separate window. Opening it must not turn the calendar
+        // popover into a permanent (unclosable) popover.
+        #expect(isPinned == false)
     }
 
-    @Test func testSettingsPresented_isPinned_shouldKeepPinned() {
+    @Test func testSettingsPresented_keepsExplicitPin() {
 
         var isPinned: Bool?
 
@@ -514,7 +516,7 @@ class MainViewModelTests {
         #expect(isPinned == true)
     }
 
-    func testSettingsDismissed_isNotPinned_shouldRestorePinState() {
+    func testSettingsDismissed_shouldNotChangeExplicitPinState() {
 
         var isPinned: Bool?
 
@@ -526,14 +528,14 @@ class MainViewModelTests {
 
         settings.toggleIsPresented.onNext(true)
 
-        #expect(isPinned == true)
+        #expect(isPinned == false)
 
         settings.toggleIsPresented.onNext(false)
 
         #expect(isPinned == false)
     }
 
-    func testSettingsDismissed_isPinned_shouldKeepPinned() {
+    func testSettingsDismissed_shouldKeepExplicitPin() {
 
         var isPinned: Bool?
 

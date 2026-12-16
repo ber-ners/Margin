@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RxSwift
 import Testing
@@ -469,7 +470,8 @@ struct EdgeDockViewModelTests {
         #expect(pomodoro.selectedTargetId == "tb:\(block.id.uuidString)")
         #expect(pomodoro.taskTitle == "Deep Work")
 
-        fixture.viewModel.togglePomodoro()
+        let didStartNew = fixture.viewModel.togglePomodoro()
+        #expect(didStartNew)
         fixture.scheduler.advanceTo(fixture.scheduler.clock)
         await Task.yield()
         let started = try #require(fixture.latest?.pomodoro)
@@ -478,12 +480,88 @@ struct EdgeDockViewModelTests {
         #expect(started.taskTitle == "Deep Work")
         #expect(started.targets.isEmpty)
         #expect(started.selectedTargetId == nil)
+        let pauseWasNew = fixture.viewModel.togglePomodoro()
+        let resumeWasNew = fixture.viewModel.togglePomodoro()
+        #expect(!pauseWasNew && !resumeWasNew)
         timer.reset()
         fixture.viewModel.selectPomodoroTarget(EdgeDockViewModel.freeFocusTargetId)
         fixture.viewModel.togglePomodoro()
         #expect(timer.state.lastValue()?.isRunning == true)
         #expect(timer.state.lastValue()?.taskId == nil)
         timer.reset()
+    }
+
+    @MainActor
+    @Test func guidedPlayButtonStartsFreeFocusForATomorrowPlanAndPublishesOnlyTheMatchingStart() async throws {
+        let now: Date = .make(year: 2026, month: 12, day: 16, hour: 9, timeZone: .utc)
+        let provider = InMemoryWorkspaceDataProvider()
+        let model = WorkspaceViewModel(dataProvider: provider, dateProvider: MockDateProvider(now: now))
+        let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { now })
+        let recorder = FocusStore(store: store)
+        let timer = PomodoroTimer(recorder: recorder, focusDuration: 25 * 60, now: { now })
+        defer { timer.reset() }
+        let fixture = DashboardFixture(now: now, workspaceDataProvider: provider, focusStore: recorder, pomodoroTimer: timer)
+        fixture.subscribe()
+
+        let onboardingStore = InMemoryOnboardingStore()
+        let wiring = OnboardingWiring(store: onboardingStore)
+        var visibleStep: OnboardingWorkspaceStarter.Step?
+        var boundGuideStart: (() -> Void)?
+        var closed = 0
+        wiring.renderWorkspaceStarter = { visibleStep = $0 }
+        wiring.showWorkspaceStarter = { _ in }
+        wiring.openPomodoroGuideTarget = { boundGuideStart = $0; return true }
+        wiring.closePomodoroGuideTarget = { closed += 1; boundGuideStart = nil }
+        model.onTimeBlocksScheduled = { wiring.timeBlocksWereSaved($0) }
+        model.onTimeBlockDurationChanged = { wiring.timeBlockDurationDidChange($0) }
+        wiring.start(.full)
+        let task = try #require(model.quickCaptureTask(title: "Tomorrow's task"))
+        wiring.taskWasCreated(task)
+        let plan = try #require(model.scheduleTask(taskId: task.id, startDate: now.addingTimeInterval(86_400)))
+        model.moveOrResize(item: .timeBlock(plan), toStart: plan.startDate, endDate: plan.endDate.addingTimeInterval(600))
+        #expect(visibleStep == .focus)
+
+        let card = EdgeDockBubbleHostView(frame: .zero)
+        card.configure(kind: .pomodoro, snapshot: nil)
+        func playButton(in view: NSView) -> NSButton? {
+            if view.accessibilityIdentifier() == "edgeDock.pomodoro.pauseResume" { return view as? NSButton }
+            return view.subviews.lazy.compactMap { playButton(in: $0) }.first
+        }
+        let play = try #require(playButton(in: card))
+        card.bindPomodoroControl(toggle: fixture.viewModel.togglePomodoro, didStartNew: { boundGuideStart?() })
+
+        // An unbound new session and a paused/resumed old one are not evidence.
+        play.performClick(nil)
+        #expect(timer.hasActiveSession && visibleStep == .focus)
+        play.performClick(nil)
+        #expect(wiring.openFocusForWorkspaceGuide())
+        play.performClick(nil)
+        #expect(visibleStep == .focus && closed == 0)
+        timer.reset()
+
+        // Exercise a rejected write through the same actual button path.
+        final class RejectingRecorder: FocusRecording {
+            func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) throws -> UUID {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            func pause(sessionId: UUID, at date: Date) throws {}
+            func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget?) throws {}
+            func stop(sessionId: UUID, at date: Date) throws {}
+            func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        let rejectedTimer = PomodoroTimer(recorder: RejectingRecorder(), focusDuration: 25 * 60, now: { now })
+        let failing = DashboardFixture(now: now, pomodoroTimer: rejectedTimer)
+        card.bindPomodoroControl(toggle: failing.viewModel.togglePomodoro, didStartNew: { boundGuideStart?() })
+        play.performClick(nil)
+        #expect(visibleStep == .focus && closed == 0 && !rejectedTimer.hasActiveSession)
+        card.bindPomodoroControl(toggle: fixture.viewModel.togglePomodoro, didStartNew: { boundGuideStart?() })
+        play.performClick(nil)
+        #expect(visibleStep == .statistics && closed == 1 && timer.hasActiveSession)
+        let persistedSession = try #require(try store.allFocusSessions().last)
+        #expect(persistedSession.taskId == nil)
+        #expect(onboardingStore.markCompletedCount == 0)
     }
 
     @MainActor

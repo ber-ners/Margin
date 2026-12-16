@@ -39,6 +39,7 @@
 "settings.tab.keyboard" = "Shortcuts";
 "settings.tab.edge_dock" = "Edge Dock";
 "settings.tab.agent_integration" = "Agent Integration";
+"settings.tab.guide" = "Guide";
 "settings.tab.about" = "About";
 
 "settings.agent.local_ipc" = "Local IPC Service";
@@ -592,3 +593,104 @@
 "edge_dock.rail.drag_help" = "Drag to dock on the left or right screen edge, or adjust vertical position";
 "edge_dock.events.remaining_left" = "%@ left";
 "edge_dock.events.remaining_zh" = "剩 %@";
+
+/* Onboarding */
+"onboarding.step.title.accessibility" = "Onboarding step title";
+"onboarding.step.message.accessibility" = "Onboarding step message";
+
+"onboarding.action.skip" = "Skip guide";
+"onboarding.action.back" = "Back";
+"onboarding.action.next" = "Next";
+"onboarding.action.finish" = "Finish";
+"onboarding.action.restart" = "Restart";
+"onboarding.action.start" = "Start";
+
+"onboarding.step.status_item.title" = "Your menu bar icon";
+"onboarding.step.status_item.message" = "Click the Margin icon in the menu bar to open your calendar and tasks.";
+"onboarding.step.popover.title" = "Your day at a glance";
+"onboarding.step.popover.message" = "The Margin popover shows today's events and tasks. Keep it open to continue.";
+"onboarding.step.workspace.title" = "The Workspace";
+"onboarding.step.workspace.message" = "Open the main window to plan your day with events, tasks and time blocks side by side.";
+"onboarding.step.task_input.title" = "Capture a task";
+"onboarding.step.task_input.message" = "Type a task in the input and press Return to add it to today's list.";
+"onboarding.step.timeline.title" = "Block your time";
+"onboarding.step.timeline.message" = "Drag a task or event onto the timeline to reserve time for it.";
+"onboarding.step.edge_dock.title" = "The Edge Dock";
+"onboarding.step.edge_dock.message" = "Move the pointer to the screen edge to peek at the Edge Dock without leaving what you are doing.";
+"onboarding.step.quick_capture.title" = "Quick Capture";
+"onboarding.step.quick_capture.message" = "Open Quick Capture from the menu bar or a shortcut to jot down a thought instantly.";
+"onboarding.step.quick_capture_saved.title" = "Captured";
+"onboarding.step.quick_capture_saved.message" = "Your note is saved. Try starting a focused session next.";
+"onboarding.step.pomodoro.title" = "Focus with tasks";
+"onboarding.step.pomodoro.message" = "Start a focus session from the Edge Dock to work on one task at a time.";
+"onboarding.step.time_analytics.title" = "See where your time goes";
+"onboarding.step.time_analytics.message" = "Open Time Analytics to review how your focus time was spent.";
+
+"onboarding.pause.target_closed" = "The window for this step was closed. Reopen it to continue.";
+"onboarding.pause.target_unavailable" = "This control isn't available right now. It will resume as soon as it appears.";
+"onboarding.pause.app_inactive" = "Guide paused. Come back to Margin to continue.";
+
+"onboarding.settings.title" = "Guide";
+
+"onboarding.settings.subtitle" = "Follow five actions in the Workspace. Go back or exit anytime. Only you can start the timer.";
+"onboarding.starter.card_title" = "Getting started";
+"onboarding.starter.open" = "Start guide";
+"onboarding.starter.continue" = "Continue guide";
+"onboarding.starter.placeholder" = "Example: Review for an exam";
+"onboarding.starter.capture.title" = "1/5 Write one to-do";
+"onboarding.starter.capture" = "Type a task and press Return.";
+"onboarding.starter.schedule.title" = "2/5 Drag to an open slot";
+"onboarding.starter.schedule" = "Drag “%@” from the list below.";
+"onboarding.guide.steps.title" = "From task to review";
+"onboarding.guide.entries.title" = "Where to capture things";
+"onboarding.guide.capture.title" = "1. Write one to-do";
+"onboarding.guide.capture.detail" = "Enter your own to-do at the top left of the Workspace and press Return. Press ⌘N to go back to that field.";
+"onboarding.guide.schedule.title" = "2. Schedule it on the timeline";
+"onboarding.guide.schedule.detail" = "Drag your task from Unscheduled on the left to a free slot on the right. Once a time block appears, the task is scheduled.";
+"onboarding.guide.adjust.title" = "3. Resize it or split it across days";
+"onboarding.guide.adjust.detail" = "Drag the top or bottom edge of a block to change its start or end time. To split a task, right-click it on the left, choose Schedule across days…, fill in a date, time and duration for each row, then save.";
+"onboarding.guide.focus.title" = "4. Start a focus session";
+"onboarding.guide.focus.detail" = "At the screen edge, open Pomodoro in Edge Dock and press Play. Choose a current plan or start a free focus session. The guide does not start it for you.";
+"onboarding.guide.statistics.title" = "5. See where your time went";
+"onboarding.guide.statistics.detail" = "Click the bar-chart icon at the top right of the Workspace to open Time Analytics. In the timeline, blue is the default Learning list color, other plans use their list colors, and green denotes recorded focus. A new Pomodoro segment is saved only after at least three continuous minutes.";
+"onboarding.guide.entry.workspace.title" = "Workspace · save a to-do directly";
+"onboarding.guide.entry.workspace.detail" = "Type in the top-left field and press Return; then drag the task to the timeline when ready.";
+"onboarding.guide.entry.edge.title" = "Edge Dock · stay in your current window";
+"onboarding.guide.entry.edge.detail" = "Open Tasks & Ideas at the screen edge, select the quick-add field and press Return after typing.";
+"onboarding.guide.entry.quick.title" = "Quick Capture · add to Unscheduled";
+"onboarding.guide.entry.quick.detail" = "Open Quick Capture from Quick Add in Edge Dock, or assign it a shortcut in Settings → Keyboard. Type something and press Return to save it as an unscheduled task.";
+"onboarding.guide.entry.menubar.title" = "Menu bar · add a reminder";
+"onboarding.guide.entry.menubar.detail" = "Click the Margin menu bar icon. If the calendar popover shows +, it opens a new reminder, not Quick Capture or the Workspace to-do box.";
+"onboarding.starter.adjust.title" = "3/5 Resize the block";
+"onboarding.starter.focus.title" = "4/5 Start a focus session";
+"onboarding.starter.statistics.title" = "5/5 Open Time Analytics";
+"onboarding.guide.live.adjust" = "Drag the highlighted top or bottom edge of your block.";
+"onboarding.guide.live.focus" = "Use Play on the open Pomodoro panel.";
+"onboarding.guide.live.focus.active" = "A session is already active. You can start a new one after it ends; the guide does not reset it.";
+"onboarding.guide.live.focus.unavailable" = "The Edge Dock cannot open Pomodoro right now. Go back or exit the guide.";
+"onboarding.guide.live.statistics" = "Click the bar-chart button to compare planned time and focus totals.";
+"onboarding.guide.open_pomodoro" = "Open Pomodoro";
+"onboarding.guide.reviewed" = "This step is complete. You do not need to repeat it.";
+"onboarding.guide.exit" = "Exit guide";
+"onboarding.guide.open_title" = "Open the feature first";
+"onboarding.guide.unavailable" = "This guide isn't available right now";
+"onboarding.guide.open" = "Open Feature";
+
+"onboarding.settings.status_item.title" = "Menu bar icon";
+"onboarding.settings.status_item.message" = "Your entry point to Margin, in the menu bar.";
+"onboarding.settings.popover.title" = "Popover";
+"onboarding.settings.popover.message" = "Click the menu bar icon to open the calendar popover.";
+"onboarding.settings.workspace_window.title" = "Workspace";
+"onboarding.settings.workspace_window.message" = "Open the Workspace to plan your day.";
+"onboarding.settings.task_input.title" = "Task input";
+"onboarding.settings.task_input.message" = "Add a task in the Workspace to get started.";
+"onboarding.settings.timeline.title" = "Timeline";
+"onboarding.settings.timeline.message" = "Drop a time block onto the timeline.";
+"onboarding.settings.edge_dock.title" = "Edge Dock";
+"onboarding.settings.edge_dock.message" = "Reveal the Edge Dock on the screen edge.";
+"onboarding.settings.quick_capture.title" = "Quick Capture";
+"onboarding.settings.quick_capture.message" = "Capture a thought with Quick Capture.";
+"onboarding.settings.pomodoro.title" = "Focus";
+"onboarding.settings.pomodoro.message" = "Start a Pomodoro to focus on a task.";
+"onboarding.settings.time_analytics.title" = "Time Analytics";
+"onboarding.settings.time_analytics.message" = "See where your time went in Time analytics.";

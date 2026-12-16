@@ -285,9 +285,10 @@ class MainViewModel {
 
         togglePinObserver = togglePinSubject.asObserver()
 
-        pinnedObservable = Observable
-            .combineLatest(settings.isPresented, pinStateObservable)
-            .map { $0 || $1 }
+        // Pin is the calendar popover's own state (the pin button and Cmd+P).
+        // Opening Settings is not a pin: settings is a separate window and must
+        // not make the calendar popover ignore clicks outside or Escape.
+        pinnedObservable = pinStateObservable
             .distinctUntilChanged()
             .share(replay: 1)
 
