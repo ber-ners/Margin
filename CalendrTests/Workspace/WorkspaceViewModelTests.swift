@@ -128,6 +128,70 @@ struct WorkspaceViewModelTests {
         #expect(rows.first?.sessions.first?.id == block.id)
     }
 
+    @Test @MainActor func narrowTimelineLabelsClearTheCompletionCircle() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now))
+        let item = WorkspaceCalendarItem.timeBlock(block)
+        let canvas = TimelineCanvasView(frame: .zero)
+        func card(_ width: CGFloat, height: CGFloat = 28) -> CGRect {
+            CGRect(x: 100, y: 100, width: width, height: height)
+        }
+
+        #expect(!canvas.showsCompletion(item: item, rect: card(63)))
+        #expect(canvas.showsCompletion(item: item, rect: card(64)))
+        canvas.hoveredItemId = item.id
+        #expect(!canvas.showsCompletion(item: item, rect: card(43)))
+        #expect(canvas.showsCompletion(item: item, rect: card(44)))
+        #expect(!canvas.showsCompletion(item: item, rect: card(64, height: 25)))
+
+        let compact = card(64)
+        let circle = canvas.completionHitRect(for: compact)
+        let compactTime = TimelineCanvasView.twoLineTimeRect(
+            in: compact, top: compact.minY + 14, height: 12, completionRect: circle
+        )
+        #expect(compactTime.minX > circle.maxX)
+        #expect(compact.maxX - compactTime.maxX == 4)
+        #expect(!compactTime.intersects(circle))
+
+        let tall = card(64, height: 44)
+        let tallTime = TimelineCanvasView.twoLineTimeRect(
+            in: tall, top: tall.minY + 22, height: 14, completionRect: canvas.completionHitRect(for: tall)
+        )
+        #expect(tallTime.minX == tall.minX + 9)
+    }
+
+    @Test @MainActor func quickRangePickersAreCompactAlignedAndBoundedByThePopover() throws {
+        let (_, dates, _) = makeTestContext()
+        func subviews(of view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap { subviews(of: $0) }
+        }
+        func pickerWidth(listTitle: String) throws -> CGFloat {
+            let list = WorkspaceListItem(
+                id: UUID(), title: listTitle, colorHex: "#4285f4", sortOrder: 0, isDefault: true
+            )
+            let controller = QuickRangeCreatePopoverViewController(
+                start: dates.now, end: dates.now.addingTimeInterval(1800), lists: [list], calendar: dates.calendar
+            ) { _, _, _, _ in }
+            let view = controller.view
+            view.layoutSubtreeIfNeeded()
+            let pickers = subviews(of: view).compactMap { $0 as? NSPopUpButton }
+            try #require(pickers.count == 2)
+            #expect(pickers[0].titleOfSelectedItem == listTitle)
+            let a = pickers[0].convert(pickers[0].bounds, to: view)
+            let b = pickers[1].convert(pickers[1].bounds, to: view)
+            #expect(abs(a.width - b.width) < 0.5)
+            #expect(abs(a.minX - b.minX) < 0.5)
+            #expect(abs(a.minX - 14) < 0.5)
+            #expect(a.width >= 112 && a.maxX <= view.bounds.maxX - 14 + 0.5)
+            return a.width
+        }
+
+        let compact = try pickerWidth(listTitle: "Lab")
+        let long = try pickerWidth(listTitle: "Afternoon reading and laboratory notes for the whole semester")
+        #expect(compact < long)
+    }
+
     @MainActor private func mouse(_ type: NSEvent.EventType, on canvas: TimelineCanvasView,
                                   at point: NSPoint, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
         let window = try #require(canvas.window)

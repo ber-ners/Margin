@@ -28,7 +28,7 @@ extension TimelineCanvasView {
 
     func showsCompletion(item: WorkspaceCalendarItem, rect: CGRect) -> Bool {
         item.isTimeBlock && rect.height >= 26 &&
-            (rect.width >= 74 || (rect.width >= 30 && item.id == hoveredItemId))
+            (rect.width >= 64 || (rect.width >= 44 && item.id == hoveredItemId))
     }
 
     func completionHitRect(for cardRect: NSRect) -> NSRect {
