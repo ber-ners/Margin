@@ -12,24 +12,45 @@ import Testing
 
 class LaunchServiceProviderTests {
 
-    @Test func testTermination() async {
-        let unregisterExpectation = expectation(description: "Unregister")
-        let terminateExpectation = expectation(description: "Terminate")
+    private enum TerminationEvent {
+        case unregisterStarted, unregisterCompleted, terminated
+    }
+
+    @Test(.timeLimit(.minutes(1))) func testTermination() async {
+        let (events, recordEvent) = AsyncStream<TerminationEvent>.makeStream()
+        let (unregisterGate, finishUnregister) = AsyncStream<Void>.makeStream()
+        defer {
+            finishUnregister.finish()
+            recordEvent.finish()
+        }
 
         let launchAgent = MockLaunchService()
         launchAgent.spyUnregisterAsync = {
-            try await Task.sleep(for: .milliseconds(10))
-            unregisterExpectation.fulfill()
+            recordEvent.yield(.unregisterStarted)
+            var gate = unregisterGate.makeAsyncIterator()
+            _ = await gate.next()
+            recordEvent.yield(.unregisterCompleted)
         }
 
-        let launchServices = LaunchServiceProvider(
-            launchAgent: launchAgent,
-            terminator: terminateExpectation.fulfill
-        )
+        let launchServices = LaunchServiceProvider(launchAgent: launchAgent) {
+            recordEvent.yield(.terminated)
+            recordEvent.finish()
+        }
 
         launchServices.terminate()
 
-        await fulfillment(of: [unregisterExpectation, terminateExpectation], enforceOrder: true)
+        // Keep unregistration suspended until the test sees it begin, without using a timer.
+        var iterator = events.makeAsyncIterator()
+        var recorded = [TerminationEvent]()
+        if let event = await iterator.next() {
+            recorded.append(event)
+        }
+        finishUnregister.finish()
+        while let event = await iterator.next() {
+            recorded.append(event)
+        }
+
+        #expect(recorded == [.unregisterStarted, .unregisterCompleted, .terminated])
     }
 
     @Test @MainActor func testRelaunchOpensNewApplicationInstanceBeforeTermination() async throws {
