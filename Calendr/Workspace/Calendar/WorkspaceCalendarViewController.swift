@@ -66,6 +66,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     /// The real timeline canvas, used by interactive onboarding to highlight it.
     var onboardingTimelineView: NSView? { timelineScrollView }
 
+    private var inspectorPanel: CalendarInspectorPanel?
     private var currentLists: [WorkspaceListItem] = []
     private var currentMode: WorkspaceCalendarMode = .week
     private var hasScrolledToInitialHour = false
@@ -102,6 +103,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        inspectorPanel?.close()
         motionRunner.cancel("scroll")
         motionRunner.finishAll()
     }
@@ -742,8 +744,9 @@ final class WorkspaceCalendarViewController: NSViewController {
             NSSound.beep()
             return
         }
-        let popover = NSPopover()
-        popover.behavior = .transient
+        guard let parent = timelineCanvas.window else { return }
+        inspectorPanel?.close()
+        let panel = CalendarInspectorPanel()
         let files: [NoteFile]
         do {
             files = try viewModel.dataProvider.noteFiles(for: item)
@@ -756,7 +759,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             files: files,
             lists: currentLists,
             calendar: viewModel.dateProvider.calendar,
-            onSave: { [weak self, weak popover] title, listId, start, end, notes, alertOffset, files in
+            onSave: { [weak self, weak panel] title, listId, start, end, notes, alertOffset, files in
                 try self?.viewModel.updateCalendarItemDetails(
                     item,
                     title: title,
@@ -768,15 +771,16 @@ final class WorkspaceCalendarViewController: NSViewController {
                     files: files
                 )
                 if let files { self?.timelineCanvas.updateNoteImages(files, for: item) }
-                popover?.close()
+                panel?.close()
             },
-            onDelete: { [weak self, weak popover] in
+            onDelete: { [weak self, weak panel] in
                 self?.viewModel.deleteCalendarItem(item)
-                popover?.close()
+                panel?.close()
             }
         )
-        popover.contentViewController = vc
-        popover.show(relativeTo: anchorRect, of: timelineCanvas, preferredEdge: .minX)
+        inspectorPanel = panel
+        let anchor = parent.convertToScreen(timelineCanvas.convert(anchorRect, to: nil))
+        panel.present(vc, from: parent, anchor: anchor)
     }
 
     private func showQuickCreatePopover(start: Date, end: Date, anchorRect: NSRect) {
