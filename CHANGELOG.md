@@ -75,6 +75,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Open calendar card details in a native child panel so keyboard input and paste stay in the notes editor.
 - Let Return confirm input method composition or insert a new line in calendar notes. Use Command-Return to save.
 - Restore keyboard focus when clicking calendar card notes and keep the selected reminder when saving edits.
 - Return a non-retryable `NOT_FOUND` for deleted or unknown workspace records, and stop undo when it would remove data added after the original operation.

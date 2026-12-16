@@ -32,8 +32,60 @@ private enum WorkspaceAlertPreset {
     }
 }
 
+// Keep the notes input context and the key window together. A transient
+// popover can forward its responder to the timeline's window during composition.
+final class CalendarInspectorPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    static func placement(size: NSSize, anchor: NSRect, visible: NSRect) -> NSRect {
+        let left = anchor.minX - size.width - 8
+        let x = left >= visible.minX ? left : anchor.maxX + 8
+        let y = anchor.midY - size.height / 2
+        return NSRect(x: max(visible.minX, min(x, visible.maxX - size.width)),
+                      y: max(visible.minY, min(y, visible.maxY - size.height)),
+                      width: size.width, height: size.height)
+    }
+
+    func configure(_ inspector: CalendarItemInspectorViewController, anchor: NSRect, visible: NSRect) {
+        styleMask = [.titled, .fullSizeContentView]
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovable = false
+        isReleasedWhenClosed = false
+        isFloatingPanel = false
+        contentViewController = inspector
+        inspector.onSizeChange = { [weak self, weak inspector] in
+            guard let self, let inspector else { return }
+            let frame = Self.placement(size: inspector.preferredContentSize, anchor: anchor, visible: visible)
+            self.setFrame(frame, display: true)
+        }
+        inspector.onSizeChange?()
+    }
+
+    func present(_ inspector: CalendarItemInspectorViewController, from owner: NSWindow, anchor: NSRect) {
+        configure(inspector, anchor: anchor, visible: owner.screen?.visibleFrame ?? owner.frame)
+        level = owner.level
+        owner.addChildWindow(self, ordered: .above)
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    override func resignKey() {
+        super.resignKey()
+        if parent != nil, attachedSheet == nil, NSApp.modalWindow == nil { close() }
+    }
+
+    override func close() {
+        parent?.removeChildWindow(self)
+        super.close()
+        contentViewController = nil
+    }
+}
+
 final class CalendarItemInspectorViewController: NSViewController {
 
+    var onSizeChange: (() -> Void)?
     private let item: WorkspaceCalendarItem
     private let lists: [WorkspaceListItem]
     private let calendar: Calendar
@@ -154,6 +206,7 @@ final class CalendarItemInspectorViewController: NSViewController {
             let size = NSSize(width: 306, height: stack.fittingSize.height + 28)
             self.view.setFrameSize(size)
             self.preferredContentSize = size
+            self.onSizeChange?()
         }
         notesField.onResize?()
     }

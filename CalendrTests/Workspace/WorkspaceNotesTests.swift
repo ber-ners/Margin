@@ -17,7 +17,14 @@ struct WorkspaceNotesTests {
                 #expect(alert == event.alertOffset)
             }, onDelete: {}
         )
-        let window = NSWindow(contentViewController: inspector)
+        let window = CalendarInspectorPanel()
+        defer { window.close() }
+        let visible = NSRect(x: -1200, y: 30, width: 1200, height: 700)
+        let anchor = NSRect(x: -1190, y: 40, width: 130, height: 30)
+        window.configure(inspector, anchor: anchor, visible: visible)
+        #expect(window.canBecomeKey)
+        #expect(visible.contains(window.frame))
+        #expect(window.frame.minX > anchor.maxX)
         let view = inspector.view
         view.layoutSubtreeIfNeeded()
         let stack = try #require(view.subviews.first as? NSStackView)
@@ -67,6 +74,16 @@ struct WorkspaceNotesTests {
         ))
         #expect(view.performKeyEquivalent(with: saveShortcut))
         #expect(saved == "会议\n记录")
+
+        let initialHeight = window.frame.height
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        board.setData(image, forType: .tiff)
+        editor.pasteContents(from: board)
+        #expect(window.frame.height > initialHeight)
+        #expect(visible.contains(window.frame))
+        #expect(window.firstResponder === editor)
     }
 
     @Test func pasteImageAndLinkWithoutReplacingNoteText() throws {
