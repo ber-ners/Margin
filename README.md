@@ -1,24 +1,21 @@
 <div align="center">
   <img src="resources/app-icon.png" alt="Margin app icon" width="128" height="128">
   <h1>Margin</h1>
-  <p><strong>Native macOS calendar, Edge Dock and local-first planning workspace.</strong></p>
+  <p><strong>A macOS planner for tasks, schedules, and focus sessions.</strong></p>
   <p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
 <p align="center">
-  <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%20Download%20for%20macOS-%234285F4?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+  <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="resources/readme-badges/download-macos-en.svg" alt="Download for macOS" height="36"></a>
 </p>
 
 <p align="center">
-  <img src="resources/workspace-dark.png" alt="Margin in Dark mode: week planner with tasks, planned time blocks and recorded focus" width="880" />
-</p>
-
-<p align="center">
-  <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat-square&label=release&color=4285f4" alt="Latest release"></a>
-  <a href="https://github.com/ber-ners/Margin"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat-square&label=stars&color=4285f4" alt="GitHub stars"></a>
-  <img src="https://img.shields.io/badge/macOS-15%2B-4285f4?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 or later">
-  <a href="https://github.com/ber-ners/Margin/actions/workflows/margin-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ber-ners/Margin/margin-ci.yml?style=flat-square&label=CI&color=4285f4" alt="CI status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/ber-ners/Margin?style=flat-square&label=license&color=4285f4" alt="MIT license"></a>
+  <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat&amp;label=Release&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOThCN0YwIiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMSAxLjRoNmw2IDUuOC01LjQgNS42TDEgNi45VjEuNHoiLz48Y2lyY2xlIGN4PSI0LjYiIGN5PSI0LjciIHI9Ii42NSIvPjwvZz48L3N2Zz4%3D" alt="Latest release" height="23"></a>
+  <a href="#installation"><img src="resources/readme-badges/macos.svg" alt="macOS 15+" height="23"></a>
+  <a href="https://github.com/ber-ners/Margin/stargazers"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat&amp;label=Stars&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRDRBM0JFIiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJtNyAxIDEuOCAzLjkgNC4yLjUtMy4xIDMgMC44IDQuM0w3IDEwLjVsLTMuNyAyLjIuOC00LjMtMy4xLTMgNC4yLS41eiIvPjwvZz48L3N2Zz4%3D" alt="GitHub Stars" height="23"></a><br />
+  <a href="docs/agent-integration.md"><img src="resources/readme-badges/agent-cli.svg" alt="Agent CLI" height="23"></a>
+  <a href="https://www.swift.org/"><img src="resources/readme-badges/swift.svg" alt="Swift" height="23"></a>
+  <a href="https://sqlite.org/"><img src="resources/readme-badges/sqlite.svg" alt="SQLite" height="23"></a>
 </p>
 
 <p align="center">
@@ -33,15 +30,24 @@
 
 ---
 
-**Margin** is a native macOS menu-bar calendar, screen-edge dock and local-first planning workspace. The menu-bar popover, **Edge Dock** and **Workspace** window share one local SQLite database and RxSwift state model, so Margin works fully offline — no account, no WebView, no Electron and no external backend.
-
-- 🗂️ **Plan in a real workspace** — Day, Week and Month views; time blocking by drag and drop; 12-colour lists; notes with attachments.
-- 🧭 **Keep today in view** — a non-activating Edge Dock with date, tasks, events and a Pomodoro timer.
-- 🍅 **See where the time went** — Time Analytics compares planned hours with recorded focus and completed scheduled tasks.
-- 🔒 **Your data stays on your Mac** — everything is stored in a single local `margin.sqlite`, with no external accounts or backend.
-- 🤖 **Built for agents too** — an opt-in, local-only Agent Integration with the bundled `marginctl` CLI.
+Jot down a task when it comes to mind. Once you know when to do it, drag it from the sidebar onto your calendar. You can schedule the same task across several days. Time Analytics keeps the time you planned separate from the time you actually spent focusing.
 
 Requires **macOS 15 or later**.
+
+## Screenshots
+
+<p align="center">
+  <img src="resources/readme-hero.png" alt="Six Margin views: workspace, date panel, menu-bar calendar, tasks, Pomodoro timer, and time analytics" width="880" />
+</p>
+
+<p align="center">
+  <img src="resources/edge-dock.png" alt="Margin Edge Dock with Pomodoro module and focus stats" height="310" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="resources/menubar.png" alt="Margin menu bar calendar popover" height="310" />
+</p>
+<p align="center">
+  <sub>Edge Dock with the Pomodoro module (left) · menu bar calendar popover (right)</sub>
+</p>
 
 ## Core Features
 
@@ -82,17 +88,6 @@ The dock can auto-hide or stay visible, hide in full screen, and be dragged to e
 Light, Dark and System themes, Translucent or Solid Workspace backgrounds, and independent blur and tint-opacity sliders for Workspace and Edge Dock.
 
 Everything — modules, appearance sliders, shortcuts and behaviour — is configured in **Preferences** (`⌘,`).
-
-## Screenshots
-
-<p align="center">
-  <img src="resources/edge-dock.png" alt="Margin Edge Dock with Pomodoro module and focus stats" height="310" />
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="resources/menubar.png" alt="Margin menu bar calendar popover" height="310" />
-</p>
-<p align="center">
-  <sub>Edge Dock with the Pomodoro module (left) · menu bar calendar popover (right)</sub>
-</p>
 
 ## Installation
 
@@ -165,7 +160,7 @@ Full setup, commands and security model: **[Agent Integration Guide](docs/agent-
 
 - **Local-first.** Lists, tasks, time blocks, events, notes, attachments, focus segments and captures live in a single `margin.sqlite` file inside Margin's container — no WebView, no Electron, no external backend.
 - **Sandboxed.** Release builds run in the App Sandbox. System calendar and reminder access is optional; local-first data stays available either way.
-- **No cloud.** There is no external backend or account; network access is used for update checks and WeatherKit when available.
+- **Works offline.** Planning does not need a network connection or an account. Features such as update checks and weather use the network.
 - **You are in control of agent access.** Agent Integration stays off until you enable it, and then only accepts connections from this Mac.
 
 ## Guides & Reference

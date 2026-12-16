@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="93" height="20" viewBox="0 0 93 20" role="img" aria-label="macOS 15+">
+  <title>macOS 15+</title>
+  <rect x=".5" y=".5" width="92" height="19" rx="4" fill="#191F2A" stroke="#3A465D"/>
+  <g transform="translate(6 3)" fill="none" stroke="#9CB6DC" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"><rect x="0.7" y="2" width="12.6" height="8.1" rx="1.5"/><path d="M7 10.1v3m-3 0h6"/></g>
+  <text x="25" y="13.9" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-size="10.5" font-weight="600" fill="#E4EAF5">macOS 15+</text>
+</svg>

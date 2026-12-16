@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="66" height="20" viewBox="0 0 66 20" role="img" aria-label="SQLite">
+  <title>SQLite</title>
+  <rect x=".5" y=".5" width="65" height="19" rx="4" fill="#191F2A" stroke="#4B4266"/>
+  <g transform="translate(6 3)" fill="none" stroke="#B9ACE6" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="7" cy="3" rx="5.7" ry="2.1"/><path d="M1.3 3v8c0 1.2 2.6 2.1 5.7 2.1s5.7-.9 5.7-2.1V3M1.3 7c0 1.2 2.6 2.1 5.7 2.1s5.7-.9 5.7-2.1"/></g>
+  <text x="25" y="13.9" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" font-size="10.5" font-weight="600" fill="#E4EAF5">SQLite</text>
+</svg>
