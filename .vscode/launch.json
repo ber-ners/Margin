@@ -4,8 +4,8 @@
             "type": "swift",
             "request": "launch",
             "name": "Debug Margin",
-            "cwd": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin.app/Contents/MacOS",
-            "program": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin.app/Contents/MacOS/Margin",
+            "cwd": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin Dev.app/Contents/MacOS",
+            "program": "${workspaceFolder}/.build/Xcode/Build/Products/Debug/Margin Dev.app/Contents/MacOS/Margin Dev",
             "preLaunchTask": "Build Debug Margin"
         }
     ]
