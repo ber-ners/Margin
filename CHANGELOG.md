@@ -75,6 +75,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Restore keyboard focus when clicking calendar card notes and keep the selected reminder when saving edits.
 - Return a non-retryable `NOT_FOUND` for deleted or unknown workspace records, and stop undo when it would remove data added after the original operation.
 - Make Margin's agent planning safe to retry with an explicit request UUID, return the saved time-block state after task completion, and require a specific receipt for CLI undo.
 - Fix piped plan input and separate the agent endpoint from event links. Keep existing Skill installs intact by default and preserve replacements as backups.

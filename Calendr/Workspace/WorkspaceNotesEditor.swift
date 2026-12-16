@@ -154,6 +154,11 @@ final class WorkspaceNotesTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // Transfer focus from the title field even when an inline attachment
+        // handles the click before NSTextView gets to process it.
+        if let window, window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
         let point = convert(event.locationInWindow, from: nil)
         if let manager = layoutManager, let container = textContainer, let storage = textStorage {
             let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)

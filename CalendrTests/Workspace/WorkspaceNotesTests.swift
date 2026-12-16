@@ -4,6 +4,49 @@ import Testing
 
 @MainActor
 struct WorkspaceNotesTests {
+    @Test func emptyCardNotesAcceptClicksAndText() throws {
+        let date = Date(timeIntervalSinceReferenceDate: 123456)
+        let list = WorkspaceListItem(id: UUID(), title: "List", colorHex: "#000000", sortOrder: 0, isDefault: true)
+        let event = WorkspaceCalendarEventItem(id: UUID(), listId: list.id, title: "Meet",
+                                              startDate: date, endDate: date + 600, isAllDay: false, alertOffset: -300)
+        var saved: String?
+        let inspector = CalendarItemInspectorViewController(
+            item: .event(event), files: [], lists: [list], calendar: Calendar(identifier: .gregorian),
+            onSave: { _, _, _, _, notes, alert, _ in
+                saved = notes
+                #expect(alert == event.alertOffset)
+            }, onDelete: {}
+        )
+        let window = NSWindow(contentViewController: inspector)
+        let view = inspector.view
+        view.layoutSubtreeIfNeeded()
+        let stack = try #require(view.subviews.first as? NSStackView)
+        let notes = try #require(stack.arrangedSubviews.compactMap { $0 as? WorkspaceNotesEditor }.first)
+        let editor = notes.editor
+        let clip = try #require(editor.enclosingScrollView?.contentView)
+        #expect(editor.visibleRect.height >= 50)
+        let point = NSPoint(x: clip.bounds.midX, y: clip.bounds.midY)
+        #expect(view.hitTest(clip.convert(point, to: view.superview)) === editor)
+        let title = try #require(stack.arrangedSubviews.compactMap { $0 as? NSTextField }.last)
+        #expect(window.makeFirstResponder(title))
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: clip.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+        }
+        NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
+        editor.mouseDown(with: try mouse(.leftMouseDown))
+        #expect(window.firstResponder === editor)
+        let responder = try #require(window.firstResponder as? NSTextView)
+        responder.insertText("会议记录", replacementRange: responder.selectedRange())
+        let actions = try #require(stack.arrangedSubviews.last as? NSStackView)
+        let save = try #require(actions.arrangedSubviews.last as? NSButton)
+        save.performClick(nil)
+        #expect(saved == "会议记录")
+    }
+
     @Test func pasteImageAndLinkWithoutReplacingNoteText() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

@@ -113,6 +113,7 @@ final class CalendarItemInspectorViewController: NSViewController {
             if choice == item.listId { listPopup.selectItem(at: index) }
         }
 
+        WorkspaceAlertPreset.populate(alertPopup, selectedOffset: item.alertOffset)
         alertPopup.isHidden = item.isFocusSession
 
         notesField.isHidden = item.isFocusSession
