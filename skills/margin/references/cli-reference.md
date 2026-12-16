@@ -2,10 +2,10 @@
 
 `marginctl` is the bundled, local-only CLI for Margin.app on macOS. It calls a loopback HTTP/JSON-RPC 2.0 service inside the running app; it never touches the SQLite container file directly. This reference is the contract used by the [Margin Skill](../SKILL.md), Claude Code, Codex, Nuphos Local Runtime bots, and any other shell-capable agent. It reflects the shipped CLI parser and error model.
 
-- Binary shipped inside `Margin.app/Contents/MacOS/marginctl`; `marginctl install` (or `install-skill.sh`) can place a symlink in `~/.local/bin`. No Homebrew, no external backend.
+- Binary shipped inside `Margin.app/Contents/MacOS/marginctl`; `marginctl install` can place a symlink in `~/.local/bin`. `install-skill.sh` installs only the agent instructions, not the binary. No Homebrew or external backend.
 - Config: `~/.config/margin/agent.json` (mode `0600`, written by `marginctl auth set`). Token resolution order: `--token` flag → `MARGIN_AGENT_TOKEN` → config file (no default token).
-- Endpoint: `http://127.0.0.1:47821` by default; the CLI accepts `http://127.0.0.1`, `http://localhost`, and `http://[::1]`, and the app's IPv4 loopback server validates `Host`/`Origin` against `127.0.0.1` and `localhost`. `--url` / `--port` override.
-- Every command prints one JSON object to stdout. Errors go to stderr. Exit codes are stable.
+- CLI endpoint: `http://127.0.0.1:47821` by default. Use `--endpoint` or `--port` to override. Debug defaults to port 47822; do not assume CLI credentials for one app apply to the other. Only loopback HTTP hosts are accepted.
+- In JSON mode, commands produce a success object on stdout or an error object on stderr. Standalone help and `--version` print plain text.
 
 ## Global invocation
 
@@ -20,7 +20,7 @@ marginctl [GLOBAL OPTIONS] <command> [subcommand] [ARGS]
 | `--human` | Concise human-readable output (tables and plain errors). |
 | `--input <path\|->` | Read a JSON object of parameters from a file or stdin; CLI flags win on conflict. |
 | `--launch` | Launch Margin.app if the agent endpoint is not running (only when the user asked). |
-| `--url <url>` | Loopback agent URL (must be a loopback HTTP URL). |
+| `--endpoint <url>` | Loopback agent URL. The legacy `--url` alias remains outside `events create/update` arguments; within those arguments, use `--url` for the event link. A loopback HTTP link requires an explicit `--endpoint` to avoid sending a legacy write to the default workspace. |
 | `--port <port>` | Rewrite the loopback URL port (`1`–`65535`). |
 | `--token <token>` | Bearer token (prefer `--token-stdin` in `auth set` to avoid shell history). |
 | `--help`, `-h` | Show help; `marginctl <command> --help` shows command-specific usage. |
@@ -37,8 +37,8 @@ Success:
   "ok": true,
   "apiVersion": "1",
   "method": "plan.apply",
-  "operationId": "op-01J9Z4K8WQ",
-  "data": { "item": { "id": "task-123", "title": "Draft release notes", "revision": 7 } },
+  "operationId": "019F40E7-CE8B-7041-AA06-28C01D67C3A4",
+  "data": { "applied": true, "operationsPlanned": 1 },
   "warnings": []
 }
 ```
@@ -55,8 +55,8 @@ Failure (stderr):
     "rpcCode": -32009,
     "message": "Block overlaps an existing event",
     "retryable": false,
-    "hint": "Use --conflict allow or choose a different time range.",
-    "details": { "conflicts": [{ "id": "event-42" }] }
+    "hint": "Choose a different time, set conflictPolicy to warn, or delete the conflicting item.",
+    "details": { "conflicts": [{ "itemId": "0354D5F1-4FCB-400A-90C9-FC376FA3C744" }] }
   }
 }
 ```
@@ -68,12 +68,12 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 | Code | CLI error classes | Meaning / agent action |
 | :--- | :--- | :--- |
 | `0` | — | Success. |
-| `1` | `INTERNAL_ERROR`, transport failures | Unexpected app/transport failure. Recheck `status`; keep Margin running. |
+| `1` | `INTERNAL_ERROR`, `WRITE_OUTCOME_UNKNOWN` | Check status. For a missing write receipt, inspect history and actual records before retrying. |
 | `2` | `INVALID_PARAMS`, `METHOD_NOT_FOUND` | Bad flags, malformed `--input`, unknown command. Fix arguments from help. |
 | `3` | `UNAUTHORIZED`, `PERMISSION_DENIED`, `DELETE_NOT_ALLOWED` | Auth or Settings permission missing. Run `auth set`, or enable the matching Agent Integration toggle. |
 | `4` | `CONFLICT_SCHEDULE`, `CONFLICT_STALE_VERSION` | Show overlaps or refetch with latest `--if-match`; ask before retrying. |
 | `5` | `NOT_FOUND`, `INVALID_STATE` | Wrong ID or app state. Verify IDs; preflight with `status`. |
-| `6` | `APP_NOT_RUNNING` | Margin is not running or the endpoint is unreachable. Launch/enable Agent Integration, or fix the path with the wrapper. |
+| `6` | `APP_NOT_RUNNING`, `CLI_NOT_FOUND` (wrapper only) | Branch on `error.code`: launch/enable Margin for `APP_NOT_RUNNING`; locate the executable or set `MARGINCTL_BIN` for `CLI_NOT_FOUND`. |
 
 ## Error codes and JSON-RPC codes
 
@@ -86,19 +86,20 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 | `DELETE_NOT_ALLOWED` | `-32004` | 3 | Destructive operation while `allowDelete=false`. |
 | `CONFLICT_SCHEDULE` | `-32009` | 4 | Proposed block/event overlaps an existing schedule. |
 | `CONFLICT_STALE_VERSION` | `-32010` | 4 | `--if-match` stale; item changed since read. Refetch and retry. |
-| `NOT_FOUND` | `-32005` | 5 | Unknown item or `operationId`. |
+| `NOT_FOUND` | `-32005` | 5 | Record or operation ID does not exist (including an already deleted task, event, or time block); refetch or correct the ID rather than retrying. |
 | `INVALID_STATE` | `-32006` | 5 | Operation not valid in current app state. |
 | `APP_NOT_RUNNING` | transport failure | 6 | Endpoint unreachable; Margin not running. |
-| `INTERNAL_ERROR` | `-32603` | 1 | Unexpected app-side failure. |
+| `WRITE_OUTCOME_UNKNOWN` | CLI transport outcome | 1 | No reliable receipt of a write; the operation may already have committed. Do not send a new write blindly. |
+| `INTERNAL_ERROR` | `-32603` | 1 | Unexpected app-side failure, not evidence of a missing record. Do not retry unless the response explicitly marks this read as retryable. |
 
 ## Diagnostics, auth, schema
 
 | Command | Flags | Notes |
 | :--- | :--- | :--- |
 | `version` | — | CLI/API version and executable path; no app needed. |
-| `status` | `--json` | Calls `/health` and `system.status` when authenticated. Returns `running`, `enabled`, `port`, `apiVersion`, `accessMode`, `allowDelete`, `counts`. |
+| `status` | `--json` | Reports service health, port, and `buildVariant`. Successful authenticated status sets `authenticated: true` and adds `now`, `timeZone`, and record counts. |
 | `schema` | `--method <name>` | Calls `schema.get`; lists or filters the JSON-RPC catalog (MCP discovery seam). |
-| `auth set` | `--token <token>` \| `--token-stdin`, `--url`, `--port` | Writes config `0600`; `--token-stdin` is preferred. |
+| `auth set` | `--token <token>` \| `--token-stdin`, `--endpoint`, `--port` | Writes config `0600`; `--token-stdin` is preferred. |
 | `auth show` | — | Shows resolved URL, source, and whether a token is configured (never the token). |
 | `auth clear` | — | Removes `~/.config/margin/agent.json`. |
 | `install` | `--dir <path>` | Creates/updates a `marginctl` symlink in `<dir>` (default `~/.local/bin`). |
@@ -124,7 +125,7 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 
 ## Mutating commands
 
-Mutating commands require `accessMode=readWrite`; deletes and `undo` (which restores or removes rows) also require `allowDelete`. Successful mutations return `operationId` and a new `revision` in `data`. `--if-match <rev>` enables optimistic concurrency; stale values return `CONFLICT_STALE_VERSION`.
+Mutating commands require `accessMode=readWrite`; deletes and all CLI undo operations also require `allowDelete`. Successful changes usually return an `operationId` and mutable records include a string `revision`. Treat revisions as opaque strings and pass the exact returned value to `--if-match <rev>`; stale values return `CONFLICT_STALE_VERSION`. In read-only mode, use `plan preview` instead of a single-item mutation with `--dry-run`.
 
 | Command | Exact flags | JSON-RPC method |
 | :--- | :--- | :--- |
@@ -148,8 +149,8 @@ Mutating commands require `accessMode=readWrite`; deletes and `undo` (which rest
 | `captures convert <id>` | `--kind task\|event`, `--list <id>`, `--due <date>`, `--start <date>`, `--end <date>`, `--all-day`, `--archive true\|false`, `--if-match <rev>`, `--conflict fail\|warn\|allow` | `captures.convert` |
 | `captures delete <id>` | `--if-match <rev>` | `captures.delete` |
 | `plan preview` | `--input <file\|->`, `--conflict`, `--dry-run` (no-op for preview) | `plan.preview` |
-| `plan apply` | `--input <file\|->`, `--conflict`, `--dry-run` → routes to `plan.preview` | `plan.apply` |
-| `undo [<operationId>]` | — (omitting ID undoes the last operation) | `undo.apply` |
+| `plan apply` | `--input <file\|->`, `--conflict`, `--request-id <uuid>`, `--dry-run` → routes to `plan.preview` | `plan.apply` |
+| `undo <operationId>` | Requires the exact UUID from a write receipt or history | `undo.apply` |
 
 When `--conflict` / `conflictPolicy` is omitted, the app server defaults to `warn`. Agents should explicitly pass `--conflict fail` (or set `"conflictPolicy": "fail"` in JSON) for scheduling commands, inspect overlaps with `preview` or `--dry-run`, and only use `warn`/`allow` after user confirmation.
 
@@ -165,6 +166,9 @@ Send parameters via `--input <file|->`. A plan is one atomic transaction: either
 | `operations[].taskRef` | string | no | Used by `createTimeBlock` to reference a prior `createTask`'s `ref`. |
 | `conflictPolicy` | `fail\|warn\|allow` | no | Overlap policy; server default is `warn` when omitted (use `--conflict fail` or `"conflictPolicy": "fail"` for strict checks). |
 | `summary` | string | no | Human-readable plan label stored in operation history (default `"Agent plan"`). |
+| `requestId` | UUID | no | Applies only to `plan.apply`. Generate once for one intended plan, before the first write. It becomes the operation ID and is stored with the original receipt. |
+
+A retry with the same request ID and the same JSON parameters returns the original receipt without adding or editing records again. Different content with the same ID is rejected. Replaying an already-undone plan never reapplies it. This does not apply to other write commands; after a lost receipt, check the actual records and history. If `schema --method plan.apply` does not list `requestId`, the running app does not support this guarantee.
 
 Supported `operations[].type` values (all parameters sit directly on the operation object, flat, not nested under `params`):
 

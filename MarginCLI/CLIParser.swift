@@ -37,7 +37,7 @@ struct CLIParser {
       --human                Concise human-readable output
       --input <path|->       Read a JSON object of parameters from a file or stdin
       --launch               Launch Margin.app if the agent endpoint is not running
-      --url <url>            Loopback agent URL
+      --endpoint <url>       Loopback agent URL
       --port <port>          Agent port (rewrites the loopback URL port)
       --token <token>        Bearer token
       --help, -h             Show help
@@ -57,7 +57,7 @@ struct CLIParser {
       plan preview|apply             Preview or apply a JSON operation plan
       analytics summary|report       Aggregate task and event analytics
       history [--limit <n>] [--include-undone]
-      undo [<operationId>]
+      undo <operationId>
 
     SECURITY
       Only http://127.0.0.1, http://localhost and http://[::1] are accepted.
@@ -95,21 +95,39 @@ struct CLIParser {
         return tokens
     }
 
-    /// Consumes global flags anywhere in argv, leaving only command-specific flags and
-    /// positional arguments. Command-local flags (`auth set --token`, `--input` for plan,
-    /// `--conflict`, `--dry-run`, `--token-stdin`) are retained for subcommand parsing.
+    /// Finds command words without mistaking a leading global flag's argument
+    /// for a command. The indices distinguish the legacy global `--url`
+    /// from an event's own `--url`.
+    private static func commandWords(_ tokens: [ParsedToken]) -> [(String, Int)] {
+        let valueFlags: Set<String> = ["input", "endpoint", "url", "port", "token"]
+        var words: [(String, Int)] = []
+        var index = 0
+        while index < tokens.count, words.count < 2 {
+            switch tokens[index] {
+            case .positional(let value):
+                words.append((value, index))
+            case .flag(let name, let inline):
+                if valueFlags.contains(name), inline == nil,
+                   index + 1 < tokens.count, case .positional = tokens[index + 1] {
+                    index += 1
+                }
+            }
+            index += 1
+        }
+        return words
+    }
+
+    /// Consumes global flags once, leaving command-specific flags and positional
+    /// arguments. A plan's input file or stdin is read in main, like other commands.
     static func splitGlobal(_ tokens: [ParsedToken]) throws -> (GlobalOptions, [ParsedToken]) {
         var options = GlobalOptions()
-        let words = tokens.compactMap { token -> String? in
-            if case .positional(let value) = token { return value }
-            return nil
-        }
-        let command = words.first
+        let words = commandWords(tokens)
+        let command = words.first?.0
         let subcommand = words.count > 1 ? words[1] : nil
-
-        let commandTokenFlag = command == "auth" && subcommand == "set"
-        let inputValueFlag = command == "plan" && ["preview", "apply"].contains(subcommand ?? "")
-        let tokenIsCommandFlag = commandTokenFlag
+        let tokenIsCommandFlag = command == "auth" && subcommand?.0 == "set"
+        let isEventWrite = command == "events" && ["create", "update"].contains(subcommand?.0 ?? "")
+        var hasExplicitEndpoint = false
+        var hasAmbiguousEventLink = false
 
         var remainder: [ParsedToken] = []
         var index = 0
@@ -146,11 +164,22 @@ struct CLIParser {
             case "V":
                 options.showVersion = true
             case "input":
-                let value = try nextValue("--input", inline)
-                options.inputPath = value
-                if inputValueFlag { remainder.append(.flag(name, value)) }
-            case "url":
-                options.url = try nextValue("--url", inline)
+                guard options.inputPath == nil else {
+                    throw CLIError.invalidParams("Pass --input only once.")
+                }
+                options.inputPath = try nextValue("--input", inline)
+            case "endpoint", "url":
+                let belongsToEvent = name == "url" && isEventWrite && index - 1 > (subcommand?.1 ?? index)
+                let value = try nextValue("--\(name)", inline)
+                if belongsToEvent {
+                    remainder.append(.flag(name, value))
+                    if (try? AgentURLGuard.validate(value)) != nil {
+                        hasAmbiguousEventLink = true
+                    }
+                } else {
+                    options.url = value
+                    if name == "endpoint" { hasExplicitEndpoint = !value.isEmpty }
+                }
             case "port":
                 let raw = try nextValue("--port", inline)
                 guard let port = Int(raw), (1...65535).contains(port) else {
@@ -169,6 +198,15 @@ struct CLIParser {
             default:
                 remainder.append(token)
             }
+        }
+        // A legacy endpoint placed after the event subcommand must not fall
+        // through as an event link and silently select the default workspace.
+        if hasAmbiguousEventLink, (!hasExplicitEndpoint || options.url?.isEmpty != false),
+           !options.help, !options.version, !options.showVersion {
+            throw CLIError.invalidParams(
+                "A loopback HTTP URL after events create/update is ambiguous.",
+                hint: "Use --endpoint <agent-url> to choose Margin. To store a loopback URL on the event, use both --endpoint <agent-url> and --url <event-link>."
+            )
         }
         return (options, remainder)
     }
@@ -285,7 +323,7 @@ extension CLIParser {
         case ["auth", "set"]:
             return """
             USAGE
-              marginctl auth set [--token <token> | --token-stdin] [--url <url>] [--port <port>]
+              marginctl auth set [--token <token> | --token-stdin] [--endpoint <url>] [--port <port>]
 
             Stores agent credentials in ~/.config/margin/agent.json with mode 0600.
             --token-stdin reads the token from standard input without echoing it.
@@ -342,6 +380,9 @@ extension CLIParser {
                      [--clear-url] [--notes <text>] [--clear-notes] [--alert <seconds>]
                      [--clear-alert] [--conflict fail|warn|allow] [--dry-run] [--if-match <rev>]
               delete <id> [--if-match <rev>]
+
+            Use --endpoint for the Margin connection. To save a loopback HTTP event link
+            with --url, also specify --endpoint explicitly.
             """
         case ["blocks"]:
             return """
@@ -375,10 +416,12 @@ extension CLIParser {
         case ["plan"]:
             return """
             USAGE
-              marginctl plan <preview|apply> [--input <file|->] [--conflict fail|warn|allow] [--dry-run]
+              marginctl plan <preview|apply> [--input <file|->] [--conflict fail|warn|allow]
+                             [--request-id <uuid>] [--dry-run]
 
               preview  Calls plan.preview to validate a JSON operation plan.
               apply    Calls plan.apply; --dry-run routes to plan.preview instead.
+              Reuse --request-id only for a retry of the exact same plan.
             """
         case ["analytics"]:
             return """
@@ -390,7 +433,7 @@ extension CLIParser {
         case ["history"]:
             return "USAGE\n  marginctl history [--limit <n>] [--include-undone]\n\nLists recent reversible operations."
         case ["undo"]:
-            return "USAGE\n  marginctl undo [<operationId>]\n\nUndoes the last operation, or the named operation id."
+            return "USAGE\n  marginctl undo <operationId>\n\nUndoes one named operation. Requires delete access."
         default:
             return nil
         }
@@ -400,7 +443,7 @@ extension CLIParser {
     USAGE
       marginctl auth <set|show|clear> [ARGS]
 
-      set   [--token <token> | --token-stdin] [--url <url>] [--port <port>]
+      set   [--token <token> | --token-stdin] [--endpoint <url>] [--port <port>]
       show  Shows resolved URL, source and token status.
       clear Removes the local agent configuration file.
     """

@@ -76,21 +76,14 @@ struct MarginCLIApp {
         case "set":
             let flags = try CLIParser.parseFlags(
                 rest,
-                valueFlags: ["token", "token-stdin", "url", "port"],
+                valueFlags: ["token", "token-stdin"],
                 boolFlags: ["token-stdin"]
             )
             // --token-stdin is a switch that reads stdin; disallow supplying it a value.
             if flags.values["token-stdin"] != nil {
                 throw CLIError.invalidParams("--token-stdin takes no value.", hint: "Pipe the token into marginctl auth set --token-stdin")
             }
-            let env = ProcessInfo.processInfo.environment
-            var url = flags.string("url") ?? env["MARGIN_AGENT_URL"] ?? config.url
-            if let port = try flags.int("port") {
-                guard (1...65535).contains(port) else {
-                    throw CLIError.invalidParams("--port must be between 1 and 65535.", hint: "Example: --port 47821")
-                }
-                url = try AgentURLGuard.applyingPort(to: url, port: port)
-            }
+            let url = config.url
             _ = try AgentURLGuard.validate(url)
 
             let token: String

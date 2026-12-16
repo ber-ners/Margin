@@ -272,7 +272,7 @@ struct AgentServiceResponse: Codable, Equatable, Sendable {
     }
 }
 
-struct AgentDispatchResult: Equatable, Sendable {
+struct AgentDispatchResult: Codable, Equatable, Sendable {
     let response: AgentServiceResponse
     let conflicts: [AgentConflictWarning]
 

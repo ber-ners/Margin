@@ -51,6 +51,11 @@ struct AgentUndoStep: Codable, Equatable, Sendable {
     }
 }
 
+struct AgentPlanReceipt: Codable, Equatable, Sendable {
+    let fingerprint: String
+    let result: AgentDispatchResult
+}
+
 struct AgentOperationRecord: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let createdAt: Date
@@ -59,9 +64,11 @@ struct AgentOperationRecord: Codable, Equatable, Identifiable, Sendable {
     let method: String
     let summary: String
     let steps: [AgentUndoStep]
+    let planReceipt: AgentPlanReceipt?
 
     init(id: UUID = UUID(), createdAt: Date, undoneAt: Date? = nil,
-         actor: String, method: String, summary: String, steps: [AgentUndoStep]) {
+         actor: String, method: String, summary: String, steps: [AgentUndoStep],
+         planReceipt: AgentPlanReceipt? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.undoneAt = undoneAt
@@ -69,6 +76,7 @@ struct AgentOperationRecord: Codable, Equatable, Identifiable, Sendable {
         self.method = method
         self.summary = summary
         self.steps = steps
+        self.planReceipt = planReceipt
     }
 }
 
@@ -266,12 +274,16 @@ final class AgentOperationStore {
             let leftRank = lhs.beforePayload == nil ? Self.deletionRank(lhs.table) : Self.insertionRank(lhs.table)
             let rightRank = rhs.beforePayload == nil ? Self.deletionRank(rhs.table) : Self.insertionRank(rhs.table)
             if leftRank != rightRank { return leftRank < rightRank }
+            // A child may be moved back to its original parent, rather than
+            // deleted. Restore it before deleting the newly created parent.
+            if (lhs.beforePayload == nil) != (rhs.beforePayload == nil) { return lhs.beforePayload != nil }
             return lhs.recordId.uuidString < rhs.recordId.uuidString
         }
 
         var changes: WorkspaceChange = []
         for step in ordered {
             changes.insert(Self.change(for: step.table))
+            if step.beforePayload == nil { try requireNoDependentRows(for: step) }
             try Self.apply(step, database: database)
             if let files = step.beforeNoteFiles {
                 try database.saveNoteFiles(files, task: step.table == .tasks, id: step.recordId)
@@ -296,6 +308,31 @@ final class AgentOperationStore {
             [.text(step.recordId.uuidString)]
         ).first else { return nil }
         return payload
+    }
+
+    /// A newly added child does not change the parent's payload. Never let a
+    /// foreign-key cascade erase it out of the undo journal. At this point the
+    /// journal's own child reversals have run; a conflict rolls them back too.
+    private func requireNoDependentRows(for step: AgentUndoStep) throws {
+        let queries: [(table: String, column: String)]
+        switch step.table {
+        case .collections: queries = [("tasks", "collection_id"), ("events", "collection_id")]
+        case .tasks: queries = [("blocks", "task_id"), ("note_files", "task_id")]
+        case .events: queries = [("note_files", "event_id")]
+        case .blocks, .captures: return
+        }
+        for (table, column) in queries {
+            let result = try database.rows(
+                "SELECT 1 FROM \(table) WHERE \(column)=? LIMIT 1", [.text(step.recordId.uuidString)]
+            )
+            if !result.isEmpty {
+                throw AgentServiceError(
+                    code: .conflictStaleVersion,
+                    message: "Undo would remove related records not reversed by this agent operation",
+                    hint: "Keep this item or move its dependent records before retrying. No records were changed."
+                )
+            }
+        }
     }
 
     private func decode(_ payload: String) throws -> AgentOperationRecord {

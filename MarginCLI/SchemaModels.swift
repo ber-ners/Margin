@@ -113,7 +113,8 @@ enum CLIError: Error, CustomStringConvertible {
     case notFound(String, hint: String? = nil)
     case invalidState(String, hint: String? = nil)
     case appNotRunning(String, hint: String? = nil, details: [String: JSONValue]? = nil)
-    case internalError(String, hint: String? = nil, details: [String: JSONValue]? = nil)
+    case writeOutcomeUnknown
+    case internalError(String, hint: String? = nil, details: [String: JSONValue]? = nil, retryable: Bool = false)
 
     var code: String {
         switch self {
@@ -127,6 +128,7 @@ enum CLIError: Error, CustomStringConvertible {
         case .notFound: return "NOT_FOUND"
         case .invalidState: return "INVALID_STATE"
         case .appNotRunning: return "APP_NOT_RUNNING"
+        case .writeOutcomeUnknown: return "WRITE_OUTCOME_UNKNOWN"
         case .internalError: return "INTERNAL_ERROR"
         }
     }
@@ -144,6 +146,7 @@ enum CLIError: Error, CustomStringConvertible {
         case .notFound: return -32005
         case .invalidState: return -32006
         case .appNotRunning: return -32007
+        case .writeOutcomeUnknown: return -32011
         }
     }
 
@@ -154,7 +157,7 @@ enum CLIError: Error, CustomStringConvertible {
         case .conflictSchedule, .conflictStale: return 4
         case .notFound, .invalidState: return 5
         case .appNotRunning: return 6
-        case .internalError: return 1
+        case .internalError, .writeOutcomeUnknown: return 1
         }
     }
 
@@ -165,8 +168,10 @@ enum CLIError: Error, CustomStringConvertible {
              .permissionDenied(let message, _), .deleteNotAllowed(let message, _),
              .conflictSchedule(let message, _, _), .conflictStale(let message, _, _),
              .notFound(let message, _), .invalidState(let message, _),
-             .appNotRunning(let message, _, _), .internalError(let message, _, _):
+             .appNotRunning(let message, _, _), .internalError(let message, _, _, _):
             return message
+        case .writeOutcomeUnknown:
+            return "No reliable response was received. Margin might already have applied this change."
         }
     }
 
@@ -177,8 +182,10 @@ enum CLIError: Error, CustomStringConvertible {
              .permissionDenied(_, let hint), .deleteNotAllowed(_, let hint),
              .conflictSchedule(_, let hint, _), .conflictStale(_, let hint, _),
              .notFound(_, let hint), .invalidState(_, let hint),
-             .appNotRunning(_, let hint, _), .internalError(_, let hint, _):
+             .appNotRunning(_, let hint, _), .internalError(_, let hint, _, _):
             return hint
+        case .writeOutcomeUnknown:
+            return "Check marginctl status, history, and the affected records before retrying. Do not send a new write blindly."
         }
     }
 
@@ -186,7 +193,7 @@ enum CLIError: Error, CustomStringConvertible {
         switch self {
         case .invalidParams(_, _, let details), .conflictSchedule(_, _, let details),
              .conflictStale(_, _, let details), .appNotRunning(_, _, let details),
-             .internalError(_, _, let details):
+             .internalError(_, _, let details, _):
             return details
         default:
             return nil
@@ -196,7 +203,7 @@ enum CLIError: Error, CustomStringConvertible {
     var isRetryable: Bool {
         switch self {
         case .appNotRunning: return true
-        case .internalError: return true
+        case .internalError(_, _, _, let retryable): return retryable
         default: return false
         }
     }
@@ -204,7 +211,8 @@ enum CLIError: Error, CustomStringConvertible {
     var description: String { message }
 
     /// Maps a wire error code from the app to a typed CLI error.
-    init(code: String?, rpcCode: Int?, message: String?, hint: String?, details: [String: JSONValue]?) {
+    init(code: String?, rpcCode: Int?, message: String?, hint: String?, details: [String: JSONValue]?,
+         retryable: Bool = false) {
         let text = message ?? "Margin IPC request failed."
         let normalizedHint = hint ?? Self.defaultHint(for: code)
         switch code {
@@ -240,7 +248,7 @@ enum CLIError: Error, CustomStringConvertible {
             case -32009: self = .conflictSchedule(text, hint: normalizedHint, details: details)
             case -32010: self = .conflictStale(text, hint: normalizedHint, details: details)
             case -32007: self = .appNotRunning(text, hint: normalizedHint, details: details)
-            default: self = .internalError(text, hint: normalizedHint, details: details)
+            default: self = .internalError(text, hint: normalizedHint, details: details, retryable: retryable)
             }
         }
     }
@@ -290,6 +298,7 @@ struct HealthResponse: Decodable {
     let running: Bool?
     let enabled: Bool?
     let apiVersion: String?
+    let buildVariant: String?
     let accessMode: String?
     let allowDelete: Bool?
     let port: Int?
@@ -297,7 +306,7 @@ struct HealthResponse: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case ok, running, enabled, port, counts
-        case apiVersion, accessMode, allowDelete
+        case apiVersion, buildVariant, accessMode, allowDelete
         case snakeApiVersion = "api_version"
         case snakeAccessMode = "access_mode"
         case snakeAllowDelete = "allow_delete"
@@ -310,6 +319,7 @@ struct HealthResponse: Decodable {
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
         apiVersion = try container.decodeIfPresent(String.self, forKey: .apiVersion)
             ?? container.decodeIfPresent(String.self, forKey: .snakeApiVersion)
+        buildVariant = try container.decodeIfPresent(String.self, forKey: .buildVariant)
         accessMode = try container.decodeIfPresent(String.self, forKey: .accessMode)
             ?? container.decodeIfPresent(String.self, forKey: .snakeAccessMode)
         allowDelete = try container.decodeIfPresent(Bool.self, forKey: .allowDelete)

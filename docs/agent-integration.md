@@ -30,13 +30,13 @@ This document covers the architecture, the security model, `marginctl` installat
 Future: MCP Server = thin adapter over MarginAgentService methods + schema.get
 ```
 
-Request flow: an agent invokes `marginctl <command> --json`; the CLI resolves the bearer token from `--token` → `MARGIN_AGENT_TOKEN` → config, sends a JSON-RPC 2.0 request to `http://127.0.0.1:47821` (overridable with `--url`/`--port`), the app checks Host/Origin and token, `MarginAgentService` performs the operation through the same RxSwift service layer used by the GUI, the operation is journaled with a revision, and the app's UI updates in real time. The CLI prints one JSON envelope (`ok`, `apiVersion`, `method`, `operationId`, `data`, `warnings`) and exits with a stable code `0`–`6`.
+Request flow: an agent invokes `marginctl <command> --json`; the CLI resolves the bearer token from `--token` → `MARGIN_AGENT_TOKEN` → config, sends a JSON-RPC 2.0 request to `http://127.0.0.1:47821` (overridable with `--endpoint`/`--port`), the app checks Host/Origin and token, and `MarginAgentService` applies the operation and records it in the local journal. The GUI updates after a successful commit. The CLI prints a JSON success envelope to stdout or an error envelope to stderr.
 
 Key properties:
 
 - **Single source of truth.** The service layer calls the same providers the menu bar and Edge Dock use. No parallel cache or direct SQLite access; consistency and live GUI updates are preserved.
-- **Atomic operations.** `plan preview` simulates; `plan apply` commits all operations or none, and records one `operationId`.
-- **Undo.** `history` lists journal entries; `undo <operationId>` reverses them, subject to the same permission model.
+- **Atomic operations.** `plan preview` simulates; `plan apply` commits all operations or none, and records one `operationId`. An explicit `--request-id <uuid>` lets the same plan return the same receipt after a lost response without duplicating writes.
+- **Undo.** `history` lists journal entries; `undo <operationId>` reverses the specified operation. If records changed later or a later item would be removed by a cascade, the entire undo stops without deleting anything.
 - **Optimistic concurrency.** Mutations accept `--if-match <revision>`; stale writes fail with `CONFLICT_STALE_VERSION` instead of clobbering newer changes.
 - **MCP-compatible by design.** `marginctl schema` calls `schema.get` to expose the tool catalog; a future MCP server maps it 1:1 without changing the skill or prompts.
 
@@ -50,22 +50,21 @@ Agent Integration is **off by default**. It must be explicitly enabled in Margin
 | Bearer token | Generated in Settings; stored by `marginctl auth set --token-stdin` | Every request needs `Authorization: Bearer <token>`. Config file `~/.config/margin/agent.json` is mode `0600`; resolution order is `--token` → `MARGIN_AGENT_TOKEN` → config. |
 | Loopback only | Server bind `127.0.0.1` | Not reachable from other machines or containers on a different network namespace. |
 | Host / Origin guards | Request validation | Rejects unexpected `Host` and browser `Origin` headers, mitigating DNS rebinding and unintended browser calls. |
-| `accessMode` | `readOnly` (default) / `readWrite` | `readOnly` permits status/list/get/analytics/history only. Mutations require `readWrite`. |
-| `allowDelete` | Independent toggle (default off) | Delete operations and delete-style undo require it even with `readWrite`. |
-| `ifMatch` revision | Per-item integer | Update/move fails with `CONFLICT_STALE_VERSION` if the item changed after it was read. |
+| `accessMode` | `readOnly` (default) / `readWrite` | `readOnly` permits status/schema/list/get/analytics/history and `plan preview`. Mutations require `readWrite`. |
+| `allowDelete` | Independent toggle (default off) | Delete operations and all CLI undo operations require it even with `readWrite`. Leave it off unless deletion is needed and authorized. |
+| `ifMatch` revision | Per-item opaque string | An update or move with an old revision fails with `CONFLICT_STALE_VERSION`. |
 | Atomic plan | `plan apply` | All-or-nothing transaction with a single undo record; `conflictPolicy` defaults to `warn` on the server (pass `--conflict fail` or `"conflictPolicy": "fail"` for strict rejection). |
-| Journal window | Operation history | `undo` is only possible for reversible entries still inside the journal window. |
+| Operation receipt | Existing SQLite undo journal | `undo <operationId>` reverses a specific operation if its affected records were not changed later. |
 
-Agents must branch on the JSON `error.code`, not on prose. On `UNAUTHORIZED`, `PERMISSION_DENIED`, or `DELETE_NOT_ALLOWED` (exit `3`), explain which Settings toggle needs authorization (or run `auth set`) and stop — no workarounds, no direct file edits. On `CONFLICT_SCHEDULE` / `CONFLICT_STALE_VERSION` (exit `4`), preview and refetch rather than forcing. On `APP_NOT_RUNNING` (exit `6`), ask the user to launch Margin. Data never leaves the Mac: the skill forbids reading `~/Library/Containers/io.github.ber-ners.Margin/.../margin.sqlite` directly.
+Agents must branch on `error.code`, not prose. On auth/permission failures, explain the required setting and stop. On conflicts, preview and refetch rather than forcing. For `WRITE_OUTCOME_UNKNOWN`, check status, history and the affected records. Never blindly send another write. The API itself is local; an agent should not forward its outputs or credentials elsewhere without authorization.
 
 ## 3. `marginctl` installation and auth
 
 `marginctl` ships inside the app bundle; there is no Homebrew formula or separate download:
 
 ```bash
-# Preferred: put the bundled CLI on PATH
-mkdir -p ~/.local/bin
-ln -sf /Applications/Margin.app/Contents/MacOS/marginctl ~/.local/bin/marginctl
+# Put the bundled CLI on PATH without replacing an existing regular file
+/Applications/Margin.app/Contents/MacOS/marginctl install
 
 # Or call the absolute path; the skill wrapper auto-discovers all standard paths
 /Applications/Margin.app/Contents/MacOS/marginctl status
@@ -92,26 +91,27 @@ marginctl status --json        # preflight: running, enabled, accessMode, allowD
 | Auth | `auth set\|show\|clear` |
 | Read | `lists list\|get`, `tasks list\|get`, `events list\|get`, `blocks list\|get`, `captures list`, `analytics summary\|report`, `history` |
 | Mutate | `tasks create\|update\|complete\|reopen\|delete`, `events create\|update\|delete`, `blocks create\|move\|complete\|delete`, `captures add\|update\|archive\|restore\|convert\|delete`, `lists create\|update\|delete` |
-| Plan / undo | `plan preview`, `plan apply`, `undo [<operationId>]` |
+| Plan / undo | `plan preview`, `plan apply --request-id <uuid>`, `undo <operationId>` |
 
-Global flags: `--json`, `--pretty`, `--human`, `--input <path|->`, `--launch` (only when the user wants Margin opened), `--url <url>`, `--port <port>`, `--token <token>`, `--help`, `--version`. All commands emit the JSON envelope described in the [CLI reference](../skills/margin/references/cli-reference.md), which also lists exact flags, exit codes `0`–`6`, error codes, JSON-RPC method names, and the full `plan.apply` payload schema.
+Global flags: `--json`, `--pretty`, `--human`, `--input <path|->`, `--launch` (only when the user wants Margin opened), `--endpoint <url>`, `--port <port>`, `--token <token>`, `--help`, `--version`. `events create/update --url` is the link stored on the event. See the [CLI reference](../skills/margin/references/cli-reference.md) for exact flags, exit codes, error codes, and plan JSON.
 
 ## 4. Using with Claude Code and Codex
 
 Install the universal skill into the directories those agents discover:
 
 ```bash
-# From a local checkout: symlinks (source stays authoritative)
+# Default: a portable copy that survives deleting or moving the source checkout
 skills/margin/scripts/install-skill.sh --target all
 
-# Portable copy instead of symlink; preview first
-skills/margin/scripts/install-skill.sh --target codex --copy --dry-run
-skills/margin/scripts/install-skill.sh --target codex --copy
+# Preview updating an existing install; explicitly replace only with a backup
+skills/margin/scripts/install-skill.sh --target codex --replace --dry-run
+skills/margin/scripts/install-skill.sh --target codex --replace
 ```
 
 - `--target claude` → `~/.claude/skills/margin` (Claude Code).
 - `--target codex` → `~/.agents/skills/margin` (Codex; Nuphos Desktop also discovers this via `listLocalSkills`).
-- `--target all` (default) installs both.
+- `--target all` (default) installs both independently. If one target has local changes, the other can succeed while the conflicting destination is preserved. A nonzero exit means at least one target was skipped or failed; check each reported path before retrying with a specific `--target`.
+- `--symlink` is for a stable development checkout; a temporary worktree can disappear. Existing changes are left untouched by default. `--replace` preserves the previous install and prints the backup location.
 
 The skill is agent-agnostic: Claude Code, Codex, and any shell-capable agent follow the same guardrails — preflight with `status`, preview before scheduling, use `--if-match`, surface `operationId`, respect permissions, and only ever mutate through `marginctl`.
 
@@ -154,8 +154,9 @@ invoke CLI commands through its `scripts/marginctl-wrapper.sh`.
 
 Rules:
 1. Start every session with: marginctl-wrapper.sh status --json. Check running,
-   enabled, accessMode and allowDelete. If exit 6 (APP_NOT_RUNNING), ask the
-   user to launch Margin and enable Agent Integration in Settings.
+   enabled, accessMode and allowDelete. Check error.code, not just exit 6:
+   APP_NOT_RUNNING means launch or enable Margin; CLI_NOT_FOUND means locate
+   the bundled CLI or set MARGINCTL_BIN.
 2. Never read or write Margin's SQLite container directly; only use marginctl.
 3. Before any plan apply or rescheduling, run plan preview (or --dry-run),
    summarize proposed changes and CONFLICT_SCHEDULE overlaps, and get approval.
@@ -163,8 +164,10 @@ Rules:
    CONFLICT_STALE_VERSION, refetch and ask before retrying.
 5. Respect readOnly / allowDelete; explain the Settings toggle on exit 3
    (UNAUTHORIZED / PERMISSION_DENIED / DELETE_NOT_ALLOWED).
-6. Always report the operationId and remind the user that `undo <operationId>`
-   is available.
+6. Always report the operationId. Revert only that exact operation, and don't
+   open delete access by default. If a write receipt is missing, check history
+   and the affected records. Only a supported, exact plan replay may reuse its
+   original request UUID.
 ```
 
 ### 5.4 End-to-end conversation walkthrough
@@ -173,17 +176,17 @@ Rules:
 >
 > **Bot:** *(runs `status --json`)* “Margin is running, IPC is enabled, access is `readWrite`, and deletes are off. I'll plan with deletes disabled.”
 >
-> **Bot:** *(runs `tasks list`, `events list --from 2026-12-17 --to 2026-12-19`, `blocks list --from 2026-12-17 --to 2026-12-19`, `analytics report --period week`)* “You have 2 free slots Thursday: 09:00–11:00 and 16:00–17:30. Your dentist event is at 14:00 with revision 3.”
+> **Bot:** *(reads the relevant tasks, events and blocks)* “I found your dentist event at 14:00. There is room to schedule the draft in the morning.”
 >
-> **Bot:** *(runs `plan preview` with a chained `createTask` + two `createTimeBlock` operations, and `--conflict fail`)* “Preview proposes a new task ‘Draft release notes’ with two blocks on Thursday. No overlaps. Shall I apply?”
+> **Bot:** *(previews a task with two time blocks using `--conflict fail`)* “The draft fits in two blocks Thursday morning. Where should I move the dentist?”
 >
 > **User:** “Yes, and move the dentist to 16:00.”
 >
-> **Bot:** *(runs `plan apply`; then `events update dentist --if-match 3 --start 16:00 --end 16:30 --conflict fail`)* “Applied. Plan operation `op-01J9Z4K8WQ`; dentist moved, operation `op-01J9Z4K8XR`.”
+> **Bot:** *(adds an `updateEvent` with the event ID and its current `ifMatch` to the plan, previews again, then applies with the same `--conflict fail` and a request UUID)* “Both draft blocks are scheduled and the dentist moved to 16:00. Operation: `019F40E7-CE8B-7041-AA06-28C01D67C3A4`.”
 >
 > **User:** “Actually, undo the dentist move.”
 >
-> **Bot:** *(runs `undo op-01J9Z4K8XR --json`)* “Done — the dentist event is back at 14:00. I can also undo the plan with `op-01J9Z4K8WQ` if you want.”
+> **Bot:** “Those changes were saved together, so undo would remove the draft blocks too. I'll check whether the old dentist slot is still free, then move just that event back.”
 
 ## 6. Future MCP Server integration
 

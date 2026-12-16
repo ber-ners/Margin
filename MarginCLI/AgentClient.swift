@@ -203,25 +203,32 @@ final class AgentClient {
         }
         request.httpBody = body
 
+        let isDryRun = Self.dryRunMethods.contains(method) && params["dryRun"]?.boolValue == true
+        let isWrite = !Self.readMethods.contains(method) && !isDryRun
         let (data, response, transportError) = send(request)
         if let transportError {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw Self.connectionError(transportError)
         }
         guard let http = response as? HTTPURLResponse else {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.appNotRunning("The agent returned an invalid response.")
         }
         guard let data, !data.isEmpty else {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.internalError("The agent returned an empty response.", hint: "Check Margin's agent logs.")
         }
 
         if !(200..<300).contains(http.statusCode) {
             if let wireError = try? JSONDecoder().decode(RPCResponse.self, from: data), let error = wireError.error {
+                if isWrite, error.code == -32603 { throw CLIError.writeOutcomeUnknown }
                 throw CLIError(
                     code: Self.errorCode(from: error.data, fallback: nil),
                     rpcCode: error.code,
                     message: error.message,
                     hint: Self.hint(from: error.data),
-                    details: Self.details(from: error.data)
+                    details: Self.details(from: error.data),
+                    retryable: error.data?.objectValue?["retryable"]?.boolValue ?? false
                 )
             }
             let text = String(data: data, encoding: .utf8) ?? ""
@@ -229,6 +236,7 @@ final class AgentClient {
                 throw CLIError.unauthorized("Agent rejected the bearer token (HTTP \(http.statusCode)).",
                                             hint: "Run `marginctl auth set --token-stdin` with the token shown by Margin.")
             }
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.appNotRunning("Agent returned HTTP \(http.statusCode).",
                                          hint: "Confirm Margin is running and the agent is enabled.",
                                          details: ["status": .number(Double(http.statusCode)), "body": .string(String(text.prefix(500)))])
@@ -238,18 +246,22 @@ final class AgentClient {
         do {
             decoded = try JSONDecoder().decode(RPCResponse.self, from: data)
         } catch {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.internalError("Could not decode agent response: \(error.localizedDescription)")
         }
         if let rpcError = decoded.error {
+            if isWrite, rpcError.code == -32603 { throw CLIError.writeOutcomeUnknown }
             throw CLIError(
                 code: Self.errorCode(from: rpcError.data, fallback: nil),
                 rpcCode: rpcError.code,
                 message: rpcError.message,
                 hint: Self.hint(from: rpcError.data),
-                details: Self.details(from: rpcError.data)
+                details: Self.details(from: rpcError.data),
+                retryable: rpcError.data?.objectValue?["retryable"]?.boolValue ?? false
             )
         }
         guard let result = decoded.result else {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.internalError("Agent response contained neither result nor error.")
         }
         return RPCResult(
@@ -260,6 +272,13 @@ final class AgentClient {
     }
 
     // MARK: Result extraction
+
+    private static let readMethods: Set<String> = [
+        "system.status", "schema.get", "lists.list", "lists.get", "tasks.list", "tasks.get",
+        "events.list", "events.get", "blocks.list", "blocks.get", "captures.list",
+        "plan.preview", "analytics.summary", "analytics.report", "history.list",
+    ]
+    private static let dryRunMethods: Set<String> = ["events.create", "events.update", "blocks.create", "blocks.move"]
 
     static func dataObject(from result: JSONValue) -> [String: JSONValue] {
         guard let object = result.objectValue else { return [:] }
@@ -285,7 +304,10 @@ final class AgentClient {
 
     private static func details(from data: JSONValue?) -> [String: JSONValue]? {
         guard let object = data?.objectValue else { return nil }
-        return object["details"]?.objectValue ?? (object.isEmpty ? nil : object)
+        guard let details = object["details"], details != .null else { return nil }
+        if let map = details.objectValue { return map }
+        let key = errorCode(from: data, fallback: nil) == "CONFLICT_SCHEDULE" ? "conflicts" : "value"
+        return [key: details]
     }
 
     private static func hint(from data: JSONValue?) -> String? {

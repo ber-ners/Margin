@@ -1,7 +1,6 @@
 import Foundation
 
-/// Command dispatch and parameter construction. Every mutating command includes an explicit
-/// `idempotencyKey` so repeated invocations can be safely retried over the loopback transport.
+/// Command dispatch and parameter construction for Margin's local API.
 struct Commands {
     let client: AgentClient
 
@@ -68,7 +67,9 @@ struct Commands {
         var data: [String: JSONValue] = [
             "running": .bool(health.running ?? health.ok ?? true),
             "enabled": .bool(health.enabled ?? false),
+            "authenticated": .bool(false),
             "port": health.port.map { .number(Double($0)) } ?? .null,
+            "buildVariant": health.buildVariant.map(JSONValue.string) ?? .null,
         ]
         data["apiVersion"] = health.apiVersion.map(JSONValue.string) ?? .string(OutputFormatting.apiVersion)
         data["accessMode"] = health.accessMode.map(JSONValue.string) ?? .null
@@ -79,6 +80,7 @@ struct Commands {
             let rpc = try client.call("system.status")
             let status = AgentClient.dataObject(from: rpc.result)
             for (key, value) in status where data[key] == nil || data[key] == .null { data[key] = value }
+            data["authenticated"] = .bool(true)
             return CLIResult(method: "system.status", operationId: rpc.operationId, data: .object(data), warnings: rpc.warnings)
         }
         return CLIResult(method: "cli.status", data: .object(data))
@@ -493,12 +495,30 @@ struct Commands {
         guard ["preview", "apply"].contains(name) else {
             throw CLIError.methodNotFound("Unknown plan subcommand '\(name)'.", hint: "Run marginctl plan --help.")
         }
-        let flags = try CLIParser.parseFlags(Array(tokens.dropFirst()), valueFlags: ["input", "conflict"], boolFlags: ["dry-run"])
+        let flags = try CLIParser.parseFlags(Array(tokens.dropFirst()), valueFlags: ["conflict", "request-id"], boolFlags: ["dry-run"])
+        guard flags.positionals.isEmpty else { throw CLIError.invalidParams("plan takes no positional arguments.") }
         var params: [String: JSONValue] = [:]
         try addConflict(flags, &params, options: options)
         let method = (name == "apply" && flags.toggles.contains("dry-run")) ? "plan.preview" : "plan.\(name)"
-        let mergedInput = try InputReader.resolve(flags.string("input"), globalInput: input)
-        let rpc = try client.call(method, params: Params.merged(params, with: mergedInput))
+        Params.string(flags.string("request-id"), for: "requestId", into: &params)
+        var merged = Params.merged(params, with: input)
+        if method == "plan.preview" { merged.removeValue(forKey: "requestId") }
+        if let key = merged["requestId"], key != .null {
+            guard let text = key.stringValue, UUID(uuidString: text) != nil else {
+                throw CLIError.invalidParams("requestId must be a UUID.", hint: "Generate one with uuidgen and keep it with the plan.")
+            }
+            // A newer CLI might be pointing at an older running app. That app
+            // would simply ignore requestId; don't send a write with a false retry guarantee.
+            let schema = try client.call("schema.get", params: ["method": .string("plan.apply")])
+            let methods = AgentClient.dataObject(from: schema.result)["methods"]?.arrayValue ?? []
+            let apply = methods.compactMap(\.objectValue).first { $0["name"]?.stringValue == "plan.apply" }
+            let acceptsKey = apply?["params"]?.arrayValue?.contains { $0.objectValue?["name"]?.stringValue == "requestId" } ?? false
+            guard acceptsKey else {
+                throw CLIError.invalidState("The running Margin app does not support safe plan retries.",
+                                            hint: "Update the app. No plan was submitted.")
+            }
+        }
+        let rpc = try client.call(method, params: merged)
         return CLIResult(method: method, operationId: rpc.operationId,
                          data: .object(AgentClient.dataObject(from: rpc.result)), warnings: rpc.warnings)
     }
@@ -528,16 +548,16 @@ struct Commands {
 
     private func undoCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
         let flags = try CLIParser.parseFlags(tokens, valueFlags: [])
-        var params: [String: JSONValue] = [:]
-        if let id = flags.positionals.first { params["operationId"] = .string(id) }
-        return try call("undo.apply", params, options, input)
+        guard flags.positionals.count == 1, let id = flags.positionals.first, UUID(uuidString: id) != nil else {
+            throw CLIError.invalidParams("Provide exactly one operation UUID.", hint: "Use marginctl history --json to find it.")
+        }
+        return try call("undo.apply", ["operationId": .string(id)], options, input)
     }
 
     // MARK: - Helpers
 
     private func call(_ method: String, _ params: [String: JSONValue], _ options: GlobalOptions, _ input: [String: JSONValue]?) throws -> CLIResult {
-        let resolvedInput = try input ?? InputReader.resolve(options.inputPath, globalInput: nil)
-        let rpc = try client.call(method, params: Params.merged(params, with: resolvedInput))
+        let rpc = try client.call(method, params: Params.merged(params, with: input))
         return CLIResult(method: method, operationId: rpc.operationId,
                          data: .object(AgentClient.dataObject(from: rpc.result)), warnings: rpc.warnings)
     }
@@ -586,12 +606,6 @@ struct Commands {
 // MARK: - Input file handling
 
 enum InputReader {
-    static func resolve(_ explicitPath: String?, globalInput: [String: JSONValue]?) throws -> [String: JSONValue]? {
-        guard let path = explicitPath else { return globalInput }
-        let object = try read(path)
-        return Params.merged(globalInput ?? [:], with: object)
-    }
-
     static func read(_ path: String) throws -> [String: JSONValue] {
         let data: Data
         if path == "-" {

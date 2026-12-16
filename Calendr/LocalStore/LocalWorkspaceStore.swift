@@ -215,8 +215,16 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     /// Commits one narrow change mask with each successful SQLite transaction.
     @discardableResult
     func mutate<T>(changes: WorkspaceChange = .all, _ work: () throws -> T) throws -> T {
+        try mutate(changesForResult: { _ in changes }, work)
+    }
+
+    /// Some operations (e.g. a replay) can determine changed records only
+    /// during the transaction. Deliver notifications only after it commits.
+    @discardableResult
+    func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
         let value = try database.inTransaction { _ in try work() }
-        typedChangeSubject.onNext(changes)
+        let changes = changesForResult(value)
+        if !changes.isEmpty { typedChangeSubject.onNext(changes) }
         return value
     }
 

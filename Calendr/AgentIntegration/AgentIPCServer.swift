@@ -339,6 +339,7 @@ final class AgentIPCServer {
             let health: JSONValue = .object([
                 "ok": .bool(true),
                 "app": .string("Margin"),
+                "buildVariant": .string(BuildConfig.isDebug ? "debug" : "release"),
                 "apiVersion": .string("1"),
                 "protocol": .string("jsonrpc-2.0"),
                 "enabled": .bool(policy.enabled),

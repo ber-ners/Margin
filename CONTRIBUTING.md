@@ -17,6 +17,16 @@ xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
   -destination platform=macOS -xcconfig utils/AdHoc.xcconfig build
 ```
 
+To verify the installed CLI contract and Skill installer without starting the app or using real data, compile the standalone CLI and run the local smoke tests:
+
+```sh
+scratch="$(mktemp -d)"
+xcrun swiftc MarginCLI/*.swift -o "$scratch/marginctl"
+python3 utils/test-margin-cli.py "$scratch/marginctl"
+```
+
+Use `-only-testing:CalendrTests/AgentServiceTests -only-testing:CalendrTests/AgentIPCServerTests` with the Xcode test command to verify the local API and SQLite journal.
+
 ## Localization
 
 Generated strings are checked in. Only when editing localizations, run the following from the repository root with SwiftGen installed. Review translations and MISSING_TRANSLATIONS.md before committing.

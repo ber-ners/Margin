@@ -180,6 +180,7 @@ struct AgentIPCServerTests {
         #expect(health["ok"] as? Bool == true)
         #expect(health["app"] as? String == "Margin")
         #expect(health["apiVersion"] as? String == "1")
+        #expect(health["buildVariant"] as? String == (BuildConfig.isDebug ? "debug" : "release"))
     }
 
     @Test func rpcRejectsMissingWrongTokenWrongContentTypeAndForeignOrigin() async throws {
@@ -225,6 +226,7 @@ struct AgentIPCServerTests {
         #expect(create.status == 200)
         let createJSON = create.json
         let result = try #require(createJSON["result"] as? [String: Any])
+        let operationID = try #require(result["operationId"] as? String)
         let taskData = try #require(result["data"] as? [String: Any])
         let task = try #require(taskData["task"] as? [String: Any])
         let id = try #require(task["id"] as? String)
@@ -239,8 +241,68 @@ struct AgentIPCServerTests {
         #expect(tasks.count == 1)
         #expect(tasks.first?["title"] as? String == "IPC task")
 
-        let undo = try await post(h, body: Self.rpc("undo.apply"), headers: headers)
+        let undo = try await post(h, body: Self.rpc("undo.apply", params: ["operationId": operationID]), headers: headers)
         #expect(undo.status == 200)
+        #expect(undo.json["error"] == nil)
         #expect(try h.store.taskSnapshot().isEmpty)
+    }
+
+    @Test func missingUserSpecifiedRecordsHaveNonRetryableNotFoundErrors() async throws {
+        let h = try Harness()
+        let headers = ["Content-Type": "application/json", "Authorization": "Bearer \(Self.token)"]
+        let missing = UUID().uuidString
+        let calls: [(String, [String: Any])] = [
+            ("lists.get", ["id": missing]), ("lists.update", ["id": missing]), ("lists.delete", ["id": missing]),
+            ("tasks.get", ["id": missing]), ("tasks.update", ["id": missing]),
+            ("tasks.setCompleted", ["id": missing, "isCompleted": true]), ("tasks.delete", ["id": missing]),
+            ("events.get", ["id": missing]), ("events.update", ["id": missing]), ("events.delete", ["id": missing]),
+            ("blocks.get", ["id": missing]), ("blocks.move", ["id": missing]),
+            ("blocks.setCompleted", ["id": missing, "isCompleted": true]), ("blocks.delete", ["id": missing]),
+            ("blocks.create", ["taskId": missing, "startDate": "2026-06-15T09:00:00Z",
+                               "endDate": "2026-06-15T10:00:00Z"])
+        ]
+        for (method, params) in calls {
+            let response = try await post(h, body: Self.rpc(method, params: params), headers: headers)
+            #expect(response.status == 200, "HTTP for \(method)")
+            let error = try #require(response.json["error"] as? [String: Any], "Missing error for \(method)")
+            let data = try #require(error["data"] as? [String: Any], "Missing error data for \(method)")
+            #expect(error["code"] as? Int == AgentErrorCode.notFound.rpcCode, "RPC code for \(method)")
+            #expect(data["errorCode"] as? String == "NOT_FOUND", "Structured code for \(method)")
+            #expect(data["retryable"] as? Bool == false, "Retryability for \(method)")
+            #expect((error["message"] as? String)?.contains(missing) == true, "Record ID for \(method)")
+        }
+        #expect(try h.operationStore.listOperations(limit: 10, includeUndone: true).isEmpty)
+    }
+
+    @Test func sqliteQueryFailureIsNotMisreportedAsMissing() async throws {
+        let h = try Harness()
+        // The harness owns its own in-memory SQLite DB; deliberately remove the
+        // queried table so preparation fails rather than returning an empty row set.
+        try h.database.execute("ALTER TABLE events RENAME TO unavailable_events")
+        let headers = ["Content-Type": "application/json", "Authorization": "Bearer \(Self.token)"]
+        let response = try await post(h, body: Self.rpc("events.get", params: ["id": UUID().uuidString]), headers: headers)
+        let error = try #require(response.json["error"] as? [String: Any])
+        let data = try #require(error["data"] as? [String: Any])
+        #expect(response.status == 200)
+        #expect(error["code"] as? Int == AgentErrorCode.internalError.rpcCode)
+        #expect(data["errorCode"] as? String == "INTERNAL_ERROR")
+        #expect(data["retryable"] as? Bool == false)
+    }
+
+    @Test func keyedPlanCanBeResentAndReturnsTheSameReceipt() async throws {
+        let h = try Harness()
+        defer { h.server.stop() }
+        let headers = ["Content-Type": "application/json", "Authorization": "Bearer \(Self.token)"]
+        let requestID = UUID().uuidString
+        let body = Self.rpc("plan.apply", params: [
+            "requestId": requestID, "operations": [["type": "createTask", "title": "IPC plan task"]]
+        ])
+        let first = try await post(h, body: body, headers: headers)
+        let replay = try await post(h, body: body, headers: headers)
+        let firstResult = try #require(first.json["result"] as? [String: Any])
+        let replayResult = try #require(replay.json["result"] as? [String: Any])
+        #expect(firstResult["operationId"] as? String == requestID)
+        #expect(NSDictionary(dictionary: firstResult) == NSDictionary(dictionary: replayResult))
+        #expect(try h.store.taskSnapshot().count == 1)
     }
 }
