@@ -471,15 +471,17 @@ final class WorkspaceViewModel {
             now: dateProvider.now,
             calendar: dateProvider.calendar
         )
-        var ids = visible.map(\.id)
+        let original = visible.map(\.id)
         let movingSet = Set(movingIds)
-        let moved = ids.filter { movingSet.contains($0) }
-        ids.removeAll { movingSet.contains($0) }
-        if let targetId, let targetIndex = ids.firstIndex(of: targetId) {
-            ids.insert(contentsOf: moved, at: targetIndex)
-        } else {
-            ids.append(contentsOf: moved)
-        }
+        let moved = original.filter { movingSet.contains($0) }
+        guard !moved.isEmpty, moved.count == movingSet.count else { return }
+        // The insertion boundary belongs to the original list, even inside a selection.
+        let boundary = targetId.flatMap { original.firstIndex(of: $0) } ?? original.endIndex
+        guard targetId == nil || boundary != original.endIndex else { return }
+        let insertion = original[..<boundary].filter { !movingSet.contains($0) }.count
+        var ids = original.filter { !movingSet.contains($0) }
+        ids.insert(contentsOf: moved, at: insertion)
+        guard ids != original else { return }
         performWrite { try dataProvider.tryReorderTasks(orderedIds: ids) }
     }
 

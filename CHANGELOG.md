@@ -75,6 +75,10 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Track calendar cards through mouse release over the visible sidebar so returning a task to the inbox no longer depends on a second drag session.
+- Keep overnight calendar drags anchored to the grabbed segment, allow resizing to midnight, and cancel out-of-column drops. Reuse time formatters during redraws and keep Option copies separate from their source.
+- Preserve the insertion position when dragging sidebar tasks onto their own selection.
+- Keep a titled drag preview under the pointer when returning a scheduled task to the sidebar and prevent the card from animating back across the calendar.
 - Support credential-free ad-hoc GitHub Releases and in-app auto-updates: preserve App Sandbox security-scoped bookmark entitlements in `AdHoc.xcconfig`, embed `ARCHIVE_SHA256` in `update.txt` for pre-install download verification, validate ad-hoc update bundles without `cdhash` lock-in, and stabilize `WorkspaceMotionTests` when host Reduce Motion is enabled.
 - Harden the local SQLite store with transactional writes, narrow change notifications and last-known-good read fallbacks, so a transient read failure never blanks the Workspace timeline or its alerts.
 - Surface workspace, focus-recording, Pomodoro and Quick Capture persistence failures as non-blocking alerts instead of silently dropping them; failed writes no longer register Undo steps or select fabricated items.

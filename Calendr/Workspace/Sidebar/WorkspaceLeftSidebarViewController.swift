@@ -80,10 +80,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     }
 
     override func loadView() {
-        let root = DropAcceptingSidebarView()
-        root.onUnscheduleTimeBlock = { [weak self] blockId in
-            self?.viewModel.unscheduleTimeBlock(blockId: blockId)
-        }
+        let root = WorkspaceSidebarRootView()
         root.onAppearanceChanged = { [weak self] in
             self?.applyTheme()
         }
@@ -191,7 +188,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         tableView.delegate = self
         tableView.dataSource = self
         tableView.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
-        tableView.registerForDraggedTypes([.marginTaskIds, .marginTimeBlockId])
+        tableView.registerForDraggedTypes([.marginTaskIds])
 
         let contextMenu = NSMenu()
         contextMenu.delegate = self

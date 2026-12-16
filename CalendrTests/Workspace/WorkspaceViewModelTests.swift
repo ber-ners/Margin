@@ -128,6 +128,177 @@ struct WorkspaceViewModelTests {
         #expect(rows.first?.sessions.first?.id == block.id)
     }
 
+    @MainActor private func mouse(_ type: NSEvent.EventType, on canvas: TimelineCanvasView,
+                                  at point: NSPoint, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        let window = try #require(canvas.window)
+        return try #require(NSEvent.mouseEvent(
+            with: type, location: canvas.convert(point, to: nil), modifierFlags: flags,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+            clickCount: 1, pressure: 1
+        ))
+    }
+
+    @Test @MainActor func overnightDragKeepsTheGrabbedSegmentAndDuration() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let start = Date.make(year: 2026, month: 12, day: 15, hour: 23, timeZone: .utc)
+        let next = Date.make(year: 2026, month: 12, day: 16, timeZone: .utc)
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: start, duration: 7200))
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 464, height: 1440))
+        let window = NSWindow(contentRect: canvas.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
+        canvas.configure(days: [start, next], items: [.timeBlock(block)], calendar: dates.calendar, weights: [1, 1])
+        let first = try #require(canvas.displayedFrames.values.first { $0.minX < 264 })
+        #expect(first.maxY == 1439)
+        let point = NSPoint(x: 350, y: 2)
+        canvas.mouseDown(with: try mouse(.leftMouseDown, on: canvas, at: point))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: 350, y: 32)))
+        let preview = try #require(canvas.dragPreview)
+        #expect(preview.startDate == Date.make(year: 2026, month: 12, day: 15, hour: 23, minute: 30, timeZone: .utc))
+        #expect(preview.endDate == Date.make(year: 2026, month: 12, day: 16, hour: 1, minute: 30, timeZone: .utc))
+        canvas.cancelOperation(nil)
+        #expect(canvas.dragPreview == nil)
+    }
+
+    @Test @MainActor func invalidReleaseCancelsAndLateOptionCopiesWithoutReusingSourceID() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now))
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 1440))
+        let window = NSWindow(contentRect: canvas.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
+        canvas.configure(days: [dates.now], items: [.timeBlock(block)], calendar: dates.calendar, weights: [1])
+        var copies = [WorkspaceTimeBlockItem]()
+        canvas.onScheduleTasks = { plan in
+            copies = plan
+            return plan.compactMap { vm.scheduleTask(taskId: $0.taskId, startDate: $0.startDate) }
+        }
+        var moves = 0
+        canvas.onMoveOrResizeItem = { _, _, _ in moves += 1 }
+        let start = NSPoint(x: 150, y: 660)
+        let target = NSPoint(x: 150, y: 690)
+        func drag() throws {
+            canvas.mouseDown(with: try mouse(.leftMouseDown, on: canvas, at: start))
+            canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: target))
+            #expect(canvas.dragPreview != nil)
+        }
+        try drag()
+        canvas.mouseUp(with: try mouse(.leftMouseUp, on: canvas, at: NSPoint(x: 301, y: 690)))
+        #expect(moves == 0)
+        #expect(canvas.dragPreview == nil)
+        try drag()
+        canvas.mouseUp(with: try mouse(.leftMouseUp, on: canvas, at: target, flags: .option))
+        #expect(moves == 0)
+        #expect(copies.count == 1)
+        #expect(copies.first?.id != block.id)
+        #expect(copies.first?.taskId == task.id)
+    }
+
+    @Test @MainActor func movingWithinOneDayClampsToTargetDayButResizingCanReachMidnight() throws {
+        let (_, dates, vm) = makeTestContext()
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now, duration: 3600))
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 464, height: 1440))
+        let window = NSWindow(contentRect: canvas.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
+        let next = Date.make(year: 2026, month: 12, day: 16, timeZone: .utc)
+        let end = Date.make(year: 2026, month: 12, day: 17, timeZone: .utc)
+        canvas.configure(days: [dates.now, next], items: [.timeBlock(block)], calendar: dates.calendar, weights: [1, 1])
+        canvas.mouseDown(with: try mouse(.leftMouseDown, on: canvas, at: NSPoint(x: 150, y: 660)))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: 150, y: 661)))
+        #expect(canvas.dragPreview == nil)
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: 350, y: 1)))
+        #expect(canvas.dragPreview?.startDate == next)
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: 350, y: 1439)))
+        #expect(canvas.dragPreview?.endDate == end)
+        canvas.cancelOperation(nil)
+        canvas.mouseDown(with: try mouse(.leftMouseDown, on: canvas, at: NSPoint(x: 150, y: 688)))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: 150, y: 1439)))
+        #expect(canvas.dragPreview?.startDate == dates.now)
+        #expect(canvas.dragPreview?.endDate == next)
+    }
+
+    @Test func midnightIsAnEndBoundaryAndNotAStartSlot() {
+        #expect(TimelineLayout.endMinutes(forY: 1439, snap: .fifteenMinutes) == 1440)
+        #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
+    }
+
+    @Test @MainActor func calendarDragToSidebarUnschedulesOnReleaseAndSupportsUndo() throws {
+        let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let task = try #require(vm.quickCaptureTask(title: "Review"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now, duration: 3600))
+        let analytics = TimeAnalyticsService(focusStore: EmptyFocusStore(), dataProvider: provider, dateProvider: dates)
+        let split = WorkspaceSplitViewController(viewModel: vm, analyticsProvider: analytics)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let root = try #require(window.contentView)
+        split.view.frame = root.bounds
+        root.addSubview(split.view)
+        // AppKit dispatches the mouse sequence only to an ordered window.
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        root.layoutSubtreeIfNeeded()
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap { descendants($0) }
+        }
+        let sidebar = split.sidebarViewController.view
+        let canvas = try #require(descendants(split.calendarViewController.view).compactMap { $0 as? TimelineCanvasView }.first)
+        #expect(canvas.sidebarDropTarget === sidebar)
+        let item = WorkspaceCalendarItem.timeBlock(block)
+        canvas.configure(days: [dates.now], items: [item], calendar: dates.calendar, weights: [1])
+        let source = try #require(canvas.frame(forItemId: item.id))
+        canvas.scroll(NSPoint(x: 0, y: source.minY - 120))
+        let start = NSPoint(x: source.midX, y: source.midY)
+        let ruler = NSPoint(x: TimelineLayout.rulerWidth - 1, y: start.y)
+        let inbox = try #require(descendants(sidebar).compactMap { $0 as? SidebarBucketRow }.first { $0.isSelected })
+        let target = canvas.convert(NSPoint(x: inbox.bounds.midX, y: inbox.bounds.midY), from: inbox)
+        #expect(target.x < 0)
+        let hit = root.hitTest(canvas.convert(start, to: root.superview))
+        try #require(hit === canvas)
+        func begin() throws {
+            window.sendEvent(try mouse(.leftMouseDown, on: canvas, at: start))
+            window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: start.x, y: start.y + 45)))
+            #expect(canvas.frame(forItemId: item.id) != source)
+            window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: ruler))
+            #expect(canvas.sidebarPreview.superview === root)
+            #expect(canvas.sidebarPreview.image != nil)
+            #expect(canvas.dragPreview == nil)
+            #expect(canvas.sidebarDragID == item.id)
+            #expect(canvas.frame(forItemId: item.id) == source)
+            #expect(provider.timeBlock(id: block.id) == block)
+        }
+
+        try begin()
+        window.sendEvent(try mouse(.leftMouseUp, on: canvas, at: ruler))
+        #expect(canvas.sidebarPreview.superview == nil)
+        #expect(provider.timeBlock(id: block.id) == block)
+        try begin()
+        window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: target))
+        #expect(canvas.sidebarPreview.frame.contains(canvas.convert(target, to: root)))
+        window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: NSPoint(x: start.x, y: start.y + 45)))
+        #expect(canvas.sidebarPreview.superview == nil)
+        #expect(canvas.dragPreview != nil)
+        window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: target))
+        canvas.cancelOperation(nil)
+        window.sendEvent(try mouse(.leftMouseUp, on: canvas, at: target))
+        #expect(provider.timeBlock(id: block.id) == block)
+        try begin()
+        window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: target, flags: .option))
+        window.sendEvent(try mouse(.leftMouseUp, on: canvas, at: target, flags: .option))
+        #expect(provider.timeBlock(id: block.id) == block)
+        try begin()
+        window.sendEvent(try mouse(.leftMouseDragged, on: canvas, at: target))
+        window.sendEvent(try mouse(.leftMouseUp, on: canvas, at: target))
+        #expect(canvas.sidebarPreview.superview == nil)
+        #expect(canvas.sidebarDragID == nil)
+        #expect(provider.timeBlock(id: block.id) == nil)
+        let inboxTasks = try #require(vm.sidebarTasks.take(1).lastValue())
+        #expect(inboxTasks.first?.id == task.id)
+        vm.undoManager.undo()
+        #expect(provider.timeBlock(id: block.id) == block)
+    }
+
     @Test @MainActor func liveFocusKeepsItsOwnTaskFullWidth() throws {
         let (_, dates, vm) = makeTestContext()
         let task = try #require(vm.quickCaptureTask(title: "Review"))
@@ -414,6 +585,20 @@ struct WorkspaceViewModelTests {
             #expect(card.frame.maxX <= 170)
             #expect(!cards.contains { $0.item.id != card.item.id && $0.frame.intersects(card.frame) })
         }
+    }
+
+    @Test @MainActor func droppingOnSelectedRowsPreservesTheInsertionBoundary() throws {
+        let (provider, _, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let a = try #require(vm.quickCaptureTask(title: "A"))
+        let b = try #require(vm.quickCaptureTask(title: "B"))
+        let c = try #require(vm.quickCaptureTask(title: "C"))
+        vm.reorderVisibleTasks(movingIds: [c.id], beforeTargetId: c.id)
+        vm.reorderVisibleTasks(movingIds: [c.id, b.id], beforeTargetId: b.id)
+        let unchanged = try #require(provider.tasks.take(1).lastValue())
+        #expect(unchanged.map(\.id) == [c.id, b.id, a.id])
+        vm.reorderVisibleTasks(movingIds: [a.id, c.id], beforeTargetId: a.id)
+        let moved = try #require(provider.tasks.take(1).lastValue())
+        #expect(moved.map(\.id) == [b.id, c.id, a.id])
     }
 
     @Test func reorderTasksPersistsOrder() throws {

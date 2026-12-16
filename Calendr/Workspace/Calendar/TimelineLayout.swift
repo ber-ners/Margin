@@ -107,6 +107,13 @@ enum TimelineLayout {
         return WorkspaceViewModel.snapMinutes(rawMinutes, interval: snap)
     }
 
+    // Endpoints can reach midnight. Start slots must remain inside the day.
+    static func endMinutes(forY y: CGFloat, snap: WorkspaceSnapInterval) -> Int {
+        let step = max(1, snap.minutes)
+        let minutes = max(0, min(totalHeight, y)) * 60 / defaultHourHeight
+        return min(1440, Int((minutes / CGFloat(step)).rounded()) * step)
+    }
+
     static func yOffset(for date: Date, dayStart: Date, hourHeight: CGFloat = defaultHourHeight,
                        calendar: Calendar = .current) -> CGFloat {
         let startComponents = calendar.dateComponents([.hour, .minute, .second], from: dayStart)
@@ -115,6 +122,10 @@ enum TimelineLayout {
             + Double(startComponents.minute ?? 0) * 60 + Double(startComponents.second ?? 0)
         let endSeconds = Double(endComponents.hour ?? 0) * 3600
             + Double(endComponents.minute ?? 0) * 60 + Double(endComponents.second ?? 0)
+        // Clipped overnight segments and selection previews end at the next midnight.
+        if endSeconds == 0, date > dayStart, !calendar.isDate(date, inSameDayAs: dayStart) {
+            return CGFloat(totalHours) * hourHeight
+        }
         let seconds = max(0, min(24 * 3600, endSeconds - startSeconds))
         return CGFloat(seconds / 3600) * hourHeight
     }
@@ -219,7 +230,7 @@ enum TimelineLayout {
                     let clippedStart = max(entry.item.startDate, dayStart)
                     let clippedEnd = min(entry.item.endDate, dayEnd)
                     let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
-                    let bottomY = max(topY + 20, yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar))
+                    let bottomY = yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
                     let frame = cardFrame(column: columnFrames[dayIdx], index: entry.col, count: totalCols,
                                           y: topY + 1, height: max(20, bottomY - topY - 2))
                     dayResults.append(TimelinePositionedItem(

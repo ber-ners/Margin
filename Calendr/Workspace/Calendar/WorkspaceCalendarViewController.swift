@@ -55,6 +55,10 @@ final class WorkspaceCalendarViewController: NSViewController {
     // Scrollable Timeline & Month Grid
     private let timelineScrollView = NSScrollView()
     private let timelineCanvas = TimelineCanvasView()
+    var sidebarDropTarget: NSView? {
+        get { timelineCanvas.sidebarDropTarget }
+        set { timelineCanvas.sidebarDropTarget = newValue }
+    }
     private let monthGridView = WorkspaceMonthGridView()
 
     private var currentLists: [WorkspaceListItem] = []

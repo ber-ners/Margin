@@ -23,6 +23,7 @@ private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
     var failCreateTimeBlockAt: Int?
     var createdBlockCount = 0
     var failBatchCreate = false
+    var failTaskReorder = false
     var failTaskDeletion = false
     var failEventDeletion = false
     var failFocusDeletion = false
@@ -64,7 +65,7 @@ private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
         try base.trySetTimeBlockCompleted(id: id, isCompleted: isCompleted)
     }
     func tryReorderTasks(orderedIds: [UUID]) throws {
-        if failTaskDeletion { throw TestPersistenceError.injected }
+        if failTaskReorder { throw TestPersistenceError.injected }
         try base.tryReorderTasks(orderedIds: orderedIds)
     }
 
@@ -164,7 +165,7 @@ struct WorkspacePersistenceReliabilityTests {
         return (try LocalWorkspaceStore(database: database, now: { dates.now }), database, dates)
     }
 
-    @Test func failingWritesPublishErrorsWithoutFabricatedItemsOrUndo() throws {
+    @Test @MainActor func failingWritesPublishErrorsWithoutFabricatedItemsOrUndo() throws {
         let (store, _, dates) = try makeStore()
         let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
         // A deleted list id makes createTask fail inside SQLite; nothing is fabricated.
@@ -175,17 +176,28 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(try store.taskSnapshot().isEmpty)
 
         let provider = FailingWorkspaceDataProvider()
-        provider.failTaskDeletion = true
-        let vm = WorkspaceViewModel(dataProvider: provider, dateProvider: dates)
+        let vm = WorkspaceViewModel(dataProvider: provider, dateProvider: dates,
+                                    scheduler: ConcurrentMainScheduler.instance)
         var errors: [Error] = []
         let token = vm.persistenceErrors.subscribe(onNext: { errors.append($0) })
         defer { token.dispose() }
-        let task = try #require(vm.quickCaptureTask(title: "Keep me"))
+        _ = try #require(vm.quickCaptureTask(title: "Keep me"))
+        _ = try #require(vm.quickCaptureTask(title: "Move me"))
+        let before = try #require(vm.sidebarTasks.take(1).lastValue())
+        try #require(before.count == 2)
+        provider.failTaskReorder = true
 
-        // Exercise the failure through a mutating view-model path. Reordering
-        // is non-undoable and fails in the wrapper before touching any state.
-        vm.reorderVisibleTasks(movingIds: [task.id], beforeTargetId: nil)
+        // Moving the last task to the end is a no-op, even with a failing provider.
+        vm.reorderVisibleTasks(movingIds: [before[1].id], beforeTargetId: nil)
+        #expect(errors.isEmpty)
+
+        // Moving the first task to the end attempts a write. A failed write must
+        // publish the error but leave the visible order and undo stack intact.
+        vm.reorderVisibleTasks(movingIds: [before[0].id], beforeTargetId: nil)
         #expect(errors.count == 1)
+        #expect((errors.first as? TestPersistenceError) == .injected)
+        let after = try #require(vm.sidebarTasks.take(1).lastValue())
+        #expect(after.map(\.id) == before.map(\.id))
         #expect(!vm.undoManager.canUndo)
     }
 

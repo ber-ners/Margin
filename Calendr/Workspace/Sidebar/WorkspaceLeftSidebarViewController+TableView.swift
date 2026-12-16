@@ -91,7 +91,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < currentTasks.count else { return nil }
+        guard currentTasks.indices.contains(row) else { return nil }
         let id = NSUserInterfaceItemIdentifier("WorkspaceTaskRowView")
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? WorkspaceTaskRowView) ?? WorkspaceTaskRowView(identifier: id)
         configure(cell, row: row)
@@ -120,7 +120,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        guard row < currentTasks.count else { return nil }
+        guard currentTasks.indices.contains(row) else { return nil }
         let selected = tableView.selectedRowIndexes
         let ids: [UUID]
         if selected.contains(row) && selected.count > 1 {
@@ -142,10 +142,6 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         proposedRow row: Int,
         proposedDropOperation dropOperation: NSTableView.DropOperation
     ) -> NSDragOperation {
-        if info.draggingPasteboard.types?.contains(.marginTimeBlockId) == true {
-            tableView.setDropRow(-1, dropOperation: .on)
-            return .move
-        }
         if info.draggingPasteboard.types?.contains(.marginTaskIds) == true {
             if dropOperation == .on {
                 tableView.setDropRow(row, dropOperation: .above)
@@ -163,15 +159,9 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
     ) -> Bool {
         let pb = info.draggingPasteboard
 
-        if let blockIdString = pb.string(forType: .marginTimeBlockId),
-           let blockId = UUID(uuidString: blockIdString) {
-            viewModel.unscheduleTimeBlock(blockId: blockId)
-            return true
-        }
-
         if let rawIds = pb.string(forType: .marginTaskIds) {
             let movingIds = rawIds.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
-            guard !movingIds.isEmpty else { return false }
+            guard !movingIds.isEmpty, (0...currentTasks.count).contains(row) else { return false }
             let targetId = row < currentTasks.count ? currentTasks[row].id : nil
             viewModel.reorderVisibleTasks(movingIds: movingIds, beforeTargetId: targetId)
             return true
