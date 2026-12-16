@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="resources/workspace-dark.png" alt="Margin in Dark mode: week planner with tasks, planned time blocks and recorded focus" width="880" />
+</p>
+
+<p align="center">
   <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat-square&label=release&color=4285f4" alt="Latest release"></a>
   <a href="https://github.com/ber-ners/Margin"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat-square&label=stars&color=4285f4" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-4285f4?style=flat-square&logo=apple&logoColor=white" alt="macOS 15 or later">
@@ -80,10 +84,6 @@ Light, Dark and System themes, Translucent or Solid Workspace backgrounds, and i
 Everything — modules, appearance sliders, shortcuts and behaviour — is configured in **Preferences** (`⌘,`).
 
 ## Screenshots
-
-<p align="center">
-  <img src="resources/workspace.jpg" alt="Margin Workspace window with frosted glass background" width="880" />
-</p>
 
 <p align="center">
   <img src="resources/edge-dock.png" alt="Margin Edge Dock with Pomodoro module and focus stats" height="310" />

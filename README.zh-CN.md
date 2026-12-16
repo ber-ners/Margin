@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="resources/workspace-dark.png" alt="Margin 深色周视图：待办、计划时间块与实际专注记录" width="880" />
+</p>
+
+<p align="center">
   <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=4285f4" alt="最新版本"></a>
   <a href="https://github.com/ber-ners/Margin"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat-square&label=Stars&color=4285f4" alt="GitHub Stars"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-4285f4?style=flat-square&logo=apple&logoColor=white" alt="需要 macOS 15 或更高版本">
@@ -80,10 +84,6 @@
 模块、外观滑块、快捷键与交互行为均可在 **设置**（`⌘,`）中配置。
 
 ## 界面预览
-
-<p align="center">
-  <img src="resources/workspace.jpg" alt="Margin 工作区窗口（深色毛玻璃背景）" width="880" />
-</p>
 
 <p align="center">
   <img src="resources/edge-dock.png" alt="Margin Edge Dock 边缘停靠栏与番茄钟模块" height="310" />
