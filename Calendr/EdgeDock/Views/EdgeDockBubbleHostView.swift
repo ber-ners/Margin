@@ -135,6 +135,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 progress: pomodoro.progress,
                 isFocusing: pomodoro.isRunning,
                 hasSession: pomodoro.hasSession,
+                hasPendingSave: pomodoro.hasPendingSave,
                 phaseTitle: pomodoro.phaseTitle,
                 taskTitle: pomodoro.taskTitle,
                 targets: pomodoro.targets,

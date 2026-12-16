@@ -95,6 +95,13 @@ marginctl status --json        # preflight: running, enabled, accessMode, allowD
 
 Global flags: `--json`, `--pretty`, `--human`, `--input <path|->`, `--launch` (only when the user wants Margin opened), `--endpoint <url>`, `--port <port>`, `--token <token>`, `--help`, `--version`. `events create/update --url` is the link stored on the event. See the [CLI reference](../skills/margin/references/cli-reference.md) for exact flags, exit codes, error codes, and plan JSON.
 
+### Recorded focus vs. completed plans
+
+- `analytics summary` and `analytics report` return `actualFocusSeconds`, `actualFocusDailyAverageSeconds`, and `actualFocusDistribution` for recorded Pomodoro and manual focus sessions only. Use these fields to match the Workspace's focus view; a record without a task list (for example, a calendar-event timer) is uncategorized. `completedPlannedSeconds` instead measures the scheduled time covered by completed blocks; checking off a block does not record a focus session.
+- `analytics report` also returns `actualFocusTrend` and `actualFocusDaily` in the same shapes as `trend` and `daily`. Both sets use the same period, calendar time zone, selected date, and list filter.
+- The legacy `focusSessions` list contains retained records overlapping the selected period across all lists, with their original timestamps. It omits running placeholders and future-start records; use the actual summary fields for filter-aware, overlap-deduplicated totals.
+- For existing clients, `effectiveSeconds`, `dailyAverageSeconds`, `completionRatio`, `distribution`, `trend`, and `daily` retain the legacy effective-focus calculation, which may include estimates from completed time blocks. Do not report those estimates as recorded focus.
+
 ## 4. Using with Claude Code and Codex
 
 Install the universal skill into the directories those agents discover:

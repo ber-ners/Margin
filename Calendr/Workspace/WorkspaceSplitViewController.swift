@@ -13,14 +13,12 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     let sidebarViewController: WorkspaceLeftSidebarViewController
     let calendarViewController: WorkspaceCalendarViewController
     private let rightPane: WorkspaceRightPaneViewController
-    private let analyticsProvider: TimeAnalyticsProviding
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
 
     init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding) {
         self.viewModel = viewModel
-        self.analyticsProvider = analyticsProvider
         self.sidebarViewController = WorkspaceLeftSidebarViewController(viewModel: viewModel)
         self.calendarViewController = WorkspaceCalendarViewController(viewModel: viewModel)
         let analyticsViewController = AnalyticsWorkspaceViewController(
@@ -79,8 +77,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     }
 
     func showAnalytics(period: AnalyticsPeriod) {
-        analyticsProvider.setPeriod(period)
-        rightPane.show(.analytics)
+        rightPane.showFocusAnalytics(period: period)
     }
 
     func showCalendar() {

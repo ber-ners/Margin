@@ -33,6 +33,7 @@ enum FocusSessionSource: String, Codable, Sendable {
 /// survives task deletion or reassignment.
 struct FocusSession: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
+    var groupId: UUID? = nil
     var taskId: UUID?
     var listId: UUID?
     var taskTitle: String?
@@ -46,6 +47,7 @@ struct FocusSession: Codable, Equatable, Identifiable, Sendable {
 
     static func make(
         id: UUID = UUID(),
+        groupId: UUID? = nil,
         taskId: UUID? = nil,
         listId: UUID? = nil,
         taskTitle: String? = nil,
@@ -55,7 +57,7 @@ struct FocusSession: Codable, Equatable, Identifiable, Sendable {
         now: Date = Date()
     ) -> FocusSession {
         FocusSession(
-            id: id, taskId: taskId, listId: listId, taskTitle: taskTitle,
+            id: id, groupId: groupId, taskId: taskId, listId: listId, taskTitle: taskTitle,
             startDate: start, endDate: end, source: source, createdAt: now, updatedAt: now
         )
     }
@@ -197,6 +199,7 @@ struct AnalyticsSnapshot: Equatable, Sendable {
     let plannedDaily: AnalyticsDailyDetail
     let plannedAverageSeconds: TimeInterval
     let plannedTaskCount: Int
+    let completedPlannedSeconds: TimeInterval
 
     // Use the same normalized plan segments as the trend, including overlaps.
     var plannedDistribution: [AnalyticsCategoryTotal] {
@@ -229,9 +232,40 @@ protocol TimeAnalyticsProviding: AnyObject {
     /// Pass `nil` to clear the filter.
     func selectCategory(_ id: UUID?)
     func setBottomMode(_ mode: AnalyticsBottomMode)
+    func openFocus(period: AnalyticsPeriod)
+}
+
+extension TimeAnalyticsProviding {
+    func openFocus(period: AnalyticsPeriod) {
+        goToday()
+        selectCategory(nil)
+        setPeriod(period)
+    }
 }
 
 // MARK: - Recording contract
+
+/// The target captured on start does not change when resuming the same timer.
+/// It also allows a valid resume if the initial, zero-length segment was removed.
+struct FocusRecordingTarget: Equatable {
+    let taskId: UUID?
+    let listId: UUID?
+    let taskTitle: String?
+}
+
+enum FocusRecordingError: LocalizedError {
+    case unsavedSegment
+    case activeSession
+    case invalidTimeRange
+
+    var errorDescription: String? {
+        switch self {
+        case .unsavedSegment: return Strings.focusSaveFailed
+        case .activeSession: return Strings.focusFinishBeforeEditing
+        case .invalidTimeRange: return Strings.focusEndedTimeRequired
+        }
+    }
+}
 
 /// Pause/resume produce separate segments; only overlapping segments of
 /// `start...end` are written, so excluded time never enters analytics.
@@ -239,7 +273,7 @@ protocol FocusRecording: AnyObject {
     @discardableResult
     func start(taskId: UUID?, listId: UUID?, taskTitle: String?, at date: Date) throws -> UUID
     func pause(sessionId: UUID, at date: Date) throws
-    func resume(sessionId: UUID, at date: Date) throws
+    func resume(sessionId: UUID, at date: Date, target: FocusRecordingTarget?) throws
     func stop(sessionId: UUID, at date: Date) throws
     @discardableResult
     func recordManual(taskId: UUID?, listId: UUID?, taskTitle: String?, from start: Date, to end: Date) throws -> UUID

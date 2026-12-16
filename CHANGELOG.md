@@ -83,6 +83,12 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Preserve the insertion position when dragging sidebar tasks onto their own selection.
 - Keep completion circles clear of narrow timeline labels and align the list and reminder pickers in the quick-create popover.
 - Keep a titled drag preview under the pointer when returning a scheduled task to the sidebar and prevent the card from animating back across the calendar.
+- Keep unsaved focus time retryable after a write failure, protect active and paused timer records from changes, and preserve a recording's group when undoing a deletion.
+- Count only recorded focus in Workspace and the Edge Dock, count overlapping minutes once, and show completed planned time separately.
+- Record new Pomodoro focus segments only if they last at least three continuous minutes. Pausing starts a new segment upon resuming; existing history is unchanged.
+- Keep all focus cards in one time-ordered green column, without shrinking saved labels when a timer starts. Extra cards scroll below the last time tick without changing their timestamps.
+- Show only elapsed duration on saved focus cards and leave visible space between neighboring cards.
+- Open today's unfiltered focus from the Edge Dock's day, week, and month statistics. Immediately redraw the latest data when switching back to Time Analytics.
 - Support credential-free ad-hoc GitHub Releases and in-app auto-updates: preserve App Sandbox security-scoped bookmark entitlements in `AdHoc.xcconfig`, embed `ARCHIVE_SHA256` in `update.txt` for pre-install download verification, validate ad-hoc update bundles without `cdhash` lock-in, and stabilize `WorkspaceMotionTests` when host Reduce Motion is enabled.
 - Harden the local SQLite store with transactional writes, narrow change notifications and last-known-good read fallbacks, so a transient read failure never blanks the Workspace timeline or its alerts.
 - Surface workspace, focus-recording, Pomodoro and Quick Capture persistence failures as non-blocking alerts instead of silently dropping them; failed writes no longer register Undo steps or select fabricated items.

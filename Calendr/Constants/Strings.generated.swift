@@ -291,6 +291,10 @@ internal enum Strings {
       internal static let focusing = Strings.tr("Localizable", "edge_dock.pomodoro.focusing", fallback: "Focusing")
       /// Paused
       internal static let paused = Strings.tr("Localizable", "edge_dock.pomodoro.paused", fallback: "Paused")
+      /// Unsaved
+      internal static let unsaved = Strings.tr("Localizable", "edge_dock.pomodoro.unsaved", fallback: "Unsaved")
+      /// Retry Save
+      internal static let retrySave = Strings.tr("Localizable", "edge_dock.pomodoro.retry_save", fallback: "Retry Save")
       /// 25 min Focus
       internal static let focusCycle = Strings.tr("Localizable", "edge_dock.pomodoro.focus_cycle", fallback: "25 min Focus")
       /// Today
@@ -1021,6 +1025,8 @@ internal enum Strings {
     /// Calendar
     internal static let defaultListCalendar = Strings.tr("Localizable", "workspace.default_list_calendar", fallback: "Calendar")
     internal enum Analytics {
+      /// Completed plan
+      internal static let completedPlan = Strings.tr("Localizable", "workspace.analytics.completed_plan", fallback: "Completed plan")
       /// Focus
       internal static let focus = Strings.tr("Localizable", "workspace.analytics.focus", fallback: "Focus")
       /// Daily focus
@@ -1029,8 +1035,8 @@ internal enum Strings {
       internal static let focusDistribution = Strings.tr("Localizable", "workspace.analytics.focus_distribution", fallback: "Focus by list")
       /// Focus · Last 7 days
       internal static let focusHeat = Strings.tr("Localizable", "workspace.analytics.focus_heat", fallback: "Focus · Last 7 days")
-      /// Focus time
-      internal static let focusTime = Strings.tr("Localizable", "workspace.analytics.focus_time", fallback: "Focus time")
+      /// Recorded focus
+      internal static let focusTime = Strings.tr("Localizable", "workspace.analytics.focus_time", fallback: "Recorded focus")
       /// No focus records
       internal static let noFocus = Strings.tr("Localizable", "workspace.analytics.no_focus", fallback: "No focus records")
       /// No scheduled tasks
@@ -1182,10 +1188,20 @@ extension Strings {
   internal static let focusDefaultTitle = Strings.tr("Localizable", "focus.default_title", fallback: "Pomodoro")
   /// Focusing
   internal static let focusNote = Strings.tr("Localizable", "focus.note", fallback: "Focusing")
+  /// More focus cards
+  internal static let focusOverflow = Strings.tr("Localizable", "focus.overflow", fallback: "More focus cards")
   /// Focus Session
   internal static let focusCommandSubtitle = Strings.tr("Localizable", "focus.command_subtitle", fallback: "Focus Session")
   /// Delete
   internal static let focusDelete = Strings.tr("Localizable", "focus.delete", fallback: "Delete")
+  /// The last focus segment has not been saved. Retry saving before continuing.
+  internal static let focusSaveFailed = Strings.tr("Localizable", "focus.save_failed", fallback: "The last focus segment has not been saved. Retry saving before continuing.")
+  /// End the current focus timer before editing its records.
+  internal static let focusFinishBeforeEditing = Strings.tr("Localizable", "focus.finish_before_editing", fallback: "End the current focus timer before editing its records.")
+  /// Focus must end after it starts and cannot extend into the future.
+  internal static let focusEndedTimeRequired = Strings.tr("Localizable", "focus.ended_time_required", fallback: "Focus must end after it starts and cannot extend into the future.")
+  /// Edit Focus Record
+  internal static let undoEditFocus = Strings.tr("Localizable", "undo.edit_focus", fallback: "Edit Focus Record")
   /// Schedule Task
   internal static let undoScheduleTask = Strings.tr("Localizable", "undo.schedule_task", fallback: "Schedule Task")
   /// Adjust Time Block

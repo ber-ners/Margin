@@ -13,6 +13,7 @@ struct TimelinePositionedItem: Equatable {
     let columnIndex: Int
     let columnCount: Int
     var frame: CGRect
+
 }
 
 struct TaskDropOptions {
@@ -42,15 +43,21 @@ enum TimelineLayout {
     static let totalHours: Int = 24
     static let totalHeight: CGFloat = CGFloat(totalHours) * defaultHourHeight
 
-    // The running timer describes the scheduled task itself. Only independent
-    // timers and saved (editable) focus records need a separate card.
-    static func linkedTimer(in items: [WorkspaceCalendarItem]) -> WorkspaceFocusBlockItem? {
-        guard case .focusSession(let timer)? = items.first(where: { $0.isActiveFocus }),
-              let taskId = timer.taskId else { return nil }
-        return items.contains { item in
-            guard case .timeBlock(let block) = item else { return false }
-            return block.taskId == taskId && block.startDate < timer.endDate && block.endDate > timer.startDate
-        } ? timer : nil
+    private static let historyFocusBadgeHeight: CGFloat = 16
+    private static let liveFocusCardHeight: CGFloat = 28
+    private static let focusCardGap: CGFloat = 5
+    private static let collisionGap: CGFloat = 1
+
+    static func canDrawCard(_ rect: CGRect) -> Bool {
+        rect.width.isFinite && rect.height.isFinite && rect.width > 0 && rect.height > 0
+    }
+
+    static func hasHistoryFocusBadge(_ item: WorkspaceCalendarItem) -> Bool {
+        item.isFocusSession && !item.isActiveFocus
+    }
+
+    static func showsFocusCardText(_ rect: CGRect) -> Bool {
+        canDrawCard(rect) && rect.height >= 14 && rect.width >= 26
     }
 
     static func cardFrame(column: CGRect, index: Int, count: Int, y: CGFloat, height: CGFloat) -> CGRect {
@@ -59,6 +66,18 @@ enum TimelineLayout {
         let width = (column.width - padding * 2 - gap * CGFloat(count - 1)) / CGFloat(count)
         return CGRect(x: column.minX + padding + CGFloat(index) * (width + gap), y: y, width: width, height: height)
     }
+
+    static func projectedFrame(for entry: TimelinePositionedItem, in column: CGRect) -> CGRect {
+        cardFrame(column: column, index: entry.columnIndex, count: entry.columnCount,
+                  y: entry.frame.minY, height: entry.frame.height)
+    }
+
+    static func documentHeight(for entries: [TimelinePositionedItem], gridHeight: CGFloat = totalHeight) -> CGFloat {
+        let bottom = entries.lazy.filter { $0.item.isFocusSession }.map(\.frame.maxY).max() ?? 0
+        return bottom > gridHeight ? ceil(bottom + 8) : gridHeight
+    }
+
+    static func canSchedule(atY y: CGFloat) -> Bool { y >= 0 && y <= totalHeight }
 
     static func dayColumnWidth(canvasWidth: CGFloat, dayCount: Int) -> CGFloat {
         guard dayCount > 0 else { return 0 }
@@ -130,6 +149,21 @@ enum TimelineLayout {
         return CGFloat(seconds / 3600) * hourHeight
     }
 
+    static func focusVerticalSpan(
+        start: Date, end: Date, day: DateInterval, hourHeight: CGFloat = defaultHourHeight,
+        calendar: Calendar, inset: CGFloat, isLive: Bool = false
+    ) -> (y: CGFloat, height: CGFloat) {
+        let dayBottom = CGFloat(totalHours) * hourHeight
+        let top = yOffset(for: max(start, day.start), dayStart: day.start, hourHeight: hourHeight, calendar: calendar)
+        // Today's slice ends at the final grid line. The visible card can
+        // extend below it; its timestamp and duration never follow the label.
+        let bottom = end >= day.end ? dayBottom
+            : yOffset(for: end, dayStart: day.start, hourHeight: hourHeight, calendar: calendar)
+        let y = min(top + inset, max(0, dayBottom - inset))
+        let minimum = isLive ? liveFocusCardHeight : historyFocusBadgeHeight
+        return (y, max(minimum, bottom - top - 2 * inset))
+    }
+
     static func date(day: Date, minutes: Int, calendar: Calendar) -> Date {
         let start = calendar.startOfDay(for: day)
         return calendar.date(byAdding: .minute, value: minutes, to: start) ?? start.addingTimeInterval(TimeInterval(minutes * 60))
@@ -143,7 +177,42 @@ enum TimelineLayout {
         calendar: Calendar,
         weights: [CGFloat]? = nil
     ) -> [TimelinePositionedItem] {
-        guard !days.isEmpty else { return [] }
+        let combined = layoutColumns(items: items, days: days, canvasWidth: canvasWidth,
+                                     hourHeight: hourHeight, calendar: calendar, weights: weights)
+        guard combined.contains(where: { $0.item.isActiveFocus }) else { return combined }
+        let hasHistory = combined.contains { $0.item.isFocusSession && !$0.item.isActiveFocus }
+        let baseline = hasHistory
+            ? Dictionary(grouping: layoutColumns(items: items.filter { !$0.isActiveFocus },
+                                                  days: days, canvasWidth: canvasWidth, hourHeight: hourHeight,
+                                                  calendar: calendar, weights: weights), by: \.dayIndex)
+            : [:]
+        let combinedByDay = Dictionary(grouping: combined, by: \.dayIndex)
+        return days.indices.flatMap { dayIndex -> [TimelinePositionedItem] in
+            let entries = combinedByDay[dayIndex] ?? []
+            let live = entries.filter { $0.item.isActiveFocus }
+            guard !live.isEmpty else { return entries }
+
+            // Freeze history exactly as if the next timer had not started.
+            // Reserve the normal green column for the live card where possible.
+            let base = baseline[dayIndex] ?? []
+            let history = base.filter { $0.item.isFocusSession }
+            var plans = entries.filter { !$0.item.isFocusSession }
+            if plans.contains(where: { plan in history.contains { plan.frame.intersects($0.frame) } }) {
+                plans = base.filter { !$0.item.isFocusSession }
+            }
+            var positioned = plans + history
+            for entry in live {
+                positioned.append(placeLiveCard(entry, avoiding: positioned))
+            }
+            return positioned
+        }
+    }
+
+    private static func layoutColumns(
+        items: [WorkspaceCalendarItem], days: [Date], canvasWidth: CGFloat,
+        hourHeight: CGFloat, calendar: Calendar, weights: [CGFloat]?
+    ) -> [TimelinePositionedItem] {
+        guard !days.isEmpty, hourHeight.isFinite, hourHeight > 0 else { return [] }
         let columnFrames = dayColumnFrames(
             canvasWidth: canvasWidth,
             weights: weights ?? Array(repeating: 1, count: days.count)
@@ -154,115 +223,136 @@ enum TimelineLayout {
             guard columnFrames.indices.contains(dayIdx) else { continue }
             let dayStart = calendar.startOfDay(for: day)
             guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
+            let dayInterval = DateInterval(start: dayStart, end: dayEnd)
 
-            // Non-focus items keep a 22pt collision span so short scheduled blocks
-            // don't paint over one another. Focus sessions are sequential in practice,
-            // so they cluster and stack by real end time rather than opening a
-            // second green column for consecutive 20m/30m Pomodoros.
-            func collisionEnd(_ item: WorkspaceCalendarItem) -> Date {
-                let realEnd = min(item.endDate, dayEnd)
-                if item.isFocusSession { return realEnd }
-                let start = max(item.startDate, dayStart)
-                return max(start.addingTimeInterval(22 * 3600 / hourHeight), realEnd)
+            let dayBottom = CGFloat(totalHours) * hourHeight
+            let dayItems = items.filter { !$0.isAllDay && $0.endDate > dayStart && $0.startDate < dayEnd }
+            let sortedFocus = dayItems.filter(\.isFocusSession).sorted {
+                // An arriving timer may move only its own label.
+                if $0.isActiveFocus != $1.isActiveFocus { return !$0.isActiveFocus }
+                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
+                if $0.endDate != $1.endDate { return $0.endDate < $1.endDate }
+                return $0.id < $1.id
             }
 
-            let dayItems = items.filter { !$0.isAllDay && $0.endDate > dayStart && $0.startDate < dayEnd }
-                .sorted {
-                    if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
-                    if $0.endDate != $1.endDate { return $0.endDate > $1.endDate }
-                    if case .timeBlock(let a) = $0, case .timeBlock(let b) = $1, a.taskId != b.taskId {
-                        return a.taskId.uuidString < b.taskId.uuidString
-                    }
-                    return $0.id < $1.id
-                }
+            // All focus labels share a single vertical sequence. Pack the
+            // labels before choosing the green/blue widths so adding space
+            // for a later focus card cannot overlap a blue plan below it.
+            var focusSpans: [String: (y: CGFloat, height: CGFloat)] = [:]
+            var priorBottom: CGFloat = -.infinity
+            var priorID: String?
+            var connectedFocus = Set<String>()
+            for item in sortedFocus {
+                let natural = focusVerticalSpan(start: item.startDate, end: item.endDate, day: dayInterval,
+                                                hourHeight: hourHeight, calendar: calendar, inset: 1,
+                                                isLive: item.isActiveFocus)
+                let earliest = priorBottom + focusCardGap
+                let y = max(natural.y, earliest)
+                if let priorID, y == earliest { connectedFocus.insert(priorID) }
+                focusSpans[item.id] = (y, natural.height)
+                priorBottom = y + natural.height
+                priorID = item.id
+            }
 
-            // Sweep-line cluster assignment so concurrent items share column width only where needed.
+            func offset(_ date: Date) -> CGFloat {
+                yOffset(for: date, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
+            }
+            func collisionStart(_ item: WorkspaceCalendarItem) -> CGFloat {
+                if let focus = focusSpans[item.id] { return focus.y - 1 }
+                return offset(max(item.startDate, dayStart))
+            }
+            func collisionEnd(_ item: WorkspaceCalendarItem) -> CGFloat {
+                if let focus = focusSpans[item.id] {
+                    // Bridge blank space only between adjacent green cards.
+                    // A following blue plan does not inherit the green gap.
+                    return focus.y + focus.height + (connectedFocus.contains(item.id) ? focusCardGap : collisionGap)
+                }
+                let end = item.endDate >= dayEnd ? dayBottom : offset(item.endDate)
+                return max(collisionStart(item) + 22, end)
+            }
+
+            let sortedItems = dayItems.sorted {
+                let lhs = collisionStart($0), rhs = collisionStart($1)
+                if lhs != rhs { return lhs < rhs }
+                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
+                if $0.endDate != $1.endDate { return $0.endDate > $1.endDate }
+                if case .timeBlock(let a) = $0, case .timeBlock(let b) = $1, a.taskId != b.taskId {
+                    return a.taskId.uuidString < b.taskId.uuidString
+                }
+                return $0.id < $1.id
+            }
+
+            // A visually connected band gets one focus column. Blue plans
+            // may still have multiple columns when their actual times overlap.
             var clusters: [[WorkspaceCalendarItem]] = []
             var currentCluster: [WorkspaceCalendarItem] = []
-            var clusterMaxEnd = Date.distantPast
-
-            for item in dayItems {
-                let clippedStart = max(item.startDate, dayStart)
-                let clippedEnd = collisionEnd(item)
-                if currentCluster.isEmpty || clippedStart < clusterMaxEnd {
-                    currentCluster.append(item)
-                    if clippedEnd > clusterMaxEnd { clusterMaxEnd = clippedEnd }
-                } else {
+            var clusterEnd: CGFloat = -.infinity
+            for item in sortedItems {
+                let start = collisionStart(item), end = collisionEnd(item)
+                if !currentCluster.isEmpty && start >= clusterEnd {
                     clusters.append(currentCluster)
-                    currentCluster = [item]
-                    clusterMaxEnd = clippedEnd
+                    currentCluster.removeAll(keepingCapacity: true)
+                    clusterEnd = -.infinity
                 }
+                currentCluster.append(item)
+                clusterEnd = max(clusterEnd, end)
             }
-            if !currentCluster.isEmpty {
-                clusters.append(currentCluster)
-            }
+            if !currentCluster.isEmpty { clusters.append(currentCluster) }
 
-            var dayResults: [TimelinePositionedItem] = []
             for cluster in clusters {
-                let planItems = cluster.filter { !$0.isFocusSession }
-                let focusItems = cluster.filter { $0.isFocusSession }
-
-                var planColumnEndDates: [Date] = []
-                var assigned: [(item: WorkspaceCalendarItem, col: Int)] = []
-
-                for item in planItems {
-                    let clippedStart = max(item.startDate, dayStart)
-                    let clippedEnd = collisionEnd(item)
-                    if let freeCol = planColumnEndDates.firstIndex(where: { $0 <= clippedStart }) {
-                        planColumnEndDates[freeCol] = clippedEnd
-                        assigned.append((item, freeCol))
+                let plans = cluster.filter { !$0.isFocusSession }
+                let focus = cluster.filter(\.isFocusSession)
+                var planColumnEnds: [CGFloat] = []
+                var assigned: [(WorkspaceCalendarItem, Int)] = []
+                for item in plans {
+                    let start = collisionStart(item), end = collisionEnd(item)
+                    if let free = planColumnEnds.firstIndex(where: { $0 <= start }) {
+                        planColumnEnds[free] = end
+                        assigned.append((item, free))
                     } else {
-                        planColumnEndDates.append(clippedEnd)
-                        assigned.append((item, planColumnEndDates.count - 1))
+                        assigned.append((item, planColumnEnds.count))
+                        planColumnEnds.append(end)
                     }
                 }
-
-                // Every Pomodoro shares one lane to the right of the plan, so
-                // the timeline always stays a two-column view. Overlapping
-                // sessions are clipped below instead of opening extra columns.
-                let planCols = planColumnEndDates.count
-                for item in focusItems {
-                    assigned.append((item, planCols))
-                }
-
-                let totalCols = max(1, planCols + (focusItems.isEmpty ? 0 : 1))
-                for entry in assigned {
-                    let clippedStart = max(entry.item.startDate, dayStart)
-                    let clippedEnd = min(entry.item.endDate, dayEnd)
-                    let topY = yOffset(for: clippedStart, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
-                    let bottomY = yOffset(for: clippedEnd, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
-                    let frame = cardFrame(column: columnFrames[dayIdx], index: entry.col, count: totalCols,
-                                          y: topY + 1, height: max(20, bottomY - topY - 2))
-                    dayResults.append(TimelinePositionedItem(
-                        item: entry.item,
-                        dayIndex: dayIdx,
-                        columnIndex: entry.col,
-                        columnCount: totalCols,
-                        frame: frame
-                    ))
+                let greenColumn = planColumnEnds.count
+                assigned.append(contentsOf: focus.map { ($0, greenColumn) })
+                let total = max(1, greenColumn + (focus.isEmpty ? 0 : 1))
+                for (item, index) in assigned {
+                    let span: (y: CGFloat, height: CGFloat)
+                    if let packed = focusSpans[item.id] {
+                        span = packed
+                    } else {
+                        let top = offset(max(item.startDate, dayStart))
+                        let end = offset(min(item.endDate, dayEnd))
+                        span = (top + 1, max(20, end - top - 2))
+                    }
+                    results.append(TimelinePositionedItem(item: item, dayIndex: dayIdx, columnIndex: index,
+                        columnCount: total, frame: cardFrame(column: columnFrames[dayIdx], index: index,
+                                                          count: total, y: span.y, height: span.height)))
                 }
             }
-
-            // Clip every focus card to the gap before the next one in the same
-            // lane. The old `max(6, ...)` floor could still leave two cards
-            // painted on top of each other when a 3m session followed another.
-            let focusFrames = dayResults.enumerated().filter { $0.element.item.isFocusSession }
-            for (idx, entry) in focusFrames {
-                guard let nextMinY = focusFrames
-                    .map(\.element.frame)
-                    .filter({ $0.minY > entry.frame.minY
-                              && entry.frame.minX < $0.maxX && $0.minX < entry.frame.maxX })
-                    .map(\.minY)
-                    .min() else { continue }
-                let available = nextMinY - 2 - entry.frame.minY
-                if available < entry.frame.height {
-                    dayResults[idx].frame.size.height = max(0, available)
-                }
-            }
-
-            results.append(contentsOf: dayResults)
         }
-
         return results
+    }
+
+    private static func placeLiveCard(
+        _ entry: TimelinePositionedItem, avoiding positioned: [TimelinePositionedItem]
+    ) -> TimelinePositionedItem {
+        var result = entry
+        // The combined layout already accommodates all saved cards. Only
+        // push forward further if restoring their previous blue/green
+        // geometry exposed another obstacle. Never move an earlier card.
+        let obstacles = positioned.filter {
+            $0.item.isFocusSession || ($0.frame.maxX > entry.frame.minX && entry.frame.maxX > $0.frame.minX)
+        }.sorted { $0.frame.minY < $1.frame.minY }
+        for obstacle in obstacles {
+            let rect = obstacle.frame
+            let gap = obstacle.item.isFocusSession ? focusCardGap : collisionGap
+            if rect.maxY + gap <= result.frame.minY { continue }
+            if result.frame.maxY + focusCardGap <= rect.minY { break }
+            if result.frame.maxY + gap <= rect.minY { continue }
+            result.frame.origin.y = rect.maxY + gap
+        }
+        return result
     }
 }

@@ -138,11 +138,13 @@ struct TimeAnalyticsServiceTests {
             sessions: sessions, blocks: ctx.blocks, lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
         )
         #expect(snapshot.plannedSeconds == 0)
-        #expect(snapshot.effectiveSeconds == 4500)
-        #expect(snapshot.daily.totalSeconds == 4500)
-        #expect(snapshot.heatmap.reduce(0) { $0 + $1.seconds } == 5400)
+        // Both of today's uncategorized intervals overlap the classified
+        // session, so their share is half. Yesterday's 15 min are unchanged.
+        #expect(snapshot.effectiveSeconds == 2250)
+        #expect(snapshot.daily.totalSeconds == 2250)
+        #expect(snapshot.heatmap.reduce(0) { $0 + $1.seconds } == 3150)
         #expect(snapshot.distribution.map(\.id) == [AnalyticsCategory.uncategorized.id])
-        #expect(snapshot.trend.reduce(0) { $0 + $1.effectiveSeconds } == 4500)
+        #expect(snapshot.trend.reduce(0) { $0 + $1.effectiveSeconds } == 2250)
     }
 
     @Test func scheduledHoursRespectListFilterAndRollingWindow() {
@@ -198,7 +200,7 @@ struct TimeAnalyticsServiceTests {
         let study = ctx.lists[0].id
         let snapshot = TimeAnalyticsService.makeSnapshot(
             period: .day, selected: ctx.now, filterId: nil,
-            sessions: [.make(taskId: UUID(), listId: study, start: ctx.now, end: ctx.now.addingTimeInterval(1800))],
+            sessions: [.make(taskId: UUID(), listId: study, start: ctx.now.addingTimeInterval(-1800), end: ctx.now)],
             blocks: [], lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
         )
         #expect(snapshot.distribution.count == 1)
@@ -218,7 +220,8 @@ struct TimeAnalyticsServiceTests {
             sessions: [.make(taskId: block.taskId, listId: study, start: focusStart, end: focusStart.addingTimeInterval(60))],
             blocks: [block], lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
         )
-        #expect(clipped.effectiveSeconds == 5400)
+        #expect(clipped.effectiveSeconds == 60)
+        #expect(clipped.completedPlannedSeconds == 7200)
 
         let second = WorkspaceTimeBlockItem(
             id: UUID(), taskId: UUID(), listId: study, title: "Second",
@@ -229,7 +232,16 @@ struct TimeAnalyticsServiceTests {
             sessions: [.make(taskId: block.taskId, listId: study, start: focusStart, end: focusStart.addingTimeInterval(60))],
             blocks: [block, second], lists: ctx.lists, now: ctx.now, calendar: ctx.calendar
         )
-        #expect(union.effectiveSeconds == 5400)
+        #expect(union.effectiveSeconds == 60)
+        #expect(union.completedPlannedSeconds == 7200)
+        let legacy = TimeAnalyticsService.makeSnapshot(
+            period: .day, selected: ctx.now, filterId: nil,
+            sessions: [.make(taskId: block.taskId, listId: study, start: focusStart, end: focusStart.addingTimeInterval(60))],
+            blocks: [block, second], lists: ctx.lists, now: ctx.now, calendar: ctx.calendar,
+            includeCompletedEstimates: true
+        )
+        #expect(legacy.effectiveSeconds == 7200)
+        #expect(legacy.daily.totalSeconds == 7200)
     }
 
     @Test @MainActor func tooltipDoesNotInterceptEvents() {
@@ -352,30 +364,30 @@ struct TimeAnalyticsServiceTests {
         #expect(latest?.effectiveSeconds == 0)
         #expect(latest?.plannedDistribution.first?.id == task.listId)
         #expect(distribution.showingPlan)
-        try await mutate(until: { $0.effectiveSeconds == 3600 }) {
+        try await mutate(until: { $0.completedPlannedSeconds == 3600 }) {
             try adapter.trySetTimeBlockCompleted(id: block.id, isCompleted: true)
         }
-        #expect(latest?.effectiveSeconds == 3600)
+        #expect(latest?.effectiveSeconds == 0)
         let tap = try await mutate { try focus.create(.make(taskId: task.id, start: start, end: start.addingTimeInterval(5))) }
-        #expect(latest?.effectiveSeconds == 3600)
+        #expect(latest?.effectiveSeconds == 0)
         try await mutate { try focus.delete(id: tap.id) }
 
-        // A 30m Pomodoro overlapping a completed 1h block must not erase the
-        // block: union the two, so effective time stays a full hour.
-        let session = try await mutate {
+        // Only the Pomodoro was measured; checking the plan off still leaves
+        // the planned/completed 1h visible separately.
+        let session = try await mutate(until: { $0.effectiveSeconds == 1800 }) {
             try focus.create(.make(taskId: task.id, listId: task.listId, taskTitle: task.title,
                                    start: start, end: start.addingTimeInterval(1800)))
         }
-        #expect(latest?.effectiveSeconds == 3600)
-        #expect(latest?.daily.points[9].seconds == 3600)
-        #expect(latest?.heatmap.last(where: { $0.hour == 9 })?.seconds == 3600)
+        #expect(latest?.effectiveSeconds == 1800)
+        #expect(latest?.daily.points[9].seconds == 1800)
+        #expect(latest?.heatmap.last(where: { $0.hour == 9 })?.seconds == 1800)
         #expect(distribution.showingPlan)
         #expect(bottom.dailyLineView.detail?.totalSeconds == 3600)
         bottom.heatmapView.onSelect?(start, 9)
         #expect(!bottom.dailyLineView.isHidden)
         header.onMetric?(.focus)
         #expect(!distribution.showingPlan)
-        #expect(bottom.dailyLineView.detail?.totalSeconds == 3600)
+        #expect(bottom.dailyLineView.detail?.totalSeconds == 1800)
         bottom.onModeChange?(.heatmap)
         bottom.heatmapView.onSelect?(start, 9)
         #expect(!bottom.dailyLineView.isHidden)
@@ -404,7 +416,7 @@ struct TimeAnalyticsServiceTests {
         #expect(bottom.dailyLineView.highlightHour == 8)
         bottom.dailyLineHeaderView.onToday?()
         #expect(bottom.dailyLineView.highlightHour == nil)
-        #expect(latest?.daily.totalSeconds == 3600)
+        #expect(latest?.daily.totalSeconds == 1800)
         #expect(latest?.daily.points[13].isFuture == true)
         dates.add(1, .hour)
         service.refreshTime()
@@ -413,7 +425,10 @@ struct TimeAnalyticsServiceTests {
         #expect(latest?.plannedSeconds == 0)
         header.onStep?(1)
         #expect(latest?.plannedSeconds == 3600)
-        try await mutate(until: { $0.effectiveSeconds == 1800 }) { try adapter.trySetTimeBlockCompleted(id: block.id, isCompleted: false) }
+        try await mutate(until: { $0.completedPlannedSeconds == 0 }) {
+            try adapter.trySetTimeBlockCompleted(id: block.id, isCompleted: false)
+        }
+        #expect(latest?.effectiveSeconds == 1800)
         try await mutate(until: { $0.effectiveSeconds == 0 }) { try focus.delete(id: session.id) }
         #expect(latest?.effectiveSeconds == 0)
         header.onMetric?(.plan)

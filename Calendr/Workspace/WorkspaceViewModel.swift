@@ -62,6 +62,7 @@ final class WorkspaceViewModel {
     let dateProvider: DateProviding
     let undoManager: UndoManager
     private let focusStore: FocusStoring?
+    private let pomodoroTimer: PomodoroTimer?
 
     private let persistenceErrorSubject = PublishSubject<Error>()
     let persistenceErrors: Observable<Error>
@@ -88,6 +89,7 @@ final class WorkspaceViewModel {
         self.dateProvider = dateProvider
         self.undoManager = undoManager
         self.focusStore = focusStore
+        self.pomodoroTimer = pomodoroTimer
         self.persistenceErrors = Observable.merge(
             dataProvider.persistenceErrors,
             persistenceErrorSubject.asObservable()
@@ -212,15 +214,15 @@ final class WorkspaceViewModel {
                     taskId: state.taskId,
                     title: state.taskTitle ?? "",
                     startDate: start,
-                    endDate: max(start.addingTimeInterval(60), end),
+                    endDate: end,
                     isActive: true,
                     notes: focusingNote
                 )
             }
             .distinctUntilChanged()
             ?? .just(nil)
-        // The recorder persists the live segment immediately. Hide that stored
-        // row while the timer previews it; pause/completion restores it.
+        // The recorder may notify its write before the timer notifies pause
+        // or completion. Show only one representation through that handoff.
         let combinedFocus: Observable<([FocusSession], WorkspaceFocusBlockItem?)> =
             Observable.combineLatest(closedFocusObs, liveFocusObs)
         let focusStream: Observable<([FocusSession], WorkspaceFocusBlockItem?)> = combinedFocus
@@ -237,7 +239,7 @@ final class WorkspaceViewModel {
             dataProvider.timeBlocks, dataProvider.events, focusStream, focusDate, calendarMode,
             showWeekend, selectedListFilterId, calendarObs
         )
-        .map { blocks, events, focusPair, focus, mode, weekend, listFilterId, cal -> CalendarPresentation in
+        .map { [dateProvider] blocks, events, focusPair, focus, mode, weekend, listFilterId, cal -> CalendarPresentation in
             let dates = Self.computeVisibleDates(focus: focus, mode: mode, includeWeekend: weekend, calendar: cal)
             let padding = mode == .month ? 0 : 6
             let first = dates.first ?? focus
@@ -260,13 +262,15 @@ final class WorkspaceViewModel {
                 .map { .event($0) }
 
             let (closedSessions, liveFocus) = focusPair
+            let qualified = Set(FocusTimeAccounting.recorded(
+                closedSessions, before: dateProvider.now, in: DateInterval(start: rangeStart, end: rangeEnd)
+            ).map(\.id))
             let focusOrder = closedSessions
                 .filter { session in
-                    guard session.endDate.timeIntervalSince(session.startDate) >= TimeAnalyticsService.minimumFocusSeconds else {
+                    if let listFilterId, (session.listId ?? AnalyticsCategory.uncategorized.id) != listFilterId {
                         return false
                     }
-                    if let listFilterId, session.listId != listFilterId { return false }
-                    return session.endDate > rangeStart && session.startDate < rangeEnd
+                    return qualified.contains(session.id)
                 }
                 .sorted { $0.startDate != $1.startDate ? $0.startDate < $1.startDate : $0.endDate < $1.endDate }
             var mappedFocus: [WorkspaceCalendarItem] = focusOrder
@@ -274,6 +278,7 @@ final class WorkspaceViewModel {
                 .map { index, session in
                     .focusSession(WorkspaceFocusBlockItem(
                         id: session.id,
+                        groupId: session.groupId,
                         listId: session.listId,
                         taskId: session.taskId,
                         title: session.taskTitle ?? "\(index + 1)",
@@ -285,7 +290,7 @@ final class WorkspaceViewModel {
                 }
             if var liveFocus,
                liveFocus.endDate > rangeStart && liveFocus.startDate < rangeEnd,
-               listFilterId == nil || liveFocus.listId == listFilterId {
+               listFilterId == nil || (liveFocus.listId ?? AnalyticsCategory.uncategorized.id) == listFilterId {
                 // The live row was removed above, so it owns the next ordinal.
                 if liveFocus.title.isEmpty { liveFocus.title = "\(mappedFocus.count + 1)" }
                 mappedFocus.append(.focusSession(liveFocus))
@@ -767,6 +772,7 @@ final class WorkspaceViewModel {
         else { return nil }
         return .focusSession(WorkspaceFocusBlockItem(
             id: session.id,
+            groupId: session.groupId,
             listId: session.listId,
             taskId: session.taskId,
             title: session.taskTitle ?? Strings.focusDefaultTitle,
@@ -804,6 +810,10 @@ final class WorkspaceViewModel {
                 return
             }
             guard let existing else { return }
+            guard pomodoroTimer?.contains(groupId: existing.groupId) != true else {
+                reportWriteFailure(FocusRecordingError.activeSession)
+                return
+            }
             do { try focusStore?.delete(id: focus.id) }
             catch {
                 reportWriteFailure(error)
@@ -838,6 +848,11 @@ final class WorkspaceViewModel {
         }
     }
 
+    func canInspect(_ item: WorkspaceCalendarItem) -> Bool {
+        guard case .focusSession(let focus) = item else { return true }
+        return !focus.isActive && pomodoroTimer?.contains(groupId: focus.groupId) != true
+    }
+
     func updateCalendarItemDetails(
         _ item: WorkspaceCalendarItem,
         title: String,
@@ -856,16 +871,23 @@ final class WorkspaceViewModel {
                                         notes: notes, alert: alertOffset, files: files)
             try dataProvider.saveDetails(edit, for: item)
         case .focusSession(let focus):
-            guard !focus.isActive,
-                  var existing = try? focusStore?.allSessions().first(where: { $0.id == focus.id })
+            guard !focus.isActive else { return }
+            guard let previous = try focusStore?.allSessions().first(where: { $0.id == focus.id })
             else { return }
-            existing.taskTitle = trimmed
-            existing.listId = listId == AnalyticsCategory.uncategorized.id ? nil : listId
-            existing.startDate = startDate
-            existing.endDate = endDate
-            existing.updatedAt = dateProvider.now
-            do { try focusStore?.update(existing) }
-            catch { reportWriteFailure(error); return }
+            guard pomodoroTimer?.contains(groupId: previous.groupId) != true else {
+                throw FocusRecordingError.activeSession
+            }
+            guard startDate < endDate, endDate <= dateProvider.now else {
+                throw FocusRecordingError.invalidTimeRange
+            }
+            var updated = previous
+            updated.taskTitle = trimmed
+            updated.listId = listId == AnalyticsCategory.uncategorized.id ? nil : listId
+            updated.startDate = startDate
+            updated.endDate = endDate
+            guard updated != previous else { return }
+            // Throwing from the inspector keeps it open when a write fails.
+            try applyFocusEdit(updated, restoring: previous)
         }
     }
 
@@ -901,6 +923,22 @@ final class WorkspaceViewModel {
         registerUndoCreateEvent(event)
     }
 
+    private func applyFocusEdit(_ session: FocusSession, restoring previous: FocusSession) throws {
+        guard let focusStore else { return }
+        guard pomodoroTimer?.contains(groupId: session.groupId) != true else {
+            throw FocusRecordingError.activeSession
+        }
+        var update = session
+        update.updatedAt = dateProvider.now
+        try focusStore.update(update)
+        withUndoStep(named: Strings.undoEditFocus) {
+            undoManager.registerUndo(withTarget: self) { target in
+                do { try target.applyFocusEdit(previous, restoring: update) }
+                catch { target.reportWriteFailure(error) }
+            }
+        }
+    }
+
     private func restoreFocusSessionWithUndo(_ session: FocusSession) {
         do { _ = try focusStore?.create(session) }
         catch { reportWriteFailure(error); return }
@@ -922,14 +960,18 @@ final class WorkspaceViewModel {
         liveFocus: WorkspaceFocusBlockItem?
     ) -> ([FocusSession], WorkspaceFocusBlockItem?) {
         guard let liveFocus else { return (closedSessions, nil) }
-        // FocusRecording.start persists the initial segment at the exact same
-        // timestamp as the live preview. Match by that timestamp (and target)
-        // so the stored row never paints a second card beside the running one.
-        let deduped = closedSessions.filter { session in
-            guard session.listId == liveFocus.listId,
-                  session.taskId == liveFocus.taskId else { return true }
-            return session.startDate != liveFocus.startDate
+        let matching = closedSessions.indices.filter { index in
+            let session = closedSessions[index]
+            return session.source == .pomodoro && session.groupId == liveFocus.id
+                && session.startDate == liveFocus.startDate
         }
+        // Prefer the open row; a previous closed segment can share its exact
+        // timestamp if the system clock was adjusted between pauses.
+        let represented = matching.first { closedSessions[$0].duration == 0 }
+            ?? matching.max { closedSessions[$0].updatedAt < closedSessions[$1].updatedAt }
+        guard let represented else { return (closedSessions, liveFocus) }
+        var deduped = closedSessions
+        deduped.remove(at: represented)
         return (deduped, liveFocus)
     }
 
@@ -977,6 +1019,17 @@ final class WorkspaceViewModel {
     static func formattedTimeRange(start: Date, end: Date, calendar: Calendar) -> String {
         let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
         return "\(formatter.string(from: start)) - \(formatter.string(from: end))"
+    }
+
+    static func formattedRecordedFocusDuration(_ duration: TimeInterval) -> String {
+        if duration > 0 && duration < 1 { return "<1s" }
+        let seconds = max(0, Int(duration))
+        let hours = seconds / 3600, minutes = (seconds / 60) % 60, remainder = seconds % 60
+        return [
+            hours > 0 ? "\(hours)h" : "",
+            minutes > 0 ? "\(minutes)m" : "",
+            remainder > 0 || seconds == 0 ? "\(remainder)s" : "",
+        ].joined()
     }
 
     static func formattedDuration(_ duration: TimeInterval) -> String {

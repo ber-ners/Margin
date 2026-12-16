@@ -133,6 +133,8 @@
 "edge_dock.pomodoro.title" = "番茄钟";
 "edge_dock.pomodoro.focusing" = "专注中";
 "edge_dock.pomodoro.paused" = "已暂停";
+"edge_dock.pomodoro.unsaved" = "未保存";
+"edge_dock.pomodoro.retry_save" = "重试保存";
 "edge_dock.pomodoro.focus_cycle" = "25 分钟专注周期";
 "edge_dock.pomodoro.today_focus" = "今日专注";
 "edge_dock.pomodoro.week_focus" = "本周专注";
@@ -412,8 +414,9 @@
 "workspace.view.week" = "周";
 "workspace.view.month" = "月";
 "workspace.analytics.plan" = "计划";
+"workspace.analytics.completed_plan" = "已完成计划";
 "workspace.analytics.focus" = "专注";
-"workspace.analytics.focus_time" = "有效专注";
+"workspace.analytics.focus_time" = "实际专注";
 "workspace.analytics.task_count" = "已安排任务数";
 "workspace.analytics.plan_average" = "日均计划";
 "workspace.analytics.focus_average" = "日均专注";
@@ -534,8 +537,13 @@
 "focus.phase_minutes" = "%ld 分钟专注";
 "focus.default_title" = "番茄专注";
 "focus.note" = "专注中";
+"focus.overflow" = "更多专注";
 "focus.command_subtitle" = "专注记录";
 "focus.delete" = "删除";
+"focus.save_failed" = "上一段专注尚未保存，请先重试保存。";
+"focus.finish_before_editing" = "请先结束当前番茄钟，再编辑这轮记录。";
+"focus.ended_time_required" = "专注的结束时间必须晚于开始时间，且不能在未来。";
+"undo.edit_focus" = "编辑专注记录";
 "undo.schedule_task" = "安排任务";
 "undo.adjust_time_block" = "调整时间块";
 "undo.adjust_event" = "调整日程";

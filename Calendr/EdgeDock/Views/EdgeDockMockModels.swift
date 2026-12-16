@@ -51,6 +51,7 @@ struct EdgeDockPomodoroTarget: Equatable, Identifiable {
 struct EdgeDockPomodoroState: Equatable {
     let isRunning: Bool
     let hasSession: Bool
+    let hasPendingSave: Bool
     let remainingSeconds: Int
     let totalSeconds: Int
     let durationMinutes: Int
@@ -65,6 +66,7 @@ struct EdgeDockPomodoroState: Equatable {
     init(
         isRunning: Bool,
         hasSession: Bool,
+        hasPendingSave: Bool = false,
         remainingSeconds: Int,
         totalSeconds: Int,
         durationMinutes: Int = 25,
@@ -78,6 +80,7 @@ struct EdgeDockPomodoroState: Equatable {
     ) {
         self.isRunning = isRunning
         self.hasSession = hasSession
+        self.hasPendingSave = hasPendingSave
         self.remainingSeconds = remainingSeconds
         self.totalSeconds = totalSeconds
         self.durationMinutes = durationMinutes

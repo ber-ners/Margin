@@ -109,7 +109,7 @@ final class StatsHeaderView: NSView {
         subtitleText = dateSubtitle(snapshot: snapshot, calendar: calendar, isToday: isToday)
         needsLayout = true
         numberView.setSeconds(metric == .plan ? snapshot.plannedSeconds : snapshot.effectiveSeconds, animated: animated)
-        comparisonValue = AnalyticsFormat.compactDuration(metric == .plan ? snapshot.effectiveSeconds : snapshot.plannedSeconds)
+        comparisonValue = AnalyticsFormat.compactDuration(metric == .plan ? snapshot.completedPlannedSeconds : snapshot.plannedSeconds)
         if metric == .plan && snapshot.period == .day {
             summaryTitle = Strings.Workspace.Analytics.taskCount
             summaryValue = String(snapshot.plannedTaskCount)
@@ -189,7 +189,7 @@ final class StatsHeaderView: NSView {
         let primaryTitle = metric == .plan ? Strings.Workspace.scheduledHours : Strings.Workspace.Analytics.focusTime
         AnalyticsDrawing.drawText(primaryTitle, at: NSPoint(x: 0, y: bounds.height - 46), attributes: labelAttrs)
 
-        let planTitle = metric == .plan ? Strings.Workspace.Analytics.focusTime : Strings.Workspace.scheduledHours
+        let planTitle = metric == .plan ? Strings.Workspace.Analytics.completedPlan : Strings.Workspace.scheduledHours
         let avgLabelW = (summaryTitle as NSString).size(withAttributes: labelAttrs).width
         let avgValW = (summaryValue as NSString).size(withAttributes: valueAttrs).width
         let avgColW = max(avgLabelW, avgValW, 82)

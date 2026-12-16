@@ -34,10 +34,11 @@ final class TimelineCanvasView: NSView {
     var onInspectItem: ((WorkspaceCalendarItem, NSRect) -> Void)?
     var onCreateRange: ((Date, Date, NSRect) -> Void)?
     var onCrossPeriodEdge: ((Int) -> Void)?
+    var onDocumentHeightChange: ((CGFloat) -> Void)?
+    private(set) var documentHeight = TimelineLayout.totalHeight
 
     var days: [Date] = []
     private var items: [WorkspaceCalendarItem] = []
-    var linkedTimer: WorkspaceFocusBlockItem?
     // Invalidate both the old and new selection shadows on every reflow frame.
     static let drawingOutset: CGFloat = 14
 
@@ -127,8 +128,7 @@ final class TimelineCanvasView: NSView {
         columnWeights = weights
         let columns = TimelineLayout.dayColumnFrames(canvasWidth: bounds.width, weights: weights)
         for (key, entry) in placements where columns.indices.contains(entry.dayIndex) {
-            let frame = TimelineLayout.cardFrame(column: columns[entry.dayIndex], index: entry.columnIndex,
-                                                 count: entry.columnCount, y: entry.frame.minY, height: entry.frame.height)
+            let frame = TimelineLayout.projectedFrame(for: entry, in: columns[entry.dayIndex])
             destination[key] = frame
             displayedFrames[key] = frame
         }
@@ -359,6 +359,13 @@ final class TimelineCanvasView: NSView {
         let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
         let band = NSRect(x: 0, y: max(0, nowY - 22), width: bounds.width, height: 44)
         setNeedsDisplay(band)
+        // The live clock is near the actual start; at long durations the
+        // moving now-line no longer invalidates that part of its card.
+        for (id, item) in renderedItems where item.isActiveFocus {
+            if let frame = displayedFrames[id] {
+                setNeedsDisplay(frame.offsetBy(dx: contentOffsetX, dy: 0))
+            }
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -401,8 +408,6 @@ final class TimelineCanvasView: NSView {
             projected.append(dragPreview)
         }
         projected.append(contentsOf: dropPlan.map(WorkspaceCalendarItem.timeBlock))
-        linkedTimer = TimelineLayout.linkedTimer(in: projected)
-        if linkedTimer != nil { projected.removeAll { $0.isActiveFocus } }
         let positionedItems = TimelineLayout.layout(
             items: projected,
             days: days,
@@ -410,6 +415,11 @@ final class TimelineCanvasView: NSView {
             calendar: calendar,
             weights: columnWeights.isEmpty ? nil : columnWeights
         )
+        let wantedHeight = TimelineLayout.documentHeight(for: positionedItems)
+        if wantedHeight != documentHeight {
+            documentHeight = wantedHeight
+            onDocumentHeightChange?(wantedHeight)
+        }
 
         let entries = positionedItems.map { (segmentKey($0), $0) }
         placements = entries
@@ -418,9 +428,14 @@ final class TimelineCanvasView: NSView {
         let indices = Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1.dayIndex) })
         let order = entries.map { $0.0 }
         let unchanged = destination == targets && (motionRunner.isAnimating(reflowKey) || displayedFrames == targets)
+        // The live preview and saved fragment have different identities. Do
+        // not crossfade both cards into the same tiny region after a pause.
+        let oldFocusFrames = destination.filter { renderedItems[$0.key]?.isFocusSession == true }
+        let newFocusFrames = targets.filter { currentItems[$0.key]?.isFocusSession == true }
+        let focusPlacementChanged = oldFocusFrames != newFocusFrames
         destination = targets
 
-        if immediate || isMorphing || dragPreview != nil || !dropPlan.isEmpty || selectionPreview != nil ||
+        if immediate || focusPlacementChanged || isMorphing || dragPreview != nil || !dropPlan.isEmpty || selectionPreview != nil ||
             isHiddenOrHasHiddenAncestor || window?.isVisible != true || MarginMotion.reduceMotionEnabled {
             motionRunner.cancel(reflowKey)
             renderedItems = currentItems

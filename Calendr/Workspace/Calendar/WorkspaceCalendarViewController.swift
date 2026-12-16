@@ -59,6 +59,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         get { timelineCanvas.sidebarDropTarget }
         set { timelineCanvas.sidebarDropTarget = newValue }
     }
+    private lazy var timelineHeight = timelineCanvas.heightAnchor.constraint(equalToConstant: TimelineLayout.totalHeight)
     private let monthGridView = WorkspaceMonthGridView()
 
     private var currentLists: [WorkspaceListItem] = []
@@ -243,6 +244,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         // misalignment and events clipped at the right edge).
         timelineCanvas.translatesAutoresizingMaskIntoConstraints = false
         timelineCanvas.nowProvider = { [weak self] in self?.viewModel.dateProvider.now ?? Date() }
+        timelineCanvas.onDocumentHeightChange = { [weak self] in self?.timelineHeight.constant = $0 }
 
         viewModel.sidebarTasks
             .bind { [weak self] tasks in
@@ -335,7 +337,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             timelineCanvas.topAnchor.constraint(equalTo: timelineScrollView.contentView.topAnchor),
             timelineCanvas.leadingAnchor.constraint(equalTo: timelineScrollView.contentView.leadingAnchor),
             timelineCanvas.widthAnchor.constraint(equalTo: timelineScrollView.contentView.widthAnchor),
-            timelineCanvas.heightAnchor.constraint(equalToConstant: TimelineLayout.totalHeight)
+            timelineHeight
         ])
 
         monthGridView.wantsLayer = true
@@ -727,6 +729,10 @@ final class WorkspaceCalendarViewController: NSViewController {
     // MARK: - On-Demand Popovers (Inspector & Quick Create)
 
     private func showItemInspectorPopover(for item: WorkspaceCalendarItem, anchorRect: NSRect) {
+        guard viewModel.canInspect(item) else {
+            NSSound.beep()
+            return
+        }
         let popover = NSPopover()
         popover.behavior = .transient
         let files: [NoteFile]
