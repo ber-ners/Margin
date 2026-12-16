@@ -14,6 +14,14 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     let calendarViewController: WorkspaceCalendarViewController
     private let rightPane: WorkspaceRightPaneViewController
 
+    /// Real onboarding targets exposed to the interactive guide.
+    var onboardingTaskInputView: NSView? { sidebarViewController.onboardingTaskInputView }
+    var onboardingTimelineView: NSView? { calendarViewController.onboardingTimelineView }
+    var onboardingAnalyticsView: NSView? { rightPane.onboardingAnalyticsView }
+    /// Called after the right pane switches between calendar and analytics.
+    var onAnalyticsVisibilityChanged: ((Bool) -> Void)?
+    var isAnalyticsVisible: Bool { rightPane.isAnalyticsVisible }
+
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
 
@@ -74,6 +82,10 @@ final class WorkspaceSplitViewController: NSSplitViewController {
 
         setUpWindowBorder()
         installPersistenceErrorAlertIfStandalone()
+
+        rightPane.onVisibilityChanged = { [weak self] visible in
+            self?.onAnalyticsVisibilityChanged?(visible)
+        }
     }
 
     func showAnalytics(period: AnalyticsPeriod) {

@@ -19,6 +19,28 @@ final class EdgeDockController: NSObject {
     var onEditItem: ((EventModel) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
 
+    // MARK: - Interactive onboarding hooks (read-only observers)
+
+    /// The real Edge Dock rail view, used by the interactive guide to highlight it.
+    var onboardingRailView: NSView? { railPanel.railView }
+    /// The live Quick Capture panel, when it is on screen.
+    var onboardingQuickCaptureView: NSView? { capturePanel?.isVisible == true ? capturePanel?.contentView : nil }
+    /// The live Pomodoro module view, when its bubble is on screen.
+    var onboardingPomodoroView: NSView? { bubbleView.onboardingPomodoroView }
+    /// Called whenever the real rail becomes visible (reveal effect completes).
+    var onOnboardingReveal: ((NSView?) -> Void)?
+    /// Called after a real Quick Capture submit was accepted.
+    var onOnboardingQuickCaptureSaved: (() -> Void)?
+    /// Called after the Pomodoro module started a real focus session.
+    var onOnboardingPomodoroStarted: (() -> Void)?
+    /// Bound only to the real panel explicitly opened by this guide.
+    private var guidePomodoroStarted: (() -> Void)?
+    var onboardingHasPomodoroSession: Bool { viewModel.hasPomodoroSession }
+    /// Called when the Quick Capture panel appears/disappears (nil when hidden).
+    var onOnboardingQuickCaptureShown: ((NSView?) -> Void)?
+    /// Called when the Pomodoro module view is on screen (nil when hidden).
+    var onOnboardingPomodoroShown: ((NSView?) -> Void)?
+
     private struct Drag {
         let grabFraction: CGPoint
     }
@@ -117,6 +139,8 @@ final class EdgeDockController: NSObject {
     private var lastBubbleHeightKey: BubbleHeightKey?
     private var lastBubbleHeight: CGFloat = 200
     private var isPresentingBubbleMenu = false
+    /// Edge detector for the real Pomodoro running state (onboarding).
+    private var lastPomodoroRunning = false
 
     init(
         viewModel: EdgeDockViewModel,
@@ -192,7 +216,10 @@ final class EdgeDockController: NSObject {
         bubbleView.onQuickAddEndFocus = { [weak self] in self?.releaseBubbleInputFocus() }
         bubblePanel.onEscapePressed = { [weak self] in self?.dismissBubble() }
         bubbleView.onSelectDate = { [weak self] in self?.viewModel.selectDate($0) }
-        bubbleView.onPomodoroPauseResume = { [weak self] in self?.viewModel.togglePomodoro() }
+        bubbleView.bindPomodoroControl(
+            toggle: { [weak self] in self?.viewModel.togglePomodoro() ?? false },
+            didStartNew: { [weak self] in self?.guidePomodoroStarted?() }
+        )
         bubbleView.onPomodoroReset = { [weak self] in self?.viewModel.resetPomodoro() }
         bubbleView.onPomodoroStepDuration = { [weak self] in self?.viewModel.stepPomodoroDuration($0) }
         bubbleView.onPomodoroSelectTarget = { [weak self] in self?.viewModel.selectPomodoroTarget($0) }
@@ -286,15 +313,15 @@ final class EdgeDockController: NSObject {
         }
     }
 
-    private func createUnscheduledTask(title: String, onFailure: ((Error) -> Void)? = nil) {
+    private func createUnscheduledTask(title: String, onSuccess: (() -> Void)? = nil, onFailure: ((Error) -> Void)? = nil) {
         perform(creationCalendar(for: .reminder).flatMapCompletable { [viewModel] calendar in
             viewModel.quickCreateUnscheduledTask(title: title, calendarId: calendar.id)
-        }, onFailure: onFailure)
+        }, onSuccess: onSuccess, onFailure: onFailure)
     }
 
     /// Subscribes to a one-shot write and releases its disposable on completion.
     /// `onFailure` is used by Quick Capture so errors surface even when the dock is disabled.
-    private func perform(_ operation: Completable, onFailure: ((Error) -> Void)? = nil) {
+    private func perform(_ operation: Completable, onSuccess: (() -> Void)? = nil, onFailure: ((Error) -> Void)? = nil) {
         let slot = SingleAssignmentDisposable()
         guard let key = operationDisposables.insert(slot) else { return }
         let finish = { [weak self] in
@@ -306,7 +333,10 @@ final class EdgeDockController: NSObject {
             operation
                 .observe(on: MainScheduler.asyncInstance)
                 .subscribe(
-                    onCompleted: finish,
+                    onCompleted: {
+                        onSuccess?()
+                        finish()
+                    },
                     onError: { [weak self] error in
                         if let onFailure {
                             onFailure(error)
@@ -442,8 +472,37 @@ final class EdgeDockController: NSObject {
         }
     }
 
+    /// Present the existing timer, holding its bubble while the user moves over
+    /// from the Workspace. This does not pin the rail or start/reset a session.
+    func openPomodoroForGuide(onStarted: @escaping () -> Void) -> Bool {
+        guard isRunning, layout != nil, drag == nil, let index = modules.firstIndex(of: .pomodoro) else {
+            return false
+        }
+        isCollapsedByShortcut = false
+        if !intent.snapshot.revealed { apply(intent.reveal()) }
+        dismissedCell = nil
+        intent.focusCell(index)
+        intent.holdCurrentBubbleForGuide()
+        guidePomodoroStarted = onStarted
+        pointerTracker.scheduleSample(at: nil)
+        showBubble(for: index)
+        guard bubbleView.currentKind == .pomodoro, bubble != nil, bubblePanel.isVisible else {
+            closePomodoroForGuide()
+            return false
+        }
+        bubblePanel.orderFrontRegardless()
+        refreshHitTesting()
+        return true
+    }
+
+    func closePomodoroForGuide() {
+        guard guidePomodoroStarted != nil else { return }
+        dismissBubble(restorePreviousApp: false)
+    }
+
     func openQuickAdd() {
         guard isRunning, layout != nil, drag == nil else { return }
+        closePomodoroForGuide()
         apply(intent.reveal())
         let index = modules.firstIndex(of: .tasks) ?? 0
         // Keep the shortcut available with Tasks hidden, anchored to the first row.
@@ -469,15 +528,21 @@ final class EdgeDockController: NSObject {
                 let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let self, !title.isEmpty else { return false }
                 // The save is async; report failures even when Edge Dock is not running.
-                createUnscheduledTask(title: title) { error in
+                createUnscheduledTask(title: title, onSuccess: { [weak self] in
+                    self?.onOnboardingQuickCaptureSaved?()
+                }, onFailure: { error in
                     NSAlert(error: error).runModal()
-                }
+                })
                 return true
             }
-            panel.onClose = { [weak self] in self?.pointerTracker.sample() }
+            panel.onClose = { [weak self] in
+                self?.pointerTracker.sample()
+                self?.onOnboardingQuickCaptureShown?(nil)
+            }
             capturePanel = panel
         }
         panel.presentCentered(on: screen)
+        onOnboardingQuickCaptureShown?(panel.contentView)
     }
 
     private func applyDashboard(_ snapshot: EdgeDockDashboardSnapshot, enabledModuleIDs: [String]) {
@@ -488,6 +553,12 @@ final class EdgeDockController: NSObject {
         modules = enabled
         dashboard = snapshot
         railPanel.railView.apply(snapshot: snapshot, enabledModules: enabled, calendar: dateProvider.calendar)
+
+        // Real Pomodoro focus session started (edge-triggered).
+        if snapshot.pomodoro.isRunning, !lastPomodoroRunning {
+            onOnboardingPomodoroStarted?()
+        }
+        lastPomodoroRunning = snapshot.pomodoro.isRunning
 
         if modulesChanged {
             let index = previousModule.flatMap { enabled.firstIndex(of: $0) }
@@ -579,6 +650,7 @@ final class EdgeDockController: NSObject {
         pointerTracker.scheduleSample(at: nil)
         pointerTracker.cancelRailPress()
         intent.reset()
+        guidePomodoroStarted = nil
         drag = nil
         isCollapsedByShortcut = false
         bubble = nil
@@ -667,7 +739,7 @@ final class EdgeDockController: NSObject {
     private func setAlways(_ always: Bool) {
         guard intent.snapshot.always != always else { return }
         apply(intent.setAlways(always))
-        if !always {
+        if !always && guidePomodoroStarted == nil {
             apply(intent.retract())
         }
     }
@@ -901,6 +973,7 @@ final class EdgeDockController: NSObject {
                     animator.show(railPanel, at: frame, slideFromOffset: slideOffset)
                 }
                 configureRailView()
+                onOnboardingReveal?(railPanel.railView)
             case .retract:
                 pointerTracker.scheduleSample(at: nil)
                 animator.hide(railPanel, animated: true)
@@ -1015,6 +1088,7 @@ final class EdgeDockController: NSObject {
 
     private func selectCell(_ index: Int) {
         guard drag == nil, intent.snapshot.revealed, modules.indices.contains(index) else { return }
+        if modules[index] != .pomodoro { closePomodoroForGuide() }
         dismissedCell = nil
         intent.focusCell(index)
         showBubble(for: index)
@@ -1058,6 +1132,9 @@ final class EdgeDockController: NSObject {
             focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: true)
         }
         bubbleView.configure(kind: key.kind, snapshot: dashboard, calendar: dateProvider.calendar)
+        if key.kind == .pomodoro {
+            onOnboardingPomodoroShown?(bubbleView.onboardingPomodoroView)
+        }
         lastBubbleConfiguration = key
         refreshBubble()
     }
@@ -1169,8 +1246,10 @@ final class EdgeDockController: NSObject {
     }
 
     private func closeBubble(restorePreviousApp: Bool) {
+        guidePomodoroStarted = nil
         bubbleView.endTasksQuickAdd()
         bubble = nil
+        onOnboardingPomodoroShown?(nil)
         invalidateBubbleConfiguration()
         railPanel.railView.selectedIndex = nil
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)

@@ -38,6 +38,7 @@ public struct EdgeDockState {
     public struct Snapshot: Equatable {
         public fileprivate(set) var revealed = false
         public fileprivate(set) var pinned = false
+        fileprivate var holdsGuideBubble = false
         public fileprivate(set) var always = false
         public fileprivate(set) var dwellSince: TimeInterval?
         public fileprivate(set) var leaveSince: TimeInterval?
@@ -65,6 +66,9 @@ public struct EdgeDockState {
         if !snapshot.revealed {
             return tickHidden(input: input, now: now)
         }
+
+        // This holds the actual bubble, not the rail's ordinary user pin.
+        if snapshot.holdsGuideBubble { return [] }
 
         let insideDock = input.inRail || input.inBubble || input.inCorridor
         let holdsRail = snapshot.pinned || snapshot.always
@@ -133,8 +137,16 @@ public struct EdgeDockState {
     /// Updates the cell immediately when the caller opens or closes a bubble directly.
     public mutating func focusCell(_ index: Int?) {
         snapshot.cell = index
+        if index == nil { snapshot.holdsGuideBubble = false }
         clearCandidate()
         snapshot.leaveSince = nil
+    }
+
+    mutating func holdCurrentBubbleForGuide() {
+        guard snapshot.revealed, snapshot.cell != nil else { return }
+        snapshot.holdsGuideBubble = true
+        snapshot.leaveSince = nil
+        clearCandidate()
     }
 
     public mutating func clampCell(count: Int) -> [Effect] {
@@ -142,7 +154,7 @@ public struct EdgeDockState {
             clearCandidate()
         }
         guard let index = snapshot.cell, index < 0 || index >= count else { return [] }
-        snapshot.cell = nil
+        focusCell(nil)
         return [.bubble(nil)]
     }
 

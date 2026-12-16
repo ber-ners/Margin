@@ -32,6 +32,9 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     private var accentColor: NSColor = .systemBlue
     private var isDark = true
     private var isHovered = false
+    var isWorkspaceStarterTarget = false {
+        didSet { if oldValue != isWorkspaceStarterTarget { applyVisuals() } }
+    }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -262,9 +265,13 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
         let background = isHovered ? MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.06) : NSColor.clear
         MarginMotion.fill(cardView.layer, with: background, timing: MarginMotion.hover, animated: MarginMotion.canAnimate(in: self))
-        cardView.layer?.borderColor = isHovered
-            ? MarginTheme.hairlineColor(isDark: isDark, elevated: true).cgColor
-            : NSColor.clear.cgColor
+        if isWorkspaceStarterTarget {
+            cardView.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        } else {
+            cardView.layer?.borderColor = isHovered
+                ? MarginTheme.hairlineColor(isDark: isDark, elevated: true).cgColor
+                : NSColor.clear.cgColor
+        }
     }
 
     private func animateCompletion() {

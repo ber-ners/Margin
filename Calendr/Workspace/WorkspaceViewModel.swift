@@ -74,6 +74,15 @@ final class WorkspaceViewModel {
     private var cachedTasks: [WorkspaceTaskItem] = []
     private var cachedTimeBlocks: [WorkspaceTimeBlockItem] = []
 
+    /// Workspace-only callback for creating a scheduled block, emitted after
+    /// persistence succeeds. Moving, resizing or restoring never emits it.
+    var onTimeBlocksScheduled: (([WorkspaceTimeBlockItem]) -> Void)?
+    var onTimeBlockDurationChanged: ((UUID) -> Void)?
+    var onWorkspaceGuideTargetsChanged: (() -> Void)?
+
+    func hasWorkspaceGuideTask(_ id: UUID) -> Bool { cachedTasks.contains { $0.id == id } }
+    func hasWorkspaceGuideBlock(_ id: UUID) -> Bool { cachedTimeBlocks.contains { $0.id == id } }
+
     init(
         dataProvider: WorkspaceDataProviding,
         dateProvider: DateProviding,
@@ -339,10 +348,16 @@ final class WorkspaceViewModel {
         .share(replay: 1)
 
         dataProvider.tasks
-            .subscribe(onNext: { [weak self] in self?.cachedTasks = $0 })
+            .subscribe(onNext: { [weak self] tasks in
+                self?.cachedTasks = tasks
+                self?.onWorkspaceGuideTargetsChanged?()
+            })
             .disposed(by: disposeBag)
         dataProvider.timeBlocks
-            .subscribe(onNext: { [weak self] in self?.cachedTimeBlocks = $0 })
+            .subscribe(onNext: { [weak self] blocks in
+                self?.cachedTimeBlocks = blocks
+                self?.onWorkspaceGuideTargetsChanged?()
+            })
             .disposed(by: disposeBag)
     }
 
@@ -643,6 +658,7 @@ final class WorkspaceViewModel {
             for block in created { registerUndoSchedule(block) }
         }
         if let last = created.last { selectedCalendarItemId.onNext("tb:\(last.id.uuidString)") }
+        onTimeBlocksScheduled?(created)
         return created
     }
 
@@ -665,6 +681,7 @@ final class WorkspaceViewModel {
             registerUndoSchedule(created)
         }
         selectedCalendarItemId.onNext("tb:\(created.id.uuidString)")
+        onTimeBlocksScheduled?([created])
         return created
     }
 
@@ -691,6 +708,11 @@ final class WorkspaceViewModel {
                         alertOffset: block.alertOffset
                     )), toStart: prevStart, endDate: prevEnd)
                 }
+            }
+            // A moved block, no-op, failed save and undo/redo are not a learner resize.
+            if endDate.timeIntervalSince(startDate) != prevEnd.timeIntervalSince(prevStart),
+               !undoManager.isUndoing, !undoManager.isRedoing {
+                onTimeBlockDurationChanged?(block.id)
             }
 
         case .event(let event):

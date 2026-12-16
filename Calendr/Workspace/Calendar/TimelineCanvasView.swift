@@ -173,6 +173,11 @@ final class TimelineCanvasView: NSView {
     }
     var linkedStrength: [UUID: CGFloat] = [:]
 
+    /// Paint-only resize affordance: never intercepts the timeline's drag.
+    var guideResizeItemID: String? {
+        didSet { if oldValue != guideResizeItemID { needsDisplay = true } }
+    }
+
     var selectedItemId: String? {
         didSet {
             guard selectedItemId != oldValue else { return }

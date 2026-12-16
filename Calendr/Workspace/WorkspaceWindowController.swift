@@ -18,6 +18,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var workspaceGlassOpacity: Int = 35
     private var themeDisposeBag = DisposeBag()
     private var persistenceAlertPending = false
+    private var activeWorkspaceStarterTarget: OnboardingWorkspaceStarter.Step?
 
     private final class UnifiedBackgroundHost: AppearanceObservingView {
         var onThemeNeeded: (() -> Void)?
@@ -32,6 +33,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     var onVisibilityChanged: ((Bool) -> Void)?
+    var onWorkspaceStarterHidden: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     let viewModel: WorkspaceViewModel
@@ -113,6 +115,31 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window?.isVisible == true || window?.isMiniaturized == true
     }
 
+    /// Real onboarding targets exposed by the Workspace window.
+    var onboardingSidebarViewController: WorkspaceLeftSidebarViewController { splitViewController.sidebarViewController }
+    var onboardingTaskInputView: NSView? { splitViewController.onboardingTaskInputView }
+    var onboardingTimelineView: NSView? { splitViewController.onboardingTimelineView }
+    var onboardingAnalyticsView: NSView? { splitViewController.onboardingAnalyticsView }
+    var onAnalyticsVisibilityChanged: ((Bool) -> Void)? {
+        get { splitViewController.onAnalyticsVisibilityChanged }
+        set { splitViewController.onAnalyticsVisibilityChanged = newValue }
+    }
+    func showGuideTarget(_ target: OnboardingTarget) {
+        switch target {
+        case .taskInput:
+            splitViewController.splitViewItems.first?.isCollapsed = false
+            showOrFocus()
+        case .timeline:
+            splitViewController.showCalendar()
+            if (try? viewModel.calendarMode.value()) == .month { viewModel.navigate(mode: .week) }
+            showOrFocus()
+        case .timeAnalytics:
+            showAnalytics(period: .week)
+        default:
+            showOrFocus()
+        }
+    }
+
     func showOrFocus() {
         guard let window else { return }
         if window.isMiniaturized {
@@ -121,6 +148,66 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         onVisibilityChanged?(true)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Navigate the existing workspace, never writing to persisted content.
+    func showWorkspaceStarter(_ step: OnboardingWorkspaceStarter.Step, reviewing: Bool) {
+        splitViewController.splitViewItems.first?.isCollapsed = false
+        splitViewController.showCalendar()
+        if (try? viewModel.calendarMode.value()) == .month { viewModel.navigate(mode: .week) }
+        if isSchedulingGuide(step) || (step == .capture && !reviewing) {
+            let bucket: WorkspaceBucket = reviewing ? .scheduled : .inbox
+            if (try? viewModel.selectedBucket.value()) != bucket { viewModel.navigate(bucket: bucket) }
+        }
+        showOrFocus()
+        let sidebar = splitViewController.sidebarViewController
+        switch step {
+        case .capture:
+            if !reviewing { sidebar.focusQuickCapture() }
+        case .schedule(let taskID, _):
+            // The user may have looked at another list before opening Settings.
+            // Clear a potentially incompatible display filter, not task data.
+            if (try? viewModel.selectedListFilterId.value()) != nil {
+                viewModel.selectedListFilterId.onNext(nil)
+            }
+            sidebar.revealWorkspaceStarterTask(taskID)
+        case .adjust(let blockID):
+            if let block = viewModel.dataProvider.timeBlock(id: blockID) {
+                if (try? viewModel.selectedListFilterId.value()) != nil {
+                    viewModel.selectedListFilterId.onNext(nil)
+                }
+                splitViewController.calendarViewController.revealSession(block)
+            }
+        case .focus, .statistics:
+            break
+        }
+    }
+
+    private func isSchedulingGuide(_ step: OnboardingWorkspaceStarter.Step) -> Bool {
+        if case .schedule = step { return true }
+        return false
+    }
+
+    func showWorkspaceStarterTarget(_ step: OnboardingWorkspaceStarter.Step?, reviewing: Bool) {
+        if case .schedule(let id, _) = step, !reviewing, window?.isVisible == true,
+           (try? viewModel.selectedBucket.value()) != .inbox {
+            // Recovery after Return to Inbox keeps the original task in view
+            // without activating the Workspace or modifying the record.
+            viewModel.navigate(bucket: .inbox)
+            splitViewController.sidebarViewController.revealWorkspaceStarterTask(id)
+        }
+        guard step != activeWorkspaceStarterTarget else { return }
+        activeWorkspaceStarterTarget = step
+        splitViewController.calendarViewController.showWorkspaceStarterTarget(step)
+        guard case .adjust(let blockID) = step else { return }
+        // Let the AppKit drop/row editor finish, then reveal this persisted block
+        // once without activating a window or starting a recurring observer.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, activeWorkspaceStarterTarget == step,
+                  let block = viewModel.dataProvider.timeBlock(id: blockID) else { return }
+            splitViewController.showCalendar()
+            splitViewController.calendarViewController.revealSession(block)
+        }
     }
 
     func toggleWindow() {
@@ -145,7 +232,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         commandPopover?.close()
+        onWorkspaceStarterHidden?()
         onVisibilityChanged?(false)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        onWorkspaceStarterHidden?()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

@@ -36,6 +36,40 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     private let captureBox = QuickCaptureBox()
     private let captureIcon = NSImageView()
     private let captureField = QuickCaptureField()
+    private lazy var captureStarterHint = WorkspaceStarterHint(
+        id: "capture", target: self, forward: #selector(continueWorkspaceStarter), exit: #selector(exitWorkspaceStarter)
+    )
+    private lazy var scheduleStarterHint = WorkspaceStarterHint(
+        id: "schedule", target: self, back: #selector(backWorkspaceStarter),
+        forward: #selector(continueWorkspaceStarter), exit: #selector(exitWorkspaceStarter)
+    )
+    private lazy var adjustStarterHint = WorkspaceStarterHint(
+        id: "adjust", target: self, back: #selector(backWorkspaceStarter),
+        forward: #selector(continueWorkspaceStarter), exit: #selector(exitWorkspaceStarter)
+    )
+    private lazy var focusStarterHint = WorkspaceStarterHint(
+        id: "focus", target: self, back: #selector(backWorkspaceStarter),
+        forward: #selector(continueWorkspaceStarter), exit: #selector(exitWorkspaceStarter),
+        navigation: #selector(openWorkspaceStarterFocus)
+    )
+    private lazy var statisticsStarterHint = WorkspaceStarterHint(
+        id: "statistics", target: self, back: #selector(backWorkspaceStarter),
+        forward: #selector(continueWorkspaceStarter), exit: #selector(exitWorkspaceStarter)
+    )
+    private var workspaceStarterStep: OnboardingWorkspaceStarter.Step?
+    var workspaceStarterTaskID: UUID? {
+        if case .schedule(let id, _) = workspaceStarterStep { return id }
+        return nil
+    }
+
+    /// The real capture input, used by interactive onboarding to highlight it.
+    var onboardingTaskInputView: NSView? { captureBox }
+    /// Fired after a real quick-capture task was created from this field.
+    var onTaskCaptured: ((WorkspaceTaskItem) -> Void)?
+    var onBackWorkspaceStarter: (() -> Void)?
+    var onContinueWorkspaceStarter: (() -> Void)?
+    var onExitWorkspaceStarter: (() -> Void)?
+    var onOpenWorkspaceStarterFocus: (() -> Bool)?
 
     // Buckets
     private let inboxRow = SidebarBucketRow(iconName: "tray", title: Strings.Workspace.unscheduled)
@@ -108,6 +142,78 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         if view.window?.makeFirstResponder(captureField) == true {
             animateCaptureFocus(true)
         }
+    }
+
+    func showWorkspaceStarterStep(
+        _ step: OnboardingWorkspaceStarter.Step?, canContinue: Bool = false, focusHasSession: Bool = false
+    ) {
+        let activeHint: WorkspaceStarterHint?
+        let instructions: String
+        switch step {
+        case .capture:
+            activeHint = captureStarterHint
+            instructions = OnboardingL10n.string("onboarding.starter.capture")
+        case .schedule(_, let title):
+            activeHint = scheduleStarterHint
+            let name = title.count > 21 ? String(title.prefix(21)) + "…" : title
+            instructions = String(format: OnboardingL10n.string("onboarding.starter.schedule"), name)
+        case .adjust:
+            activeHint = adjustStarterHint
+            instructions = OnboardingL10n.string("onboarding.guide.live.adjust")
+        case .focus:
+            activeHint = focusStarterHint
+            instructions = OnboardingL10n.string(
+                focusHasSession ? "onboarding.guide.live.focus.active" : "onboarding.guide.live.focus"
+            )
+        case .statistics:
+            activeHint = statisticsStarterHint
+            instructions = OnboardingL10n.string("onboarding.guide.live.statistics")
+        case nil:
+            activeHint = nil
+            instructions = ""
+        }
+        activeHint?.update(instructions: instructions, canContinue: canContinue)
+        guard workspaceStarterStep != step else { return }
+        let previousTaskID = workspaceStarterTaskID
+        workspaceStarterStep = step
+        updateCapturePlaceholder(isDark: MarginTheme.isDark(view.effectiveAppearance))
+        captureStarterHint.isHidden = step != .capture
+        scheduleStarterHint.isHidden = workspaceStarterTaskID == nil
+        if case .adjust = step { adjustStarterHint.isHidden = false }
+        else { adjustStarterHint.isHidden = true }
+        focusStarterHint.isHidden = step != .focus
+        statisticsStarterHint.isHidden = step != .statistics
+        if case .schedule(let id, _) = step { revealWorkspaceStarterTask(id) }
+
+        let highlighted = [previousTaskID, workspaceStarterTaskID].compactMap { $0 }
+        let changed = IndexSet(currentTasks.indices.filter { highlighted.contains(currentTasks[$0].id) })
+        if !changed.isEmpty { refreshVisibleTasks(changed) }
+    }
+
+    func revealWorkspaceStarterTask(_ id: UUID) {
+        // Let the sidebar render its saved/filtered rows first. Re-entering
+        // Settings can request the same ID, which the normal Rx stream dedupes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, case .schedule(let taskID, _) = workspaceStarterStep, taskID == id else { return }
+            viewModel.linkedTaskID.onNext(id)
+            selectLinkedTask(id)
+        }
+    }
+
+    private func selectLinkedTask(_ id: UUID) {
+        guard tableView.editedRow == -1, let row = currentTasks.firstIndex(where: { $0.id == id }) else { return }
+        if !tableView.selectedRowIndexes.contains(row) {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        tableView.scrollRowToVisible(row)
+    }
+
+    @objc private func backWorkspaceStarter() { onBackWorkspaceStarter?() }
+    @objc private func continueWorkspaceStarter() { onContinueWorkspaceStarter?() }
+    @objc private func exitWorkspaceStarter() { onExitWorkspaceStarter?() }
+    @objc private func openWorkspaceStarterFocus() {
+        guard workspaceStarterStep == .focus, onOpenWorkspaceStarterFocus?() != true else { return }
+        focusStarterHint.detail.stringValue = OnboardingL10n.string("onboarding.guide.live.focus.unavailable")
     }
 
     // MARK: - Setup
@@ -234,8 +340,12 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         listsScroll.documentView = listRows
         listHeight = listsScroll.height(equalTo: 0)
 
-        let topContent = NSStackView(views: [captureBox, bucketsStack, sectionHeader])
+        let topContent = NSStackView(views: [
+            captureBox, captureStarterHint, adjustStarterHint, focusStarterHint, statisticsStarterHint,
+            bucketsStack, sectionHeader, scheduleStarterHint
+        ])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 10)
+        topContent.detachesHiddenViews = true
         let footerContent = NSStackView(views: [listsHeader, listsScroll])
             .with(orientation: .vertical).with(alignment: .width).with(spacing: 6)
 
@@ -338,11 +448,8 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         viewModel.linkedTaskID
             .distinctUntilChanged()
             .bind { [weak self] id in
-                guard let self, let id, tableView.editedRow == -1,
-                      let row = currentTasks.firstIndex(where: { $0.id == id }),
-                      !tableView.selectedRowIndexes.contains(row) else { return }
-                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                tableView.scrollRowToVisible(row)
+                guard let id else { return }
+                self?.selectLinkedTask(id)
             }
             .disposed(by: disposeBag)
     }
@@ -407,13 +514,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         captureBox.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         captureIcon.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
         captureField.textColor = MarginTheme.primaryText(isDark: isDark)
-        captureField.placeholderAttributedString = NSAttributedString(
-            string: Self.cleanCapturePlaceholder,
-            attributes: [
-                .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
-                .font: NSFont.systemFont(ofSize: 13)
-            ]
-        )
+        updateCapturePlaceholder(isDark: isDark)
 
         sectionHeaderLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
         sectionMenuButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
@@ -425,6 +526,18 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         [inboxRow, todayRow, scheduledRow, completedRow].forEach { $0.applyTheme(isDark: isDark) }
         rebuildListRows()
         refreshVisibleTasks()
+    }
+
+    private func updateCapturePlaceholder(isDark: Bool) {
+        let placeholder = workspaceStarterStep == .capture
+            ? OnboardingL10n.string("onboarding.starter.placeholder") : Self.cleanCapturePlaceholder
+        captureField.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
+                .font: NSFont.systemFont(ofSize: 13)
+            ]
+        )
     }
 
     private static var cleanCapturePlaceholder: String {
@@ -532,6 +645,92 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     }
 }
 
+/// One native-looking inline cue, placed beside the current real control.
+private final class WorkspaceStarterHint: AppearanceObservingView {
+    let detail = NSTextField(wrappingLabelWithString: "")
+    private let forwardButton = NSButton()
+    private var navigationButton: NSButton?
+
+    init(id: String, target: AnyObject, back: Selector? = nil, forward: Selector, exit: Selector,
+         navigation: Selector? = nil) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = SidebarRowMetrics.cornerRadius
+        layer?.borderWidth = 1
+        setAccessibilityIdentifier("workspace.onboarding.starter.\(id).card")
+
+        let headline = NSTextField(
+            wrappingLabelWithString: OnboardingL10n.string("onboarding.starter.\(id).title")
+        )
+        headline.font = .systemFont(ofSize: 12, weight: .semibold)
+        headline.textColor = .labelColor
+        headline.setAccessibilityIdentifier("workspace.onboarding.starter.\(id).title")
+        headline.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        self.detail.font = .systemFont(ofSize: 11)
+        self.detail.textColor = .secondaryLabelColor
+        self.detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.detail.setAccessibilityIdentifier("workspace.onboarding.starter.hint")
+
+        let exitButton = NSButton(title: OnboardingL10n.string("onboarding.guide.exit"), target: target, action: exit)
+        let backButton = back.map { NSButton(title: OnboardingL10n.string("onboarding.action.back"), target: target, action: $0) }
+        forwardButton.title = OnboardingL10n.string("onboarding.action.next")
+        forwardButton.target = target
+        forwardButton.action = forward
+        for button in [backButton, forwardButton, exitButton].compactMap({ $0 }) {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        backButton?.setAccessibilityIdentifier("workspace.onboarding.starter.back")
+        forwardButton.setAccessibilityIdentifier("workspace.onboarding.starter.next")
+        forwardButton.isHidden = true
+        exitButton.setAccessibilityIdentifier("workspace.onboarding.starter.exit")
+
+        var content: [NSView] = [headline, self.detail]
+        if let navigation {
+            let open = NSButton(
+                title: OnboardingL10n.string("onboarding.guide.open_pomodoro"),
+                target: target, action: navigation
+            )
+            open.bezelStyle = .rounded
+            open.controlSize = .small
+            open.setContentHuggingPriority(.required, for: .horizontal)
+            open.setAccessibilityIdentifier("workspace.onboarding.starter.openPomodoro")
+            navigationButton = open
+            content.append(NSStackView(views: [open, .spacer]).with(alignment: .centerY))
+        }
+        var actions: [NSView] = [forwardButton, .spacer, exitButton]
+        if let backButton { actions.insert(backButton, at: 0) }
+        content.append(NSStackView(views: actions).with(alignment: .centerY).with(spacing: 4))
+        let stack = NSStackView(views: content)
+            .with(orientation: .vertical).with(alignment: .width).with(spacing: 4)
+        addSubview(stack)
+        stack.edges(equalTo: self, margins: .init(horizontal: 8, vertical: 5))
+
+        onAppearanceChanged = { [weak self] in self?.applyAccent() }
+        applyAccent()
+        isHidden = true
+    }
+
+    func update(instructions: String, canContinue: Bool) {
+        detail.stringValue = canContinue ? OnboardingL10n.string("onboarding.guide.reviewed") : instructions
+        forwardButton.isHidden = !canContinue
+        navigationButton?.isHidden = canContinue
+    }
+
+    private func applyAccent() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.72).cgColor
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
 // MARK: - NSTextFieldDelegate (Quick Capture)
 
 extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
@@ -585,8 +784,9 @@ extension WorkspaceLeftSidebarViewController: NSTextFieldDelegate {
         }
         if control === captureField && commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let text = captureField.stringValue
-            if viewModel.quickCaptureTask(title: text) != nil {
+            if let task = viewModel.quickCaptureTask(title: text) {
                 captureField.stringValue = ""
+                onTaskCaptured?(task)
                 view.window?.makeFirstResponder(captureField)
             }
             return true

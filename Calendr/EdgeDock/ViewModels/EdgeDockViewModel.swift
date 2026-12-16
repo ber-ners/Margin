@@ -608,11 +608,15 @@ final class EdgeDockViewModel {
         selectedPomodoroTargetId.onNext(targetId)
     }
 
-    func togglePomodoro() {
-        guard let pomodoroTimer else { return }
+    var hasPomodoroSession: Bool { pomodoroTimer?.hasActiveSession == true }
+
+    /// Returns true only for a brand-new session the recorder actually accepted.
+    @discardableResult
+    func togglePomodoro() -> Bool {
+        guard let pomodoroTimer else { return false }
         if pomodoroTimer.hasActiveSession {
             pomodoroTimer.toggle()
-            return
+            return false
         }
         let now = dateProvider.now
         let resolved = Self.resolvePomodoroSelection(
@@ -627,6 +631,7 @@ final class EdgeDockViewModel {
         } else {
             pomodoroTimer.start()
         }
+        return pomodoroTimer.hasActiveSession
     }
 
     static func activePomodoroTargets(

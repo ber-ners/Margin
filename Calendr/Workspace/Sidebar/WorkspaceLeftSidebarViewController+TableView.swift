@@ -104,6 +104,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
         cell.configure(task: task, accentColor: listColor, isDark: isDark)
+        cell.isWorkspaceStarterTarget = task.id == workspaceStarterTaskID
         let rowSessions = sessions(at: row)
         cell.setSessions(rowSessions, expandable: !rowSessions.isEmpty,
                          calendar: viewModel.dateProvider.calendar)

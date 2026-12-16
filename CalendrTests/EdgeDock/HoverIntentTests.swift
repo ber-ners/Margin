@@ -72,6 +72,24 @@ struct HoverIntentTests {
         #expect(!intent.snapshot.revealed)
     }
 
+    @Test func guidedBubbleSurvivesTheCrossWindowTravelWithoutChangingUserPin() {
+        var intent = HoverIntent()
+        #expect(intent.reveal() == [.reveal])
+        intent.focusCell(3)
+        intent.holdCurrentBubbleForGuide()
+        let workspacePoint = EdgeDockState.Input()
+        let otherRailCell = EdgeDockState.Input(inRail: true, cellIndex: 1)
+        #expect(intent.update(workspacePoint, now: 0) == [])
+        #expect(intent.update(workspacePoint, now: 10) == [])
+        #expect(intent.update(otherRailCell, now: 11) == [])
+        #expect(intent.snapshot.cell == 3 && !intent.snapshot.pinned)
+        #expect(intent.nextDeadline(for: workspacePoint) == nil)
+        intent.focusCell(nil) // The guide dismisses on Start, Back, or Exit.
+        #expect(intent.update(workspacePoint, now: 12) == [])
+        #expect(intent.update(workspacePoint, now: 12.32) == [.retract])
+        #expect(!intent.snapshot.revealed)
+    }
+
     @Test func resetRestoresFreshHiddenStateAndDropsPendingIntent() {
         var intent = HoverIntent()
         #expect(intent.reveal() == [.reveal])

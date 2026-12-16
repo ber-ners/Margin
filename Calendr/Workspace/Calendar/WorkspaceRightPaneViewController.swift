@@ -18,6 +18,14 @@ final class WorkspaceRightPaneViewController: NSViewController {
     private let analyticsViewController: AnalyticsWorkspaceViewController
     private var current: Pane = .calendar
 
+    /// The real time-analytics view (only meaningful while its pane is visible).
+    var onboardingAnalyticsView: NSView? {
+        isAnalyticsVisible ? analyticsViewController.view : nil
+    }
+    var isAnalyticsVisible: Bool { current == .analytics }
+    /// Fired whenever the visible pane changes between calendar and analytics.
+    var onVisibilityChanged: ((Bool) -> Void)?
+
     private let paneMotion = MotionRunner()
 
     init(
@@ -89,6 +97,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
 
     private func apply(calendarVisible: Bool, animated: Bool) {
         current = calendarVisible ? .calendar : .analytics
+        if calendarVisible { onVisibilityChanged?(false) }
         let canAnimate = animated && MarginMotion.canAnimate(in: view)
         calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
 
@@ -105,6 +114,10 @@ final class WorkspaceRightPaneViewController: NSViewController {
             analytics.alphaValue = opacity
             analytics.isHidden = calendarVisible && opacity == 0
             self?.calendarViewController.setCalendarOpacity(1 - opacity)
+        }, completion: { [weak self] in
+            // A quickly reversed/cancelled transition did not show analytics.
+            guard !calendarVisible, let self, isAnalyticsVisible else { return }
+            onVisibilityChanged?(true)
         })
     }
 }

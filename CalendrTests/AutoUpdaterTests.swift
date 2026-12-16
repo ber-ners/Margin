@@ -1113,9 +1113,14 @@ class AutoUpdaterTests {
         let fetchFinished = expectation(description: "fetch finished")
         let (waitForFetch, releaseGate) = AutoUpdaterTestGate.make()
 
+        let statusReset = expectation(description: "Cancelled check returned to initial")
         var statuses: [UpdateStatus] = []
         updater.status
-            .bind { statuses.append($0) }
+            .bind { status in
+                let returnedToInitial = statuses.last == .fetching && status == .initial
+                statuses.append(status)
+                if returnedToInitial { statusReset.fulfill() }
+            }
             .disposed(by: disposeBag)
 
         networkProvider.m_dataHandler = { _ in
@@ -1138,8 +1143,7 @@ class AutoUpdaterTests {
         await fulfillment(of: [fetchStarted])
         await updater.stop()
         await releaseGate()
-        await fulfillment(of: [fetchCancelled, fetchFinished])
-        await Task.yield()
+        await fulfillment(of: [fetchCancelled, fetchFinished, statusReset])
 
         #expect(statuses == [.initial, .fetching, .initial])
     }

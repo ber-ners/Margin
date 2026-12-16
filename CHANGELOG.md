@@ -13,6 +13,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
+- Add a short first-run guide inside the actual Workspace: capture your own task, then schedule it on the timeline. The guide responds to scheduling the saved task, resizing its own block, starting a focus session with Pomodoro, and opening analytics. Revisit steps without repeating the work, or exit any time. It never starts a timer on its own. **Guide** in Settings always shows the full steps and capture entry points. No sample tasks or practice window are needed.
 - Add Phase 1–3 Agent Integration: a unified local agent service with a SQLite `user_version = 5` undo journal and a loopback HTTP/JSON-RPC endpoint with bearer authentication, Settings controls, read-only/read-write permissions, and independent delete protection.
 - Bundle the `marginctl` CLI inside `Margin.app/Contents/MacOS` for lists, tasks, events, time blocks, captures, plans, analytics, history, and undo operations.
 - Add the universal `skills/margin` skill so agent-agnostic clients including Claude Code, Codex, and Nuphos can discover and drive the local CLI.
@@ -94,6 +95,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Keep all focus cards in one time-ordered green column, without shrinking saved labels when a timer starts. Extra cards scroll below the last time tick without changing their timestamps.
 - Show only elapsed duration on saved focus cards and leave visible space between neighboring cards.
 - Open today's unfiltered focus from the Edge Dock's day, week, and month statistics. Immediately redraw the latest data when switching back to Time Analytics.
+- Keep the calendar popover transient when Settings is opened: opening the Settings window no longer pins the calendar popover, and a transient calendar popover is closed first. Clicking outside or pressing Escape closes it normally, while the explicit pin button and Cmd+P still keep it open.
 - Support credential-free ad-hoc GitHub Releases and in-app auto-updates: preserve App Sandbox security-scoped bookmark entitlements in `AdHoc.xcconfig`, embed `ARCHIVE_SHA256` in `update.txt` for pre-install download verification, validate ad-hoc update bundles without `cdhash` lock-in, and stabilize `WorkspaceMotionTests` when host Reduce Motion is enabled.
 - Harden the local SQLite store with transactional writes, narrow change notifications and last-known-good read fallbacks, so a transient read failure never blanks the Workspace timeline or its alerts.
 - Surface workspace, focus-recording, Pomodoro and Quick Capture persistence failures as non-blocking alerts instead of silently dropping them; failed writes no longer register Undo steps or select fabricated items.

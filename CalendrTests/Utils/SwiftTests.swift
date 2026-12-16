@@ -17,8 +17,7 @@ class Expectation: CustomStringConvertible {
 
     // A serial queue is async-safe and keeps all fulfillment bookkeeping atomic.
     private let queue = DispatchQueue(label: "margin.test.expectation")
-    private var sleep: Task<(), Error>?
-    private var confirm: Confirmation?
+    private var waiter: ExpectationWaiter?
     private var fulfillmentCount = 0
     private var finished = false
     var isInverted = false
@@ -35,16 +34,15 @@ class Expectation: CustomStringConvertible {
     }
 
     func fulfill() {
-        let confirmation: Confirmation? = queue.sync {
+        let wake: (() -> Void)? = queue.sync {
             guard !finished else { return nil }
             fulfillmentCount += 1
             fulfilledAt = .now
-            if !isInverted && fulfillmentCount >= expectedFulfillmentCount {
-                sleep?.cancel()
-            }
-            return confirm
+            return waiter?.record(shouldWake: !isInverted && fulfillmentCount >= expectedFulfillmentCount)
         }
-        confirmation?()
+        // Cancellation can wake the awaiting task immediately. Do it outside
+        // the bookkeeping queue and only after the confirmation was recorded.
+        wake?()
     }
 
     fileprivate func wait() async {
@@ -58,14 +56,13 @@ class Expectation: CustomStringConvertible {
         ) { confirm in
             let initialCount = queue.sync { () -> Int in
                 finished = false
-                self.confirm = confirm
+                waiter = ExpectationWaiter(confirm: { confirm() })
                 return fulfillmentCount
             }
             defer {
                 queue.sync {
                     finished = true
-                    self.confirm = nil
-                    self.sleep = nil
+                    waiter = nil
                 }
             }
 
@@ -81,13 +78,26 @@ class Expectation: CustomStringConvertible {
                 try await Task.sleep(for: waitDuration)
             }
             let currentCount = queue.sync { () -> Int in
-                sleep = task
+                waiter?.wake = { task.cancel() }
                 return fulfillmentCount
             }
             if isInverted || currentCount < expectedCount {
                 try? await task.value
+            } else {
+                task.cancel()
             }
         }
+    }
+}
+
+/// The waiter may be woken only after Swift Testing has counted this callback.
+private struct ExpectationWaiter {
+    let confirm: () -> Void
+    var wake: (() -> Void)?
+
+    func record(shouldWake: Bool) -> (() -> Void)? {
+        confirm()
+        return shouldWake ? wake : nil
     }
 }
 
@@ -120,5 +130,41 @@ func fulfillment(
             )
         }
         previous = expectation
+    }
+}
+
+struct ExpectationDeliveryTests {
+
+    @Test func recordsConfirmationBeforeMakingWakeAvailable() throws {
+        var recorded = 0
+        var wakes = 0
+        let waiter = ExpectationWaiter(confirm: { recorded += 1 }, wake: {
+            #expect(recorded == 1)
+            wakes += 1
+        })
+
+        let wake = try #require(waiter.record(shouldWake: true))
+        #expect(recorded == 1 && wakes == 0)
+        wake()
+        #expect(wakes == 1)
+    }
+
+    @Test func recordsIntermediateOrInvertedCallbackWithoutWaking() {
+        var recorded = 0
+        let waiter = ExpectationWaiter(confirm: { recorded += 1 }, wake: {
+            Issue.record("Woke a waiter that should remain active")
+        })
+
+        #expect(waiter.record(shouldWake: false) == nil)
+        #expect(recorded == 1)
+    }
+
+    @Test func replaysAllCallbacksDeliveredBeforeWaiting() async {
+        let expected = expectation(description: "Both callbacks were already delivered")
+        expected.expectedFulfillmentCount = 2
+        expected.fulfill()
+        expected.fulfill()
+
+        await fulfillment(of: [expected])
     }
 }

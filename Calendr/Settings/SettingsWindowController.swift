@@ -69,6 +69,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         settingsViewController.setPresented(true)
     }
 
+    /// Navigation, not a simulated click on the close control. Hide the exact
+    /// window owned by this controller before giving the Workspace the key.
+    func dismissForWorkspaceGuide() {
+        window?.orderOut(nil)
+        settingsViewController.setPresented(false)
+    }
+
     func windowWillClose(_ notification: Notification) {
         settingsViewController.setPresented(false)
     }

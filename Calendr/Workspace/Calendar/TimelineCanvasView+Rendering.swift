@@ -294,6 +294,19 @@ extension TimelineCanvasView {
                 cardPath.stroke()
             }
 
+            // Paint the actual resize edges of the just-saved block.
+            if item.id == guideResizeItemID && rect.width > 28 && rect.height > 10 {
+                let grips = NSBezierPath()
+                for y in [rect.minY + 2.5, rect.maxY - 2.5] {
+                    grips.move(to: NSPoint(x: rect.midX - 11, y: y))
+                    grips.line(to: NSPoint(x: rect.midX + 11, y: y))
+                }
+                NSColor.controlAccentColor.setStroke()
+                grips.lineWidth = 3
+                grips.lineCapStyle = .round
+                grips.stroke()
+            }
+
             // Left crisp vertical accent bar
             let barRect = NSRect(x: rect.minX, y: rect.minY + 4, width: 3, height: max(8, rect.height - 8))
             accent.setFill()

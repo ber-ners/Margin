@@ -35,6 +35,7 @@ struct HoverIntent {
     mutating func retract() -> [EdgeDockState.Effect] { state.retract() }
     mutating func setAlways(_ always: Bool) -> [EdgeDockState.Effect] { state.setAlways(always) }
     mutating func focusCell(_ index: Int?) { state.focusCell(index) }
+    mutating func holdCurrentBubbleForGuide() { state.holdCurrentBubbleForGuide() }
 
     mutating func reset() {
         state = EdgeDockState(timing: timing)
