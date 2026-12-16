@@ -70,6 +70,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
 
         addSplitViewItem(sidebarItem)
         addSplitViewItem(calendarItem)
+        calendarViewController.sidebarDropTarget = sidebarViewController.view
 
         splitView.setPosition(280, ofDividerAt: 0)
 

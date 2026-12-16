@@ -12,7 +12,8 @@ extension TimelineCanvasView {
     // MARK: - Hit Testing & Mouse Gestures
 
     private func dayIndex(forX x: CGFloat) -> Int? {
-        TimelineLayout.dayIndex(
+        guard !days.isEmpty, columnWeights.isEmpty || columnWeights.count == days.count else { return nil }
+        return TimelineLayout.dayIndex(
             forX: x - contentOffsetX,
             columnFrames: TimelineLayout.dayColumnFrames(
                 canvasWidth: bounds.width,
@@ -58,9 +59,7 @@ extension TimelineCanvasView {
         if hoveredItemId != hit?.item.id {
             hoveredItemId = hit?.item.id
             toolTip = hit.map {
-                let range = WorkspaceViewModel.formattedTimeRange(
-                    start: $0.item.startDate, end: $0.item.endDate, calendar: calendar
-                )
+                let range = timeRange(start: $0.item.startDate, end: $0.item.endDate)
                 if $0.item.isFocusSession {
                     let duration = WorkspaceViewModel.formattedDuration($0.item.endDate.timeIntervalSince($0.item.startDate))
                     return "\($0.item.title) · \(range) · \(duration)"
@@ -73,7 +72,7 @@ extension TimelineCanvasView {
         if let hit {
             if hit.item.isFocusSession {
                 NSCursor.pointingHand.set()
-            } else if abs(pt.y - hit.frame.minY) <= 5 || abs(pt.y - hit.frame.maxY) <= 5 {
+            } else if resizeGesture(for: hit, at: pt) != nil {
                 NSCursor.resizeUpDown.set()
             } else {
                 NSCursor.openHand.set()
@@ -90,6 +89,19 @@ extension TimelineCanvasView {
             needsDisplay = true
         }
         NSCursor.arrow.set()
+    }
+
+    private func resizeGesture(for hit: TimelinePositionedItem, at point: NSPoint) -> GestureMode? {
+        guard days.indices.contains(hit.dayIndex),
+              let day = calendar.dateInterval(of: .day, for: days[hit.dayIndex]) else { return nil }
+        // A continuation at midnight is not a resize handle.
+        if abs(point.y - hit.frame.minY) <= 5, hit.item.startDate >= day.start {
+            return .resizeTop(item: hit.item)
+        }
+        if abs(point.y - hit.frame.maxY) <= 5, hit.item.endDate <= day.end {
+            return .resizeBottom(item: hit.item)
+        }
+        return nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -116,25 +128,10 @@ extension TimelineCanvasView {
                 return
             }
 
-            if abs(pt.y - hit.frame.minY) <= 5 {
-                gesture = .resizeTop(item: hit.item)
-                return
-            }
-            if abs(pt.y - hit.frame.maxY) <= 5 {
-                gesture = .resizeBottom(item: hit.item)
-                return
-            }
-
-            let dayStart = calendar.startOfDay(for: days[hit.dayIndex])
-            let clickMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
-            let startMinutes = Int(round(hit.item.startDate.timeIntervalSince(dayStart) / 60))
-            let offsetMinutes = clickMinutes - startMinutes
-            gesture = .move(
-                item: hit.item,
-                offsetMinutes: offsetMinutes,
-                duration: max(300, hit.item.endDate.timeIntervalSince(hit.item.startDate)),
-                startPoint: pt
-            )
+            guard days.indices.contains(hit.dayIndex),
+                  let day = calendar.dateInterval(of: .day, for: days[hit.dayIndex]) else { return }
+            gesture = resizeGesture(for: hit, at: pt) ??
+                .move(item: hit.item, grabbedDay: day, startPoint: pt)
             return
         }
 
@@ -160,47 +157,73 @@ extension TimelineCanvasView {
         }
     }
 
+    private func copyPreview(of block: WorkspaceTimeBlockItem, start: Date, end: Date) -> WorkspaceTimeBlockItem {
+        let id = copyPreviewId ?? UUID()
+        copyPreviewId = id
+        return WorkspaceTimeBlockItem(
+            id: id, taskId: block.taskId, listId: block.listId, title: block.title,
+            startDate: start, endDate: end, isCompleted: block.isCompleted,
+            notes: block.notes, alertOffset: block.alertOffset
+        )
+    }
+
     override func mouseDragged(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
+        if case .none = gesture { return }
+        var pt = convert(event.locationInWindow, from: nil)
+        // Keep the original mouse sequence across the ruler and split divider.
+        // A native drag session started mid-gesture can miss a fast release.
+        if case .move(.timeBlock(let block), _, _) = gesture,
+           pt.x < TimelineLayout.rulerWidth, !event.modifierFlags.contains(.option) {
+            showSidebarPreview(for: block, at: event.locationInWindow)
+            return
+        }
+        clearSidebarPreview()
+        guard let dayIdx = dayIndex(forX: pt.x) else {
+            dragPreview = nil
+            if selectionPreview != nil {
+                selectionPreview = nil
+                needsDisplay = true
+            }
+            return
+        }
         autoScrollIfNeeded(at: pt)
+        pt = convert(event.locationInWindow, from: nil)
 
         switch gesture {
         case .none:
             break
 
-        case .move(let item, let offsetMinutes, let duration, _):
-            // Dragging a TimeBlock past the left edge triggers system drag session so it can drop onto the left sidebar!
-            if item.isTimeBlock, pt.x < TimelineLayout.rulerWidth - 16 {
-                if event.modifierFlags.contains(.option) {
-                    dragPreview = nil
-                    return
-                }
-                copyPreviewId = nil
-                gesture = .none
+        case .move(let item, let grabbedDay, let origin):
+            // Anchor to the grabbed segment, including the second half of an overnight block.
+            let step = CGFloat(max(1, snapInterval.minutes))
+            let delta = (min(max(0, pt.y), bounds.height) - origin.y) * 60 / TimelineLayout.defaultHourHeight
+            let minutes = Int((delta / step).rounded() * step)
+            let target: DateInterval
+            let shifted: Date
+            if days[dayIdx] >= grabbedDay.start, days[dayIdx] < grabbedDay.end {
+                target = grabbedDay
+                shifted = item.startDate
+            } else {
+                guard let day = calendar.dateInterval(of: .day, for: days[dayIdx]),
+                      let offset = calendar.dateComponents([.day], from: grabbedDay.start, to: day.start).day,
+                      let date = calendar.date(byAdding: .day, value: offset, to: item.startDate) else { return }
+                target = day
+                shifted = date
+            }
+            let duration = item.endDate.timeIntervalSince(item.startDate)
+            var startDate = shifted.addingTimeInterval(TimeInterval(minutes * 60))
+            if item.startDate >= grabbedDay.start, item.endDate <= grabbedDay.end {
+                startDate = max(target.start, min(startDate, target.end.addingTimeInterval(-duration)))
+            }
+            let endDate = startDate.addingTimeInterval(duration)
+            guard startDate != item.startDate else {
                 dragPreview = nil
-                needsDisplay = true
-                let pbItem = NSPasteboardItem()
-                pbItem.setString(item.rawUUID.uuidString, forType: .marginTimeBlockId)
-                let draggingItem = NSDraggingItem(pasteboardWriter: pbItem)
-                draggingItem.setDraggingFrame(NSRect(x: pt.x - 40, y: pt.y - 14, width: 120, height: 28), contents: nil)
-                beginDraggingSession(with: [draggingItem], event: event, source: self)
                 return
             }
-
-            guard let dayIdx = dayIndex(forX: pt.x) else { return }
-            let rawStart = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval) - offsetMinutes
-            let maxStartMinutes = max(0, 24 * 60 - Int(duration / 60))
-            let snappedStart = max(0, min(maxStartMinutes, WorkspaceViewModel.snapMinutes(rawStart, interval: snapInterval)))
-            let startDate = TimelineLayout.date(day: days[dayIdx], minutes: snappedStart, calendar: calendar)
-            let endDate = startDate.addingTimeInterval(duration)
-            if case .timeBlock(let block) = item, event.modifierFlags.contains(.option) {
-                let id = copyPreviewId ?? UUID()
-                copyPreviewId = id
-                dragPreview = .timeBlock(WorkspaceTimeBlockItem(
-                    id: id, taskId: block.taskId, listId: block.listId, title: block.title,
-                    startDate: startDate, endDate: endDate, isCompleted: block.isCompleted,
-                    notes: block.notes, alertOffset: block.alertOffset
-                ))
+            let copying = item.isTimeBlock && event.modifierFlags.contains(.option)
+            if let dragPreview, dragPreview.startDate == startDate, (dragPreview.id != item.id) == copying { return }
+            if case .timeBlock(let block) = item, copying {
+                dragPreview = .timeBlock(copyPreview(of: block, start: startDate, end: endDate))
                 NSCursor.dragCopy.set()
             } else {
                 copyPreviewId = nil
@@ -209,8 +232,6 @@ extension TimelineCanvasView {
             }
 
         case .resizeTop(let item):
-            let dayStart = calendar.startOfDay(for: item.startDate)
-            guard let dayIdx = days.firstIndex(where: { calendar.isDate($0, inSameDayAs: dayStart) }) else { return }
             let newStartMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
             let candidateStart = TimelineLayout.date(day: days[dayIdx], minutes: newStartMinutes, calendar: calendar)
             let minGap: TimeInterval = 300
@@ -220,34 +241,35 @@ extension TimelineCanvasView {
         case .resizeBottom(let item):
             // Resolve the target column from the drag point so an overnight
             // card can be resized on the day where its bottom edge appears.
-            guard let dayIdx = dayIndex(forX: pt.x) else { return }
-            let newEndMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
-            let dayEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: days[dayIdx])) ?? days[dayIdx].addingTimeInterval(86400)
-            let candidateEnd = newEndMinutes >= 24 * 60
-                ? dayEnd
-                : TimelineLayout.date(day: days[dayIdx], minutes: max(snapInterval.minutes, newEndMinutes), calendar: calendar)
+            let minutes = TimelineLayout.endMinutes(forY: pt.y, snap: snapInterval)
+            guard let day = calendar.dateInterval(of: .day, for: days[dayIdx]) else { return }
+            let candidateEnd = minutes == 1440 ? day.end :
+                TimelineLayout.date(day: days[dayIdx], minutes: minutes, calendar: calendar)
             let clampedEnd = max(candidateEnd, item.startDate.addingTimeInterval(300))
             previewChange(item, start: item.startDate, end: clampedEnd)
 
         case .selectRange(let dayIndex, let anchorMinutes):
-            let currentMinutes = TimelineLayout.snappedMinutes(forY: pt.y, snap: snapInterval)
+            let currentMinutes = TimelineLayout.endMinutes(forY: pt.y, snap: snapInterval)
             let startMinutes = min(anchorMinutes, currentMinutes)
             let endMinutes = max(startMinutes + max(30, snapInterval.minutes), max(anchorMinutes, currentMinutes))
             guard days.indices.contains(dayIndex) else { return }
             let startDate = TimelineLayout.date(day: days[dayIndex], minutes: startMinutes, calendar: calendar)
             let endDate = TimelineLayout.date(day: days[dayIndex], minutes: min(24 * 60, endMinutes), calendar: calendar)
-            selectionPreview = DragPreview(
+            let preview = DragPreview(
                 title: Strings.Workspace.newEvent,
                 startDate: startDate,
                 endDate: endDate,
                 dayIndex: dayIndex,
                 accentColor: NSColor.systemBlue
             )
+            guard selectionPreview != preview else { return }
+            selectionPreview = preview
             needsDisplay = true
         }
     }
 
     override func cancelOperation(_ sender: Any?) {
+        clearSidebarPreview()
         gesture = .none
         copyPreviewId = nil
         selectionPreview = nil
@@ -262,7 +284,7 @@ extension TimelineCanvasView {
         let preview = dragPreview
         let selection = selectionPreview
         let currentGesture = gesture
-        copyPreviewId = nil
+        defer { copyPreviewId = nil }
         NSCursor.arrow.set()
 
         gesture = .none
@@ -270,21 +292,31 @@ extension TimelineCanvasView {
         selectionPreview = nil
         needsDisplay = true
 
+        clearSidebarPreview()
+        if case .move(.timeBlock(let block), _, _) = currentGesture,
+           !event.modifierFlags.contains(.option), isOverSidebar(event.locationInWindow) {
+            dragPreview = nil
+            onUnscheduleTimeBlock?(block.id)
+            return
+        }
+
         switch currentGesture {
-        case .move(let item, _, _, _), .resizeTop(let item), .resizeBottom(let item):
-            if let preview {
+        case .move(let item, _, _), .resizeTop(let item), .resizeBottom(let item):
+            guard dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
+            if let preview, preview.startDate != item.startDate || preview.endDate != item.endDate {
                 if case .move = currentGesture, case .timeBlock(let block) = preview,
                    event.modifierFlags.contains(.option) {
-                    guard block.startDate != item.startDate,
-                          dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
+                    // Option can be pressed after the final mouseDragged event.
+                    let copy = copyPreview(of: block, start: block.startDate, end: block.endDate)
                     dragPreview = nil
-                    if !commitDrop([block]) { NSSound.beep() }
+                    if !commitDrop([copy]) { NSSound.beep() }
                 } else {
                     settle([item.id])
                     onMoveOrResizeItem?(item, preview.startDate, preview.endDate)
                 }
             }
         case .selectRange:
+            guard dayIndex(forX: convert(event.locationInWindow, from: nil).x) != nil else { return }
             if let selection, days.indices.contains(selection.dayIndex) {
                 let dayStart = calendar.startOfDay(for: days[selection.dayIndex])
                 let frames = TimelineLayout.dayColumnFrames(
@@ -421,8 +453,54 @@ extension TimelineCanvasView {
     }
 }
 
-extension TimelineCanvasView: NSDraggingSource {
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? .move : []
+extension TimelineCanvasView {
+    private func isOverSidebar(_ location: NSPoint) -> Bool {
+        guard let sidebar = sidebarDropTarget, let window, sidebar.window === window,
+              !sidebar.isHiddenOrHasHiddenAncestor else { return false }
+        return sidebar.visibleRect.contains(sidebar.convert(location, from: nil))
+    }
+
+    private func clearSidebarPreview() {
+        guard sidebarDragID != nil else { return }
+        sidebarPreview.removeFromSuperview()
+        sidebarPreview.image = nil
+        sidebarDragID = nil
+    }
+
+    private func showSidebarPreview(for block: WorkspaceTimeBlockItem, at location: NSPoint) {
+        guard let host = window?.contentView else { return }
+        if sidebarDragID == nil {
+            sidebarDragID = WorkspaceCalendarItem.timeBlock(block).id
+            copyPreviewId = nil
+            dragPreview = nil
+            sidebarPreview.image = sidebarImage(for: block)
+            sidebarPreview.setFrameSize(sidebarPreview.image?.size ?? .zero)
+            host.addSubview(sidebarPreview, positioned: .above, relativeTo: nil)
+        }
+        let point = host.convert(location, from: nil)
+        sidebarPreview.setFrameOrigin(NSPoint(x: point.x - 16, y: point.y - sidebarPreview.frame.height / 2))
+        sidebarPreview.alphaValue = isOverSidebar(location) ? 1 : 0.75
+        NSCursor.closedHand.set()
+    }
+
+    private func sidebarImage(for block: WorkspaceTimeBlockItem) -> NSImage {
+        let accent = listColors[block.listId] ?? .systemBlue
+        let title = block.title
+        let size = NSSize(width: 160, height: 30)
+        let image = NSImage(size: size, flipped: true) { rect in
+            NSColor.controlBackgroundColor.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+            accent.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 5, y: 5, width: 3, height: 20), xRadius: 1.5, yRadius: 1.5).fill()
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            (title as NSString).draw(in: rect.insetBy(dx: 14, dy: 7), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: style
+            ])
+            return true
+        }
+        return image
     }
 }
