@@ -167,13 +167,69 @@ extension TimelineCanvasView {
 
     private func drawItems(isDark: Bool, dirtyRect: CGRect, now: Date, columnFrames: [CGRect]) {
         let previews = Set(dropPlan.map(\.id))
+        let skipKey: String? = (hoverCardLayer?.isHidden == false) ? hoverCardActiveKey : nil
         for id in renderOrder {
+            if id == skipKey { continue }
+            drawSingleItem(id: id, isDark: isDark, dirtyRect: dirtyRect, now: now, columnFrames: columnFrames, previews: previews)
+        }
+    }
+
+    func renderHoverCardImage(id: String, rect: CGRect) -> CGImage? {
+        guard !rect.isEmpty else { return nil }
+        let isDark = MarginTheme.isDark(effectiveAppearance)
+        let paddedRect = rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset)
+        let scale = max(1, window?.backingScaleFactor ?? 2)
+        let pixelWidth = max(1, Int(ceil(paddedRect.width * scale)))
+        let pixelHeight = max(1, Int(ceil(paddedRect.height * scale)))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: pixelWidth,
+                  height: pixelHeight,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+
+        ctx.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -paddedRect.minX, y: paddedRect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+
+        let columnFrames = TimelineLayout.dayColumnFrames(
+            canvasWidth: bounds.width,
+            weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+        )
+        let previews = Set(dropPlan.map(\.id))
+        let now = nowProvider()
+
+        let previousContext = NSGraphicsContext.current
+        let nsContext = NSGraphicsContext(cgContext: ctx, flipped: true)
+        NSGraphicsContext.current = nsContext
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            drawSingleItem(id: id, isDark: isDark, dirtyRect: paddedRect, now: now, columnFrames: columnFrames, previews: previews)
+        }
+        NSGraphicsContext.current = previousContext
+        return ctx.makeImage()
+    }
+
+    private func drawSingleItem(
+        id: String,
+        isDark: Bool,
+        dirtyRect: CGRect,
+        now: Date,
+        columnFrames: [CGRect],
+        previews: Set<UUID>
+    ) {
+        do {
             guard let item = renderedItems[id], let rect = displayedFrames[id],
-                  TimelineLayout.canDrawCard(rect) else { continue }
+                  TimelineLayout.canDrawCard(rect) else { return }
             let widthAlpha = item.isActiveFocus ? 1 : min(1, rect.width / 16)
             let sourceOpacity: CGFloat = item.id == sidebarDragID ? 0.35 : 1
             let alpha = sourceOpacity * (displayedAlpha[id] ?? 1) * contentAlpha * widthAlpha
-            guard alpha > 0.01 else { continue }
+            guard alpha > 0.01 else { return }
             let focusAnchor: (y: CGFloat, column: CGRect)? = {
                 guard item.isFocusSession, let dayIndex = displayedDayIndex[id],
                       days.indices.contains(dayIndex), columnFrames.indices.contains(dayIndex) else { return nil }
@@ -190,7 +246,7 @@ extension TimelineCanvasView {
                               width: size, height: size)
             }
             let dirtyCard = rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset)
-            guard dirtyCard.intersects(dirtyRect) || startMarker?.intersects(dirtyRect) == true else { continue }
+            guard dirtyCard.intersects(dirtyRect) || startMarker?.intersects(dirtyRect) == true else { return }
             NSGraphicsContext.current?.cgContext.saveGState()
             NSGraphicsContext.current?.cgContext.setAlpha(alpha)
             defer { NSGraphicsContext.current?.cgContext.restoreGState() }
@@ -225,7 +281,7 @@ extension TimelineCanvasView {
                                              showsStart: focusAnchor != nil) {
                     MarginTheme.drawGlyphCentered(label.text, attributes: attrs, centerX: rect.midX, centerY: rect.midY)
                 }
-                continue
+                return
             }
             if item.isFocusSession && !TimelineLayout.showsFocusCardText(rect) {
                 // A tiny but clickable mark instead of trying to fit a label
@@ -233,7 +289,7 @@ extension TimelineCanvasView {
                 accent.setFill()
                 let radius = min(1.5, rect.width / 2, rect.height / 2)
                 NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-                continue
+                return
             }
             let isPreview: Bool
             if case .timeBlock(let block) = item {

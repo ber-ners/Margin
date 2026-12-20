@@ -162,4 +162,45 @@ enum MarginMotion {
         guard from.count == to.count else { return to }
         return zip(from, to).map { lerp($0, $1, progress) }
     }
+
+    // MARK: - Staggered Reveal
+
+    static let staggerStepDelay: TimeInterval = 0.03
+    static let staggerMaxTotalDelay: TimeInterval = 0.12
+    static let staggerMaxOffsetY: CGFloat = 4
+
+    /// Computes a bounded staggered reveal fraction (`0...1`) for item `index`
+    /// out of `count`. Adjacent items trail by `stepDelay`, capped so the last
+    /// item never starts later than `maxTotalDelay`.
+    static func staggeredFraction(
+        progress: CGFloat,
+        index: Int,
+        count: Int,
+        totalDuration: TimeInterval = disclosure.duration,
+        stepDelay: TimeInterval = staggerStepDelay,
+        maxTotalDelay: TimeInterval = staggerMaxTotalDelay,
+        reduceMotion: Bool = reduceMotionEnabled
+    ) -> CGFloat {
+        let clamped = min(1, max(0, progress))
+        if reduceMotion || count <= 1 || totalDuration <= 0 {
+            return clamped
+        }
+        let maxIndex = max(1, count - 1)
+        let effectiveStep = min(stepDelay, maxTotalDelay / TimeInterval(maxIndex))
+        let totalSpread = min(maxTotalDelay, effectiveStep * TimeInterval(maxIndex))
+        let startFraction = CGFloat((effectiveStep * TimeInterval(max(0, min(index, maxIndex)))) / totalDuration)
+        let span = max(0.001, 1 - CGFloat(totalSpread / totalDuration))
+        return min(1, max(0, (clamped - startFraction) / span))
+    }
+
+    /// Vertical settle offset in points for a staggered item (`maxOffsetY` -> `0`).
+    static func staggeredOffsetY(
+        fraction: CGFloat,
+        maxOffsetY: CGFloat = staggerMaxOffsetY,
+        reduceMotion: Bool = reduceMotionEnabled
+    ) -> CGFloat {
+        if reduceMotion { return 0 }
+        let clamped = min(1, max(0, fraction))
+        return maxOffsetY * (1 - clamped)
+    }
 }

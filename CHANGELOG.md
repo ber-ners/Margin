@@ -60,6 +60,11 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Changed
 
+- Add native circular-reveal transitions when switching Appearance mode or Workspace background style (Glass / Solid), expanding from the clicked control in Settings and from center in the visible Workspace window while honoring Reduce Motion.
+- Add a restrained hover spotlight and subtle 3D tilt to Workspace timeline cards (up to 3.2°) and the Edge Dock's featured Up Next event card (up to 2.8°), disabled under Reduce Motion.
+- Enhance dark glass Edge Dock panel silhouettes and Settings cards with a delicate 1px top-edge specular rim highlight while keeping light mode clean and adding no extra blur layers.
+- Stagger task session rows with a bounded delay (30ms step, 120ms max) and subtle 4pt vertical settle during sidebar disclosure, preserving interruptible reversals and Reduce Motion.
+- Unify onboarding onto the single 5-step real-action Workspace guide (removing the unused legacy 9-step overlay tour and timers), refresh the Settings Guide page with numbered step badges, hairline dividers, a 2×2 recording-entry grid and system accent styling, and align the inline Workspace cue card with 5-dot progress and top-edge rim highlights.
 - Package DMGs with a standard drag-to-install layout (Margin.app beside an Applications shortcut) and document that every public build is not notarized, with explicit System Settings first-launch instructions.
 - Replace the Margin app icon (`AppIcon.appiconset`, `AppIcon.icns`, and `resources/app-icon.png`) with the translucent folded-ribbon M icon.
 - Split Workspace and Edge Dock translucency into independent frosted glass blur (`workspace_glass_blur`, `edge_dock_glass_blur`) and tint opacity (`workspace_glass_opacity`, `edge_dock_glass_opacity`) sliders in Appearance and Edge Dock preferences.

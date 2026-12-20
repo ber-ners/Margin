@@ -403,13 +403,21 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
     }
 }
 
-private func replaceHoverTrackingArea(in view: NSView, existing: inout NSTrackingArea?) {
+private func replaceHoverTrackingArea(
+    in view: NSView,
+    existing: inout NSTrackingArea?,
+    trackMouseMoved: Bool = false
+) {
     if let existing {
         view.removeTrackingArea(existing)
     }
+    var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect]
+    if trackMouseMoved {
+        options.insert(.mouseMoved)
+    }
     let area = NSTrackingArea(
         rect: view.bounds,
-        options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+        options: options,
         owner: view,
         userInfo: nil
     )
@@ -531,13 +539,20 @@ private final class UpNextCardView: EdgeDockFlippedView {
     private var trackingArea: NSTrackingArea?
     private var isDark = false
     private var accentColor: NSColor = .systemOrange
+    private lazy var hoverTiltLight = HoverTiltLightController(view: self, cornerRadius: 10)
     private var isHovering = false {
         didSet { applyHighlight() }
+    }
+
+    override func layout() {
+        super.layout()
+        hoverTiltLight.updateLayout()
     }
 
     func applyAppearance(isDark: Bool, accentColor: NSColor) {
         self.isDark = isDark
         self.accentColor = accentColor
+        hoverTiltLight.updateAppearance(isDark: isDark)
         applyHighlight()
     }
 
@@ -549,14 +564,17 @@ private final class UpNextCardView: EdgeDockFlippedView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        replaceHoverTrackingArea(in: self, existing: &trackingArea)
+        replaceHoverTrackingArea(in: self, existing: &trackingArea, trackMouseMoved: true)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil, isHovering {
-            isHovering = false
-            NSCursor.arrow.set()
+        if newWindow == nil {
+            hoverTiltLight.reset(animated: false)
+            if isHovering {
+                isHovering = false
+                NSCursor.arrow.set()
+            }
         }
     }
 
@@ -573,17 +591,27 @@ private final class UpNextCardView: EdgeDockFlippedView {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         isHovering = true
+        hoverTiltLight.updateHover(locationInWindow: event.locationInWindow)
         NSCursor.pointingHand.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        if isHovering {
+            hoverTiltLight.updateHover(locationInWindow: event.locationInWindow)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         isHovering = false
+        hoverTiltLight.reset(animated: true)
         NSCursor.arrow.set()
     }
 
     override func mouseDown(with event: NSEvent) {
         isHovering = false
+        hoverTiltLight.reset(animated: false)
         NSCursor.arrow.set()
         onPress?()
     }

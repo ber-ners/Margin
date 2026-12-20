@@ -125,6 +125,7 @@ final class TimelineCanvasView: NSView {
     // Clustering depends on time, not width. During a morph only project the
     // cached lane assignments onto the same columns used by the header.
     func interpolateColumns(_ weights: [CGFloat]) {
+        clearHoverCardTilt()
         columnWeights = weights
         let columns = TimelineLayout.dayColumnFrames(canvasWidth: bounds.width, weights: weights)
         for (key, entry) in placements where columns.indices.contains(entry.dayIndex) {
@@ -137,6 +138,7 @@ final class TimelineCanvasView: NSView {
 
     var listColors: [UUID: NSColor] = [:] {
         didSet {
+            clearHoverCardTilt()
             needsDisplay = true
         }
     }
@@ -161,6 +163,7 @@ final class TimelineCanvasView: NSView {
     var linkedTaskID: UUID? {
         didSet {
             guard oldValue != linkedTaskID else { return }
+            clearHoverCardTilt()
             let start = linkedStrength
             let target = linkedTaskID
             motionRunner.run("task.selection", timing: MarginMotion.selection, update: { [weak self] t in
@@ -175,12 +178,13 @@ final class TimelineCanvasView: NSView {
 
     /// Paint-only resize affordance: never intercepts the timeline's drag.
     var guideResizeItemID: String? {
-        didSet { if oldValue != guideResizeItemID { needsDisplay = true } }
+        didSet { if oldValue != guideResizeItemID { clearHoverCardTilt(); needsDisplay = true } }
     }
 
     var selectedItemId: String? {
         didSet {
             guard selectedItemId != oldValue else { return }
+            clearHoverCardTilt()
             let start = selectionStrength
             let selected = selectedItemId
             motionRunner.run("selection", timing: MarginMotion.selection, update: { [weak self] t in
@@ -198,17 +202,17 @@ final class TimelineCanvasView: NSView {
 
     /// Transient horizontal offset and alpha used by date navigation.
     var contentOffsetX: CGFloat = 0 {
-        didSet { if oldValue != contentOffsetX { needsDisplay = true } }
+        didSet { if oldValue != contentOffsetX { clearHoverCardTilt(); needsDisplay = true } }
     }
     var contentAlpha: CGFloat = 1 {
-        didSet { if oldValue != contentAlpha { needsDisplay = true } }
+        didSet { if oldValue != contentAlpha { clearHoverCardTilt(); needsDisplay = true } }
     }
     var settling: Set<String> = []
     var lift: CGFloat = 0
     var timeLineHighlight: CGFloat = 0
 
     var workspaceAppearance: WorkspaceAppearance = .glass {
-        didSet { needsDisplay = true }
+        didSet { clearHoverCardTilt(); needsDisplay = true }
     }
     var calendar: Calendar = .current {
         didSet {
@@ -262,6 +266,13 @@ final class TimelineCanvasView: NSView {
         didSet { if oldValue != sidebarDragID { needsDisplay = true } }
     }
     var hoveredItemId: String?
+    var hoverCardLayer: CALayer?
+    var hoverSpotlightLayer: CAGradientLayer?
+    var hoverCardActiveKey: String?
+    var hoverCardRect: CGRect = .zero
+    var hoverCardIsResetting = false
+    var hoverCardIsDark = false
+    var hoverCardGeneration = 0
     var dragPreview: WorkspaceCalendarItem? {
         didSet {
             if oldValue != dragPreview { relayout(immediate: sidebarDragID != nil) }
@@ -312,11 +323,20 @@ final class TimelineCanvasView: NSView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil, sidebarDragID != nil { cancelOperation(nil) }
+        if newWindow == nil {
+            clearHoverCardTilt()
+            if sidebarDragID != nil { cancelOperation(nil) }
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        clearHoverCardTilt()
+    }
+
     override func viewDidHide() {
+        clearHoverCardTilt()
         if sidebarDragID != nil { cancelOperation(nil) }
         super.viewDidHide()
         currentTimeRefreshTimer?.invalidate()
@@ -367,6 +387,9 @@ final class TimelineCanvasView: NSView {
         // The live clock is near the actual start; at long durations the
         // moving now-line no longer invalidates that part of its card.
         for (id, item) in renderedItems where item.isActiveFocus {
+            if id == hoverCardActiveKey {
+                clearHoverCardTilt()
+            }
             if let frame = displayedFrames[id] {
                 setNeedsDisplay(frame.offsetBy(dx: contentOffsetX, dy: 0))
             }
@@ -407,6 +430,7 @@ final class TimelineCanvasView: NSView {
     }
 
     func relayout(immediate: Bool) {
+        clearHoverCardTilt()
         var projected = items
         if let dragPreview {
             projected.removeAll { $0.id == dragPreview.id }

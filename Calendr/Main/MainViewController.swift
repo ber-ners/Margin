@@ -728,6 +728,10 @@ class MainViewController: NSViewController {
             autoUpdater: autoUpdater,
             agentIntegration: agentIntegration,
             onboarding: onboardingWiring,
+            additionalRevealWindows: { [weak self] in
+                guard let window = self?.workspaceWindowController.window, window.isVisible else { return [] }
+                return [window]
+            },
             onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
@@ -740,7 +744,7 @@ class MainViewController: NSViewController {
         settingsWindowController?.dismissForWorkspaceGuide()
         // The Settings button has finished tracking its click and AppKit has
         // processed the window's order-out before focus moves to Workspace.
-        DispatchQueue.main.async { [weak wiring] in wiring?.start(.full) }
+        DispatchQueue.main.async { [weak wiring] in wiring?.start() }
     }
 
     @objc func terminate() {
@@ -882,10 +886,6 @@ class MainViewController: NSViewController {
             menu.show(in: statusBarButton)
         }
         .disposed(by: disposeBag)
-
-        clickHandler.leftClick
-            .subscribe(onNext: { [weak self] in self?.onboarding?.statusItemWasClicked() })
-            .disposed(by: disposeBag)
 
         clickHandler.add(to: statusBarButton)
 
@@ -1354,20 +1354,10 @@ extension MainViewController {
         isOnboardingWired = true
         onboarding = wiring
 
-        // Menu bar icon is the first real target.
-        if let button = mainStatusItem.button {
-            wiring.setStatusItemButton(button)
-        }
-
         // Workspace window + its real controls.
         let workspace = workspaceWindowController
         workspace.onWorkspaceStarterHidden = { [weak wiring] in wiring?.workspaceDidHide() }
-        wiring.setWorkspaceWindow(workspace.window)
-        wiring.setTaskInputView(workspace.onboardingTaskInputView)
-        wiring.setTimelineView(workspace.onboardingTimelineView)
-        wiring.setTimeAnalyticsView(workspace.onboardingAnalyticsView)
-        workspace.onAnalyticsVisibilityChanged = { [weak wiring, weak workspace] visible in
-            wiring?.setTimeAnalyticsView(visible ? workspace?.onboardingAnalyticsView : nil)
+        workspace.onAnalyticsVisibilityChanged = { [weak wiring] visible in
             if visible { wiring?.timeAnalyticsDidOpen() }
         }
 
@@ -1403,19 +1393,14 @@ extension MainViewController {
         wiring.workspaceStarterBlockExists = { [weak workspace] id in
             workspace?.viewModel.hasWorkspaceGuideBlock(id) ?? true
         }
-        wiring.openWorkspaceGuideTarget = { [weak workspace] target in workspace?.showGuideTarget(target) }
     }
 }
 
 extension MainViewController: PopoverDelegate {
 
-    func popoverDidShow() {
-        onboarding?.popoverDidShow(view)
-    }
+    func popoverDidShow() {}
 
-    func popoverDidClose() {
-        onboarding?.popoverDidHide()
-    }
+    func popoverDidClose() {}
 }
 
 private extension NSMenu {

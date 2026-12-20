@@ -111,6 +111,25 @@ enum MarginTheme {
         }
     }
 
+    /// Subtle top-to-bottom specular rim colors for 1px card highlights.
+    /// Crisp cool-white top facet tapering smoothly in dark mode; restrained
+    /// and clean in light mode to avoid blown-out white edges.
+    static func cardRimColors(isDark: Bool, isHovered: Bool = false) -> (top: NSColor, mid: NSColor, bottom: NSColor) {
+        if isDark {
+            return (
+                top: NSColor(srgbRed: 240 / 255, green: 246 / 255, blue: 252 / 255, alpha: isHovered ? 0.28 : 0.20),
+                mid: NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: isHovered ? 0.08 : 0.05),
+                bottom: NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: 0.0)
+            )
+        } else {
+            return (
+                top: NSColor.white.withAlphaComponent(isHovered ? 0.50 : 0.34),
+                mid: NSColor.white.withAlphaComponent(isHovered ? 0.12 : 0.06),
+                bottom: NSColor.white.withAlphaComponent(0.0)
+            )
+        }
+    }
+
     static func gridLineColor(isDark: Bool, major: Bool) -> NSColor {
         if isDark {
             return NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: major ? 0.12 : 0.05)

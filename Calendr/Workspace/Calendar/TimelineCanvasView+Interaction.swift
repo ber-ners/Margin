@@ -36,26 +36,32 @@ extension TimelineCanvasView {
     }
 
     func hitTestItem(at point: NSPoint) -> TimelinePositionedItem? {
+        hitTestEntry(at: point)?.entry
+    }
+
+    private func hitTestEntry(at point: NSPoint) -> (key: String, entry: TimelinePositionedItem)? {
         for id in renderOrder.reversed() {
             guard let item = renderedItems[id],
                   destination[id] != nil, (displayedAlpha[id] ?? 0) > 0.01,
                   point.x >= TimelineLayout.rulerWidth,
                   let frame = displayedFrames[id]?.offsetBy(dx: contentOffsetX, dy: 0),
                   TimelineLayout.canDrawCard(frame), frame.contains(point) else { continue }
-            return TimelinePositionedItem(
+            let entry = TimelinePositionedItem(
                 item: item,
                 dayIndex: displayedDayIndex[id] ?? 0,
                 columnIndex: 0,
                 columnCount: 1,
                 frame: frame
             )
+            return (id, entry)
         }
         return nil
     }
 
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
-        let hit = hitTestItem(at: pt)
+        let hitResult = hitTestEntry(at: pt)
+        let hit = hitResult?.entry
         if hoveredItemId != hit?.item.id {
             hoveredItemId = hit?.item.id
             toolTip = hit.map {
@@ -77,6 +83,30 @@ extension TimelineCanvasView {
             needsDisplay = true
         }
 
+        let isAnimatingCanvas: Bool
+        if case .none = gesture {
+            isAnimatingCanvas = isMorphing
+                || motionRunner.isAnimating(reflowKey)
+                || motionRunner.isAnimating("selection")
+                || motionRunner.isAnimating("task.selection")
+                || motionRunner.isAnimating("settle")
+        } else {
+            isAnimatingCanvas = true
+        }
+
+        if let hitResult,
+           !MarginMotion.reduceMotionEnabled,
+           !isAnimatingCanvas,
+           hitResult.entry.frame.height >= 18,
+           hitResult.entry.frame.width >= 24,
+           (!hitResult.entry.item.isFocusSession || TimelineLayout.showsFocusCardText(hitResult.entry.frame)) {
+            updateHoverCardTilt(key: hitResult.key, rect: hitResult.entry.frame, pointer: pt)
+        } else if hitResult == nil {
+            resetHoverCardTilt(animated: true)
+        } else {
+            clearHoverCardTilt()
+        }
+
         if let hit {
             if hit.item.isFocusSession {
                 NSCursor.pointingHand.set()
@@ -96,7 +126,200 @@ extension TimelineCanvasView {
             toolTip = nil
             needsDisplay = true
         }
+        resetHoverCardTilt(animated: true)
         NSCursor.arrow.set()
+    }
+
+    private func ensureHoverCardLayers() -> (card: CALayer, spotlight: CAGradientLayer)? {
+        if let card = hoverCardLayer, let spotlight = hoverSpotlightLayer {
+            return (card, spotlight)
+        }
+        guard let rootLayer = layer else { return nil }
+        let card = CALayer()
+        card.isHidden = true
+        card.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        card.contentsGravity = .resize
+        card.zPosition = 20
+
+        let spotlight = CAGradientLayer()
+        spotlight.type = .radial
+        spotlight.isGeometryFlipped = true
+        spotlight.cornerRadius = 5
+        spotlight.masksToBounds = true
+        spotlight.opacity = 0
+        spotlight.zPosition = 1
+        card.addSublayer(spotlight)
+
+        rootLayer.addSublayer(card)
+        hoverCardLayer = card
+        hoverSpotlightLayer = spotlight
+        return (card, spotlight)
+    }
+
+    private func updateHoverCardTilt(key: String, rect: CGRect, pointer: NSPoint) {
+        guard let (card, spotlight) = ensureHoverCardLayers() else { return }
+        let isDark = MarginTheme.isDark(effectiveAppearance)
+        let unshiftedRect = rect.offsetBy(dx: -contentOffsetX, dy: 0)
+        let needsSnapshot = hoverCardActiveKey != key
+            || hoverCardRect != rect
+            || hoverCardIsResetting
+            || hoverCardIsDark != isDark
+            || card.isHidden
+
+        if needsSnapshot {
+            guard let snapshot = renderHoverCardImage(id: key, rect: unshiftedRect) else {
+                clearHoverCardTilt()
+                return
+            }
+            hoverCardGeneration += 1
+            let paddedRect = rect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset)
+            let scale = max(1, window?.backingScaleFactor ?? 2)
+            let alpha = HoverTiltGeometry.spotlightAlpha(isDark: isDark, boosted: true)
+            let cornerRadius: CGFloat = (renderedItems[key]?.isFocusSession == true && (rect.height < 22 || rect.width < 48))
+                ? min(7, rect.height / 2, rect.width / 2)
+                : 5
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            card.removeAnimation(forKey: "hoverTilt")
+            spotlight.removeAnimation(forKey: "spotlightOpacity")
+            card.frame = paddedRect
+            card.contents = snapshot
+            card.contentsScale = scale
+            card.isHidden = false
+
+            spotlight.frame = CGRect(
+                x: Self.drawingOutset,
+                y: Self.drawingOutset,
+                width: rect.width,
+                height: rect.height
+            )
+            spotlight.cornerRadius = cornerRadius
+            spotlight.colors = [
+                NSColor.white.withAlphaComponent(alpha).cgColor,
+                NSColor.white.withAlphaComponent(0).cgColor
+            ]
+            spotlight.locations = [0.0, 1.0]
+            CATransaction.commit()
+
+            hoverCardActiveKey = key
+            hoverCardRect = rect
+            hoverCardIsDark = isDark
+            hoverCardIsResetting = false
+            setNeedsDisplay(paddedRect)
+        }
+
+        let paddedSize = CGSize(
+            width: rect.width + Self.drawingOutset * 2,
+            height: rect.height + Self.drawingOutset * 2
+        )
+        let normalized = HoverTiltGeometry.normalizedOffset(for: pointer, in: rect)
+        let angles = HoverTiltGeometry.rotationAngles(
+            normalized: normalized,
+            maxAngleDegrees: 3.2,
+            isFlipped: true
+        )
+        let transform = HoverTiltGeometry.tiltTransform(
+            size: paddedSize,
+            anchorPoint: card.anchorPoint,
+            pitchX: angles.pitchX,
+            yawY: angles.yawY,
+            perspective: 520
+        )
+
+        let unitX = max(0, min(1, (pointer.x - rect.minX) / max(1, rect.width)))
+        let unitY = max(0, min(1, (pointer.y - rect.minY) / max(1, rect.height)))
+        let spotRadius: CGFloat = 0.72
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spotlight.startPoint = CGPoint(x: unitX, y: unitY)
+        spotlight.endPoint = CGPoint(x: unitX + spotRadius, y: unitY + spotRadius)
+
+        if needsSnapshot {
+            spotlight.opacity = 1
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = 0
+            opacityAnim.toValue = 1
+            opacityAnim.duration = MarginMotion.hover.duration
+            opacityAnim.timingFunction = MarginMotion.hover.mediaTiming
+            spotlight.add(opacityAnim, forKey: "spotlightOpacity")
+        }
+
+        let fromTransform = card.presentation()?.transform ?? card.transform
+        card.transform = transform
+        let tiltAnim = CABasicAnimation(keyPath: "transform")
+        tiltAnim.fromValue = fromTransform
+        tiltAnim.toValue = transform
+        tiltAnim.duration = MarginMotion.hover.duration
+        tiltAnim.timingFunction = MarginMotion.hover.mediaTiming
+        card.add(tiltAnim, forKey: "hoverTilt")
+        CATransaction.commit()
+    }
+
+    func resetHoverCardTilt(animated: Bool) {
+        guard let card = hoverCardLayer,
+              let spotlight = hoverSpotlightLayer,
+              hoverCardActiveKey != nil,
+              !card.isHidden
+        else { return }
+
+        guard animated, MarginMotion.canAnimate(in: self), !hoverCardIsResetting else {
+            clearHoverCardTilt()
+            return
+        }
+
+        hoverCardIsResetting = true
+        hoverCardGeneration += 1
+        let generation = hoverCardGeneration
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.hoverCardGeneration == generation else { return }
+            self.clearHoverCardTilt()
+        }
+
+        let fromTransform = card.presentation()?.transform ?? card.transform
+        card.transform = CATransform3DIdentity
+        let tiltAnim = CABasicAnimation(keyPath: "transform")
+        tiltAnim.fromValue = fromTransform
+        tiltAnim.toValue = CATransform3DIdentity
+        tiltAnim.duration = MarginMotion.hover.duration
+        tiltAnim.timingFunction = MarginMotion.hover.mediaTiming
+        card.add(tiltAnim, forKey: "hoverTilt")
+
+        let fromOpacity = spotlight.presentation()?.opacity ?? spotlight.opacity
+        spotlight.opacity = 0
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = fromOpacity
+        opacityAnim.toValue = 0
+        opacityAnim.duration = MarginMotion.hover.duration
+        opacityAnim.timingFunction = MarginMotion.hover.mediaTiming
+        spotlight.add(opacityAnim, forKey: "spotlightOpacity")
+        CATransaction.commit()
+    }
+
+    func clearHoverCardTilt() {
+        let dirty = hoverCardActiveKey != nil ? hoverCardRect.insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset) : .zero
+        hoverCardGeneration += 1
+        hoverCardActiveKey = nil
+        hoverCardRect = .zero
+        hoverCardIsResetting = false
+        if let card = hoverCardLayer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            card.removeAllAnimations()
+            card.transform = CATransform3DIdentity
+            card.contents = nil
+            card.isHidden = true
+            hoverSpotlightLayer?.removeAllAnimations()
+            hoverSpotlightLayer?.opacity = 0
+            CATransaction.commit()
+        }
+        if !dirty.isEmpty {
+            setNeedsDisplay(dirty)
+        }
     }
 
     private func resizeGesture(for hit: TimelinePositionedItem, at point: NSPoint) -> GestureMode? {
@@ -113,6 +336,7 @@ extension TimelineCanvasView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        clearHoverCardTilt()
         let pt = convert(event.locationInWindow, from: nil)
         window?.makeFirstResponder(self)
 
@@ -283,6 +507,7 @@ extension TimelineCanvasView {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        clearHoverCardTilt()
         clearSidebarPreview()
         gesture = .none
         copyPreviewId = nil

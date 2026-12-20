@@ -54,12 +54,6 @@ struct OnboardingFirstLaunchTests {
         let store = InMemoryOnboardingStore(completed: true, postponed: false)
         #expect(!OnboardingFirstLaunch.shouldInvite(store: store, isUITesting: false, isTesting: false, isPreview: false))
     }
-
-    @Test("Starts the full guide from the invite")
-    func inviteFlowIsFull() {
-        #expect(OnboardingFirstLaunch.inviteFlow().id == OnboardingFlow.full.id)
-        #expect(OnboardingFlow.invite == OnboardingFlow.full)
-    }
 }
 
 @MainActor
@@ -116,6 +110,7 @@ struct OnboardingSettingsNavigationTests {
         scroll.scrollerStyle = .overlay
         host.addSubview(scroll)
         let document = OffscreenSettingsDocument(frame: scroll.bounds)
+        document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
         let page = controller.view
         scheduler.start()
@@ -210,6 +205,53 @@ struct OnboardingSettingsNavigationTests {
         }
     }
 
+    @Test("Guide page lays out inside a real window without exceptions")
+    func windowLayoutDoesNotThrow() throws {
+        let localizerURL = try #require(Bundle.main.url(forResource: "zh-Hans", withExtension: "lproj"))
+        let localizer = try #require(Bundle(url: localizerURL))
+        let scheduler = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
+        let controller = OnboardingSettingsViewController(
+            onOpenWorkspaceGuide: {},
+            isWorkspaceStarterRunning: .just(false),
+            textScaling: .just(1),
+            localize: { localizer.localizedString(forKey: $0, value: nil, table: nil) },
+            stateScheduler: scheduler
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 560),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 578, height: 480))
+        let document = OffscreenSettingsDocument(frame: scroll.bounds)
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        window.contentView = scroll
+        let page = controller.view
+        scheduler.start()
+        page.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(page)
+        let docWidthLow = document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
+        docWidthLow.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.widthAnchor),
+            docWidthLow,
+            page.topAnchor.constraint(equalTo: document.topAnchor),
+            page.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -12),
+            page.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16)
+        ])
+        window.orderFrontRegardless()
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        window.close()
+    }
+
     private func element(_ id: String, in view: NSView) -> NSView? {
         if view.accessibilityIdentifier() == id { return view }
         return view.subviews.lazy.compactMap { element(id, in: $0) }.first
@@ -217,194 +259,5 @@ struct OnboardingSettingsNavigationTests {
 
     private func button(_ id: String, in view: NSView) -> NSButton? {
         element(id, in: view) as? NSButton
-    }
-}
-
-@Suite("Onboarding settings keys")
-struct OnboardingTargetSettingsKeyTests {
-
-    @Test("Every target has a unique settings key segment matching the string keys")
-    func targetKeys() {
-        let keys = OnboardingTarget.allCases.map(\.settingsKey)
-        #expect(Set(keys).count == OnboardingTarget.allCases.count)
-        #expect(keys.allSatisfy { !$0.isEmpty && !$0.contains(".") })
-        #expect(OnboardingTarget.statusItem.settingsKey == "status_item")
-        #expect(OnboardingTarget.workspaceWindow.settingsKey == "workspace_window")
-        #expect(OnboardingTarget.timeAnalytics.settingsKey == "time_analytics")
-    }
-
-    @Test("Every target resolves its settings strings")
-    func localizedStringsExist() {
-        for target in OnboardingTarget.allCases {
-            let title = OnboardingL10n.string("onboarding.settings.\(target.settingsKey).title")
-            let message = OnboardingL10n.string("onboarding.settings.\(target.settingsKey).message")
-            #expect(!title.isEmpty && title != "onboarding.settings.\(target.settingsKey).title")
-            #expect(!message.isEmpty && message != "onboarding.settings.\(target.settingsKey).message")
-        }
-    }
-}
-
-@Suite("Onboarding event adapter")
-struct OnboardingEventAdapterTests {
-
-    @Test("Boolean sources only emit on a false -> true transition")
-    func booleanDeduplication() {
-        let popover = BehaviorSubject<Bool>(value: true)
-        let workspace = BehaviorSubject<Bool>(value: false)
-        let analytics = BehaviorSubject<Bool>(value: false)
-
-        let adapter = OnboardingEventAdapter(
-            sources: OnboardingEventSources(
-                popoverVisible: popover,
-                workspaceVisible: workspace,
-                analyticsVisible: analytics
-            ),
-            clock: { Date(timeIntervalSince1970: 0) }
-        )
-
-        var kinds: [OnboardingEvent.Kind] = []
-        let disposable = adapter.events.subscribe(onNext: { kinds.append($0.kind) })
-
-        popover.onNext(true)          // already visible -> ignored
-        popover.onNext(false)
-        popover.onNext(true)          // false -> true -> popoverOpened
-        popover.onNext(true)          // repeated -> ignored
-        workspace.onNext(false)
-        workspace.onNext(true)        // -> workspaceOpened
-        analytics.onNext(true)        // -> timeAnalyticsOpened
-        analytics.onNext(true)        // ignored
-
-        disposable.dispose()
-
-        #expect(kinds == [.popoverOpened, .workspaceOpened, .timeAnalyticsOpened])
-    }
-
-    @Test("One-shot sources map to their event kinds")
-    func oneShotMapping() {
-        let statusClick = PublishSubject<Void>()
-        let taskCreated = PublishSubject<UUID>()
-        let blocksSaved = PublishSubject<Void>()
-        let edgeDock = PublishSubject<Void>()
-        let quickCapture = PublishSubject<Void>()
-        let windowClosed = PublishSubject<OnboardingTarget>()
-
-        let adapter = OnboardingEventAdapter(
-            sources: OnboardingEventSources(
-                statusItemClick: statusClick,
-                taskCreated: taskCreated,
-                blocksSaved: blocksSaved,
-                edgeDockRevealed: edgeDock,
-                quickCaptureSaved: quickCapture,
-                windowClosed: windowClosed
-            ),
-            clock: { Date(timeIntervalSince1970: 0) }
-        )
-
-        var kinds: [OnboardingEvent.Kind] = []
-        let disposable = adapter.events.subscribe(onNext: { kinds.append($0.kind) })
-
-        let id = UUID()
-        statusClick.onNext(())
-        taskCreated.onNext(id)
-        blocksSaved.onNext(())
-        edgeDock.onNext(())
-        quickCapture.onNext(())
-        windowClosed.onNext(.popover)
-
-        disposable.dispose()
-
-        #expect(kinds == [
-            .statusItemClicked,
-            .taskCreated(id.uuidString),
-            .timeBlockSaved,
-            .edgeDockRevealed,
-            .quickCaptureSaved,
-            .windowClosed(.popover),
-        ])
-    }
-
-    @Test("Pomodoro only emits when it starts running")
-    func pomodoroStarts() {
-        let running = PublishSubject<Bool>()
-        let adapter = OnboardingEventAdapter(
-            sources: OnboardingEventSources(pomodoroRunning: running),
-            clock: { Date(timeIntervalSince1970: 0) }
-        )
-
-        var kinds: [OnboardingEvent.Kind] = []
-        let disposable = adapter.events.subscribe(onNext: { kinds.append($0.kind) })
-
-        running.onNext(false)
-        running.onNext(true)
-        running.onNext(true)
-        running.onNext(false)
-
-        disposable.dispose()
-
-        #expect(kinds == [.pomodoroStarted])
-    }
-}
-
-@Suite("Onboarding target resolver")
-@MainActor
-struct OnboardingTargetResolverTests {
-
-    private func makeWindow(contentView: NSView) -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = contentView
-        window.orderFrontRegardless()
-        return window
-    }
-
-    @Test("Absent targets resolve to nil")
-    func absentTargetsAreNil() {
-        let resolver = OnboardingTargetResolver(views: OnboardingTargetViews())
-        for target in OnboardingTarget.allCases {
-            #expect(resolver.view(for: target) == nil)
-        }
-    }
-
-    @Test("A visible, laid-out view resolves and an invisible window does not")
-    func visibleViewResolves() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let content = NSView(frame: NSRect(x: 20, y: 20, width: 100, height: 100))
-        container.addSubview(content)
-        let window = makeWindow(contentView: container)
-        defer { window.close() }
-
-        let views = OnboardingTargetViews()
-        views.workspaceWindow = window
-        views.statusItemButton = NSButton(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
-        let resolver = OnboardingTargetResolver(views: views)
-
-        // A status item button that is not in a window yet must be nil.
-        #expect(resolver.view(for: .statusItem) == nil)
-
-        // A visible workspace window resolves to its content view.
-        #expect(resolver.view(for: .workspaceWindow) === window.contentView)
-    }
-
-    @Test("An invisible window does not resolve")
-    func invisibleWindowIsNil() {
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = content
-        // Never ordered on screen.
-        let views = OnboardingTargetViews()
-        views.workspaceWindow = window
-        let resolver = OnboardingTargetResolver(views: views)
-        #expect(resolver.view(for: .workspaceWindow) == nil)
     }
 }

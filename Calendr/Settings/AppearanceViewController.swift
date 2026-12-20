@@ -13,6 +13,9 @@ class AppearanceViewController: NSViewController, SettingsUI {
     private let disposeBag = DisposeBag()
 
     private let viewModel: SettingsViewModel
+    private let additionalRevealWindows: () -> [NSWindow]
+    private var currentAppearanceMode: AppearanceMode?
+    private var currentWorkspaceAppearance: WorkspaceAppearance?
 
     // Transparency
     private let transparencySlider = Slider.make(minValue: 0, maxValue: 5, numberOfTickMarks: 6)
@@ -35,9 +38,13 @@ class AppearanceViewController: NSViewController, SettingsUI {
     private let calendarScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
     private let calendarTextScalingSlider = Slider.make(minValue: 1, maxValue: 1.6, numberOfTickMarks: 13)
 
-    init(viewModel: SettingsViewModel) {
+    init(
+        viewModel: SettingsViewModel,
+        additionalRevealWindows: @escaping () -> [NSWindow] = { [] }
+    ) {
 
         self.viewModel = viewModel
+        self.additionalRevealWindows = additionalRevealWindows
 
         super.init(nibName: nil, bundle: nil)
 
@@ -74,11 +81,21 @@ class AppearanceViewController: NSViewController, SettingsUI {
             button.setButtonType(.pushOnPushOff)
             btnStack.addArrangedSubview(button)
 
-            button.rx.tap.map(mode)
-                .bind(to: viewModel.appearanceModeObserver)
+            button.rx.tap
+                .bind { [weak self, weak button] in
+                    guard let self else { return }
+                    guard self.currentAppearanceMode != mode else {
+                        button?.state = .on
+                        return
+                    }
+                    self.performRevealTransition(from: button) {
+                        self.viewModel.appearanceModeObserver.onNext(mode)
+                    }
+                }
                 .disposed(by: disposeBag)
 
             viewModel.appearanceMode
+                .do(onNext: { [weak self] in self?.currentAppearanceMode = $0 })
                 .map { $0 == mode ? .on : .off }
                 .bind(to: button.rx.state)
                 .disposed(by: disposeBag)
@@ -131,11 +148,21 @@ class AppearanceViewController: NSViewController, SettingsUI {
             button.setButtonType(.pushOnPushOff)
             btnStack.addArrangedSubview(button)
 
-            button.rx.tap.map(mode)
-                .bind(to: viewModel.workspaceAppearanceObserver)
+            button.rx.tap
+                .bind { [weak self, weak button] in
+                    guard let self else { return }
+                    guard self.currentWorkspaceAppearance != mode else {
+                        button?.state = .on
+                        return
+                    }
+                    self.performRevealTransition(from: button) {
+                        self.viewModel.workspaceAppearanceObserver.onNext(mode)
+                    }
+                }
                 .disposed(by: disposeBag)
 
             viewModel.workspaceAppearance
+                .do(onNext: { [weak self] in self?.currentWorkspaceAppearance = $0 })
                 .map { $0 == mode ? .on : .off }
                 .bind(to: button.rx.state)
                 .disposed(by: disposeBag)
@@ -284,6 +311,26 @@ class AppearanceViewController: NSViewController, SettingsUI {
             observer: viewModel.calendarTextScalingObserver
         )
         .disposed(by: disposeBag)
+    }
+
+    private func performRevealTransition(from triggerView: NSView?, applyChange: () -> Void) {
+        var targets: [CircularRevealTransition.Target] = []
+        if let triggerWindow = view.window {
+            let origin: CGPoint?
+            if let triggerView, let contentView = triggerWindow.contentView {
+                origin = contentView.convert(
+                    CGPoint(x: triggerView.bounds.midX, y: triggerView.bounds.midY),
+                    from: triggerView
+                )
+            } else {
+                origin = nil
+            }
+            targets.append(.init(window: triggerWindow, origin: origin))
+        }
+        for extraWindow in additionalRevealWindows() where extraWindow !== view.window && extraWindow.isVisible {
+            targets.append(.init(window: extraWindow, origin: nil))
+        }
+        CircularRevealTransition.perform(targets: targets, timing: MarginMotion.reflow, applyChange: applyChange)
     }
 
     required init?(coder: NSCoder) {

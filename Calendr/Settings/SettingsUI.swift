@@ -21,17 +21,7 @@ extension SettingsUI {
     }
 
     func makeCard(_ content: NSView) -> NSView {
-        let card = AppearanceObservingView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 12
-        card.layer?.borderWidth = 1
-        card.onAppearanceChanged = { [weak card] in
-            guard let card else { return }
-            let dark = MarginTheme.isDark(card.effectiveAppearance)
-            card.layer?.backgroundColor = MarginTheme.sidebarBackground(isDark: dark).cgColor
-            card.layer?.borderColor = MarginTheme.hairlineColor(isDark: dark).cgColor
-        }
-        card.onAppearanceChanged?()
+        let card = CardSurfaceView(cornerRadius: 12)
         card.addSubview(content)
         content.edges(equalTo: card, margins: .init(horizontal: 16, vertical: 14))
         return card
@@ -210,5 +200,75 @@ enum SettingsUISlider {
         slider.controlSize = .small
         slider.refusesFirstResponder = true
         return slider
+    }
+}
+
+/// Settings card surface with a 1px top-edge specular rim highlight layered
+/// strictly inside the card's corner radius. Zero extra visual effect views.
+private final class CardSurfaceView: AppearanceObservingView {
+
+    private let cornerRadius: CGFloat
+    private let rimGradient = CAGradientLayer()
+    private let rimMask = CAShapeLayer()
+
+    init(cornerRadius: CGFloat = 12) {
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.borderWidth = 1
+
+        rimGradient.startPoint = CGPoint(x: 0.5, y: 1.0)
+        rimGradient.endPoint = CGPoint(x: 0.5, y: 0.0)
+        rimGradient.locations = [0.0, 0.35, 1.0]
+        rimGradient.zPosition = 5
+
+        rimMask.fillColor = nil
+        rimMask.strokeColor = NSColor.white.cgColor
+        rimMask.lineWidth = 1
+        rimGradient.mask = rimMask
+        layer?.addSublayer(rimGradient)
+
+        onAppearanceChanged = { [weak self] in
+            self?.applyAppearance()
+        }
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        guard !bounds.isEmpty else { return }
+        let insetRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = CGPath(
+            roundedRect: insetRect,
+            cornerWidth: max(0, cornerRadius - 0.5),
+            cornerHeight: max(0, cornerRadius - 0.5),
+            transform: nil
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rimGradient.frame = bounds
+        rimMask.frame = bounds
+        rimMask.path = path
+        CATransaction.commit()
+    }
+
+    private func applyAppearance() {
+        let dark = MarginTheme.isDark(effectiveAppearance)
+        let rim = MarginTheme.cardRimColors(isDark: dark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = MarginTheme.sidebarBackground(isDark: dark).cgColor
+        layer?.borderColor = MarginTheme.hairlineColor(isDark: dark).cgColor
+        // In non-flipped AppKit layers, y=1 is top and y=0 is bottom.
+        rimGradient.startPoint = isFlipped ? CGPoint(x: 0.5, y: 0.0) : CGPoint(x: 0.5, y: 1.0)
+        rimGradient.endPoint = isFlipped ? CGPoint(x: 0.5, y: 1.0) : CGPoint(x: 0.5, y: 0.0)
+        rimGradient.colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor]
+        CATransaction.commit()
     }
 }

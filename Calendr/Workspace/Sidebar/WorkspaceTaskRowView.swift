@@ -147,13 +147,32 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         CATransaction.setDisableActions(true)
         layer.transform = CATransform3DTranslate(transform, -x, -y, 0)
         CATransaction.commit()
+        let reduceMotion = MarginMotion.reduceMotionEnabled
+        let count = sessionButtons.count
+        let directionY: CGFloat = cardView.isFlipped ? -1 : 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for (index, button) in sessionButtons.enumerated() {
-            let fraction = max(0, min(1, progress * CGFloat(sessionButtons.count) - CGFloat(index)))
+            let fraction = MarginMotion.staggeredFraction(
+                progress: progress,
+                index: index,
+                count: count,
+                totalDuration: MarginMotion.disclosure.duration,
+                reduceMotion: reduceMotion
+            )
+            let offsetY = MarginMotion.staggeredOffsetY(fraction: fraction, reduceMotion: reduceMotion)
+            let transform = offsetY > 0.001
+                ? CATransform3DMakeTranslation(0, offsetY * directionY, 0)
+                : CATransform3DIdentity
+            let check = sessionChecks[index]
             button.alphaValue = fraction
-            sessionChecks[index].alphaValue = fraction
+            check.alphaValue = fraction
             button.isHidden = fraction == 0
-            sessionChecks[index].isHidden = fraction == 0
+            check.isHidden = fraction == 0
+            button.layer?.transform = transform
+            check.layer?.transform = transform
         }
+        CATransaction.commit()
     }
 
     func setSessions(_ blocks: [WorkspaceTimeBlockItem], expandable: Bool, calendar: Calendar) {
@@ -175,6 +194,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         let time = DateFormatter(format: "HH:mm", calendar: calendar)
         for (index, block) in blocks.enumerated() {
             let button = CursorButton(cursor: .pointingHand)
+            button.wantsLayer = true
             let start = date.string(from: block.startDate) + "   " + time.string(from: block.startDate)
             let endDay = calendar.isDate(block.startDate, inSameDayAs: block.endDate) ? "" : date.string(from: block.endDate) + " "
             button.title = start + "–" + endDay + time.string(from: block.endDate)
@@ -196,6 +216,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             sessionButtons.append(button)
 
             let check = CursorButton(cursor: .pointingHand)
+            check.wantsLayer = true
             check.isBordered = false
             check.image = NSImage(systemSymbolName: block.isCompleted ? "checkmark.circle.fill" : "circle",
                                   accessibilityDescription: Strings.workspaceCompleteAccessibility)?
