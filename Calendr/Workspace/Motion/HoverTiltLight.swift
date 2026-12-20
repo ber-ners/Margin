@@ -16,6 +16,14 @@ enum HoverTiltGeometry {
     static let defaultMaxAngleDegrees: CGFloat = 2.8
     static let defaultPerspective: CGFloat = 650
 
+    /// Returns the peak opacity for the radial hover spotlight.
+    static func spotlightAlpha(isDark: Bool, boosted: Bool = false) -> CGFloat {
+        if isDark {
+            return boosted ? 0.14 : 0.08
+        }
+        return boosted ? 0.09 : 0.045
+    }
+
     /// Returns pointer coordinates normalized to `[-1, 1]` relative to `bounds` center.
     static func normalizedOffset(for point: CGPoint, in bounds: CGRect) -> CGPoint {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
@@ -110,7 +118,7 @@ final class HoverTiltLightController {
 
     func updateAppearance(isDark: Bool) {
         self.isDark = isDark
-        let alpha: CGFloat = isDark ? 0.08 : 0.045
+        let alpha = HoverTiltGeometry.spotlightAlpha(isDark: isDark)
         let bright = NSColor.white.withAlphaComponent(alpha).cgColor
         let clear = NSColor.white.withAlphaComponent(0).cgColor
         CATransaction.begin()

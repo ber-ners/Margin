@@ -104,6 +104,9 @@ struct WorkspaceMotionTests {
         let maxRad = maxDeg * .pi / 180
         #expect(abs(angles.pitchX - maxRad) < 0.0001)
         #expect(abs(angles.yawY - maxRad) < 0.0001)
+
+        #expect(HoverTiltGeometry.spotlightAlpha(isDark: true, boosted: true) > HoverTiltGeometry.spotlightAlpha(isDark: true, boosted: false))
+        #expect(HoverTiltGeometry.spotlightAlpha(isDark: true, boosted: true) > HoverTiltGeometry.spotlightAlpha(isDark: false, boosted: true))
     }
 
     @Test func darkGlassCardRimHasCrispTopHighlightAndSoftBottom() {
