@@ -514,7 +514,7 @@ struct EdgeDockViewModelTests {
         wiring.closePomodoroGuideTarget = { closed += 1; boundGuideStart = nil }
         model.onTimeBlocksScheduled = { wiring.timeBlocksWereSaved($0) }
         model.onTimeBlockDurationChanged = { wiring.timeBlockDurationDidChange($0) }
-        wiring.start(.full)
+        wiring.start()
         let task = try #require(model.quickCaptureTask(title: "Tomorrow's task"))
         wiring.taskWasCreated(task)
         let plan = try #require(model.scheduleTask(taskId: task.id, startDate: now.addingTimeInterval(86_400)))

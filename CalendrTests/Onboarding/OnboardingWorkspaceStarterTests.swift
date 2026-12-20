@@ -22,14 +22,14 @@ struct OnboardingWorkspaceStarterTests {
         let unrelated = try provider.tryCreateTask(title: "Unrelated", listId: nil, dueDate: nil)
         wiring.inviteIfFirstLaunch(isUITesting: false, isTesting: false, isPreview: false, isFreshWorkspace: false)
         #expect(opened.isEmpty)
-        wiring.start(.full)
+        wiring.start()
         _ = try #require(model.scheduleTask(taskId: unrelated.id, startDate: date))
         #expect(step == .capture)
 
         let task = try #require(model.quickCaptureTask(title: "My own task"))
         wiring.taskWasCreated(task)
         let schedule = OnboardingWorkspaceStarter.Step.schedule(taskID: task.id, title: task.title)
-        wiring.start(.full)
+        wiring.start()
         #expect(opened == [.capture, schedule])
         #expect(step == schedule)
 
@@ -68,7 +68,7 @@ struct OnboardingWorkspaceStarterTests {
         #expect(step == .focus && panelsClosed == 1 && !store.postponed)
         openCallbacks.first?()
         wiring.workspaceDidShow()
-        wiring.start(.full)
+        wiring.start()
         #expect(step == .focus && opened.last == .focus)
         #expect(wiring.openFocusForWorkspaceGuide())
         wiring.goBackInWorkspaceStarter()
@@ -111,7 +111,7 @@ struct OnboardingWorkspaceStarterTests {
 
         wiring.inviteIfFirstLaunch(isUITesting: false, isTesting: false, isPreview: false, isFreshWorkspace: true)
         #expect(openCount == 1)
-        wiring.start(.full)
+        wiring.start()
         #expect(lastStep == .capture)
         #expect(openCount == 2)
     }
@@ -133,7 +133,7 @@ struct OnboardingWorkspaceStarterTests {
         wiring.workspaceStarterBlockExists = { provider.timeBlock(id: $0) != nil }
         model.onTimeBlocksScheduled = { wiring.timeBlocksWereSaved($0) }
         model.onTimeBlockDurationChanged = { wiring.timeBlockDurationDidChange($0) }
-        wiring.start(.full)
+        wiring.start()
         wiring.goBackInWorkspaceStarter()
         wiring.continueWorkspaceStarterReview()
         #expect(navigated == [.capture])
@@ -184,7 +184,7 @@ struct OnboardingWorkspaceStarterTests {
         wiring.showWorkspaceStarter = { _ in }
         wiring.workspaceStarterBlockExists = { provider.timeBlock(id: $0) != nil }
         model.onTimeBlocksScheduled = { wiring.timeBlocksWereSaved($0) }
-        wiring.start(.full)
+        wiring.start()
         let task = try #require(model.quickCaptureTask(title: "Real task"))
         wiring.taskWasCreated(task)
         let block = try #require(model.scheduleTask(taskId: task.id, startDate: date))
@@ -208,7 +208,7 @@ struct OnboardingWorkspaceStarterTests {
         wiring.workspaceStarterBlockExists = model.hasWorkspaceGuideBlock
         model.onWorkspaceGuideTargetsChanged = { wiring.workspaceStarterTargetsDidChange() }
         model.onTimeBlocksScheduled = { wiring.timeBlocksWereSaved($0) }
-        wiring.start(.full)
+        wiring.start()
         let task = try #require(model.quickCaptureTask(title: "Practice schedule"))
         wiring.taskWasCreated(task)
         let first = try #require(model.scheduleTask(taskId: task.id, startDate: date))

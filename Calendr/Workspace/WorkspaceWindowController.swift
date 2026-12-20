@@ -124,21 +124,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         get { splitViewController.onAnalyticsVisibilityChanged }
         set { splitViewController.onAnalyticsVisibilityChanged = newValue }
     }
-    func showGuideTarget(_ target: OnboardingTarget) {
-        switch target {
-        case .taskInput:
-            splitViewController.splitViewItems.first?.isCollapsed = false
-            showOrFocus()
-        case .timeline:
-            splitViewController.showCalendar()
-            if (try? viewModel.calendarMode.value()) == .month { viewModel.navigate(mode: .week) }
-            showOrFocus()
-        case .timeAnalytics:
-            showAnalytics(period: .week)
-        default:
-            showOrFocus()
-        }
-    }
 
     func showOrFocus() {
         guard let window else { return }

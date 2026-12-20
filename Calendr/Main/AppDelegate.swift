@@ -289,22 +289,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingStore = UserDefaultsOnboardingStore()
         #endif
 
-        let wiring = OnboardingWiring(
-            store: onboardingStore,
-            notificationCenter: NotificationCenter.default,
-            scheduler: MainScheduler.instance
-        )
+        let wiring = OnboardingWiring(store: onboardingStore)
         onboardingWiring = wiring
         viewController.onboardingWiring = wiring
 
-        // Real Edge Dock controls and events.
+        // Real Edge Dock Pomodoro hooks.
         if let edgeDock = edgeDockController {
-            edgeDock.onOnboardingReveal = { [weak wiring] railView in
-                if let railView { wiring?.edgeDockDidReveal(railView) }
-            }
-            edgeDock.onOnboardingQuickCaptureSaved = { [weak wiring] in
-                wiring?.quickCaptureDidSave()
-            }
             edgeDock.onOnboardingPomodoroStarted = { [weak wiring] in
                 wiring?.pomodoroDidStart()
             }
@@ -313,14 +303,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             wiring.closePomodoroGuideTarget = { [weak edgeDock] in edgeDock?.closePomodoroForGuide() }
             wiring.pomodoroGuideHasSession = { [weak edgeDock] in edgeDock?.onboardingHasPomodoroSession ?? false }
-            wiring.setEdgeDockView(edgeDock.onboardingRailView)
-            wiring.openQuickCaptureGuideTarget = { [weak edgeDock] in edgeDock?.openQuickCapture() }
-            edgeDock.onOnboardingQuickCaptureShown = { [weak wiring] view in
-                wiring?.setQuickCaptureView(view)
-            }
-            edgeDock.onOnboardingPomodoroShown = { [weak wiring] view in
-                wiring?.setPomodoroView(view)
-            }
         }
 
         // First launch: offer the interactive guide once.
@@ -332,14 +314,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         #if DEBUG
-        // Manual verification hook: MARGIN_DEBUG_ONBOARDING=full|status_item|popover|...
+        // Manual verification hook: MARGIN_DEBUG_ONBOARDING=full
         if let requested = ProcessInfo.processInfo.environment["MARGIN_DEBUG_ONBOARDING"],
-           !requested.isEmpty {
-            if requested == "full" {
-                wiring.start(.full)
-            } else if let target = OnboardingTarget(rawValue: requested) {
-                wiring.start(.single(target))
-            }
+           requested == "full" {
+            wiring.start()
         }
         #endif
     }

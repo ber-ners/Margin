@@ -650,14 +650,35 @@ private final class WorkspaceStarterHint: AppearanceObservingView {
     let detail = NSTextField(wrappingLabelWithString: "")
     private let forwardButton = NSButton()
     private var navigationButton: NSButton?
+    private let progressDots: [NSView]
+    private let activeStepIndex: Int
+    private let rimGradient = CAGradientLayer()
+    private let rimMask = CAShapeLayer()
 
     init(id: String, target: AnyObject, back: Selector? = nil, forward: Selector, exit: Selector,
          navigation: Selector? = nil) {
+        let stepIdx = OnboardingWorkspaceStarter.guideTopics.firstIndex(of: id) ?? 0
+        self.activeStepIndex = stepIdx
+        self.progressDots = (0..<OnboardingWorkspaceStarter.guideTopics.count).map { _ in
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 2.5
+            dot.size(equalTo: 5)
+            return dot
+        }
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = SidebarRowMetrics.cornerRadius
         layer?.borderWidth = 1
         setAccessibilityIdentifier("workspace.onboarding.starter.\(id).card")
+
+        rimGradient.locations = [0.0, 0.4, 1.0]
+        rimGradient.zPosition = 5
+        rimMask.fillColor = nil
+        rimMask.strokeColor = NSColor.white.cgColor
+        rimMask.lineWidth = 1
+        rimGradient.mask = rimMask
+        layer?.addSublayer(rimGradient)
 
         let headline = NSTextField(
             wrappingLabelWithString: OnboardingL10n.string("onboarding.starter.\(id).title")
@@ -666,6 +687,18 @@ private final class WorkspaceStarterHint: AppearanceObservingView {
         headline.textColor = .labelColor
         headline.setAccessibilityIdentifier("workspace.onboarding.starter.\(id).title")
         headline.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let dotsStack = NSStackView(views: progressDots)
+            .with(orientation: .horizontal)
+            .with(alignment: .centerY)
+            .with(spacing: 3)
+        dotsStack.setContentHuggingPriority(.required, for: .horizontal)
+        dotsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let headerRow = NSStackView(views: [headline, .spacer, dotsStack])
+            .with(orientation: .horizontal)
+            .with(alignment: .centerY)
+            .with(spacing: 6)
 
         self.detail.font = .systemFont(ofSize: 11)
         self.detail.textColor = .secondaryLabelColor
@@ -688,7 +721,7 @@ private final class WorkspaceStarterHint: AppearanceObservingView {
         forwardButton.isHidden = true
         exitButton.setAccessibilityIdentifier("workspace.onboarding.starter.exit")
 
-        var content: [NSView] = [headline, self.detail]
+        var content: [NSView] = [headerRow, self.detail]
         if let navigation {
             let open = NSButton(
                 title: OnboardingL10n.string("onboarding.guide.open_pomodoro"),
@@ -705,25 +738,69 @@ private final class WorkspaceStarterHint: AppearanceObservingView {
         if let backButton { actions.insert(backButton, at: 0) }
         content.append(NSStackView(views: actions).with(alignment: .centerY).with(spacing: 4))
         let stack = NSStackView(views: content)
-            .with(orientation: .vertical).with(alignment: .width).with(spacing: 4)
+            .with(orientation: .vertical).with(alignment: .width).with(spacing: 5)
         addSubview(stack)
-        stack.edges(equalTo: self, margins: .init(horizontal: 8, vertical: 5))
+        stack.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 7))
 
         onAppearanceChanged = { [weak self] in self?.applyAccent() }
         applyAccent()
         isHidden = true
     }
 
+    override func layout() {
+        super.layout()
+        guard !bounds.isEmpty else { return }
+        let radius = SidebarRowMetrics.cornerRadius
+        let insetRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = CGPath(
+            roundedRect: insetRect,
+            cornerWidth: max(0, radius - 0.5),
+            cornerHeight: max(0, radius - 0.5),
+            transform: nil
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rimGradient.frame = bounds
+        rimMask.frame = bounds
+        rimMask.path = path
+        CATransaction.commit()
+    }
+
     func update(instructions: String, canContinue: Bool) {
-        detail.stringValue = canContinue ? OnboardingL10n.string("onboarding.guide.reviewed") : instructions
+        let nextText = canContinue ? OnboardingL10n.string("onboarding.guide.reviewed") : instructions
+        if detail.stringValue != nextText, MarginMotion.canAnimate(in: self) {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = MarginMotion.focus.duration
+            fade.timingFunction = MarginMotion.focus.mediaTiming
+            detail.layer?.add(fade, forKey: "hintUpdate")
+        }
+        detail.stringValue = nextText
         forwardButton.isHidden = !canContinue
         navigationButton?.isHidden = canContinue
     }
 
     private func applyAccent() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.72).cgColor
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+            let isDark = MarginTheme.isDark(effectiveAppearance)
+            let accent = NSColor.controlAccentColor
+            let rim = MarginTheme.cardRimColors(isDark: isDark)
+            let inactiveDot = MarginTheme.hairlineColor(isDark: isDark, elevated: true)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.borderColor = accent.withAlphaComponent(isDark ? 0.48 : 0.42).cgColor
+            layer?.backgroundColor = accent.withAlphaComponent(isDark ? 0.09 : 0.06).cgColor
+            rimGradient.startPoint = isFlipped ? CGPoint(x: 0.5, y: 0.0) : CGPoint(x: 0.5, y: 1.0)
+            rimGradient.endPoint = isFlipped ? CGPoint(x: 0.5, y: 1.0) : CGPoint(x: 0.5, y: 0.0)
+            rimGradient.colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor]
+            for (index, dot) in progressDots.enumerated() {
+                if index <= activeStepIndex {
+                    dot.layer?.backgroundColor = accent.withAlphaComponent(index == activeStepIndex ? 1 : 0.50).cgColor
+                } else {
+                    dot.layer?.backgroundColor = inactiveDot.cgColor
+                }
+            }
+            CATransaction.commit()
         }
     }
 
