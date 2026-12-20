@@ -729,9 +729,10 @@ class EventEditorViewModelNaturalLanguageTests {
 private extension EventEditorViewModel {
 
     func parseTitle(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async {
-        let expectation = expectation(description: "Parsed", sourceLocation: sourceLocation)
-        parseTitleFinished = expectation.fulfill
+        var parsed = false
+        parseTitleFinished = { parsed = true }
         title = text
-        await fulfillment(of: [expectation])
+        await waitForTitleParsing()
+        #expect(parsed, "Expected title parse to complete for '\(text)'", sourceLocation: sourceLocation)
     }
 }

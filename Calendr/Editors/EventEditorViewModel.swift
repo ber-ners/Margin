@@ -326,6 +326,10 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
 
     var parseTitleFinished: (() -> Void)?
 
+    func waitForTitleParsing() async {
+        await parseTask?.value
+    }
+
     @MainActor
     private func parseTitleInstructionsAsync() async {
 
