@@ -30,6 +30,25 @@ enum EdgeDockTheme {
             : NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: 0.14 + 0.06 * clampedBoost)
     }
 
+    /// Vertical gradient rim for Edge Dock glass panels: sharp, delicate top-edge
+    /// highlight tapering cleanly downward in dark mode, restrained in light mode.
+    static func rimGradientColors(isDark: Bool, floatBoost: CGFloat = 0) -> (top: NSColor, mid: NSColor, bottom: NSColor) {
+        let clampedBoost = max(0, min(1, floatBoost))
+        if isDark {
+            return (
+                top: NSColor(srgbRed: 240 / 255, green: 246 / 255, blue: 252 / 255, alpha: 0.28 + 0.08 * clampedBoost),
+                mid: NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: 0.14 + 0.05 * clampedBoost),
+                bottom: NSColor(srgbRed: 232 / 255, green: 238 / 255, blue: 244 / 255, alpha: 0.08 + 0.04 * clampedBoost)
+            )
+        } else {
+            return (
+                top: NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: 0.10 + 0.04 * clampedBoost),
+                mid: NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: 0.14 + 0.05 * clampedBoost),
+                bottom: NSColor(srgbRed: 24 / 255, green: 28 / 255, blue: 36 / 255, alpha: 0.17 + 0.06 * clampedBoost)
+            )
+        }
+    }
+
     static func primaryTextColor(isDark: Bool) -> NSColor {
         isDark
             ? NSColor(srgbRed: 238 / 255, green: 245 / 255, blue: 251 / 255, alpha: 1)
@@ -346,12 +365,30 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
                 context.fillPath()
             case .stroke:
                 let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress
+                let rim = EdgeDockTheme.rimGradientColors(isDark: isDark, floatBoost: floatBoost)
+                let colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor] as CFArray
+                let locations: [CGFloat] = [0.0, 0.35, 1.0]
+                context.saveGState()
                 context.addPath(path)
-                context.setStrokeColor(EdgeDockTheme.strokeColor(isDark: isDark, floatBoost: floatBoost).cgColor)
                 context.setLineWidth(1.0)
                 context.setLineCap(.round)
                 context.setLineJoin(.round)
-                context.strokePath()
+                context.replacePathWithStrokedPath()
+                context.clip()
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: colors,
+                    locations: locations
+                ) {
+                    let pathBounds = path.boundingBoxOfPath
+                    context.drawLinearGradient(
+                        gradient,
+                        start: CGPoint(x: pathBounds.midX, y: pathBounds.minY),
+                        end: CGPoint(x: pathBounds.midX, y: pathBounds.maxY),
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                    )
+                }
+                context.restoreGState()
             }
         }
     }

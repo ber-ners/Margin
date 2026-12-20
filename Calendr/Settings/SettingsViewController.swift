@@ -120,13 +120,17 @@ final class SettingsViewController: NSViewController {
         autoUpdater: AutoUpdating,
         agentIntegration: AgentIntegrationControlling? = nil,
         onboarding: OnboardingWiring? = nil,
+        additionalRevealWindows: @escaping () -> [NSWindow] = { [] },
         onOpenWorkspaceGuide: @escaping () -> Void
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
         pages = [
             .general: GeneralSettingsViewController(viewModel: settingsViewModel),
-            .appearance: AppearanceViewController(viewModel: settingsViewModel),
+            .appearance: AppearanceViewController(
+                viewModel: settingsViewModel,
+                additionalRevealWindows: additionalRevealWindows
+            ),
             .calendars: CalendarListViewController(viewModel: calendarsViewModel, source: .settings),
             .keyboard: KeyboardViewController(),
             .edgeDock: EdgeDockSettingsViewController(viewModel: settingsViewModel),

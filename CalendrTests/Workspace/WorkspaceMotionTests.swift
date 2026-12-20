@@ -57,4 +57,92 @@ struct WorkspaceMotionTests {
         #expect(completions == 1)
         #expect(!runner.isAnimating("test"))
     }
+
+    @Test func circularRevealMaxRadiusCoversAllCorners() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 400)
+        #expect(CircularRevealGeometry.maxRadius(from: .zero, in: bounds) == 500)
+        #expect(CircularRevealGeometry.maxRadius(from: CGPoint(x: 150, y: 200), in: bounds) == 250)
+    }
+
+    @Test func circularRevealEvenOddMaskContainsOuterBoundsAndCutsCenter() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let center = CGPoint(x: 100, y: 100)
+        let path = CircularRevealGeometry.evenOddMaskPath(bounds: bounds, center: center, radius: 50)
+        #expect(!path.contains(center, using: .evenOdd))
+        #expect(path.contains(CGPoint(x: 10, y: 10), using: .evenOdd))
+    }
+
+    @Test func circularRevealReduceMotionSkipsOverlayAndAppliesChange() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 150),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        var applied = false
+        CircularRevealTransition.perform(
+            targets: [.init(window: window, origin: CGPoint(x: 50, y: 50))],
+            reduceMotion: true
+        ) {
+            applied = true
+        }
+        #expect(applied)
+        #expect(window.contentView?.subviews.contains(where: { $0 is CircularRevealOverlayView }) == false)
+    }
+
+    @Test func hoverTiltClampsNormalizedOffsetAndAngles() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let clamped = HoverTiltGeometry.normalizedOffset(for: CGPoint(x: 400, y: -100), in: bounds)
+        #expect(clamped == CGPoint(x: 1, y: -1))
+
+        let centered = HoverTiltGeometry.normalizedOffset(for: CGPoint(x: 100, y: 50), in: bounds)
+        #expect(centered == .zero)
+
+        let maxDeg = HoverTiltGeometry.defaultMaxAngleDegrees
+        #expect(maxDeg >= 2.0 && maxDeg <= 3.5)
+        let angles = HoverTiltGeometry.rotationAngles(normalized: clamped, maxAngleDegrees: maxDeg, isFlipped: true)
+        let maxRad = maxDeg * .pi / 180
+        #expect(abs(angles.pitchX - maxRad) < 0.0001)
+        #expect(abs(angles.yawY - maxRad) < 0.0001)
+    }
+
+    @Test func darkGlassCardRimHasCrispTopHighlightAndSoftBottom() {
+        let darkIdle = MarginTheme.cardRimColors(isDark: true, isHovered: false)
+        let darkHover = MarginTheme.cardRimColors(isDark: true, isHovered: true)
+        #expect(darkIdle.top.alphaComponent > darkIdle.mid.alphaComponent)
+        #expect(darkIdle.mid.alphaComponent > darkIdle.bottom.alphaComponent)
+        #expect(darkHover.top.alphaComponent > darkIdle.top.alphaComponent)
+
+        let lightIdle = MarginTheme.cardRimColors(isDark: false, isHovered: false)
+        #expect(lightIdle.top.alphaComponent > lightIdle.bottom.alphaComponent)
+
+        let dockDark = EdgeDockTheme.rimGradientColors(isDark: true, floatBoost: 0)
+        let dockDarkFloat = EdgeDockTheme.rimGradientColors(isDark: true, floatBoost: 1)
+        #expect(dockDark.top.alphaComponent > dockDark.bottom.alphaComponent)
+        #expect(dockDarkFloat.top.alphaComponent > dockDark.top.alphaComponent)
+    }
+
+    @Test func staggeredDisclosureCapsDelayAndRespectsReduceMotion() {
+        #expect(MarginMotion.staggeredFraction(progress: 0, index: 0, count: 5, reduceMotion: false) == 0)
+        #expect(MarginMotion.staggeredFraction(progress: 1, index: 4, count: 5, reduceMotion: false) == 1)
+
+        // Adjacent items stagger in order during reveal.
+        let first = MarginMotion.staggeredFraction(progress: 0.35, index: 0, count: 4, reduceMotion: false)
+        let last = MarginMotion.staggeredFraction(progress: 0.35, index: 3, count: 4, reduceMotion: false)
+        #expect(first > last)
+
+        // Large item counts still cap total spread at staggerMaxTotalDelay (120ms).
+        let capStart = CGFloat(MarginMotion.staggerMaxTotalDelay / MarginMotion.disclosure.duration)
+        let lateItemStart = MarginMotion.staggeredFraction(progress: capStart + 0.05, index: 20, count: 21, reduceMotion: false)
+        #expect(lateItemStart > 0)
+
+        // Vertical offset stays subtle (<= 6pt) and hits 0 at completion.
+        #expect(MarginMotion.staggerMaxOffsetY <= 6)
+        #expect(MarginMotion.staggeredOffsetY(fraction: 1, reduceMotion: false) == 0)
+        #expect(MarginMotion.staggeredOffsetY(fraction: 0, reduceMotion: false) == MarginMotion.staggerMaxOffsetY)
+
+        // Reduce motion disables stagger delay and vertical offset.
+        #expect(MarginMotion.staggeredFraction(progress: 0.4, index: 3, count: 4, reduceMotion: true) == 0.4)
+        #expect(MarginMotion.staggeredOffsetY(fraction: 0.2, reduceMotion: true) == 0)
+    }
 }

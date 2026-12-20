@@ -728,6 +728,10 @@ class MainViewController: NSViewController {
             autoUpdater: autoUpdater,
             agentIntegration: agentIntegration,
             onboarding: onboardingWiring,
+            additionalRevealWindows: { [weak self] in
+                guard let window = self?.workspaceWindowController.window, window.isVisible else { return [] }
+                return [window]
+            },
             onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
