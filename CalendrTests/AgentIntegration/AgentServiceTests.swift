@@ -394,6 +394,24 @@ extension AgentServiceTests {
 // MARK: - 4. Captures lifecycle & atomic conversion
 
 extension AgentServiceTests {
+    @Test func completionRequiresAnExplicitBoolean() throws {
+        let h = try Harness()
+        let task = try h.store.createTask(title: "Done")
+        let block = try h.store.createTimeBlock(taskId: task.id, startDate: Self.now, endDate: Self.now + 3600)
+        try h.adapter.trySetTaskCompleted(id: task.id, isCompleted: true)
+        for (method, id) in [("tasks.setCompleted", task.id), ("blocks.setCompleted", block.id)] {
+            for value: JSONValue? in [nil, .null, .string("false")] {
+                Self.expectCode(.invalidParams) {
+                    var args: [String: JSONValue] = ["id": .string(id.uuidString)]
+                    args["isCompleted"] = value
+                    _ = try h.service.handle(method: method, params: args)
+                }
+            }
+        }
+        #expect(try h.task(task.id).isCompleted)
+        #expect(try h.block(block.id).isCompleted == true)
+    }
+
     @Test func capturesLifecycleAndAtomicConversion() throws {
         let h = try Harness()
         let added = try h.service.handle(method: "captures.add", params: ["text": .string("Idea #agent")])

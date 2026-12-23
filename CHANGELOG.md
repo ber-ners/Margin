@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Require an explicit completion state for agent task and block updates, including task completion in a plan.
 - Reuse sidebar session controls and update only the affected task and time blocks when checking off a task in Workspace or Edge Dock.
 - Update the timeline completion circle and title immediately after a successful save, including rapid clicks and overnight blocks.
 - Show a right-aligned note thumbnail on short calendar cards while keeping larger previews below the time on tall cards.

@@ -356,6 +356,11 @@ final class MarginAgentService {
         return date
     }
 
+    private func completionState(_ params: [String: JSONValue]) throws -> Bool {
+        guard let value = params["isCompleted"]?.boolValue else { throw invalid("isCompleted must be a boolean") }
+        return value
+    }
+
     private func optionalBool(_ params: [String: JSONValue], _ key: String, default fallback: Bool = false) throws -> Bool {
         guard let value = params[key], !value.isNull else { return fallback }
         guard let flag = value.boolValue else { throw invalid("\(key) must be a boolean") }
@@ -790,7 +795,7 @@ extension MarginAgentService {
 
     func tasksSetCompleted(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let completed = try optionalBool(params, "isCompleted")
+        let completed = try completionState(params)
         var task = try requestedRecord(LocalTask.self, id, kind: "Task")
         try validateRevision(task.updatedAt, try optionalString(params, "ifMatch"))
         let date = now
@@ -1229,7 +1234,7 @@ extension MarginAgentService {
 
     func blocksSetCompleted(_ params: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         let id = try requireUUID(params, "id")
-        let completed = try optionalBool(params, "isCompleted")
+        let completed = try completionState(params)
         let target = try requestedRecord(LocalTimeBlock.self, id, kind: "Time block")
         try validateRevision(target.updatedAt, try optionalString(params, "ifMatch"))
         var task = try localWorkspaceStore.record(LocalTask.self, target.taskId)
@@ -2032,7 +2037,7 @@ extension MarginAgentService {
                 let id = try planUUID(op, "id")
                 guard var task = tasks[id] else { throw AgentServiceError(code: .notFound, message: "Task \(id) not found") }
                 try expectRevision(op, task.updatedAt)
-                let completed = try optionalBool(op, "isCompleted")
+                let completed = try completionState(op)
                 task.isCompleted = completed
                 task.completedAt = completed ? date : nil
                 task.updatedAt = date
