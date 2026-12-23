@@ -863,10 +863,17 @@ final class WorkspaceViewModel {
         if shouldGroup { undoManager.endUndoGrouping() }
     }
 
-    func toggleCalendarItemCompletion(_ item: WorkspaceCalendarItem) {
-        guard case .timeBlock(let block) = item else { return }
-        performWrite {
-            try dataProvider.trySetTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
+    /// Return the committed value so a second click can reverse it before the
+    /// next scheduled workspace snapshot arrives.
+    func toggleCalendarItemCompletion(_ item: WorkspaceCalendarItem) -> Bool? {
+        guard case .timeBlock(let block) = item else { return nil }
+        let done = !block.isCompleted
+        do {
+            try dataProvider.trySetTimeBlockCompleted(id: block.id, isCompleted: done)
+            return done
+        } catch {
+            reportWriteFailure(error)
+            return nil
         }
     }
 

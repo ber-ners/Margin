@@ -431,10 +431,10 @@ final class WorkspaceCalendarViewController: NSViewController {
             .bind { [weak self] itemId in
                 guard let self else { return }
                 timelineCanvas.selectedItemId = itemId
-                guard let itemId,
-                      let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
+                guard let itemId else { return }
                 if let frame = timelineCanvas.frame(forItemId: itemId),
                    frame.intersects(timelineCanvas.visibleRect) { return }
+                guard let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
                 let y = TimelineLayout.yOffset(
                     for: item.startDate,
                     dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)

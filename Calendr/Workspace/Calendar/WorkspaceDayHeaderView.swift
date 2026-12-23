@@ -27,6 +27,7 @@ final class WorkspaceDayHeaderView: NSView {
     private var labels: [(weekday: String, number: String)] = []
 
     func configure(days: [Date], today: Date, calendar: Calendar) {
+        guard self.days != days || self.calendar != calendar || !calendar.isDate(self.today, inSameDayAs: today) else { return }
         if self.days != days || self.calendar != calendar {
             let weekday = DateFormatter(template: "EEE", calendar: calendar)
             let day = DateFormatter(format: "d", calendar: calendar)

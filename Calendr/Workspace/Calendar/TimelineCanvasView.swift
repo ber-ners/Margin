@@ -29,7 +29,7 @@ final class TimelineCanvasView: NSView {
     }
     var onMoveOrResizeItem: ((WorkspaceCalendarItem, Date, Date) -> Void)?
     var onUnscheduleTimeBlock: ((UUID) -> Void)?
-    var onToggleCompletion: ((WorkspaceCalendarItem) -> Void)?
+    var onToggleCompletion: ((WorkspaceCalendarItem) -> Bool?)?
     var onSelectItem: ((WorkspaceCalendarItem?) -> Void)?
     var onInspectItem: ((WorkspaceCalendarItem, NSRect) -> Void)?
     var onCreateRange: ((Date, Date, NSRect) -> Void)?
@@ -116,6 +116,27 @@ final class TimelineCanvasView: NSView {
         relayout(immediate: geometryChanged)
     }
 
+    /// Paint the committed check and strike-through on every visible day of
+    /// this block. Its times and lanes haven't changed, so no reflow is needed.
+    func displayCompletion(_ done: Bool, for blockID: UUID) {
+        guard let index = items.firstIndex(where: { $0.isTimeBlock && $0.rawUUID == blockID }),
+              case .timeBlock(var block) = items[index] else { return }
+        block.isCompleted = done
+        let item = WorkspaceCalendarItem.timeBlock(block)
+        items[index] = item
+        for key in renderOrder {
+            guard case .timeBlock(let rendered) = renderedItems[key], rendered.id == blockID else { continue }
+            renderedItems[key] = item
+            invalidateCard(key)
+        }
+    }
+
+    private func invalidateCard(_ key: String) {
+        guard let frame = displayedFrames[key] else { return }
+        setNeedsDisplay(frame.offsetBy(dx: contentOffsetX, dy: 0)
+            .insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset))
+    }
+
     /// Per-day width weights. All 1s is an ordinary week; weekend entries go
     /// to 0 during the 7D → 5D reflow. The header uses the same weights.
     private(set) var columnWeights: [CGFloat] = []
@@ -170,7 +191,11 @@ final class TimelineCanvasView: NSView {
                 guard let self else { return }
                 linkedStrength = start.mapValues { $0 * (1 - t) }.filter { $0.value > 0 }
                 if let target { linkedStrength[target] = MarginMotion.lerp(start[target] ?? 0, 1, t) }
-                needsDisplay = true
+                for (key, item) in renderedItems {
+                    guard case .timeBlock(let block) = item,
+                          start[block.taskId] != nil || block.taskId == target else { continue }
+                    invalidateCard(key)
+                }
             })
         }
     }
@@ -193,7 +218,9 @@ final class TimelineCanvasView: NSView {
                 if let selected {
                     selectionStrength[selected] = MarginMotion.lerp(start[selected] ?? 0, 1, t)
                 }
-                needsDisplay = true
+                for (key, item) in renderedItems where start[item.id] != nil || item.id == selected {
+                    invalidateCard(key)
+                }
             })
         }
     }

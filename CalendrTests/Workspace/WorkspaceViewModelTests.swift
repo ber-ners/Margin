@@ -202,6 +202,55 @@ struct WorkspaceViewModelTests {
         ))
     }
 
+    @Test @MainActor func completionClickImmediatelyUpdatesBothDaysAndCanReverseBeforeRefresh() throws {
+        let (_, dates, _) = makeTestContext()
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { dates.now })
+        let task = try store.createTask(title: "Overnight")
+        let start = Date.make(year: 2026, month: 12, day: 15, hour: 23, timeZone: .utc)
+        let next = Date.make(year: 2026, month: 12, day: 16, timeZone: .utc)
+        let end = Date.make(year: 2026, month: 12, day: 16, hour: 1, timeZone: .utc)
+        let block = try store.createTimeBlock(taskId: task.id, startDate: start, endDate: end)
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates, scheduler: ConcurrentMainScheduler.instance)
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 464, height: 1440))
+        let window = NSWindow(contentRect: canvas.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
+        canvas.configure(days: [dates.now, next], items: [.timeBlock(try #require(adapter.timeBlock(id: block.id)))],
+                         calendar: dates.calendar, weights: [1, 1])
+        canvas.onToggleCompletion = vm.toggleCalendarItemCompletion
+        let frames = canvas.displayedFrames
+        let segments = frames.values.sorted { $0.minX < $1.minX }
+        try #require(segments.count == 2)
+        func click(_ frame: CGRect) throws {
+            let circle = canvas.completionHitRect(for: frame)
+            let point = NSPoint(x: circle.midX, y: circle.midY)
+            canvas.mouseMoved(with: try mouse(.mouseMoved, on: canvas, at: point))
+            #expect(canvas.hoverCardActiveKey == nil)
+            canvas.mouseDown(with: try mouse(.leftMouseDown, on: canvas, at: point))
+            canvas.mouseUp(with: try mouse(.leftMouseUp, on: canvas, at: point))
+        }
+
+        try click(segments[0])
+        #expect(canvas.renderedItems.values.allSatisfy { $0.isCompleted })
+        #expect(try store.record(LocalTask.self, task.id).isCompleted)
+        try click(segments[1])
+        #expect(canvas.renderedItems.values.allSatisfy { !$0.isCompleted })
+        #expect(try store.record(LocalTimeBlock.self, block.id).isCompleted == false)
+        #expect(try store.record(LocalTask.self, task.id).completedAt == nil)
+        #expect(canvas.displayedFrames == frames)
+        #expect(!canvas.motionRunner.isAnimating(canvas.reflowKey))
+
+        try database.execute("CREATE TRIGGER fail_parent BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'rollback'); END")
+        var errors = 0
+        let token = vm.persistenceErrors.subscribe(onNext: { _ in errors += 1 })
+        defer { token.dispose() }
+        try click(segments[0])
+        #expect(errors == 1)
+        #expect(canvas.renderedItems.values.allSatisfy { !$0.isCompleted })
+        #expect(try store.record(LocalTimeBlock.self, block.id).isCompleted == false)
+    }
+
     @Test @MainActor func overnightDragKeepsTheGrabbedSegmentAndDuration() throws {
         let (_, dates, vm) = makeTestContext()
         let task = try #require(vm.quickCaptureTask(title: "Review"))

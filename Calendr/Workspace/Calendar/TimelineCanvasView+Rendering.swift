@@ -39,7 +39,7 @@ extension TimelineCanvasView {
         }
 
         let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight, calendar: calendar)
-        drawHourGrid(isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
+        drawHourGrid(in: dirtyRect, isDark: isDark, hourHeight: hourHeight, nowY: todayIndex == nil ? nil : nowY)
         if bounds.height > TimelineLayout.totalHeight {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
@@ -50,7 +50,8 @@ extension TimelineCanvasView {
                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
         }
         drawDayDividers(isDark: isDark, columnFrames: columnFrames)
-        if let todayIndex, columnFrames.indices.contains(todayIndex) {
+        if let todayIndex, columnFrames.indices.contains(todayIndex),
+           dirtyRect.minY <= nowY + 16, dirtyRect.maxY >= nowY - 16 {
             drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
         }
         let context = NSGraphicsContext.current?.cgContext
@@ -72,7 +73,7 @@ extension TimelineCanvasView {
         }
     }
 
-    private func drawHourGrid(isDark: Bool, hourHeight: CGFloat, nowY: CGFloat?) {
+    private func drawHourGrid(in dirtyRect: CGRect, isDark: Bool, hourHeight: CGFloat, nowY: CGFloat?) {
         let labelAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
             .foregroundColor: MarginTheme.subtleText(isDark: isDark)
@@ -80,6 +81,7 @@ extension TimelineCanvasView {
 
         for hour in 0...TimelineLayout.totalHours {
             let y = CGFloat(hour) * hourHeight
+            guard dirtyRect.minY <= y + 16, dirtyRect.maxY >= y - 16 else { continue }
             MarginTheme.gridLineColor(isDark: isDark, major: true).withAlphaComponent(0.08).setStroke()
             let line = NSBezierPath()
             line.lineWidth = 1
@@ -87,7 +89,7 @@ extension TimelineCanvasView {
             line.line(to: NSPoint(x: bounds.width, y: y + 0.5))
             line.stroke()
 
-            if hour < TimelineLayout.totalHours {
+            if dirtyRect.minX < TimelineLayout.rulerWidth, hour < TimelineLayout.totalHours {
                 if let nowY, abs(nowY - y) < 15 { continue }
                 let label = String(format: "%02d:00", hour)
                 let labelCenterY = hour == 0 ? 8 : y + 0.5

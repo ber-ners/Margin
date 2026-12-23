@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Update the timeline completion circle and title immediately after a successful save, including rapid clicks and overnight blocks.
 - Show a right-aligned note thumbnail on short calendar cards while keeping larger previews below the time on tall cards.
 
 - Open calendar card details in a native child panel so keyboard input and paste stay in the notes editor.

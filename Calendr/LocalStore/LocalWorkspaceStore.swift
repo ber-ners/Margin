@@ -82,7 +82,18 @@ extension LocalFocusSession: WorkspaceRecord { static let table = "focus_session
 final class LocalWorkspaceStore: LocalWorkspaceStoring {
     let database: LocalDatabase
     let now: () -> Date
-    private let typedChangeSubject = PublishSubject<WorkspaceChange>()
+    /// A session toggle changes one projected block and possibly its parent.
+    /// Other observers still receive the same task and time-block invalidations.
+    struct BlockCompletion {
+        let taskID: UUID
+        let blockID: UUID
+    }
+
+    struct Update {
+        let changes: WorkspaceChange
+        var completion: BlockCompletion?
+    }
+    private let updateSubject = PublishSubject<Update>()
 
     init(database: LocalDatabase, now: @escaping () -> Date = Date.init) throws {
         self.database = database
@@ -98,7 +109,8 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
-    var typedChanges: Observable<WorkspaceChange> { typedChangeSubject.asObservable() }
+    var updates: Observable<Update> { updateSubject.asObservable() }
+    var typedChanges: Observable<WorkspaceChange> { updates.map(\.changes) }
 
     /// Delivered on the main queue for backward-compatible UI observers.
     var changeObservable: Observable<Void> {
@@ -156,7 +168,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     /// Aggregation is done by SQLite: task and block payloads are never decoded.
-    private func scheduleSummaries() throws -> [UUID: TaskScheduleSummary] {
+    func scheduleSummaries() throws -> [UUID: TaskScheduleSummary] {
         let ids = try database.rows("SELECT id FROM tasks")
         var result = Dictionary(uniqueKeysWithValues: ids.compactMap { UUID(uuidString: $0) }.map {
             ($0, TaskScheduleSummary(taskId: $0, blockCount: 0, totalDuration: 0))
@@ -224,7 +236,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
         let value = try database.inTransaction { _ in try work() }
         let changes = changesForResult(value)
-        if !changes.isEmpty { typedChangeSubject.onNext(changes) }
+        if !changes.isEmpty { updateSubject.onNext(Update(changes: changes)) }
         return value
     }
 
@@ -476,6 +488,31 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func deleteTimeBlock(id: UUID) throws { try mutate(changes: .timeBlocks) { try remove(LocalTimeBlock.self, id) } }
+
+    func setTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
+        let taskID = try database.inTransaction { _ in
+            let target = try record(LocalTimeBlock.self, id)
+            var task = try record(LocalTask.self, target.taskId)
+            let date = now()
+            var allDone = true
+            for var block in try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(task.id.uuidString)]) {
+                // Freeze legacy siblings at the old parent state before changing it.
+                let done = block.id == id ? isCompleted : (block.isCompleted ?? task.isCompleted)
+                allDone = allDone && done
+                guard block.isCompleted != done else { continue }
+                block.isCompleted = done
+                block.updatedAt = date
+                try save(block)
+            }
+            task.isCompleted = allDone
+            task.completedAt = allDone ? (task.completedAt ?? date) : nil
+            task.updatedAt = date
+            try save(task)
+            return task.id
+        }
+        let completion = BlockCompletion(taskID: taskID, blockID: id)
+        updateSubject.onNext(Update(changes: [.tasks, .timeBlocks], completion: completion))
+    }
 
     @discardableResult
     func createEvent(_ value: LocalEvent) throws -> LocalEvent {

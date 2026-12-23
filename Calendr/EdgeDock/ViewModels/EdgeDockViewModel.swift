@@ -229,7 +229,12 @@ final class EdgeDockViewModel {
         let markers: Observable<[Date: [String]]>
         if let workspaceDataProvider {
             markers = Observable.combineLatest(
-                workspaceDataProvider.timeBlocks,
+                // A checkmark doesn't change which list colors appear on a day.
+                workspaceDataProvider.timeBlocks.distinctUntilChanged { previous, current in
+                    previous.elementsEqual(current) {
+                        $0.listId == $1.listId && $0.startDate == $1.startDate && $0.endDate == $1.endDate
+                    }
+                },
                 workspaceDataProvider.events,
                 workspaceDataProvider.lists,
                 dateProvider.calendarUpdated.startWith(dateProvider.calendar)

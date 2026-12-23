@@ -35,6 +35,10 @@ extension TimelineCanvasView {
         NSRect(x: cardRect.minX + 11, y: cardRect.minY + 7, width: 12, height: 12)
     }
 
+    private func hitsCompletion(_ entry: TimelinePositionedItem, at point: NSPoint) -> Bool {
+        showsCompletion(entry) && completionHitRect(for: entry.frame).insetBy(dx: -3, dy: -3).contains(point)
+    }
+
     func hitTestItem(at point: NSPoint) -> TimelinePositionedItem? {
         hitTestEntry(at: point)?.entry
     }
@@ -94,6 +98,12 @@ extension TimelineCanvasView {
             isAnimatingCanvas = true
         }
 
+        // Keep the button stationary and draw it live instead of tilting a snapshot.
+        if let hit, hitsCompletion(hit, at: pt) {
+            if hoverCardActiveKey != nil { clearHoverCardTilt() }
+            NSCursor.pointingHand.set()
+            return
+        }
         if let hitResult,
            !MarginMotion.reduceMotionEnabled,
            !isAnimatingCanvas,
@@ -343,8 +353,10 @@ extension TimelineCanvasView {
         if let hit = hitTestItem(at: pt) {
             onSelectItem?(hit.item)
 
-            if showsCompletion(hit), completionHitRect(for: hit.frame).insetBy(dx: -3, dy: -3).contains(pt) {
-                onToggleCompletion?(hit.item)
+            if hitsCompletion(hit, at: pt) {
+                if let done = onToggleCompletion?(hit.item) {
+                    displayCompletion(done, for: hit.item.rawUUID)
+                }
                 return
             }
 
@@ -520,6 +532,7 @@ extension TimelineCanvasView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if case .none = gesture { return }
         let preview = dragPreview
         let selection = selectionPreview
         let currentGesture = gesture

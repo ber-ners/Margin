@@ -43,10 +43,26 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         self.persistenceErrors = persistenceErrorSubject.asObservable()
         self.lists = Self.makeLists(store: store, scheduler: scheduler)
         self.allCollectionColors = Self.makeCollectionColors(store: store, scheduler: scheduler)
-        self.tasks = Self.makeTasks(store: store, scheduler: scheduler)
+        self.tasks = Self.durableStream(
+            errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
+            changes: [.tasks, .timeBlocks], empty: { [] }, refreshScheduler: CurrentThreadScheduler.instance,
+            applyCompletion: { tasks, change in
+                guard let index = tasks.firstIndex(where: { $0.id == change.taskID }) else { return false }
+                tasks[index].isCompleted = try store.record(LocalTask.self, change.taskID).isCompleted
+                return true
+            }, Self.taskQuery
+        )
         self.timeBlocks = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
-            changes: [.tasks, .timeBlocks], empty: { [] }, Self.timeBlockQuery
+            changes: [.tasks, .timeBlocks], empty: { [] },
+            applyCompletion: { blocks, change in
+                guard let index = blocks.firstIndex(where: { $0.id == change.blockID }),
+                      blocks[index].taskId == change.taskID else { return false }
+                let block = try store.record(LocalTimeBlock.self, change.blockID)
+                guard let done = block.isCompleted else { return false }
+                blocks[index].isCompleted = done
+                return true
+            }, Self.timeBlockQuery
         )
         self.events = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
@@ -99,47 +115,30 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
 
     }
 
-    private static func makeTasks(
-        store: LocalWorkspaceStore, scheduler: SchedulerType
-    ) -> Observable<[WorkspaceTaskItem]> {
-        return Observable.combineLatest(store.tasks, store.taskScheduleSummaries)
-            .map { localTasks, summaries in
-                localTasks.map { task in
-                    let summary = summaries[task.id]
-                    return WorkspaceTaskItem(
-                        id: task.id,
-                        listId: task.collectionId,
-                        title: task.title,
-                        notes: task.notes,
-                        isCompleted: task.isCompleted,
-                        dueDate: task.dueDate,
-                        sortOrder: task.sortOrder,
-                        scheduledBlockCount: summary?.blockCount ?? 0,
-                        scheduledDuration: summary?.totalDuration ?? 0,
-                        createdAt: task.createdAt
-                    )
-                }
-            }
-            .distinctUntilChanged()
-            .observe(on: scheduler)
-            .share(replay: 1)
+    private static let taskQuery = { (store: LocalWorkspaceStore) throws -> [WorkspaceTaskItem] in
+        let summaries = try store.scheduleSummaries()
+        return try store.taskSnapshot().map { task in
+            let summary = summaries[task.id]
+            return WorkspaceTaskItem(
+                id: task.id,
+                listId: task.collectionId,
+                title: task.title,
+                notes: task.notes,
+                isCompleted: task.isCompleted,
+                dueDate: task.dueDate,
+                sortOrder: task.sortOrder,
+                scheduledBlockCount: summary?.blockCount ?? 0,
+                scheduledDuration: summary?.totalDuration ?? 0,
+                createdAt: task.createdAt
+            )
+        }
     }
 
-    private static let timeBlockQuery = { (store: LocalWorkspaceStore) throws -> [WorkspaceTimeBlockItem] in
+    private static func timeBlockQuery(_ store: LocalWorkspaceStore) throws -> [WorkspaceTimeBlockItem] {
         let taskMap = Dictionary(uniqueKeysWithValues: try store.taskSnapshot().map { ($0.id, $0) })
         return try store.all(LocalTimeBlock.self).compactMap { block in
             guard let task = taskMap[block.taskId] else { return nil }
-            return WorkspaceTimeBlockItem(
-                id: block.id,
-                taskId: block.taskId,
-                listId: task.collectionId,
-                title: task.title,
-                startDate: block.startDate,
-                endDate: block.endDate,
-                isCompleted: block.isCompleted ?? task.isCompleted,
-                notes: task.notes,
-                alertOffset: block.alertOffset
-            )
+            return Self.project(block: block, task: task)
         }
     }
 
@@ -169,20 +168,36 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         scheduler: SchedulerType,
         changes: WorkspaceChange,
         empty: @escaping () -> T,
+        refreshScheduler: ImmediateSchedulerType = MainScheduler.asyncInstance,
+        applyCompletion: ((inout T, LocalWorkspaceStore.BlockCompletion) throws -> Bool)? = nil,
         _ query: @escaping (LocalWorkspaceStore) throws -> T
     ) -> Observable<T> {
         Observable<T>.deferred {
             var lastGood: T?
-            return store.typedChanges
-                .filter { !$0.isDisjoint(with: changes) }
-                .observe(on: MainScheduler.asyncInstance)
-                .startWith(changes)
-                .map { _ -> T in
+            var needsReload = true
+            return store.updates
+                .filter { !$0.changes.isDisjoint(with: changes) }
+                .observe(on: refreshScheduler)
+                .startWith(.init(changes: changes))
+                .map { update -> T in
                     do {
-                        let value = try store.database.readTransaction { _ in try query(store) }
+                        // Read the latest committed value, even if several clicks arrived
+                        // before this refresh. Never patch a stale or missing snapshot.
+                        let value = try store.database.readTransaction { _ -> T in
+                            if !needsReload, let change = update.completion, let applyCompletion, var snapshot = lastGood {
+                                do {
+                                    if try applyCompletion(&snapshot, change) { return snapshot }
+                                } catch LocalStoreError.missingRecord {
+                                    // A later delete may have committed before the queued refresh.
+                                }
+                            }
+                            return try query(store)
+                        }
+                        needsReload = false
                         lastGood = value
                         return value
                     } catch {
+                        needsReload = true
                         NSLog("Margin workspace adapter read failed: %@", error.localizedDescription)
                         errorSubject.onNext(error)
                         return lastGood ?? empty()
@@ -282,23 +297,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
-        try store.mutate(changes: [.tasks, .timeBlocks]) {
-            let target = try store.record(LocalTimeBlock.self, id)
-            var task = try store.record(LocalTask.self, target.taskId)
-            let date = store.now()
-            // Materialize every session's state first so none keeps following the old task state.
-            var allDone = true
-            for var block in try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(target.taskId.uuidString)]) {
-                block.isCompleted = block.id == id ? isCompleted : (block.isCompleted ?? task.isCompleted)
-                block.updatedAt = date
-                allDone = allDone && block.isCompleted == true
-                try store.save(block)
-            }
-            task.isCompleted = allDone
-            task.completedAt = allDone ? (task.completedAt ?? date) : nil
-            task.updatedAt = date
-            try store.save(task)
-        }
+        try store.setTimeBlockCompleted(id: id, isCompleted: isCompleted)
     }
 
     func tryReorderTasks(orderedIds: [UUID]) throws {

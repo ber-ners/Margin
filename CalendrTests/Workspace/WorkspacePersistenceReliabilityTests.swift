@@ -345,6 +345,44 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(errors.count >= 2)
     }
 
+    @Test @MainActor func sessionChecksKeepSiblingStatesAndScheduleTotalsAcrossRefreshes() async throws {
+        let (store, _, dates) = try makeStore()
+        let task = try store.createTask(title: "Two sessions")
+        let first = try store.createTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        let second = try store.createTimeBlock(taskId: task.id, startDate: dates.now + 1800, endDate: dates.now + 3600)
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let bag = DisposeBag()
+        var currentTask: WorkspaceTaskItem?
+        var blocks: [WorkspaceTimeBlockItem] = []
+        var errors: [Error] = []
+        adapter.tasks.subscribe(onNext: { currentTask = $0.first }).disposed(by: bag)
+        adapter.timeBlocks.subscribe(onNext: { blocks = $0 }).disposed(by: bag)
+        adapter.persistenceErrors.subscribe(onNext: { errors.append($0) }).disposed(by: bag)
+        let changed = expectation(description: "Both session checks reached the workspace")
+        adapter.timeBlocks.filter { $0.count == 2 && $0.allSatisfy(\.isCompleted) }.take(1)
+            .subscribe(onNext: { _ in changed.fulfill() }).disposed(by: bag)
+        try adapter.trySetTimeBlockCompleted(id: first.id, isCompleted: true)
+        #expect(currentTask?.isCompleted == false)
+        dates.add(1, .minute)
+        try adapter.trySetTimeBlockCompleted(id: second.id, isCompleted: true)
+        await fulfillment(of: [changed])
+        #expect(currentTask?.isCompleted == true)
+        #expect(currentTask?.scheduledDuration == 3600)
+        #expect(try store.record(LocalTimeBlock.self, first.id).updatedAt == first.updatedAt)
+
+        // Delete the toggled row before the scheduled block projection catches up.
+        let removed = expectation(description: "Deleted block left the workspace")
+        adapter.timeBlocks.filter { $0.map(\.id) == [first.id] }.take(1)
+            .subscribe(onNext: { _ in removed.fulfill() }).disposed(by: bag)
+        try adapter.trySetTimeBlockCompleted(id: second.id, isCompleted: false)
+        try adapter.tryDeleteTimeBlock(id: second.id)
+        await fulfillment(of: [removed])
+        #expect(errors.isEmpty)
+        #expect(blocks.first?.isCompleted == true)
+        #expect(currentTask?.scheduledBlockCount == 1)
+        #expect(currentTask?.scheduledDuration == 1800)
+    }
+
     @Test func timeBlockPointReadUsesReadOnlyTransaction() throws {
         let (store, database, dates) = try makeStore()
         let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
