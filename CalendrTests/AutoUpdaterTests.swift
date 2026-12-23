@@ -549,7 +549,7 @@ class AutoUpdaterTests {
 
         await fulfillment(of: [initialExpectation, fetchExpectation, newVersionExpectation])
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [downloadingExpectation, backToNewVersionExpectation])
 
@@ -587,7 +587,7 @@ class AutoUpdaterTests {
             }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [errorExpectation])
 
@@ -632,7 +632,7 @@ class AutoUpdaterTests {
             }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [errorExpectation])
 
@@ -704,7 +704,7 @@ class AutoUpdaterTests {
 
         await fulfillment(of: [initialExpectation, fetchExpectation, newVersionExpectation])
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [downloadingExpectation, errorExpectation, rollbackExpectation])
 
@@ -761,7 +761,7 @@ class AutoUpdaterTests {
             relaunchExpectation.fulfill()
         }
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [relaunchExpectation])
 
@@ -803,7 +803,7 @@ class AutoUpdaterTests {
             .bind { error = $0; errorExpectation.fulfill() }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
         await fulfillment(of: [errorExpectation])
 
         guard case .install(let message) = error else {

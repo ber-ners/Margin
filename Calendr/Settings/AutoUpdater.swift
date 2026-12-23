@@ -299,8 +299,9 @@ class AutoUpdater: AutoUpdating {
         }
     }
 
-    private func downloadAndInstallAsync() async {
-        guard updateState.begin(.install) else { return }
+    // Async callers can wait for permission, installation and cleanup to finish.
+    func downloadAndInstallAsync() async {
+        guard updatesEnabled, updateState.begin(.install) else { return }
 
         guard let release = releaseState.get() else {
             updateState.end()
