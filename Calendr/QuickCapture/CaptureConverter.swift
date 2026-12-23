@@ -92,6 +92,17 @@ final class CaptureConverter: CaptureConverting {
                 let list = try Self.collection(
                     in: localWorkspaceStore.database, id: calendarId, kind: .taskList
                 )
+                if var imported = try localWorkspaceStore.taskFromCapture(item.id) {
+                    if imported.collectionId != list {
+                        imported.sortOrder = try Self.nextTaskOrder(in: localWorkspaceStore.database, list: list)
+                        imported.collectionId = list
+                    }
+                    imported.dueDate = date
+                    imported.isAllDayDue = isAllDay
+                    imported.updatedAt = dateProvider.now
+                    try localWorkspaceStore.save(imported)
+                    return
+                }
                 let (title, notes) = conversionContent(for: item)
                 let task = LocalTask(
                     collectionId: list, title: title, notes: notes, dueDate: date, isAllDayDue: isAllDay,

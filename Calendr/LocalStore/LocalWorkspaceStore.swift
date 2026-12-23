@@ -400,6 +400,12 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
+    /// Existing imports keep their identity, edits, completion state and attachments.
+    /// The caller owns the transaction that also marks the capture converted.
+    func taskFromCapture(_ id: UUID) throws -> LocalTask? {
+        try all(LocalTask.self, "WHERE source_capture_id = ?", [.text(id.uuidString)]).first
+    }
+
     private func taskList(_ id: UUID?) throws -> UUID {
         if let id {
             try validate(id, kind: .taskList)

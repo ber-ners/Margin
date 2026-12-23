@@ -105,6 +105,27 @@ struct SQLiteCaptureStoreTests {
         #expect(try workspace.all(LocalTask.self).count == 1)
     }
 
+    @Test func convertingALegacyCaptureReusesItsEditedTask() async throws {
+        let fixture = SQLiteCaptureFixture()
+        let now = fixture.dateProvider.now
+        let item = CaptureItem(text: "Imported", createdAt: now)
+        try FileManager.default.createDirectory(at: fixture.inboxURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode([item]).write(to: fixture.inboxURL)
+        let workspace = fixture.makeWorkspaceStore()
+        let store = fixture.makeStore(legacy: true)
+        var task = try #require(try workspace.taskFromCapture(item.id))
+        task.title = "Updated"
+        try workspace.updateTask(task)
+        let converter = fixture.makeConverter(store: store, workspace: workspace)
+        try await converter.convertToReminder(id: item.id, calendarId: task.collectionId.uuidString,
+                                              date: now, isAllDay: true).value
+        #expect(try workspace.all(LocalTask.self).count == 1)
+        let saved = try workspace.record(LocalTask.self, task.id)
+        #expect(saved.title == "Updated")
+        #expect(saved.dueDate == now)
+        #expect(store.pendingCount.take(1).lastValue() == 0)
+    }
+
     @Test func convertsToLocalTaskAndLocalEventWithCaptureStatusCommittedTogether() throws {
         let fixture = SQLiteCaptureFixture()
         let store = fixture.makeStore()

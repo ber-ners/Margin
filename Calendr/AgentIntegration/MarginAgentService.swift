@@ -1420,19 +1420,28 @@ extension MarginAgentService {
             journal.capture(table: .captures, recordId: id,
                             beforePayload: try record(table: "captures", id: id))
             if kindRaw == "task" {
-                let listId = try optionalUUID(params, "listId") ?? defaultListID(.taskList)
+                let existing = try localWorkspaceStore.taskFromCapture(id)
+                let listId = try optionalUUID(params, "listId") ?? existing?.collectionId ?? defaultListID(.taskList)
                 _ = try collection(listId, kind: .taskList)
-                let task = LocalTask(
-                    collectionId: listId, title: source.text, notes: nil,
-                    dueDate: try optionalDate(params, "dueDate"), isAllDayDue: try optionalBool(params, "isAllDay"),
-                    sortOrder: try nextSortOrder(listId), sourceCaptureId: id,
-                    createdAt: date, updatedAt: date
-                )
-                journal.capture(table: .tasks, recordId: task.id, beforePayload: nil)
-                try localWorkspaceStore.database.execute(
-                    "INSERT INTO tasks(id,payload) VALUES (?,?)",
-                    [.text(task.id.uuidString), .text(try payloadString(task))]
-                )
+                var task = existing ?? LocalTask(collectionId: listId, title: source.text, sourceCaptureId: id,
+                                                 createdAt: date, updatedAt: date)
+                if existing == nil || task.collectionId != listId {
+                    task.collectionId = listId
+                    task.sortOrder = try nextSortOrder(listId)
+                }
+                if params["dueDate"] != nil { task.dueDate = try optionalDate(params, "dueDate") }
+                if params["isAllDay"] != nil { task.isAllDayDue = try optionalBool(params, "isAllDay") }
+                task.updatedAt = date
+                journal.capture(table: .tasks, recordId: task.id,
+                                beforePayload: try record(table: "tasks", id: task.id))
+                if existing != nil {
+                    try localWorkspaceStore.save(task)
+                } else {
+                    try localWorkspaceStore.database.execute(
+                        "INSERT INTO tasks(id,payload) VALUES (?,?)",
+                        [.text(task.id.uuidString), .text(try payloadString(task))]
+                    )
+                }
                 result = .object(["task": try json(TaskDTO(task))])
             } else {
                 let listId = try optionalUUID(params, "listId") ?? defaultListID(.calendar)
