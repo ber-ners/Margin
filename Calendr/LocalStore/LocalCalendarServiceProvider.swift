@@ -204,20 +204,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
 
     func completeReminder(id: String, complete: Bool, allowLegacyRecovery: Bool) -> Completable {
         write {
-            let key = try uuid(id)
-            try self.store.mutate {
-                let date = self.dateProvider.now
-                for var block in try self.blocks(forTask: key) {
-                    block.isCompleted = complete
-                    block.updatedAt = date
-                    try self.store.save(block)
-                }
-                var task = try self.store.record(LocalTask.self, key)
-                task.isCompleted = complete
-                task.completedAt = complete ? date : nil
-                task.updatedAt = date
-                try self.store.save(task)
-            }
+            try self.store.setTaskCompleted(id: uuid(id), completed: complete, at: self.dateProvider.now)
         }
     }
 

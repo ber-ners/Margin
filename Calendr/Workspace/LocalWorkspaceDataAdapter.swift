@@ -56,11 +56,24 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
             changes: [.tasks, .timeBlocks], empty: { [] },
             applyCompletion: { blocks, change in
-                guard let index = blocks.firstIndex(where: { $0.id == change.blockID }),
-                      blocks[index].taskId == change.taskID else { return false }
-                let block = try store.record(LocalTimeBlock.self, change.blockID)
-                guard let done = block.isCompleted else { return false }
-                blocks[index].isCompleted = done
+                if let id = change.blockID {
+                    guard let index = blocks.firstIndex(where: { $0.id == id }),
+                          blocks[index].taskId == change.taskID else { return false }
+                    let block = try store.record(LocalTimeBlock.self, id)
+                    guard let done = block.isCompleted else { return false }
+                    blocks[index].isCompleted = done
+                } else {
+                    // Another session may already have been unchecked before this scheduled read.
+                    let current = try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(change.taskID.uuidString)])
+                    let states = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+                    var count = 0
+                    for index in blocks.indices where blocks[index].taskId == change.taskID {
+                        guard let done = states[blocks[index].id]?.isCompleted else { return false }
+                        blocks[index].isCompleted = done
+                        count += 1
+                    }
+                    guard count == current.count else { return false }
+                }
                 return true
             }, Self.timeBlockQuery
         )
@@ -169,7 +182,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         changes: WorkspaceChange,
         empty: @escaping () -> T,
         refreshScheduler: ImmediateSchedulerType = MainScheduler.asyncInstance,
-        applyCompletion: ((inout T, LocalWorkspaceStore.BlockCompletion) throws -> Bool)? = nil,
+        applyCompletion: ((inout T, LocalWorkspaceStore.CompletionChange) throws -> Bool)? = nil,
         _ query: @escaping (LocalWorkspaceStore) throws -> T
     ) -> Observable<T> {
         Observable<T>.deferred {
@@ -281,19 +294,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws {
-        try store.mutate(changes: [.tasks, .timeBlocks]) {
-            let date = store.now()
-            for var block in try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
-                block.isCompleted = isCompleted
-                block.updatedAt = date
-                try store.save(block)
-            }
-            var task = try store.record(LocalTask.self, id)
-            task.isCompleted = isCompleted
-            task.completedAt = isCompleted ? date : nil
-            task.updatedAt = date
-            try store.save(task)
-        }
+        try store.setTaskCompleted(id: id, completed: isCompleted, at: store.now())
     }
 
     func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {

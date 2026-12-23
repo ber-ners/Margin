@@ -467,10 +467,9 @@ final class WorkspaceViewModel {
         }
     }
 
-    func toggleSessionCompleted(_ block: WorkspaceTimeBlockItem) {
-        performWrite {
-            try dataProvider.trySetTimeBlockCompleted(id: block.id, isCompleted: !block.isCompleted)
-        }
+    @discardableResult
+    func toggleSessionCompleted(_ block: WorkspaceTimeBlockItem) -> Bool? {
+        toggleCalendarItemCompletion(.timeBlock(block))
     }
 
     func toggleTaskCompleted(id: UUID, isCompleted: Bool) {

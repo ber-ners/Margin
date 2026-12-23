@@ -82,16 +82,15 @@ extension LocalFocusSession: WorkspaceRecord { static let table = "focus_session
 final class LocalWorkspaceStore: LocalWorkspaceStoring {
     let database: LocalDatabase
     let now: () -> Date
-    /// A session toggle changes one projected block and possibly its parent.
-    /// Other observers still receive the same task and time-block invalidations.
-    struct BlockCompletion {
+    /// A nil block ID means the task and all its sessions changed together.
+    struct CompletionChange {
         let taskID: UUID
-        let blockID: UUID
+        let blockID: UUID?
     }
 
     struct Update {
         let changes: WorkspaceChange
-        var completion: BlockCompletion?
+        var completion: CompletionChange?
     }
     private let updateSubject = PublishSubject<Update>()
 
@@ -426,13 +425,21 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws {
-        try mutate(changes: .tasks) {
+        try database.inTransaction { _ in
             var task = try record(LocalTask.self, id)
+            for var block in try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
+                guard block.isCompleted != completed else { continue }
+                block.isCompleted = completed
+                block.updatedAt = date
+                try save(block)
+            }
             task.isCompleted = completed
             task.completedAt = completed ? date : nil
             task.updatedAt = date
             try save(task)
         }
+        let completion = CompletionChange(taskID: id, blockID: nil)
+        updateSubject.onNext(Update(changes: [.tasks, .timeBlocks], completion: completion))
     }
 
     func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws {
@@ -510,7 +517,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             try save(task)
             return task.id
         }
-        let completion = BlockCompletion(taskID: taskID, blockID: id)
+        let completion = CompletionChange(taskID: taskID, blockID: id)
         updateSubject.onNext(Update(changes: [.tasks, .timeBlocks], completion: completion))
     }
 

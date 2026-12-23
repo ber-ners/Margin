@@ -16,10 +16,11 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     private let disclosure = CursorButton(cursor: .pointingHand)
     private var sessionButtons: [NSButton] = []
     private var sessionChecks: [NSButton] = []
+    private var sessionCalendar: Calendar?
     private var sessions: [WorkspaceTimeBlockItem] = []
 
     var onToggleCompleted: ((Bool) -> Void)?
-    var onToggleSession: ((WorkspaceTimeBlockItem) -> Void)?
+    var onToggleSession: ((WorkspaceTimeBlockItem) -> Bool?)?
     var onCommitRename: ((String) -> Void)?
 
     private let cardView = NSView()
@@ -176,6 +177,10 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     }
 
     func setSessions(_ blocks: [WorkspaceTimeBlockItem], expandable: Bool, calendar: Calendar) {
+        let reuse = sessionCalendar == calendar && sessions.elementsEqual(blocks) {
+            $0.id == $1.id && $0.startDate == $1.startDate && $0.endDate == $1.endDate
+        }
+        sessionCalendar = calendar
         sessions = blocks
         disclosure.isHidden = !expandable
         disclosure.image = NSImage(systemSymbolName: "chevron.right",
@@ -184,6 +189,13 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         disclosure.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
         titleField.isSelectable = !expandable
         titleField.isEditable = !expandable
+        if reuse {
+            for (index, block) in blocks.enumerated() {
+                sessionButtons[index].contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+                configureCheck(sessionChecks[index], completed: block.isCompleted)
+            }
+            return
+        }
         sessionButtons.forEach { $0.removeFromSuperview() }
         sessionButtons.removeAll()
         sessionChecks.forEach { $0.removeFromSuperview() }
@@ -218,12 +230,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             let check = CursorButton(cursor: .pointingHand)
             check.wantsLayer = true
             check.isBordered = false
-            check.image = NSImage(systemSymbolName: block.isCompleted ? "checkmark.circle.fill" : "circle",
-                                  accessibilityDescription: Strings.workspaceCompleteAccessibility)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
-            check.contentTintColor = block.isCompleted
-                ? MarginTheme.secondaryText(isDark: isDark)
-                : MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.75)
+            configureCheck(check, completed: block.isCompleted)
             check.tag = index
             check.target = self
             check.action = #selector(toggleSession(_:))
@@ -237,9 +244,21 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
     @objc private func handleDisclosure() { onDisclosure?() }
 
+    private func configureCheck(_ check: NSButton, completed: Bool) {
+        check.image = NSImage(systemSymbolName: completed ? "checkmark.circle.fill" : "circle",
+                              accessibilityDescription: Strings.workspaceCompleteAccessibility)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        let color = MarginTheme.secondaryText(isDark: isDark)
+        check.contentTintColor = completed ? color : color.withAlphaComponent(0.75)
+    }
+
     @objc private func toggleSession(_ sender: NSButton) {
         guard sessions.indices.contains(sender.tag) else { return }
-        onToggleSession?(sessions[sender.tag])
+        let block = sessions[sender.tag]
+        guard let done = onToggleSession?(block),
+              let index = sessions.firstIndex(where: { $0.id == block.id }) else { return }
+        sessions[index].isCompleted = done
+        configureCheck(sessionChecks[index], completed: done)
     }
 
     @objc private func revealSession(_ sender: NSButton) {

@@ -472,6 +472,13 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         let animated = MarginMotion.canAnimate(in: view)
         let changed = IndexSet(rows.indices.filter { old[ids[$0]] != rows[$0] && !inserted.contains($0) })
         emptyHintLabel.isHidden = !rows.isEmpty
+        if changes.isEmpty {
+            let resized = IndexSet(changed.filter { schedules[$0].sessions.count != rows[$0].sessions.count })
+            schedules = rows
+            if !resized.isEmpty { tableView.noteHeightOfRows(withIndexesChanged: resized) }
+            refreshVisibleTasks(changed)
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated ? MarginMotion.selection.duration : 0
             context.timingFunction = MarginMotion.selection.mediaTiming

@@ -345,6 +345,30 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(errors.count >= 2)
     }
 
+    @Test @MainActor func reminderAndSidebarChecksShareCommittedSessionStates() async throws {
+        let (store, _, dates) = try makeStore()
+        let task = try store.createTask(title: "Shared")
+        let a = try store.createTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        let b = try store.createTimeBlock(taskId: task.id, startDate: dates.now + 1800, endDate: dates.now + 3600)
+        let scheduler = ConcurrentMainScheduler.instance
+        let service = LocalCalendarServiceProvider(store: store, dateProvider: dates, scheduler: scheduler, queryScheduler: scheduler)
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: scheduler)
+        let bag = DisposeBag()
+        let completed = expectation(description: "Reminder completes both sessions")
+        adapter.timeBlocks.filter { $0.count == 2 && $0.allSatisfy(\.isCompleted) }.take(1)
+            .subscribe(onNext: { _ in completed.fulfill() }).disposed(by: bag)
+        try await service.completeReminder(id: task.id.uuidString, complete: true, allowLegacyRecovery: false).value
+        await fulfillment(of: [completed])
+        let mixed = expectation(description: "Latest individual check wins")
+        adapter.timeBlocks.filter { blocks in
+            blocks.first { $0.id == a.id }?.isCompleted == false && blocks.first { $0.id == b.id }?.isCompleted == true
+        }.take(1).subscribe(onNext: { _ in mixed.fulfill() }).disposed(by: bag)
+        try adapter.trySetTaskCompleted(id: task.id, isCompleted: false)
+        try adapter.trySetTimeBlockCompleted(id: b.id, isCompleted: true)
+        await fulfillment(of: [mixed])
+        #expect(try store.record(LocalTask.self, task.id).isCompleted == false)
+    }
+
     @Test @MainActor func sessionChecksKeepSiblingStatesAndScheduleTotalsAcrossRefreshes() async throws {
         let (store, _, dates) = try makeStore()
         let task = try store.createTask(title: "Two sessions")
