@@ -166,7 +166,13 @@ enum TimelineLayout {
 
     static func date(day: Date, minutes: Int, calendar: Calendar) -> Date {
         let start = calendar.startOfDay(for: day)
-        return calendar.date(byAdding: .minute, value: minutes, to: start) ?? start.addingTimeInterval(TimeInterval(minutes * 60))
+        // The grid measures wall time. Use the first occurrence of a repeated
+        // hour and advance a nonexistent time to the next available slot.
+        let days = Int(floor(Double(minutes) / 1440))
+        let slot = minutes - days * 1440
+        let target = calendar.date(byAdding: .day, value: days, to: start) ?? start
+        return calendar.date(bySettingHour: slot / 60, minute: slot % 60, second: 0, of: target,
+                             matchingPolicy: .nextTime, repeatedTimePolicy: .first) ?? target
     }
 
     static func layout(

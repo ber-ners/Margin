@@ -461,7 +461,13 @@ extension TimelineCanvasView {
                 shifted = date
             }
             let duration = item.endDate.timeIntervalSince(item.startDate)
-            var startDate = shifted.addingTimeInterval(TimeInterval(minutes * 60))
+            var startDate = shifted
+            if minutes != 0 {
+                let clock = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: shifted)
+                let slot = (clock.hour ?? 0) * 60 + (clock.minute ?? 0) + minutes
+                let seconds = Double(clock.second ?? 0) + Double(clock.nanosecond ?? 0) / 1_000_000_000
+                startDate = TimelineLayout.date(day: shifted, minutes: slot, calendar: calendar).addingTimeInterval(seconds)
+            }
             if item.startDate >= grabbedDay.start, item.endDate <= grabbedDay.end {
                 startDate = max(target.start, min(startDate, target.end.addingTimeInterval(-duration)))
             }

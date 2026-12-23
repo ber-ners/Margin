@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Include the last selected day in multi-day events and keep timeline drops, resizing and selection aligned with local clocks across daylight-saving changes.
 - Let the Workspace sidebar, calendar and analytics fill a resized or full-screen window and return to the saved window size.
 - Convert imported inbox items into reminders without duplicating the linked task or losing its edits.
 - Require an explicit completion state for agent task and block updates, including task completion in a plan.

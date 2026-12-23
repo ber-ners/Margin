@@ -205,6 +205,14 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
         guard !isSaving, hasValidInput, let selectedCalendarId else { return }
         isSaving = true
 
+        // The picker includes the last day. A later midnight sent to the
+        // calendar service denotes the first excluded day.
+        let serviceEnd: Date
+        if isAllDay, !calendar.isDate(startDate, inSameDayAs: endDate) {
+            serviceEnd = calendar.dateInterval(of: .day, for: endDate)?.end ?? endDate
+        } else {
+            serviceEnd = endDate
+        }
         let save: Completable
         if let editingEvent {
             let newTitle = title == editingEvent.title ? editingEvent.title : cleanTitle
@@ -236,7 +244,7 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
                 title: newTitle,
                 calendar: selectedCalendarId,
                 start: startDate,
-                end: endDate,
+                end: serviceEnd,
                 isAllDay: isAllDay,
                 location: newLocation,
                 url: newURL,
@@ -250,7 +258,7 @@ class EventEditorViewModel: HostingWindowControllerDelegate {
                 title: cleanTitle,
                 calendar: selectedCalendarId,
                 start: startDate,
-                end: endDate,
+                end: serviceEnd,
                 isAllDay: isAllDay,
                 location: location.trimmed.notEmpty,
                 url: parsedUrl,

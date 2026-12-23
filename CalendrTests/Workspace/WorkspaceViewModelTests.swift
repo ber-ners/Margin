@@ -336,6 +336,19 @@ struct WorkspaceViewModelTests {
         #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
     }
 
+    @Test func timelineSlotsFollowWallTimeOnBothClockChanges() throws {
+        let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let calendar = Calendar.gregorian.with(timeZone: zone)
+        for (month, day) in [(3, 8), (11, 1)] {
+            let start = Date.make(year: 2026, month: month, day: day, timeZone: zone)
+            let morning = TimelineLayout.date(day: start, minutes: 540, calendar: calendar)
+            #expect(morning == Date.make(year: 2026, month: month, day: day, hour: 9, timeZone: zone))
+            #expect(TimelineLayout.yOffset(for: morning, dayStart: start, calendar: calendar) == 540)
+            let end = TimelineLayout.date(day: start, minutes: 1440, calendar: calendar)
+            #expect(end == Date.make(year: 2026, month: month, day: day + 1, timeZone: zone))
+        }
+    }
+
     @Test @MainActor func workspaceFillsResizedWindowAndRestoresItsInitialSize() throws {
         let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let analytics = TimeAnalyticsService(focusStore: EmptyFocusStore(), dataProvider: provider, dateProvider: dates)

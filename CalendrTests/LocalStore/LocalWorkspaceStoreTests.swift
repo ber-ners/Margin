@@ -271,6 +271,24 @@ struct LocalWorkspaceStoreTests {
         #expect(Set(reassigned.map(\.sortOrder)).count == reassigned.count)
     }
 
+    @Test @MainActor func allDayEditorIncludesLastDayAcrossSpringClockChange() throws {
+        let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let start = Date.make(year: 2026, month: 3, day: 7, timeZone: zone)
+        let dates = MockDateProvider(calendar: .gregorian.with(timeZone: zone), now: start)
+        let store = try store()
+        let scheduler = ConcurrentMainScheduler.instance
+        let service = LocalCalendarServiceProvider(store: store, dateProvider: dates, scheduler: scheduler, queryScheduler: scheduler)
+        let editor = EventEditorViewModel(startDate: start, dateProvider: dates, calendarService: service,
+                                          settings: MockEventEditorSettings(), scheduler: CurrentThreadScheduler.instance)
+        editor.title = "Both days"
+        editor.isAllDay = true
+        editor.endDate = Date.make(year: 2026, month: 3, day: 8, timeZone: zone)
+        editor.saveEvent()
+        let saved = try #require(try store.all(LocalEvent.self).first)
+        #expect(saved.startDate == start)
+        #expect(saved.endDate == Date.make(year: 2026, month: 3, day: 9, timeZone: zone))
+    }
+
     @Test func allDayRoundTripAndCrossDayDueVisibility() async throws {
         var calendar = Calendar.gregorian
         calendar.timeZone = .gmt

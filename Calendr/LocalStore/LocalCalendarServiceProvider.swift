@@ -234,16 +234,11 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         guard allDay else { return (start, end) }
         var calendar = dateProvider.calendar
         if let zone { calendar.timeZone = zone }
-        // EKCalendar treats an all-day end at midnight as exclusive: the
-        // displayed last day is the previous one. Keep that convention when
-        // round-tripping so repeated edits cannot grow the event.
-        let exclusive = calendar.component(.hour, from: end) == 0
-            && calendar.component(.minute, from: end) == 0
-            && calendar.component(.second, from: end) == 0
-            && end > start
-        let adjustedEnd = exclusive ? end.addingTimeInterval(-24 * 3600) : end
-        guard let lastDay = calendar.dateInterval(of: .day, for: adjustedEnd) else { throw LocalStoreError.invalidDateRange }
-        return (calendar.startOfDay(for: start), lastDay.end)
+        // A multi-day midnight is already exclusive. A local day can be 23 or 25 hours.
+        let first = calendar.startOfDay(for: start)
+        if end > start, end == calendar.startOfDay(for: end) { return (first, end) }
+        guard let last = calendar.dateInterval(of: .day, for: end) else { throw LocalStoreError.invalidDateRange }
+        return (first, last.end)
     }
 
     func createEvent(title: String, calendar: String, start: Date, end: Date, isAllDay: Bool, location: String?,
