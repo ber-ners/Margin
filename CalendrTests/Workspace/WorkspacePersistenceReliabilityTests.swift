@@ -99,17 +99,17 @@ private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
         try base.tryCreateEvent(title: title, listId: listId, startDate: startDate, endDate: endDate,
                                 isAllDay: isAllDay, notes: notes, alertOffset: alertOffset)
     }
-    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws {
-        try base.tryRestoreEvent(event, files: files)
+    func tryRestoreEvent(_ deleted: DeletedWorkspaceEvent) throws {
+        try base.tryRestoreEvent(deleted)
     }
     func tryUpdateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?,
                         notes: String?, alertOffset: TimeInterval??) throws {
         try base.tryUpdateEvent(id: id, title: title, listId: listId, startDate: startDate,
                                 endDate: endDate, notes: notes, alertOffset: alertOffset)
     }
-    func tryDeleteEvent(id: UUID) throws {
+    func tryDeleteEvent(id: UUID) throws -> DeletedWorkspaceEvent {
         if failEventDeletion { throw TestPersistenceError.injected }
-        try base.tryDeleteEvent(id: id)
+        return try base.tryDeleteEvent(id: id)
     }
 }
 
@@ -343,6 +343,31 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(blocks == [expectedBlock])
         #expect(events == [expectedEvent])
         #expect(errors.count >= 2)
+    }
+
+    @Test @MainActor func redoRestoresLatestEventAndFilesEvenAfterEditing() throws {
+        let (store, _, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates, scheduler: ConcurrentMainScheduler.instance)
+        vm.createStandaloneEvent(title: "Draft", listId: nil, startDate: dates.now, endDate: dates.now + 3600)
+        var event = try #require(try store.all(LocalEvent.self).first)
+        event.timeZoneIdentifier = "Asia/Shanghai"
+        try store.updateEvent(event)
+        let item = try #require(adapter.calendarItem(id: "ev:\(event.id.uuidString)"))
+        let files = [NoteFile(name: "keep.txt", data: Data("Keep".utf8))]
+        dates.add(1, .minute)
+        try vm.updateCalendarItemDetails(item, title: "Edited", listId: event.collectionId, startDate: event.startDate,
+                                         endDate: event.endDate, notes: "Keep", alertOffset: -600, files: files)
+        vm.undoManager.undo()
+        #expect(try store.all(LocalEvent.self).isEmpty)
+        vm.undoManager.redo()
+        let restored = try store.record(LocalEvent.self, event.id)
+        #expect(restored.title == "Edited")
+        #expect(restored.notes == "Keep")
+        #expect(restored.alertOffset == -600)
+        #expect(restored.timeZoneIdentifier == event.timeZoneIdentifier)
+        #expect(restored.createdAt == event.createdAt)
+        #expect(try adapter.noteFiles(for: item) == files)
     }
 
     @Test @MainActor func reminderAndSidebarChecksShareCommittedSessionStates() async throws {

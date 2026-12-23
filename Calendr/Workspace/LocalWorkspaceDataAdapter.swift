@@ -155,21 +155,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         }
     }
 
-    private static let eventQuery = { (store: LocalWorkspaceStore) throws -> [WorkspaceCalendarEventItem] in
-        try store.all(LocalEvent.self).map {
-            WorkspaceCalendarEventItem(
-                id: $0.id,
-                listId: $0.collectionId,
-                title: $0.title,
-                startDate: $0.startDate,
-                endDate: $0.endDate,
-                isAllDay: $0.isAllDay,
-                location: $0.location,
-                url: $0.url,
-                notes: $0.notes,
-                alertOffset: $0.alertOffset
-            )
-        }
+    private static func eventQuery(_ store: LocalWorkspaceStore) throws -> [WorkspaceCalendarEventItem] {
+        try store.all(LocalEvent.self).map { Self.project(event: $0) }
     }
 
     /// Maps each store change through a read transaction while retaining the
@@ -498,7 +485,9 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         }
     }
 
-    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws {
+    func tryRestoreEvent(_ deleted: DeletedWorkspaceEvent) throws {
+        let event = deleted.event
+        let files = deleted.files
         let calendarCollectionId = try resolveCalendarCollectionId(preferred: event.listId)
         let local = LocalEvent(
             id: event.id,
@@ -511,7 +500,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             url: event.url,
             notes: event.notes,
             alertOffset: event.alertOffset,
-            createdAt: store.now(),
+            timeZoneIdentifier: deleted.timeZoneIdentifier,
+            createdAt: deleted.createdAt ?? store.now(),
             updatedAt: store.now()
         )
         _ = try store.createEvent(local, files: files)
@@ -538,8 +528,10 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         try store.updateEvent(event)
     }
 
-    func tryDeleteEvent(id: UUID) throws {
-        try store.deleteEvent(id: id)
+    func tryDeleteEvent(id: UUID) throws -> DeletedWorkspaceEvent {
+        let snapshot = try store.takeEventForUndo(id: id)
+        return DeletedWorkspaceEvent(event: Self.project(event: snapshot.event), files: snapshot.files,
+                                     timeZoneIdentifier: snapshot.event.timeZoneIdentifier, createdAt: snapshot.event.createdAt)
     }
 
     private static func project(event: LocalEvent) -> WorkspaceCalendarEventItem {

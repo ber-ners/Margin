@@ -809,17 +809,16 @@ final class WorkspaceViewModel {
         case .timeBlock(let block):
             unscheduleTimeBlock(blockId: block.id)
         case .event(let event):
-            let files: [NoteFile]
+            let deleted: DeletedWorkspaceEvent
             do {
-                files = try dataProvider.noteFiles(for: item)
-                try dataProvider.tryDeleteEvent(id: event.id)
+                deleted = try dataProvider.tryDeleteEvent(id: event.id)
             } catch {
                 reportWriteFailure(error)
                 return
             }
             withUndoStep(named: Strings.undoDeleteEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
-                    target.restoreEventWithUndo(event, files: files)
+                    target.restoreEventWithUndo(deleted)
                 }
             }
         case .focusSession(let focus):
@@ -935,20 +934,19 @@ final class WorkspaceViewModel {
     private func registerUndoCreateEvent(_ event: WorkspaceCalendarEventItem) {
         undoManager.registerUndo(withTarget: self) { target in
             do {
-                let files = try target.dataProvider.noteFiles(for: .event(event))
-                try target.dataProvider.tryDeleteEvent(id: event.id)
+                let deleted = try target.dataProvider.tryDeleteEvent(id: event.id)
                 target.undoManager.registerUndo(withTarget: target) { inner in
-                    inner.restoreEventWithUndo(event, files: files)
+                    inner.restoreEventWithUndo(deleted)
                 }
             } catch { target.reportWriteFailure(error) }
         }
         undoManager.setActionName(Strings.undoCreateEvent)
     }
 
-    private func restoreEventWithUndo(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) {
-        do { try dataProvider.tryRestoreEvent(event, files: files) }
+    private func restoreEventWithUndo(_ deleted: DeletedWorkspaceEvent) {
+        do { try dataProvider.tryRestoreEvent(deleted) }
         catch { reportWriteFailure(error); return }
-        registerUndoCreateEvent(event)
+        registerUndoCreateEvent(deleted.event)
     }
 
     private func applyFocusEdit(_ session: FocusSession, restoring previous: FocusSession) throws {

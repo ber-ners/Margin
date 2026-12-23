@@ -550,6 +550,15 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         }
     }
 
+    func takeEventForUndo(id: UUID) throws -> (event: LocalEvent, files: [NoteFile]) {
+        try mutate(changes: .events) {
+            let event = try record(LocalEvent.self, id)
+            let files = try database.noteFiles(task: false, id: id)
+            try remove(LocalEvent.self, id)
+            return (event, files)
+        }
+    }
+
     func deleteEvent(id: UUID) throws { try mutate(changes: .events) { try remove(LocalEvent.self, id) } }
 
     // MARK: - Focus sessions

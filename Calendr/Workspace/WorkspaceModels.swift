@@ -118,6 +118,13 @@ struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
     var alertOffset: TimeInterval? = nil
 }
 
+struct DeletedWorkspaceEvent {
+    let event: WorkspaceCalendarEventItem
+    let files: [NoteFile]
+    var timeZoneIdentifier: String?
+    var createdAt: Date?
+}
+
 struct WorkspaceFocusBlockItem: Equatable, Identifiable, Sendable {
     let id: UUID
     var groupId: UUID? = nil
@@ -290,9 +297,9 @@ protocol WorkspaceDataProviding: AnyObject {
     func tryDeleteTimeBlock(id: UUID) throws
 
     @discardableResult func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) throws -> WorkspaceCalendarEventItem
-    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws
+    func tryRestoreEvent(_ deleted: DeletedWorkspaceEvent) throws
     func tryUpdateEvent(id: UUID, title: String?, listId: UUID?, startDate: Date?, endDate: Date?, notes: String?, alertOffset: TimeInterval??) throws
-    func tryDeleteEvent(id: UUID) throws
+    func tryDeleteEvent(id: UUID) throws -> DeletedWorkspaceEvent
 
     func timeBlock(id: UUID) -> WorkspaceTimeBlockItem?
     func calendarItem(id: String) -> WorkspaceCalendarItem?

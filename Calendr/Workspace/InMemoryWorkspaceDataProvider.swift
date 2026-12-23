@@ -382,7 +382,9 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func tryRestoreEvent(_ event: WorkspaceCalendarEventItem, files: [NoteFile]) throws {
+    func tryRestoreEvent(_ deleted: DeletedWorkspaceEvent) throws {
+        let event = deleted.event
+        let files = deleted.files
         try lock.withLock {
             var current = try eventsSubject.value()
             guard !current.contains(where: { $0.id == event.id }) else { throw LocalStoreError.database("duplicate event") }
@@ -414,13 +416,14 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func tryDeleteEvent(id: UUID) throws {
+    func tryDeleteEvent(id: UUID) throws -> DeletedWorkspaceEvent {
         try lock.withLock {
             var current = try eventsSubject.value()
-            guard current.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
-            filesLock.withLock { eventFiles[id] = nil }
-            current.removeAll { $0.id == id }
+            guard let index = current.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
+            let event = current.remove(at: index)
+            let files = filesLock.withLock { eventFiles.removeValue(forKey: id) ?? [] }
             eventsSubject.onNext(current)
+            return DeletedWorkspaceEvent(event: event, files: files)
         }
     }
 
