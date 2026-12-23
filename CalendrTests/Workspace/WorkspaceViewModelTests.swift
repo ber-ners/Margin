@@ -415,8 +415,14 @@ struct WorkspaceViewModelTests {
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.orderBack(nil)
         defer { window.orderOut(nil) }
-        let original = WorkspaceSplitViewController.initialSize
-        for size in [NSSize(width: 960, height: 640), NSSize(width: 1430, height: 820),
+        // Start at a user-selected size so even a short display can restore
+        // the same window after AppKit constrains the larger frames below.
+        window.setContentSize(NSSize(width: 960, height: 640))
+        root.layoutSubtreeIfNeeded()
+        let original = window.contentRect(forFrameRect: window.frame).size
+        #expect(original.width == 960)
+        #expect(root.frame.size == original)
+        for size in [WorkspaceSplitViewController.initialSize, NSSize(width: 1430, height: 820),
                      NSSize(width: 1920, height: 1080), original] {
             window.setContentSize(size)
             root.layoutSubtreeIfNeeded()
