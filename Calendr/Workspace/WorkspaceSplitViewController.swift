@@ -10,6 +10,10 @@ import RxSwift
 
 final class WorkspaceSplitViewController: NSSplitViewController {
 
+    // A starting frame only. A preferredContentSize constraint can override
+    // AppKit's proposed content size while resizing or entering full screen.
+    static let initialSize = NSSize(width: 1120, height: 720)
+
     let sidebarViewController: WorkspaceLeftSidebarViewController
     let calendarViewController: WorkspaceCalendarViewController
     private let rightPane: WorkspaceRightPaneViewController
@@ -39,7 +43,6 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             analyticsViewController: analyticsViewController
         )
         super.init(nibName: nil, bundle: nil)
-        preferredContentSize = NSSize(width: 1120, height: 720)
     }
 
     @available(*, unavailable)
@@ -48,7 +51,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     }
 
     override func loadView() {
-        let split = BorderlessSplitView(frame: NSRect(origin: .zero, size: preferredContentSize))
+        let split = BorderlessSplitView(frame: NSRect(origin: .zero, size: Self.initialSize))
         split.dividerStyle = .thin
         split.isVertical = true
         splitView = split

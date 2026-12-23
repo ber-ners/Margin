@@ -41,7 +41,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var localKeyMonitor: Any?
     private weak var commandPopover: NSPopover?
 
-    init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding) {
+    init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding,
+         frameAutosaveName: NSWindow.FrameAutosaveName? = "MarginWorkspaceWindow") {
         self.viewModel = viewModel
         self.splitViewController = WorkspaceSplitViewController(
             viewModel: viewModel,
@@ -49,7 +50,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         )
 
         let window = WorkspaceWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
+            contentRect: NSRect(origin: .zero, size: WorkspaceSplitViewController.initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -67,8 +68,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 920, height: 600)
-        window.collectionBehavior = [.moveToActiveSpace]
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         let rootViewController = NSViewController()
+        rootViewController.view = NSView(frame: NSRect(origin: .zero, size: WorkspaceSplitViewController.initialSize))
+        rootViewController.view.autoresizingMask = [.width, .height]
         rootViewController.addChild(splitViewController)
         splitViewController.view.translatesAutoresizingMaskIntoConstraints = false
         rootViewController.view.addSubview(splitViewController.view)
@@ -80,11 +83,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         ])
         window.contentViewController = rootViewController
 
-        if !window.setFrameUsingName("MarginWorkspaceWindow") {
-            window.setContentSize(NSSize(width: 1120, height: 720))
+        if frameAutosaveName.map({ window.setFrameUsingName($0) }) != true {
+            window.setContentSize(WorkspaceSplitViewController.initialSize)
             window.center()
         }
-        window.setFrameAutosaveName("MarginWorkspaceWindow")
+        if let frameAutosaveName { window.setFrameAutosaveName(frameAutosaveName) }
 
         super.init(window: window)
         window.delegate = self

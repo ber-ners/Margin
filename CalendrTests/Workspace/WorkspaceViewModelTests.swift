@@ -336,6 +336,37 @@ struct WorkspaceViewModelTests {
         #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
     }
 
+    @Test @MainActor func workspaceFillsResizedWindowAndRestoresItsInitialSize() throws {
+        let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let analytics = TimeAnalyticsService(focusStore: EmptyFocusStore(), dataProvider: provider, dateProvider: dates)
+        let controller = WorkspaceWindowController(viewModel: vm, analyticsProvider: analytics, frameAutosaveName: nil)
+        let window = try #require(controller.window)
+        let root = try #require(window.contentView)
+        let split = try #require(root.subviews.compactMap { $0 as? NSSplitView }.first)
+        let scroll = try #require(controller.onboardingTimelineView as? NSScrollView)
+        #expect(window.styleMask.contains(.resizable))
+        #expect(window.collectionBehavior.contains(.fullScreenPrimary))
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let original = WorkspaceSplitViewController.initialSize
+        for size in [NSSize(width: 960, height: 640), NSSize(width: 1430, height: 820),
+                     NSSize(width: 1920, height: 1080), original] {
+            window.setContentSize(size)
+            root.layoutSubtreeIfNeeded()
+            // Windowed mode can cap the height to the current monitor's visible frame.
+            let actual = window.contentRect(forFrameRect: window.frame).size
+            #expect(abs(actual.width - size.width) < 1)
+            #expect(root.frame.size == actual)
+            #expect(split.frame == root.bounds)
+            #expect(scroll.documentView?.frame.width == scroll.contentView.bounds.width)
+            #expect(scroll.frame.width >= actual.width - 341)
+            #expect(scroll.frame.height >= actual.height - 180)
+        }
+        #expect(root.frame.size == original)
+        withExtendedLifetime(controller) {}
+    }
+
     @Test @MainActor func analyticsVisibilityOnlyNotifiesAfterTheRealPaneIsShown() throws {
         let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let analytics = TimeAnalyticsService(focusStore: EmptyFocusStore(), dataProvider: provider, dateProvider: dates)

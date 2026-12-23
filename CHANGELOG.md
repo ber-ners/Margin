@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Let the Workspace sidebar, calendar and analytics fill a resized or full-screen window and return to the saved window size.
 - Convert imported inbox items into reminders without duplicating the linked task or losing its edits.
 - Require an explicit completion state for agent task and block updates, including task completion in a plan.
 - Reuse sidebar session controls and update only the affected task and time blocks when checking off a task in Workspace or Edge Dock.
