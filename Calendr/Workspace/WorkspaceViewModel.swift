@@ -35,6 +35,7 @@ final class WorkspaceViewModel {
     // MARK: - Derived Streams
 
     let lists: Observable<[WorkspaceListItem]>
+    let eventCalendars: Observable<[WorkspaceListItem]>
     let bucketCounts: Observable<WorkspaceBucketCounts>
     let sidebarTasks: Observable<[WorkspaceTaskItem]>
     let sidebarSchedules: Observable<[WorkspaceTaskSchedule]>
@@ -113,6 +114,7 @@ final class WorkspaceViewModel {
 
         let calendarObs = dateProvider.calendarUpdated.startWith(dateProvider.calendar).share(replay: 1)
 
+        self.eventCalendars = dataProvider.eventCalendars.observe(on: scheduler)
         self.lists = dataProvider.lists
             .map { lists in
                 lists.sorted { $0.isPinned != $1.isPinned ? $0.isPinned : $0.sortOrder < $1.sortOrder }
@@ -779,6 +781,9 @@ final class WorkspaceViewModel {
         }
         withUndoStep(named: Strings.undoCreateEvent) {
             registerUndoCreateEvent(created)
+        }
+        if let filter = try? selectedListFilterId.value(), filter != created.listId {
+            selectedListFilterId.onNext(nil)
         }
         selectedCalendarItemId.onNext("ev:\(created.id.uuidString)")
     }

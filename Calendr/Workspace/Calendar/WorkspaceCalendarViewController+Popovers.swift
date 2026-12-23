@@ -19,16 +19,25 @@ private enum WorkspaceAlertPreset {
 
     static func populate(_ popup: NSPopUpButton, selectedOffset: TimeInterval?) {
         popup.removeAllItems()
-        for option in options {
-            popup.addItem(withTitle: option.title)
+        var choices = options
+        if let offset = selectedOffset, !choices.contains(where: { $0.offset == offset }) {
+            let formatter = DateComponentsFormatter()
+            formatter.unitsStyle = .abbreviated
+            let interval = formatter.string(from: abs(offset)) ?? String(abs(offset))
+            let title = EventAlert.allCases.first { $0.relativeOffset == offset }?.title
+                ?? (offset < 0 ? "−" : "+") + interval
+            choices.append((title, offset))
         }
-        let idx = options.firstIndex { $0.offset == selectedOffset } ?? 0
-        popup.selectItem(at: idx)
+        for option in choices {
+            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            item.representedObject = option.offset
+            popup.menu?.addItem(item)
+        }
+        popup.selectItem(at: choices.firstIndex { $0.offset == selectedOffset } ?? 0)
     }
 
     static func selectedOffset(in popup: NSPopUpButton) -> TimeInterval? {
-        let idx = popup.indexOfSelectedItem
-        return options.indices.contains(idx) ? options[idx].offset : nil
+        popup.selectedItem?.representedObject as? TimeInterval
     }
 }
 
@@ -163,7 +172,8 @@ final class CalendarItemInspectorViewController: NSViewController {
         }
         listChoices = choices
         for (index, choice) in choices.enumerated() {
-            listPopup.addItem(withTitle: choice.flatMap { id in availableLists.first { $0.id == id }?.title } ?? "—")
+            let title = choice.flatMap { id in availableLists.first { $0.id == id }?.title } ?? "—"
+            listPopup.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
             if choice == item.listId { listPopup.selectItem(at: index) }
         }
 
@@ -240,6 +250,8 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
     private let end: Date
     private let lists: [WorkspaceListItem]
     private let calendar: Calendar
+    private let eventCalendars: [WorkspaceListItem]
+    private var choices: [WorkspaceListItem] { asTaskCheckbox.state == .on ? lists : eventCalendars }
     private let onCreate: (String, UUID?, Bool, TimeInterval?) -> Void
 
     private let titleField = NSTextField()
@@ -251,6 +263,7 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         start: Date,
         end: Date,
         lists: [WorkspaceListItem],
+        eventCalendars: [WorkspaceListItem],
         calendar: Calendar,
         onCreate: @escaping (String, UUID?, Bool, TimeInterval?) -> Void
     ) {
@@ -258,6 +271,7 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         self.end = end
         self.lists = lists
         self.calendar = calendar
+        self.eventCalendars = eventCalendars
         self.onCreate = onCreate
         super.init(nibName: nil, bundle: nil)
     }
@@ -275,9 +289,9 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         rangeLabel.textColor = .secondaryLabelColor
 
         titleField.placeholderString = Strings.Workspace.eventTitlePlaceholder
-        for list in lists {
-            listPopup.addItem(withTitle: list.title)
-        }
+        asTaskCheckbox.target = self
+        asTaskCheckbox.action = #selector(updateChoices)
+        updateChoices()
         WorkspaceAlertPreset.populate(alertPopup, selectedOffset: nil)
 
         let createButton = NSButton(title: Strings.Workspace.create, target: self, action: #selector(handleCreate))
@@ -287,8 +301,9 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         let margin: CGFloat = 14
         let pickerFont = NSFont.systemFont(ofSize: 12)
         let pickers = [listPopup, alertPopup]
-        let longestLabel = pickers.flatMap(\.itemArray)
-            .map { ($0.title as NSString).size(withAttributes: [.font: pickerFont]).width }
+        let labels = (lists + eventCalendars).map(\.title) + alertPopup.itemTitles
+        let longestLabel = labels
+            .map { ($0 as NSString).size(withAttributes: [.font: pickerFont]).width }
             .max() ?? 0
         // Size the pair once from the menu contents, leaving room for native arrows.
         let pickerWidth = min(view.bounds.width - 2 * margin, max(112, ceil(longestLabel) + 34))
@@ -318,11 +333,19 @@ final class QuickRangeCreatePopoverViewController: NSViewController {
         view.window?.makeFirstResponder(titleField)
     }
 
+    @objc private func updateChoices() {
+        listPopup.removeAllItems()
+        for choice in choices {
+            listPopup.menu?.addItem(NSMenuItem(title: choice.title, action: nil, keyEquivalent: ""))
+        }
+        if !choices.isEmpty { listPopup.selectItem(at: choices.firstIndex(where: \.isDefault) ?? 0) }
+    }
+
     @objc private func handleCreate() {
         let title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         let idx = listPopup.indexOfSelectedItem
-        let listId = lists.indices.contains(idx) ? lists[idx].id : lists.first?.id
+        let listId = choices.indices.contains(idx) ? choices[idx].id : choices.first?.id
         onCreate(title, listId, asTaskCheckbox.state == .on, WorkspaceAlertPreset.selectedOffset(in: alertPopup))
     }
 }

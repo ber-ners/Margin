@@ -19,6 +19,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     private let lock = NSLock()
 
     let lists: Observable<[WorkspaceListItem]>
+    let eventCalendars: Observable<[WorkspaceListItem]>
     let allCollectionColors: Observable<[UUID: NSColor]>
     let tasks: Observable<[WorkspaceTaskItem]>
     let timeBlocks: Observable<[WorkspaceTimeBlockItem]>
@@ -41,7 +42,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         self.store = store
         self.scheduler = scheduler
         self.persistenceErrors = persistenceErrorSubject.asObservable()
-        self.lists = Self.makeLists(store: store, scheduler: scheduler)
+        self.lists = Self.makeLists(store: store, kind: .taskList, scheduler: scheduler)
+        self.eventCalendars = Self.makeLists(store: store, kind: .calendar, scheduler: scheduler)
         self.allCollectionColors = Self.makeCollectionColors(store: store, scheduler: scheduler)
         self.tasks = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
@@ -90,12 +92,12 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     private static func makeLists(
-        store: LocalWorkspaceStore, scheduler: SchedulerType
+        store: LocalWorkspaceStore, kind: LocalCollectionKind, scheduler: SchedulerType
     ) -> Observable<[WorkspaceListItem]> {
         return store.collections
             .map { collections in
                 collections
-                    .filter { $0.kind == .taskList }
+                    .filter { $0.kind == kind }
                     .sorted { $0.sortOrder < $1.sortOrder }
                     .map {
                         WorkspaceListItem(

@@ -265,6 +265,7 @@ protocol WorkspaceDataProviding: AnyObject {
     func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile]
     func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws
     var lists: Observable<[WorkspaceListItem]> { get }
+    var eventCalendars: Observable<[WorkspaceListItem]> { get }
     var allCollectionColors: Observable<[UUID: NSColor]> { get }
     var tasks: Observable<[WorkspaceTaskItem]> { get }
     var timeBlocks: Observable<[WorkspaceTimeBlockItem]> { get }
@@ -307,6 +308,8 @@ protocol WorkspaceDataProviding: AnyObject {
 }
 
 extension WorkspaceDataProviding {
+    var eventCalendars: Observable<[WorkspaceListItem]> { lists }
+
     var allCollectionColors: Observable<[UUID: NSColor]> {
         lists.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.color) }) }
     }

@@ -161,6 +161,58 @@ struct WorkspaceViewModelTests {
         #expect(tallTime.minX == tall.minX + 9)
     }
 
+    @Test @MainActor func eventPickersSaveTheChosenCalendarAndKeepAnExistingReminder() throws {
+        let (_, dates, _) = makeTestContext()
+        let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { dates.now })
+        let other = try store.createCollection(kind: .calendar, title: "Research", colorHex: "#4285F4")
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates, scheduler: ConcurrentMainScheduler.instance)
+        let lists = try #require(vm.lists.take(1).lastValue())
+        let calendars = try #require(vm.eventCalendars.take(1).lastValue())
+        func controls(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap { controls($0) }
+        }
+        vm.selectedListFilterId.onNext(lists.first?.id)
+        let create = QuickRangeCreatePopoverViewController(
+            start: dates.now, end: dates.now + 1800, lists: lists, eventCalendars: calendars, calendar: dates.calendar
+        ) { title, id, asTask, _ in
+            #expect(!asTask)
+            vm.createStandaloneEvent(title: title, listId: id, startDate: dates.now, endDate: dates.now + 1800, alertOffset: -600)
+        }
+        let elements = controls(create.view)
+        let picker = try #require(elements.compactMap { $0 as? NSPopUpButton }.first { $0.itemTitles.contains(other.title) })
+        let buttons = elements.compactMap { $0 as? NSButton }
+        let toggle = try #require(buttons.first { $0.title == Strings.Workspace.saveAsTask })
+        toggle.performClick(nil)
+        #expect(picker.itemTitles == lists.map(\.title))
+        toggle.performClick(nil)
+        #expect(picker.itemTitles == calendars.map(\.title))
+        picker.selectItem(withTitle: other.title)
+        let field = try #require(elements.compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        field.stringValue = "Event"
+        try #require(buttons.first { $0.title == Strings.Workspace.create }).performClick(nil)
+        let event = try #require(try store.all(LocalEvent.self).first)
+        #expect(event.collectionId == other.id)
+        #expect(try vm.selectedListFilterId.value() == nil)
+        let item = try #require(adapter.calendarItem(id: "ev:\(event.id.uuidString)"))
+        let inspector = CalendarItemInspectorViewController(
+            item: item, files: [], lists: calendars, calendar: dates.calendar,
+            onSave: { title, id, start, end, notes, offset, files in
+                try vm.updateCalendarItemDetails(item, title: title, listId: id, startDate: start, endDate: end,
+                                                 notes: notes, alertOffset: offset, files: files)
+            }, onDelete: {}
+        )
+        let fields = controls(inspector.view)
+        let title = try #require(fields.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Event" })
+        title.stringValue = "Edited"
+        let save = try #require(fields.compactMap { $0 as? NSButton }.first { $0.title == Strings.Workspace.save })
+        save.performClick(nil)
+        let saved = try store.record(LocalEvent.self, event.id)
+        #expect(saved.title == "Edited")
+        #expect(saved.alertOffset == -600)
+        #expect(saved.collectionId == other.id)
+    }
+
     @Test @MainActor func quickRangePickersAreCompactAlignedAndBoundedByThePopover() throws {
         let (_, dates, _) = makeTestContext()
         func subviews(of view: NSView) -> [NSView] {
@@ -171,7 +223,8 @@ struct WorkspaceViewModelTests {
                 id: UUID(), title: listTitle, colorHex: "#4285f4", sortOrder: 0, isDefault: true
             )
             let controller = QuickRangeCreatePopoverViewController(
-                start: dates.now, end: dates.now.addingTimeInterval(1800), lists: [list], calendar: dates.calendar
+                start: dates.now, end: dates.now.addingTimeInterval(1800), lists: [list], eventCalendars: [list],
+                calendar: dates.calendar
             ) { _, _, _, _ in }
             let view = controller.view
             view.layoutSubtreeIfNeeded()

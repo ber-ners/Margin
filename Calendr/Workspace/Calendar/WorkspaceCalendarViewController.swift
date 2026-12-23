@@ -68,6 +68,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private var inspectorPanel: CalendarInspectorPanel?
     private var currentLists: [WorkspaceListItem] = []
+    private var currentCalendars: [WorkspaceListItem] = []
     private var currentMode: WorkspaceCalendarMode = .week
     private var hasScrolledToInitialHour = false
 
@@ -382,6 +383,10 @@ final class WorkspaceCalendarViewController: NSViewController {
                 timelineCanvas.listColors = map
                 monthGridView.listColors = map
             }
+            .disposed(by: disposeBag)
+
+        viewModel.eventCalendars
+            .bind { [weak self] calendars in self?.currentCalendars = calendars }
             .disposed(by: disposeBag)
 
         viewModel.lists
@@ -757,7 +762,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         let vc = CalendarItemInspectorViewController(
             item: item,
             files: files,
-            lists: currentLists,
+            lists: item.isTimeBlock || item.isFocusSession ? currentLists : currentCalendars,
             calendar: viewModel.dateProvider.calendar,
             onSave: { [weak self, weak panel] title, listId, start, end, notes, alertOffset, files in
                 try self?.viewModel.updateCalendarItemDetails(
@@ -790,6 +795,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             start: start,
             end: end,
             lists: currentLists,
+            eventCalendars: currentCalendars,
             calendar: viewModel.dateProvider.calendar
         ) { [weak self, weak popover] title, listId, createAsTask, alertOffset in
             guard let self else { return }

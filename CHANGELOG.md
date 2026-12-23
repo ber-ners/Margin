@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Keep nonstandard reminder times when saving card details and show calendar destinations for events and task lists for tasks.
 - Restore the latest title, notes, attachments, timezone and reminder when undoing or redoing a calendar event deletion.
 - Include the last selected day in multi-day events and keep timeline drops, resizing and selection aligned with local clocks across daylight-saving changes.
 - Let the Workspace sidebar, calendar and analytics fill a resized or full-screen window and return to the saved window size.
