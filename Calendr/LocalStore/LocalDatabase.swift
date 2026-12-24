@@ -35,6 +35,7 @@ final class LocalDatabase {
     private let handle: OpaquePointer
     private let lock = NSRecursiveLock()
     private var inTransactionScope = false
+    private var pendingReloads: Set<ObjectIdentifier> = []
     private var pendingActions: [() -> Void] = []
     private var committedActions: [() -> Void] = []
     private var delivering = false
@@ -76,6 +77,7 @@ final class LocalDatabase {
             defer {
                 inTransactionScope = false
                 pendingActions.removeAll()
+                pendingReloads.removeAll()
             }
             do {
                 let value = try work(self)
@@ -98,9 +100,10 @@ final class LocalDatabase {
     }
 
     /// Enqueue while holding the transaction lock. Rollback drops the callbacks.
-    func afterCommit(_ action: @escaping () -> Void) {
+    func afterCommit(reloading owner: AnyObject? = nil, _ action: @escaping () -> Void) {
         lock.withLock {
             precondition(inTransactionScope)
+            if let owner, !pendingReloads.insert(ObjectIdentifier(owner)).inserted { return }
             pendingActions.append(action)
         }
     }

@@ -512,7 +512,7 @@ final class MarginAgentService {
         try localWorkspaceStore.mutate(changes: changes) {
             let value = try work()
             if changes.contains(.captures) {
-                localWorkspaceStore.database.afterCommit { [captureStore] in captureStore.notifyChanges() }
+                captureStore.notifyAfterCommit()
             }
             return value
         }
@@ -1631,7 +1631,7 @@ extension MarginAgentService {
         let target: (id: UUID, changes: WorkspaceChange) = try localWorkspaceStore.mutate(changesForResult: { $0.changes }) {
             let result = try operationStore.undo(operationId: operationId, actor: actor, now: now)
             if result.changes.contains(.captures) {
-                localWorkspaceStore.database.afterCommit { [captureStore] in captureStore.notifyChanges() }
+                captureStore.notifyAfterCommit()
             }
             return result
         }

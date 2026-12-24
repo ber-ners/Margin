@@ -87,7 +87,7 @@ final class CaptureConverter: CaptureConverting {
     }
 
     func convertToReminder(id: UUID, calendarId: String, date: Date, isAllDay: Bool, archive: Bool = true) -> Completable {
-        if let sqliteCaptureStore, let localWorkspaceStore {
+        if let localWorkspaceStore {
             return convertSQLite(id: id, kind: .reminder, archive: archive) { [dateProvider] item in
                 let list = try Self.collection(
                     in: localWorkspaceStore.database, id: calendarId, kind: .taskList
@@ -120,7 +120,7 @@ final class CaptureConverter: CaptureConverting {
     func convertToEvent(
         id: UUID, calendarId: String, start: Date, end: Date, isAllDay: Bool, archive: Bool = true
     ) -> Completable {
-        if let sqliteCaptureStore, let localWorkspaceStore {
+        if let localWorkspaceStore {
             return convertSQLite(id: id, kind: .event, archive: archive) { [dateProvider] item in
                 let calendar = try Self.collection(
                     in: localWorkspaceStore.database, id: calendarId, kind: .calendar
@@ -245,6 +245,7 @@ final class CaptureConverter: CaptureConverting {
             guard lock.withLock({ inFlight.insert(id).inserted }) else {
                 return .error(CaptureConversionError.conversionInProgress)
             }
+            defer { _ = lock.withLock { inFlight.remove(id) } }
             do {
                 guard let sqliteCaptureStore, let localWorkspaceStore else {
                     throw CaptureConversionError.captureUnavailable
@@ -262,12 +263,10 @@ final class CaptureConverter: CaptureConverting {
                     try sqliteCaptureStore.markConvertedInTransaction(
                         id: id, kind: kind, archive: archive, at: dateProvider.now
                     )
+                    sqliteCaptureStore.notifyAfterCommit()
                 }
-                sqliteCaptureStore.notifyChanges()
-                lock.withLock { inFlight.remove(id) }
                 return .empty()
             } catch {
-                lock.withLock { inFlight.remove(id) }
                 return .error(error)
             }
         }

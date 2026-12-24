@@ -21,12 +21,9 @@ final class SQLiteCaptureStore: CaptureStoring {
 
     private let database: LocalDatabase
     private let dateProvider: DateProviding
-    private let lock = NSLock()
     private let changes = BehaviorSubject<[CaptureItem]>(value: [])
     // Startup migration can fail before AppDelegate subscribes.
     private let errors = ReplaySubject<Error>.create(bufferSize: 1)
-    private var reloading = false
-    private var reloadRequested = false
 
     init(database: LocalDatabase, legacyInboxURL: URL? = nil, dateProvider: DateProviding) {
         self.database = database
@@ -66,11 +63,11 @@ final class SQLiteCaptureStore: CaptureStoring {
         guard !text.isEmpty else { return nil }
         let item = CaptureItem(text: text, createdAt: dateProvider.now)
         do {
-            _ = try database.inTransaction { db in
+            try database.inTransaction { db in
                 try db.execute("INSERT INTO captures(id,payload) VALUES (?,?)",
                                [.text(item.id.uuidString), .text(try Self.encode(item))])
+                notifyAfterCommit()
             }
-            reload()
             return item
         } catch {
             report(error)
@@ -82,29 +79,21 @@ final class SQLiteCaptureStore: CaptureStoring {
     func update(id: UUID, text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        do {
-            let changed = try database.inTransaction { db -> Bool in
-                guard var item = try Self.find(db, id), item.text != text else { return false }
-                item.updateText(text, at: dateProvider.now)
-                try Self.save(db, item)
-                return true
-            }
-            if changed { reload() }
-            return changed
-        } catch {
-            report(error)
-            return false
+        return updateCapture(id) { item in
+            guard item.text != text else { return false }
+            item.updateText(text, at: dateProvider.now)
+            return true
         }
     }
 
     @discardableResult
     func delete(id: UUID) -> Bool {
         do {
-            let changed = try database.inTransaction { db in
-                try db.execute("DELETE FROM captures WHERE id=?", [.text(id.uuidString)]) == 1
+            return try database.inTransaction { db in
+                guard try db.execute("DELETE FROM captures WHERE id=?", [.text(id.uuidString)]) == 1 else { return false }
+                notifyAfterCommit()
+                return true
             }
-            if changed { reload() }
-            return changed
         } catch {
             report(error)
             return false
@@ -171,21 +160,22 @@ final class SQLiteCaptureStore: CaptureStoring {
         try Self.save(database, item)
     }
 
-    /// Publishes committed state to the items/search streams.
-    func notifyChanges() { reload() }
+    /// Call inside the transaction. Multiple edits share one committed snapshot.
+    func notifyAfterCommit() {
+        database.afterCommit(reloading: self) { [self] in reload() }
+    }
 
     // MARK: - Internals
 
     @discardableResult
     private func updateCapture(_ id: UUID, _ change: (inout CaptureItem) -> Bool) -> Bool {
         do {
-            let changed = try database.inTransaction { db -> Bool in
+            return try database.inTransaction { db -> Bool in
                 guard var item = try Self.find(db, id), change(&item) else { return false }
                 try Self.save(db, item)
+                notifyAfterCommit()
                 return true
             }
-            if changed { reload() }
-            return changed
         } catch {
             report(error)
             return false
@@ -195,36 +185,16 @@ final class SQLiteCaptureStore: CaptureStoring {
     /// Reloads from SQLite on every write. A read failure leaves the last known
     /// good snapshot on the stream instead of terminating it.
     private func reload() {
-        // A subscriber may edit again while receiving the snapshot. Coalesce
-        // concurrent reloads without holding a lock across SQLite or Rx callbacks.
-        let shouldStart = lock.withLock {
-            if reloading {
-                reloadRequested = true
-                return false
-            }
-            reloading = true
-            return true
-        }
-        guard shouldStart else { return }
-        while true {
-            do {
-                changes.onNext(try Self.load(database))
-            } catch {
-                errors.onNext(error)
-                sqliteCaptureLogger.error("Could not read captures: \(error.localizedDescription, privacy: .private)")
-            }
-            let again = lock.withLock {
-                reloading = reloadRequested
-                reloadRequested = false
-                return reloading
-            }
-            if !again { return }
+        do {
+            changes.onNext(try Self.load(database))
+        } catch {
+            report(error)
         }
     }
 
     private func report(_ error: Error) {
         errors.onNext(error)
-        sqliteCaptureLogger.error("Could not write captures: \(error.localizedDescription, privacy: .private)")
+        sqliteCaptureLogger.error("Capture persistence failed: \(error.localizedDescription, privacy: .private)")
     }
 
     /// One-time import of a legacy JSON inbox. All items (pending, converted and

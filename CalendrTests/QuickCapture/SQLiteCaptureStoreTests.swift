@@ -76,6 +76,29 @@ struct SQLiteCaptureStoreTests {
         #expect(try Data(contentsOf: fixture.inboxURL) == invalid)
     }
 
+    @Test func compoundEditsOnlyPublishOneCommittedInbox() throws {
+        let fixture = SQLiteCaptureFixture()
+        let store = fixture.makeStore()
+        var snapshots: [[String]] = []
+        let token = store.items.subscribe(onNext: { snapshots.append($0.map(\.text)) })
+        defer { token.dispose() }
+        let id = try fixture.database.inTransaction { _ in
+            let item = try #require(store.add(text: "Draft"))
+            #expect(store.update(id: item.id, text: "Saved"))
+            #expect(snapshots == [[]])
+            return item.id
+        }
+        #expect(snapshots == [[], ["Saved"]])
+        #expect(throws: LocalStoreError.unsupportedEdit) {
+            try fixture.database.inTransaction { _ in
+                #expect(store.delete(id: id))
+                throw LocalStoreError.unsupportedEdit
+            }
+        }
+        #expect(snapshots == [[], ["Saved"]])
+        #expect(store.items.take(1).lastValue()?.first?.id == id)
+    }
+
     @Test func subscriberEditsPublishInOrderWithoutRecursiveDelivery() throws {
         let fixture = SQLiteCaptureFixture()
         let store = fixture.makeStore()
