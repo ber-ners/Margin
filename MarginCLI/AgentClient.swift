@@ -11,7 +11,7 @@ enum AgentURLGuard {
                 hint: "Use http://127.0.0.1:47821. HTTPS and remote hosts are rejected to protect the bearer token."
             )
         }
-        guard let host = url.host?.lowercased(), ["127.0.0.1", "localhost", "::1"].contains(host) else {
+        guard let host = url.host?.lowercased(), ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) else {
             let displayedHost = url.host ?? "unknown"
             throw CLIError.invalidParams(
                 "Refusing to send a bearer token to non-loopback host '\(displayedHost)'.",
@@ -114,6 +114,15 @@ struct RPCResult {
     let operationId: JSONValue
 }
 
+/// A redirect would send a local request body to a different endpoint.
+private final class AgentSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Synchronous, dependency-free JSON-RPC client. Every request is directed at a loopback URL.
 final class AgentClient {
     let configuration: AgentClientConfiguration
@@ -128,22 +137,22 @@ final class AgentClient {
         config.timeoutIntervalForRequest = Self.requestTimeout
         config.timeoutIntervalForResource = Self.requestTimeout
         config.httpAdditionalHeaders = ["Connection": "close"]
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: AgentSessionDelegate(), delegateQueue: nil)
     }
+
+    deinit { session.invalidateAndCancel() }
 
     // MARK: Health
 
     /// Returns nil for any connection failure; parse and HTTP errors are distinguished by `probe`.
     func healthProbe() -> HealthProbe {
-        guard let url = URL(string: configuration.url)?.appendingPathComponent("health") else {
+        guard let base = URL(string: configuration.url) else {
             return .unreachable(CLIError.invalidParams("Invalid agent URL.", hint: "Run marginctl auth show."))
         }
-        var request = URLRequest(url: url)
+        let root = base.path.hasSuffix("/rpc") ? base.deletingLastPathComponent() : base
+        var request = URLRequest(url: root.appendingPathComponent("health"))
         request.httpMethod = "GET"
         request.timeoutInterval = 1.5
-        if let token = configuration.token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
         let (data, response, error) = send(request)
         if let error {
             return .unreachable(Self.connectionError(error))
@@ -161,6 +170,9 @@ final class AgentClient {
         }
         guard let data, let health = try? JSONDecoder().decode(HealthResponse.self, from: data) else {
             return .unreachable(CLIError.appNotRunning("Agent health response was not valid JSON."))
+        }
+        guard health.running ?? health.ok ?? false else {
+            return .unreachable(CLIError.appNotRunning("The agent did not confirm it was running."))
         }
         return .healthy(health)
     }
@@ -205,6 +217,9 @@ final class AgentClient {
 
         let isDryRun = Self.dryRunMethods.contains(method) && params["dryRun"]?.boolValue == true
         let isWrite = !Self.readMethods.contains(method) && !isDryRun
+        if isWrite, let flag = params["dryRun"], flag != .bool(false), flag != .null {
+            throw CLIError.invalidParams("Unsupported or invalid dryRun for \(method). No write was sent.")
+        }
         let (data, response, transportError) = send(request)
         if let transportError {
             if isWrite { throw CLIError.writeOutcomeUnknown }
@@ -249,6 +264,10 @@ final class AgentClient {
             if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.internalError("Could not decode agent response: \(error.localizedDescription)")
         }
+        guard decoded.jsonrpc == "2.0", decoded.id == id, decoded.result == nil || decoded.error == nil else {
+            if isWrite { throw CLIError.writeOutcomeUnknown }
+            throw CLIError.internalError("Mismatched or ambiguous JSON-RPC response.")
+        }
         if let rpcError = decoded.error {
             if isWrite, rpcError.code == -32603 { throw CLIError.writeOutcomeUnknown }
             throw CLIError(
@@ -264,11 +283,21 @@ final class AgentClient {
             if isWrite { throw CLIError.writeOutcomeUnknown }
             throw CLIError.internalError("Agent response contained neither result nor error.")
         }
-        return RPCResult(
-            result: result,
-            warnings: Self.warnings(from: result),
-            operationId: Self.operationID(from: result)
-        )
+        var operationID = Self.operationID(from: result)
+        if isWrite {
+            if method == "undo.apply", operationID == .null {
+                operationID = Self.dataObject(from: result)["operationId"] ?? .null
+            }
+            guard let rawID = operationID.stringValue, let receipt = UUID(uuidString: rawID) else {
+                throw CLIError.writeOutcomeUnknown
+            }
+            // A keyed plan and an undo both identify the exact expected receipt.
+            let expected = method == "plan.apply" ? params["requestId"] : (method == "undo.apply" ? params["operationId"] : nil)
+            if let expectedID = expected?.stringValue, UUID(uuidString: expectedID) != receipt {
+                throw CLIError.writeOutcomeUnknown
+            }
+        }
+        return RPCResult(result: result, warnings: Self.warnings(from: result), operationId: operationID)
     }
 
     // MARK: Result extraction

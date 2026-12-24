@@ -780,6 +780,9 @@ extension AgentServiceTests {
             "endDate": Self.iso(Self.date11), "dryRun": .bool(true)
         ])
         #expect(dryRun.response.operationId == nil)
+        Self.expectCode(.invalidParams) {
+            _ = try h.service.handle(method: "tasks.delete", params: ["id": .string(task.id.uuidString), "dryRun": .bool(true)])
+        }
         #expect(changes.isEmpty)
         #expect(try h.block(block.id) == block)
     }

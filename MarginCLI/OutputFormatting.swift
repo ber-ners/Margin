@@ -75,7 +75,7 @@ enum OutputFormatting {
         case .null: return "-"
         case .bool(let bool): return bool ? "true" : "false"
         case .number(let number):
-            if number == number.rounded() { return String(Int(number)) }
+            if let integer = Int(exactly: number) { return String(integer) }
             return String(number)
         case .string(let string): return string
         case .array(let values): return values.map(compact).joined(separator: ", ")

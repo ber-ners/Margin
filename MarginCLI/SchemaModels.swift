@@ -32,11 +32,8 @@ enum JSONValue: Sendable, Equatable, Decodable {
     }
 
     var intValue: Int? {
-        if case .number(let value) = self, value.isFinite, value == value.rounded(),
-           value >= Double(Int.min), value <= Double(Int.max) {
-            return Int(value)
-        }
-        return nil
+        guard case .number(let value) = self else { return nil }
+        return Int(exactly: value)
     }
 
     static func boolOrString(_ value: Bool) -> JSONValue { .bool(value) }
@@ -45,21 +42,7 @@ enum JSONValue: Sendable, Equatable, Decodable {
         object.mapValues(\.foundationValue)
     }
 
-    static func from(_ value: Any?) -> JSONValue {
-        guard let value else { return .null }
-        if value is NSNull { return .null }
-        if let cast = value as? Bool { return .bool(cast) }
-        if let cast = value as? Int { return .number(Double(cast)) }
-        if let cast = value as? Double { return .number(cast) }
-        if let cast = value as? String { return .string(cast) }
-        if let cast = value as? [JSONValue] { return .array(cast) }
-        if let cast = value as? [String: JSONValue] { return .object(cast) }
-        if let cast = value as? [Any] { return .array(cast.map(Self.from)) }
-        if let cast = value as? [String: Any] { return .object(cast.mapValues(Self.from)) }
-        return .null
-    }
-
-    /// Converts to an Foundation object suitable for `JSONSerialization`.
+    /// Converts to a Foundation object suitable for `JSONSerialization`.
     var foundationValue: Any {
         switch self {
         case .null:

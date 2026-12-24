@@ -622,13 +622,8 @@ enum InputReader {
             }
         }
         do {
-            let json = try JSONSerialization.jsonObject(with: data)
-            guard let object = json as? [String: Any] else {
-                throw CLIError.invalidParams("--input must contain a JSON object.", hint: "Example: {\"title\":\"Review\"}")
-            }
-            return object.mapValues(JSONValue.from)
-        } catch let error as CLIError {
-            throw error
+            // Decode directly so numeric 0/1 cannot bridge through NSNumber as booleans.
+            return try JSONDecoder().decode([String: JSONValue].self, from: data)
         } catch {
             throw CLIError.invalidParams("Invalid JSON in --input: \(error.localizedDescription)")
         }

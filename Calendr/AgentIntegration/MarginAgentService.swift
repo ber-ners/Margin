@@ -62,6 +62,10 @@ final class MarginAgentService {
         }
 
         let arguments = params ?? [:]
+        if tier != .read, let dryRun = arguments["dryRun"], !dryRun.isNull,
+           dryRun != .bool(false), !["events.create", "events.update", "blocks.create", "blocks.move"].contains(method) {
+            throw invalid("dryRun is unsupported for \(method)")
+        }
         if method == "plan.apply", !policy.allowDelete {
             let hasDelete = (arguments["operations"]?.arrayValue ?? []).contains { op in
                 op.objectValue?["type"]?.stringValue == "deleteTimeBlock"

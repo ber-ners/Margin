@@ -35,6 +35,9 @@ class FakeMargin(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path != "/health" or self.headers.get("Authorization"):
+            self.send_error(400)
+            return
         self.send_json({
             "ok": True, "enabled": True, "port": self.server.server_port,
             "accessMode": "readOnly", "allowDelete": False, "buildVariant": "debug",
@@ -50,6 +53,13 @@ class FakeMargin(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         envelope = {"jsonrpc": "2.0", "id": request["id"]}
+        if params.get("title") == "Synthetic redirect" and self.path == "/rpc":
+            self.send_response(307)
+            self.send_header("Location", "/different-instance")
+            self.end_headers()
+            return
+        if params.get("title") == "Wrong response id":
+            envelope["id"] += 1
         if params.get("summary") == "Show synthetic conflict":
             envelope["error"] = {
                 "code": -32009,
@@ -74,6 +84,10 @@ class FakeMargin(BaseHTTPRequestHandler):
             envelope["result"] = {"data": {"methods": [{"name": "plan.apply", "params": schema_params}]}}
         else:
             envelope["result"] = {"data": {"method": method, "params": params}}
+            if method == "undo.apply":
+                envelope["result"]["data"]["operationId"] = params["operationId"]
+            elif params.get("title") != "Missing operation id":
+                envelope["result"]["operationId"] = params.get("requestId", REQUEST_ID)
         self.send_json(envelope)
 
     def log_message(self, *_args):
@@ -153,6 +167,28 @@ class MarginCLITest(unittest.TestCase):
         self.assertEqual(data["method"], "plan.preview")
         self.assertEqual(data["params"]["conflictPolicy"], "fail")
         self.assertEqual(data["params"]["operations"], json.loads(payload)["operations"])
+
+    def test_input_preserves_numeric_alerts_and_boolean_types(self):
+        payload = '{"operations":[{"type":"createEvent","alertOffset":0,"isAllDay":false}]}'
+        result = self.cli("--endpoint", self.endpoint, "plan", "preview", "--input", "-", input=payload)
+        event = self.data(result)["params"]["operations"][0]
+        self.assertIn(type(event["alertOffset"]), (int, float))
+        self.assertEqual(event["alertOffset"], 0)
+        self.assertIs(event["isAllDay"], False)
+
+    def test_refuses_unsupported_dry_run_without_sending_a_write(self):
+        before = len(self.server.rpc_requests)
+        result = self.cli("--endpoint", self.endpoint, "tasks", "create", "--title", "Test",
+                          "--input", "-", input='{"dryRun":true}')
+        self.error(result, "INVALID_PARAMS", 2)
+        self.assertEqual(len(self.server.rpc_requests), before)
+
+    def test_bad_receipts_and_redirects_do_not_confirm_writes(self):
+        for title in ("Wrong response id", "Missing operation id", "Synthetic redirect"):
+            before = len(self.server.rpc_requests)
+            result = self.cli("--endpoint", self.endpoint, "tasks", "create", "--title", title)
+            self.error(result, "WRITE_OUTCOME_UNKNOWN", 1)
+            self.assertEqual(len(self.server.rpc_requests), before + 1)
 
     def test_request_id_is_forwarded_only_on_apply(self):
         payload = '{"operations":[]}'
@@ -246,7 +282,7 @@ class MarginCLITest(unittest.TestCase):
         self.assertTrue(online["running"])
         self.assertEqual(online["buildVariant"], "debug")
         self.assertFalse(online["authenticated"])
-        auth = self.data(self.cli(*opts, "--token", "synthetic"))
+        auth = self.data(self.cli("--endpoint", self.endpoint + "/rpc", "status", "--token", "synthetic"))
         self.assertTrue(auth["authenticated"])
         self.assertEqual(auth["timeZone"], "Asia/Shanghai")
 
