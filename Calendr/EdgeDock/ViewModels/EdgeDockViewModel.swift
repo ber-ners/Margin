@@ -235,12 +235,20 @@ final class EdgeDockViewModel {
                         $0.listId == $1.listId && $0.startDate == $1.startDate && $0.endDate == $1.endDate
                     }
                 },
-                workspaceDataProvider.events,
+                workspaceDataProvider.events.distinctUntilChanged { previous, current in
+                    previous.elementsEqual(current) {
+                        $0.listId == $1.listId && $0.startDate == $1.startDate && $0.endDate == $1.endDate
+                    }
+                },
                 workspaceDataProvider.lists,
+                workspaceDataProvider.eventCalendars,
                 dateProvider.calendarUpdated.startWith(dateProvider.calendar)
             )
             .observe(on: scheduler)
-            .map { blocks, events, lists, cal -> [Date: [String]] in
+            .map { blocks, events, taskLists, calendars, cal -> [Date: [String]] in
+                // Some providers use the same collections for tasks and events.
+                var seen = Set<UUID>()
+                let lists = (taskLists + calendars).filter { seen.insert($0.id).inserted }
                 let order = Dictionary(uniqueKeysWithValues: lists.enumerated().map { ($1.id, $0) })
                 let colors = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.colorHex) })
                 var perDay: [Date: Set<UUID>] = [:]

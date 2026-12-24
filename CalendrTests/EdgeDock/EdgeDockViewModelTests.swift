@@ -220,6 +220,18 @@ struct EdgeDockViewModelTests {
         #expect(latest?.tasks.undatedReminders == [])
     }
 
+    @Test @MainActor func calendarEventsUseTheirOwnColorsInDateMarkers() throws {
+        let start = Date.make(year: 2026, month: 12, day: 12, timeZone: .utc)
+        let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { start })
+        let calendar = try store.createCollection(kind: .calendar, title: "Meetings", colorHex: "#FF1133")
+        _ = try store.createEvent(LocalEvent(collectionId: calendar.id, title: "Meeting",
+                                             startDate: start, endDate: start + 3600))
+        let provider = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let fixture = DashboardFixture(now: start, workspaceDataProvider: provider)
+        fixture.subscribe()
+        #expect(fixture.latest?.date.markers[start] == [calendar.colorHex])
+    }
+
     @Test func workspaceWritesTriggerRefreshWithoutACalendarServiceNotification() throws {
         let now: Date = .make(year: 2026, month: 12, day: 12, hour: 9)
         let workspaceData = InMemoryWorkspaceDataProvider()
