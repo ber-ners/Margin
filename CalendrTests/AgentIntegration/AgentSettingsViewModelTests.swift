@@ -39,6 +39,28 @@ struct AgentSettingsViewModelTests {
         }
     }
 
+    @Test func cliInstallerRepairsBrokenLinksAndPreservesRegularFiles() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let link = folder.appendingPathComponent("marginctl")
+        try manager.createSymbolicLink(atPath: link.path, withDestinationPath: "moved-app")
+        let runtime = AgentIntegrationRuntime(
+            localStorage: MockLocalStorageProvider(),
+            tokenStore: try FileAgentTokenStore(tokenURL: folder.appendingPathComponent(".token")),
+            operationStore: AgentOperationStore(database: try LocalDatabase(path: ":memory:")),
+            serviceFactory: { nil }
+        )
+        _ = try runtime.installCLISymlink(to: folder)
+        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == runtime.cliExecutablePath())
+        try manager.removeItem(at: link)
+        let contents = Data("existing command".utf8)
+        try contents.write(to: link)
+        #expect(throws: AgentServiceError.self) { _ = try runtime.installCLISymlink(to: folder) }
+        #expect(try Data(contentsOf: link) == contents)
+    }
+
     @Test func registeredDefaultsAndViewModelExposeSafeAgentConfiguration() {
         let harness = Harness()
 

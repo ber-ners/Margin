@@ -34,6 +34,8 @@ final class AgentIntegrationRuntime {
     private let disposeBag = DisposeBag()
     private let statusSubject = BehaviorSubject<AgentRuntimeServerStatus>(value: .stopped)
     private var server: AgentIPCServer?
+    // Network callbacks read credentials and policy while Settings can rotate them.
+    private let overridesLock = NSLock()
     private var overrides = DebugOverrides()
 
     init(localStorage: LocalStorageProvider,
@@ -48,41 +50,22 @@ final class AgentIntegrationRuntime {
         self.serverQueue = serverQueue
     }
 
-    var serverStatusStream: Observable<AgentRuntimeServerStatus> { statusSubject.asObservable() }
+    var serverStatusStream: Observable<AgentRuntimeServerStatus> {
+        statusSubject.observe(on: MainScheduler.asyncInstance)
+    }
 
     var recentOperationsStream: Observable<[AgentOperationSummary]> { operationStore.recentOperations }
 
     // MARK: - Lifecycle
 
     func startObservingPreferences() {
-        func restart() {
-            DispatchQueue.main.async { [weak self] in self?.reconcileServer() }
-        }
-        localStorage.rx.observe(Bool.self, "agent_integration_enabled", options: [.new])
-            .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
-            .subscribe(onNext: { _ in restart() })
-            .disposed(by: disposeBag)
-        localStorage.rx.observe(Int.self, "agent_integration_port", options: [.new])
-            .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
-            .subscribe(onNext: { _ in restart() })
-            .disposed(by: disposeBag)
-    }
-
-    private func reconcileServer() {
-        let policy = currentPolicy()
-        if policy.enabled {
-            if let server, server.isConfigured(forPort: policy.port) {
-                if let boundPort = server.boundPort {
-                    statusSubject.onNext(.listening(port: boundPort))
-                }
-            } else {
-                startIfEnabled()
-            }
-        } else {
-            stop()
-        }
+        Observable.merge(
+            localStorage.rx.observe(Bool.self, PrefKey.enabled, options: [.new]).distinctUntilChanged().void(),
+            localStorage.rx.observe(Int.self, PrefKey.port, options: [.new]).distinctUntilChanged().void()
+        )
+        .observe(on: MainScheduler.asyncInstance)
+        .subscribe(onNext: { [weak self] in self?.startIfEnabled() })
+        .disposed(by: disposeBag)
     }
 
     func startIfEnabled() {
@@ -100,10 +83,10 @@ final class AgentIntegrationRuntime {
         server?.stop()
         server = nil
         do {
-            if overrides.token == nil { _ = try tokenStore.loadOrCreateToken() }
+            if overridesLock.withLock({ overrides.token == nil }) { _ = try tokenStore.loadOrCreateToken() }
             let server = try AgentIPCServer(
                 tokenProvider: { [weak self] in
-                    self?.overrides.token ?? self?.tokenStore.loadToken()
+                    self?.currentToken()
                 },
                 policyProvider: { [weak self] in self?.currentPolicy() ?? AgentIntegrationPolicy() },
                 port: policy.port,
@@ -131,13 +114,13 @@ final class AgentIntegrationRuntime {
         statusSubject.onNext(.stopped)
     }
 
-    func currentToken() -> String? { overrides.token ?? tokenStore.loadToken() }
+    func currentToken() -> String? { overridesLock.withLock { overrides.token } ?? tokenStore.loadToken() }
 
     @discardableResult
     func regenerateToken() -> String? {
         do {
             let token = try tokenStore.rotateToken()
-            overrides.token = nil
+            overridesLock.withLock { overrides.token = nil }
             return token
         } catch {
             statusSubject.onNext(.failed(error.localizedDescription))
@@ -155,19 +138,26 @@ final class AgentIntegrationRuntime {
         let destination = directoryURL.appendingPathComponent("marginctl")
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        if fileManager.fileExists(atPath: destination.path) {
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory),
-                  let attributes = try? fileManager.attributesOfItem(atPath: destination.path),
-                  let type = attributes[.type] as? FileAttributeType, type == .typeSymbolicLink else {
+        let target = cliExecutablePath()
+        // fileExists follows links, so it misses the old link after Margin moves.
+        if let current = try? fileManager.destinationOfSymbolicLink(atPath: destination.path) {
+            if current == target { return destination }
+            let temporary = directoryURL.appendingPathComponent(".marginctl-\(UUID().uuidString)")
+            try fileManager.createSymbolicLink(atPath: temporary.path, withDestinationPath: target)
+            guard rename(temporary.path, destination.path) == 0 else {
+                let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                _ = unlink(temporary.path)
+                throw error
+            }
+        } else {
+            guard !fileManager.fileExists(atPath: destination.path) else {
                 throw AgentServiceError(
                     code: .invalidState,
                     message: "\(destination.path) already exists and is not a symbolic link"
                 )
             }
-            try fileManager.removeItem(at: destination)
+            try fileManager.createSymbolicLink(atPath: destination.path, withDestinationPath: target)
         }
-        try fileManager.createSymbolicLink(at: destination, withDestinationURL: URL(fileURLWithPath: cliExecutablePath()))
         return destination
     }
 
@@ -182,21 +172,20 @@ final class AgentIntegrationRuntime {
     /// lifetime of the process and take precedence over persisted prefs.
     func applyDebugOverrides(enabled: Bool?, port: Int?, token: String?,
                              accessMode: AgentAccessMode?, allowDelete: Bool?) {
-        if let enabled { overrides.enabled = enabled }
-        if let port { overrides.port = port }
-        if let token { overrides.token = token }
-        if let accessMode { overrides.accessMode = accessMode }
-        if let allowDelete { overrides.allowDelete = allowDelete }
-        if let server, !currentPolicy().enabled || !server.isConfigured(forPort: currentPolicy().port) {
-            server.stop()
-            self.server = nil
+        overridesLock.withLock {
+            if let enabled { overrides.enabled = enabled }
+            if let port { overrides.port = port }
+            if let token { overrides.token = token }
+            if let accessMode { overrides.accessMode = accessMode }
+            if let allowDelete { overrides.allowDelete = allowDelete }
         }
-        if currentPolicy().enabled { startIfEnabled() } else { stop() }
+        startIfEnabled()
     }
 
     // MARK: - Policy
 
     func currentPolicy() -> AgentIntegrationPolicy {
+        let overrides = overridesLock.withLock { self.overrides }
         let storedPort = localStorage.integer(forKey: PrefKey.port)
         let storedMode = localStorage.string(forKey: PrefKey.accessMode)
             .flatMap(AgentAccessMode.init(rawValue:)) ?? .readOnly
