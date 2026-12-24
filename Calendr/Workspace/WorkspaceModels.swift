@@ -284,6 +284,8 @@ protocol WorkspaceDataProviding: AnyObject {
     func arrangeLists(ids: [UUID], pinned: Set<UUID>) throws
 
     @discardableResult func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem
+    func tryCreateScheduledTask(title: String, listId: UUID?, startDate: Date,
+                                endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem
     func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws
     func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws
     func trySetTimeBlockCompleted(id: UUID, isCompleted: Bool) throws

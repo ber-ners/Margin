@@ -142,28 +142,49 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
 
     // MARK: - Tasks
 
+    private func newTask(title: String, listId: UUID?, dueDate: Date?, tasks: [WorkspaceTaskItem]) throws -> WorkspaceTaskItem {
+        let currentLists = try listsSubject.value()
+        let resolvedListId = try Self.resolveListId(listId, in: currentLists)
+        let minOrder = tasks.map(\.sortOrder).min() ?? 1
+        return WorkspaceTaskItem(
+            id: UUID(),
+            listId: resolvedListId,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: nil,
+            isCompleted: false,
+            dueDate: dueDate,
+            sortOrder: minOrder - 1,
+            scheduledBlockCount: 0,
+            scheduledDuration: 0,
+            createdAt: Date()
+        )
+    }
+
     @discardableResult
     func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem {
         try lock.withLock {
-            let currentLists = try listsSubject.value()
-            let resolvedListId = try Self.resolveListId(listId, in: currentLists)
             var currentTasks = try tasksSubject.value()
-            let minOrder = currentTasks.map(\.sortOrder).min() ?? 1
-            let task = WorkspaceTaskItem(
-                id: UUID(),
-                listId: resolvedListId,
-                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                notes: nil,
-                isCompleted: false,
-                dueDate: dueDate,
-                sortOrder: minOrder - 1,
-                scheduledBlockCount: 0,
-                scheduledDuration: 0,
-                createdAt: Date()
-            )
+            let task = try newTask(title: title, listId: listId, dueDate: dueDate, tasks: currentTasks)
             currentTasks.insert(task, at: 0)
             tasksSubject.onNext(currentTasks)
             return task
+        }
+    }
+
+    func tryCreateScheduledTask(title: String, listId: UUID?, startDate: Date,
+                                endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem {
+        try lock.withLock {
+            var tasks = try tasksSubject.value()
+            var blocks = try timeBlocksSubject.value()
+            let task = try newTask(title: title, listId: listId, dueDate: nil, tasks: tasks)
+            let block = Self.makeBlock(task: task, draft: WorkspaceTimeBlockDraft(
+                taskId: task.id, startDate: startDate, endDate: endDate, alertOffset: alertOffset
+            ))
+            tasks.insert(task, at: 0)
+            blocks.append(block)
+            timeBlocksSubject.onNext(blocks)
+            tasksSubject.onNext(Self.recomputeSummaries(tasks: tasks, blocks: blocks))
+            return block
         }
     }
 

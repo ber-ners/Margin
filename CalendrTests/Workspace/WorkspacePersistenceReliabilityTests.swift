@@ -55,6 +55,12 @@ private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
     func tryCreateTask(title: String, listId: UUID?, dueDate: Date?) throws -> WorkspaceTaskItem {
         try base.tryCreateTask(title: title, listId: listId, dueDate: dueDate)
     }
+    func tryCreateScheduledTask(title: String, listId: UUID?, startDate: Date,
+                                endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem {
+        try base.tryCreateScheduledTask(title: title, listId: listId, startDate: startDate,
+                                        endDate: endDate, alertOffset: alertOffset)
+    }
+
     func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws {
         try base.tryUpdateTask(id: id, title: title, notes: notes, listId: listId, dueDate: dueDate)
     }
@@ -199,6 +205,38 @@ struct WorkspacePersistenceReliabilityTests {
         let after = try #require(vm.sidebarTasks.take(1).lastValue())
         #expect(after.map(\.id) == before.map(\.id))
         #expect(!vm.undoManager.canUndo)
+    }
+
+    @Test @MainActor func quickRangeTaskAndBlockCommitTogether() throws {
+        let (store, database, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates, scheduler: ConcurrentMainScheduler.instance)
+        var notifications: [WorkspaceChange] = []
+        let token = store.typedChanges.subscribe(onNext: { notifications.append($0) })
+        defer { token.dispose() }
+        func create() -> WorkspaceTimeBlockItem? {
+            vm.createScheduledTask(title: "Plan", listId: nil, startDate: dates.now,
+                                   endDate: dates.now + 1800, alertOffset: -600)
+        }
+        try database.execute("""
+            CREATE TEMP TRIGGER fail_schedule BEFORE INSERT ON blocks
+            BEGIN SELECT RAISE(ABORT, 'reject block'); END
+            """)
+        #expect(create() == nil)
+        #expect(try store.taskSnapshot().isEmpty)
+        #expect(notifications.isEmpty)
+        #expect(!vm.undoManager.canUndo)
+
+        try database.execute("DROP TRIGGER fail_schedule")
+        vm.selectedListFilterId.onNext(UUID())
+        let block = try #require(create())
+        #expect(notifications == [[.tasks, .timeBlocks]])
+        #expect(try store.taskSnapshot().map(\.id) == [block.taskId])
+        #expect(try vm.selectedListFilterId.value() == nil)
+        #expect(adapter.timeBlock(id: block.id)?.alertOffset == -600)
+        vm.undoManager.undo()
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+        #expect(try store.taskSnapshot().map(\.id) == [block.taskId])
     }
 
     @Test func failedTaskProjectionRollsBackScheduledBlocks() throws {

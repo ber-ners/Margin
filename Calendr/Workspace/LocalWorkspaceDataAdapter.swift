@@ -275,6 +275,16 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         )
     }
 
+    func tryCreateScheduledTask(title: String, listId: UUID?, startDate: Date,
+                                endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem {
+        try store.mutate(changes: [.tasks, .timeBlocks]) {
+            let task = try store.createTask(title: title, collectionId: listId)
+            let block = try store.createTimeBlock(taskId: task.id, startDate: startDate,
+                                                  endDate: endDate, alertOffset: alertOffset)
+            return Self.project(block: block, task: task)
+        }
+    }
+
     func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws {
         try store.mutate(changes: .tasks) {
             var task = try store.record(LocalTask.self, id)

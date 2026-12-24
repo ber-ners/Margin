@@ -678,12 +678,37 @@ final class WorkspaceViewModel {
             reportWriteFailure(error)
             return nil
         }
+        didSchedule(created)
+        return created
+    }
+
+    @discardableResult
+    func createScheduledTask(title: String, listId: UUID?, startDate: Date, endDate: Date,
+                             alertOffset: TimeInterval?) -> WorkspaceTimeBlockItem? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, endDate > startDate else { return nil }
+        do {
+            let created = try dataProvider.tryCreateScheduledTask(
+                title: trimmed, listId: listId, startDate: startDate,
+                endDate: max(startDate.addingTimeInterval(300), endDate), alertOffset: alertOffset
+            )
+            if let filter = try? selectedListFilterId.value(), filter != created.listId {
+                selectedListFilterId.onNext(nil)
+            }
+            didSchedule(created)
+            return created
+        } catch {
+            reportWriteFailure(error)
+            return nil
+        }
+    }
+
+    private func didSchedule(_ created: WorkspaceTimeBlockItem) {
         withUndoStep(named: Strings.undoScheduleTask) {
             registerUndoSchedule(created)
         }
         selectedCalendarItemId.onNext("tb:\(created.id.uuidString)")
         onTimeBlocksScheduled?([created])
-        return created
     }
 
     func moveOrResize(item: WorkspaceCalendarItem, toStart startDate: Date, endDate: Date) {
@@ -754,6 +779,7 @@ final class WorkspaceViewModel {
         }
     }
 
+    @discardableResult
     func createStandaloneEvent(
         title: String,
         listId: UUID?,
@@ -761,9 +787,9 @@ final class WorkspaceViewModel {
         endDate: Date,
         notes: String? = nil,
         alertOffset: TimeInterval? = nil
-    ) {
+    ) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         let created: WorkspaceCalendarEventItem
         do {
             created = try dataProvider.tryCreateEvent(
@@ -777,7 +803,7 @@ final class WorkspaceViewModel {
             )
         } catch {
             reportWriteFailure(error)
-            return
+            return false
         }
         withUndoStep(named: Strings.undoCreateEvent) {
             registerUndoCreateEvent(created)
@@ -786,6 +812,7 @@ final class WorkspaceViewModel {
             selectedListFilterId.onNext(nil)
         }
         selectedCalendarItemId.onNext("ev:\(created.id.uuidString)")
+        return true
     }
 
     /// Resolves calendar item IDs including focus sessions, which the data
