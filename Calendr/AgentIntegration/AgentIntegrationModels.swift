@@ -125,7 +125,7 @@ enum JSONValue: Codable, Equatable, Sendable {
     var intValue: Int? {
         switch self {
         case .int(let value): return value
-        case .double(let value): return Int(value)
+        case .double(let value): return Int(exactly: value)
         default: return nil
         }
     }
@@ -487,10 +487,10 @@ extension EventDTO {
 }
 
 extension TimeBlockDTO {
-    init(_ value: LocalTimeBlock) {
+    init(_ value: LocalTimeBlock, taskCompleted: Bool) {
         self.init(id: value.id, taskId: value.taskId, startDate: value.startDate,
                   endDate: value.endDate, alertOffset: value.alertOffset,
-                  isCompleted: value.isCompleted ?? false,
+                  isCompleted: value.isCompleted ?? taskCompleted,
                   createdAt: value.createdAt, updatedAt: value.updatedAt)
     }
 }

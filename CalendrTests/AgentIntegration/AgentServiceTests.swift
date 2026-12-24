@@ -738,6 +738,66 @@ extension AgentServiceTests {
         #expect(try h.store.taskSnapshot().count == 1)
     }
 
+    @Test func strictPlanUsesFinalBlockCompletionAndUndoRemovesTheCreation() throws {
+        let h = try Harness()
+        let task = try h.store.createTask(title: "Work")
+        _ = try h.service.handle(method: "events.create", params: [
+            "title": .string("Existing"), "startDate": Self.iso(Self.date10), "endDate": Self.iso(Self.date11)
+        ])
+        let params: [String: JSONValue] = [
+            "conflictPolicy": .string("fail"),
+            "operations": .array([
+                .object(["type": .string("createTimeBlock"), "taskId": .string(task.id.uuidString),
+                         "startDate": Self.iso(Self.date10), "endDate": Self.iso(Self.date11)]),
+                .object(["type": .string("setTaskCompleted"), "id": .string(task.id.uuidString), "isCompleted": .bool(true)])
+            ])
+        ]
+        let preview = try h.service.handle(method: "plan.preview", params: params)
+        #expect(preview.conflicts.isEmpty)
+        let applied = try h.service.handle(method: "plan.apply", params: params)
+        let block = try #require(try h.store.all(LocalTimeBlock.self).first)
+        #expect(block.isCompleted == true)
+        let id = try #require(applied.response.operationId)
+        _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(id.uuidString)])
+        #expect(try h.store.all(LocalTimeBlock.self).isEmpty)
+        #expect(try !h.task(task.id).isCompleted)
+    }
+
+    @Test func inheritedCompletionMatchesBlockFiltersAndDryRunsPublishNoChanges() throws {
+        let h = try Harness()
+        let task = try h.store.createTask(title: "Done")
+        try h.store.setTaskCompleted(id: task.id, completed: true, at: Self.now)
+        let block = try h.store.createTimeBlock(taskId: task.id, startDate: Self.now, endDate: Self.now + 3600)
+        let detail = try h.service.handle(method: "blocks.get", params: ["id": .string(block.id.uuidString)])
+        #expect(try Self.object(detail)["block"]?["isCompleted"]?.boolValue == true)
+        let list = try h.service.handle(method: "blocks.list", params: ["includeCompleted": .bool(false)])
+        #expect(try Self.object(list)["blocks"]?.arrayValue?.isEmpty == true)
+        var changes: [WorkspaceChange] = []
+        let token = h.store.typedChanges.subscribe(onNext: { changes.append($0) })
+        defer { token.dispose() }
+        let dryRun = try h.service.handle(method: "blocks.move", params: [
+            "id": .string(block.id.uuidString), "startDate": Self.iso(Self.date10),
+            "endDate": Self.iso(Self.date11), "dryRun": .bool(true)
+        ])
+        #expect(dryRun.response.operationId == nil)
+        #expect(changes.isEmpty)
+        #expect(try h.block(block.id) == block)
+    }
+
+    @Test func invalidLimitsAndAmbiguousPlanRefsAreRejected() throws {
+        let h = try Harness()
+        for limit in [1.5, Double.greatestFiniteMagnitude] {
+            Self.expectCode(.invalidParams) {
+                _ = try h.service.handle(method: "tasks.list", params: ["limit": .double(limit)])
+            }
+        }
+        let create: JSONValue = .object(["type": .string("createTask"), "title": .string("Work"), "ref": .string("task")])
+        Self.expectCode(.invalidParams) {
+            _ = try h.service.handle(method: "plan.apply", params: ["operations": .array([create, create])])
+        }
+        #expect(try h.store.taskSnapshot().isEmpty)
+    }
+
     @Test func planPreviewDetectsExternalAndInternalOverlapsWithoutMutating() throws {
         let h = try Harness()
         _ = try h.service.handle(method: "events.create", params: [
