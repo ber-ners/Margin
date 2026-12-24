@@ -21,6 +21,24 @@ struct PomodoroAndFocusStoreTests {
         try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { self.start })
     }
 
+    @Test func launchRecoveryLeavesNonTimerHistoryAndSkipsEmptyRefreshes() throws {
+        let store = try makeStore()
+        for source in [FocusSessionSource.manual, .calendarImport, .pomodoro] {
+            try store.createFocusSession(LocalFocusSession(
+                groupId: UUID(), startDate: start, endDate: start, source: source,
+                createdAt: start, updatedAt: start
+            ))
+        }
+        var changes: [WorkspaceChange] = []
+        let token = store.typedChanges.subscribe(onNext: { changes.append($0) })
+        defer { token.dispose() }
+        let focus = FocusStore(store: store)
+        #expect(focus.recoveredInterruptedSessionCount == 1)
+        #expect(try focus.recoverInterruptedSessions() == 0)
+        #expect(changes == [.focusSessions])
+        #expect(try Set(focus.allSessions().map(\.source)) == [.manual, .calendarImport])
+    }
+
     @Test @MainActor func sleepWakeQuitAndLateTickNeverRecordUnfocusedTime() throws {
         let store = try makeStore()
         let focus = FocusStore(store: store)

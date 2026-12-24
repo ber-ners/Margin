@@ -29,8 +29,8 @@ final class FocusStore: FocusStoring, FocusRecording {
 
         let observableStore = store
         let errors = writeErrorsSubject
-        let initial = (try? observableStore.allFocusSessions().map(\.asFocusSession)) ?? []
-        let lastGood = BehaviorSubject(value: initial)
+        // The first subscription reads the post-recovery snapshot.
+        let lastGood = BehaviorSubject<[FocusSession]>(value: [])
         // The typed notification arrives after the transaction commits.
         // Follow only focus edits rather than waiting for the generic async
         // UI refresh: a paused card and its saved row can then hand off together.
@@ -114,11 +114,7 @@ final class FocusStore: FocusStoring, FocusRecording {
     @discardableResult
     func recoverInterruptedSessions() throws -> Int {
         try performWrite {
-            try store.mutate(changes: .focusSessions) {
-                let interrupted = try store.allFocusSessions().filter { $0.startDate == $0.endDate }
-                for segment in interrupted { try store.deleteFocusSession(id: segment.id) }
-                return interrupted.count
-            }
+            try store.removeInterruptedPomodoroSessions()
         }
     }
 
@@ -192,7 +188,7 @@ final class FocusStore: FocusStoring, FocusRecording {
             createdAt: max(start, end),
             updatedAt: max(start, end)
         )
-        try performWrite { try store.createFocusSession(segment) }
+        _ = try performWrite { try store.createFocusSession(segment) }
         return groupId
     }
 

@@ -579,6 +579,17 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         try all(LocalFocusSession.self, "ORDER BY start, id")
     }
 
+    func removeInterruptedPomodoroSessions() throws -> Int {
+        try mutate(changesForResult: { $0 > 0 ? .focusSessions : [] }) {
+            // Only the timer creates open placeholders. Leave manual and
+            // imported history alone, even if an interval has no duration.
+            let interrupted = try all(LocalFocusSession.self, "WHERE start = end")
+                .filter { $0.source == .pomodoro && $0.startDate == $0.endDate }
+            for segment in interrupted { try remove(LocalFocusSession.self, segment.id) }
+            return interrupted.count
+        }
+    }
+
     func focusSessions(groupId: UUID) throws -> [LocalFocusSession] {
         try all(LocalFocusSession.self, "WHERE group_id = ? ORDER BY start, id", [.text(groupId.uuidString)])
     }
