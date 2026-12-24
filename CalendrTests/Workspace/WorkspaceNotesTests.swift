@@ -183,6 +183,20 @@ struct WorkspaceNotesTests {
         #expect(reopened.changedFiles == [])
     }
 
+    @Test func openingNotesPreservesDocumentOrderAndRepairsSplitEmojiOffsets() throws {
+        let documents = ["First.pdf", "Second.pdf"].map { NoteFile(name: $0, data: Data([1])) }
+        let unchanged = WorkspaceNotesEditor(notes: "Notes", files: documents)
+        #expect(unchanged.changedFiles == nil)
+
+        let data = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        let image = NoteFile(name: "Book.tiff", data: data, textOffset: 2)
+        let repaired = WorkspaceNotesEditor(notes: "中📌文", files: [image] + documents)
+        #expect(repaired.plainNotes == "中📌文")
+        #expect(repaired.editor.string == "中\u{FFFC}📌文")
+        #expect(repaired.changedFiles?.first?.textOffset == 1)
+        #expect(repaired.changedFiles?.map(\.name) == ["Book.tiff", "First.pdf", "Second.pdf"])
+    }
+
     @Test func legacyImagesAppearAfterTextAndDocumentsStaySeparate() throws {
         let data = try #require(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
         let image = NoteFile(name: "Image.tiff", data: data)

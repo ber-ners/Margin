@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Preserve document order in notes, place inline images on character boundaries and keep opened previews available until Margin quits.
 - Show event calendar colors on the Edge Dock date grid and avoid recalculating markers when only notes or titles change.
 - Check Agent revisions and schedule conflicts in the same transaction as the write, and publish history and Inbox changes only after commit.
 - Keep rescheduled tasks and their blocks in sync, refresh observers after cascading deletes and keep scheduling later alerts if one request fails.

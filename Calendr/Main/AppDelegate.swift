@@ -249,6 +249,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         edgeDockController?.stop()
         agentIntegrationRuntime?.stop()
+        NoteFile.removeTemporaryPreviews()
     }
 
     private func fallbackTokenStore() -> AgentTokenStoring {

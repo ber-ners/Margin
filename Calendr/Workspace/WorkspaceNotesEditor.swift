@@ -47,22 +47,29 @@ extension NoteFile {
         NSWorkspace.shared.icon(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data)
     }
 
-    func show() throws {
-        try show(register: { _ in })
+    // Opening Preview or Finder resigns the inspector's key window immediately.
+    // Keep temporary copies available until the application exits.
+    private static let previewRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("MarginPreviews-\(UUID().uuidString)", isDirectory: true)
+
+    static func removeTemporaryPreviews() {
+        try? FileManager.default.removeItem(at: previewRoot)
     }
 
-    /// Writes the attachment into an isolated temporary folder and opens it.
-    /// `cleanup` receives the folder so owners can remove previews when they close.
-    func show(register: @escaping (URL) -> Void) throws {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+    func show() throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+        let folder = Self.previewRoot.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         let url = folder.appendingPathComponent(name)
-        try data.write(to: url, options: .atomic)
-        register(folder)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
         // Open only documents supported by Preview. Never launch arbitrary pasted files.
         if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) || type == .pdf,
            let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
@@ -196,7 +203,6 @@ final class WorkspaceNotesTextView: NSTextView {
 final class WorkspaceNotesEditor: NSStackView {
     let editor = WorkspaceNotesTextView(frame: NSRect(x: 0, y: 0, width: 272, height: 64))
     private let strip = NSScrollView()
-    private var temporaryPreviewURLs: [URL] = []
     private var files: [NoteFile] = []
     private let original: [NoteFile]
     private var editorHeight: NSLayoutConstraint?
@@ -257,16 +263,23 @@ final class WorkspaceNotesEditor: NSStackView {
         let length = text.utf16.count
         // Insert from the end so legacy attachments without an offset (which
         // belong at the end) cannot shift explicit offsets out of order.
-        let indexed = files.enumerated().sorted { lhs, rhs in
-            (lhs.element.textOffset ?? length, lhs.offset) > (rhs.element.textOffset ?? length, rhs.offset)
-        }
-        for (_, file) in indexed {
+        let source = text as NSString
+        var images: [(offset: Int, index: Int, content: NSAttributedString)] = []
+        for (index, file) in files.enumerated() {
             guard let image = NoteImageAttachment.make(file) else {
+                // Documents stay in their saved order, independent of inline image positions.
                 self.files.append(file)
                 continue
             }
-            let offset = max(0, min(length, file.textOffset ?? length))
-            editor.textStorage?.insert(image, at: offset)
+            var offset = max(0, min(length, file.textOffset ?? length))
+            if offset < length {
+                // Another editor may have changed the text without moving the attachments.
+                offset = source.rangeOfComposedCharacterSequence(at: offset).location
+            }
+            images.append((offset, index, image))
+        }
+        for image in images.sorted(by: { ($0.offset, $0.index) > ($1.offset, $1.index) }) {
+            editor.textStorage?.insert(image.content, at: image.offset)
         }
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         editor.onEdit = { [weak self] in
@@ -313,10 +326,6 @@ final class WorkspaceNotesEditor: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit {
-        cleanupTemporaryFiles()
-    }
-
     private func resizeEditor() {
         let hasImages = editor.textStorage?.containsAttachments == true
         editorHeight?.constant = hasImages ? 184 : 66
@@ -361,19 +370,9 @@ final class WorkspaceNotesEditor: NSStackView {
         if let last = row.arrangedSubviews.last { last.scrollToVisible(last.bounds) }
     }
 
-    private func cleanupTemporaryFiles() {
-        for url in temporaryPreviewURLs {
-            try? FileManager.default.removeItem(at: url)
-        }
-        temporaryPreviewURLs.removeAll()
-    }
-
     @objc private func showFile(_ sender: NSButton) {
         guard let file = files[safe: sender.tag] else { return }
-        cleanupTemporaryFiles()
-        do {
-            try file.show(register: { [weak self] in self?.temporaryPreviewURLs.append($0) })
-        }
+        do { try file.show() }
         catch { NSAlert(error: error).runModal() }
     }
 
