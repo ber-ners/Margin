@@ -69,7 +69,7 @@ final class TimelineCanvasView: NSView {
     func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
                            load: (WorkspaceCalendarItem) -> [NoteFile]?) {
         guard let start = dates.first, let last = dates.last,
-              let end = calendar.date(byAdding: .day, value: 1, to: last) else {
+              let end = calendar.dateInterval(of: .day, for: last)?.end else {
             thumbnailRequests.removeAll()
             noteImages.removeAll()
             return

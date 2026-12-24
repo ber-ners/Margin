@@ -702,7 +702,7 @@ extension MarginAgentService {
             ? Set(try localWorkspaceStore.database.rows("SELECT DISTINCT task_id FROM blocks"))
             : []
         var todayIDs = Set<String>()
-        if bucketRaw == "today", let end = calendar.date(byAdding: .day, value: 1, to: todayStart) {
+        if bucketRaw == "today", let end = calendar.dateInterval(of: .day, for: date)?.end {
             todayIDs = Set(try localWorkspaceStore.database.rows(
                 "SELECT DISTINCT task_id FROM blocks WHERE start < ? AND end > ?", [.date(end), .date(todayStart)]
             ))
@@ -721,7 +721,7 @@ extension MarginAgentService {
                 if scheduled { return todayIDs.contains(task.id.uuidString) }
                 guard let due = task.dueDate else { return false }
                 return calendar.isDate(due, inSameDayAs: todayStart)
-            case "scheduled": return scheduled
+            case "scheduled": return scheduled || task.dueDate != nil
             default: return true
             }
         }
@@ -963,17 +963,8 @@ extension MarginAgentService {
     private func effectiveEventInterval(start: Date, end: Date, isAllDay: Bool, calendar: Calendar) -> (start: Date, end: Date) {
         guard isAllDay else { return (start, end) }
         let dayStart = calendar.startOfDay(for: start)
-        let endIsMidnight = calendar.component(.hour, from: end) == 0
-            && calendar.component(.minute, from: end) == 0
-            && calendar.component(.second, from: end) == 0
-        let lastDayStart = calendar.startOfDay(for: end)
-        let endDay: Date
-        if endIsMidnight && end > dayStart {
-            endDay = lastDayStart
-        } else {
-            endDay = calendar.date(byAdding: .day, value: 1, to: lastDayStart) ?? lastDayStart
-        }
-        return (dayStart, max(dayStart, endDay))
+        if end > start, end == calendar.startOfDay(for: end) { return (dayStart, end) }
+        return (dayStart, calendar.dateInterval(of: .day, for: end)?.end ?? end)
     }
 
     private func validateInterval(_ start: Date, _ end: Date, minimum: TimeInterval, hint: String) throws {
@@ -1584,7 +1575,7 @@ extension MarginAgentService {
         var day = calendar.startOfDay(for: range.start)
         var slots: [AgentFreeSlot] = []
         while day < range.end {
-            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            guard let nextDay = calendar.dateInterval(of: .day, for: day)?.end, nextDay > day else { break }
             let windowStart = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: day) ?? day
             let windowEnd = calendar.date(bySettingHour: 22, minute: 0, second: 0, of: day) ?? nextDay
             let start = max(windowStart, range.start)

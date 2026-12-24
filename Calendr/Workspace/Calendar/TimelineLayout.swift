@@ -135,18 +135,13 @@ enum TimelineLayout {
 
     static func yOffset(for date: Date, dayStart: Date, hourHeight: CGFloat = defaultHourHeight,
                        calendar: Calendar = .current) -> CGFloat {
-        let startComponents = calendar.dateComponents([.hour, .minute, .second], from: dayStart)
+        // Grid labels are wall-clock hours, even if the first local hour is 01:00.
+        if date < dayStart { return 0 }
+        if !calendar.isDate(date, inSameDayAs: dayStart) { return CGFloat(totalHours) * hourHeight }
         let endComponents = calendar.dateComponents([.hour, .minute, .second], from: date)
-        let startSeconds = Double(startComponents.hour ?? 0) * 3600
-            + Double(startComponents.minute ?? 0) * 60 + Double(startComponents.second ?? 0)
         let endSeconds = Double(endComponents.hour ?? 0) * 3600
             + Double(endComponents.minute ?? 0) * 60 + Double(endComponents.second ?? 0)
-        // Clipped overnight segments and selection previews end at the next midnight.
-        if endSeconds == 0, date > dayStart, !calendar.isDate(date, inSameDayAs: dayStart) {
-            return CGFloat(totalHours) * hourHeight
-        }
-        let seconds = max(0, min(24 * 3600, endSeconds - startSeconds))
-        return CGFloat(seconds / 3600) * hourHeight
+        return CGFloat(endSeconds / 3600) * hourHeight
     }
 
     static func focusVerticalSpan(
@@ -227,9 +222,9 @@ enum TimelineLayout {
 
         for (dayIdx, day) in days.enumerated() {
             guard columnFrames.indices.contains(dayIdx) else { continue }
-            let dayStart = calendar.startOfDay(for: day)
-            guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { continue }
-            let dayInterval = DateInterval(start: dayStart, end: dayEnd)
+            guard let dayInterval = calendar.dateInterval(of: .day, for: day) else { continue }
+            let dayStart = dayInterval.start
+            let dayEnd = dayInterval.end
 
             let dayBottom = CGFloat(totalHours) * hourHeight
             let dayItems = items.filter { !$0.isAllDay && $0.endDate > dayStart && $0.startDate < dayEnd }

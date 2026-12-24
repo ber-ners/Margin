@@ -257,7 +257,7 @@ final class EdgeDockViewModel {
                     var guardCount = 0
                     while day < end, guardCount < 62 {
                         perDay[day, default: []].insert(listId)
-                        guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+                        guard let next = cal.dateInterval(of: .day, for: day)?.end, next > day else { break }
                         day = next
                         guardCount += 1
                     }

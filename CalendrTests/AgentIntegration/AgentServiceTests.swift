@@ -413,6 +413,25 @@ extension AgentServiceTests {
 // MARK: - 4. Captures lifecycle & atomic conversion
 
 extension AgentServiceTests {
+    @Test func taskBucketsUseDueDatesAndLocalDayBoundaries() throws {
+        let h = try Harness()
+        let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        h.dateProvider.m_calendar.timeZone = zone
+        h.dateProvider.now = Date.make(year: 2018, month: 11, day: 4, hour: 12, timeZone: zone)
+        _ = try h.store.createTask(title: "Due", dueDate: h.dateProvider.now)
+        let planned = try h.store.createTask(title: "Tomorrow")
+        let start = Date.make(year: 2018, month: 11, day: 5, minute: 30, timeZone: zone)
+        _ = try h.store.createTimeBlock(taskId: planned.id, startDate: start, endDate: start + 900)
+        func titles(_ bucket: String) throws -> [String] {
+            let result = try h.service.handle(method: "tasks.list", params: ["bucket": .string(bucket)])
+            let tasks = try #require(try Self.object(result)["tasks"]?.arrayValue)
+            return tasks.compactMap { $0.objectValue?["title"]?.stringValue }.sorted()
+        }
+        #expect(try titles("inbox").isEmpty)
+        #expect(try titles("today") == ["Due"])
+        #expect(try titles("scheduled") == ["Due", "Tomorrow"])
+    }
+
     @Test func completionRequiresAnExplicitBoolean() throws {
         let h = try Harness()
         let task = try h.store.createTask(title: "Done")

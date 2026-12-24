@@ -407,6 +407,33 @@ struct WorkspaceViewModelTests {
         #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
     }
 
+    @Test @MainActor func midnightTransitionKeepsTomorrowOutOfToday() throws {
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        dates.m_calendar.timeZone = zone
+        dates.now = Date.make(year: 2018, month: 11, day: 4, hour: 12, timeZone: zone)
+        let bag = DisposeBag()
+        var counts: WorkspaceBucketCounts?
+        var rows: [WorkspaceTaskSchedule] = []
+        vm.bucketCounts.subscribe(onNext: { counts = $0 }).disposed(by: bag)
+        vm.sidebarSchedules.subscribe(onNext: { rows = $0 }).disposed(by: bag)
+        dates.notifyCalendarUpdated()
+        let task = try #require(vm.quickCaptureTask(title: "Tomorrow"))
+        let start = Date.make(year: 2018, month: 11, day: 5, minute: 30, timeZone: zone)
+        _ = try #require(vm.scheduleTask(taskId: task.id, startDate: start))
+        vm.selectedBucket.onNext(.today)
+        #expect(rows.isEmpty)
+        #expect(counts?.today == 0)
+        #expect(counts?.scheduled == 1)
+
+        let days = WorkspaceViewModel.computeVisibleDates(
+            focus: dates.now, mode: .week, includeWeekend: false, calendar: dates.calendar
+        )
+        let first = try #require(days.first)
+        #expect(days.dropFirst().first == dates.calendar.startOfDay(for: start))
+        #expect(TimelineLayout.yOffset(for: dates.now, dayStart: first, calendar: dates.calendar) == 720)
+    }
+
     @Test func timelineSlotsFollowWallTimeOnBothClockChanges() throws {
         let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
         let calendar = Calendar.gregorian.with(timeZone: zone)

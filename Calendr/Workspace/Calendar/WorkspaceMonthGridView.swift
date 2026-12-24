@@ -101,7 +101,7 @@ final class WorkspaceMonthGridView: NSView {
             dayText.draw(at: NSPoint(x: rect.minX + 8, y: rect.minY + 6), withAttributes: attrs)
 
             let dayStart = calendar.startOfDay(for: date)
-            let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
+            let dayEnd = calendar.dateInterval(of: .day, for: dayStart)?.end ?? dayStart
             let dayItems = items.filter { $0.endDate > dayStart && $0.startDate < dayEnd }
             for (chipIdx, item) in dayItems.prefix(3).enumerated() {
                 let chipY = rect.minY + 26 + CGFloat(chipIdx) * 18

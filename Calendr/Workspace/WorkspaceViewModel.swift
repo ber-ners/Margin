@@ -130,8 +130,7 @@ final class WorkspaceViewModel {
             calendarObs
         )
         .map { [dateProvider] tasks, blocks, cal in
-            let todayStart = cal.startOfDay(for: dateProvider.now)
-            guard let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart) else {
+            guard let day = cal.dateInterval(of: .day, for: dateProvider.now) else {
                 return WorkspaceBucketCounts(inbox: 0, today: 0, scheduled: 0, completed: 0)
             }
             let activeTasks = tasks.filter { !$0.isCompleted }
@@ -140,13 +139,13 @@ final class WorkspaceViewModel {
             let scheduledTaskIds = Set(blocks.map(\.taskId))
             let todayBlockTaskIds = Set(
                 blocks
-                    .filter { $0.endDate > todayStart && $0.startDate < todayEnd }
+                    .filter { $0.endDate > day.start && $0.startDate < day.end }
                     .map(\.taskId)
             )
             let todayCount = activeTasks.count { task in
                 Self.isTaskInToday(
                     task,
-                    todayStart: todayStart,
+                    todayStart: day.start,
                     todayBlockTaskIds: todayBlockTaskIds,
                     scheduledTaskIds: scheduledTaskIds,
                     calendar: cal
@@ -256,8 +255,9 @@ final class WorkspaceViewModel {
             let padding = mode == .month ? 0 : 6
             let first = dates.first ?? focus
             let last = dates.last ?? focus
-            let rangeStart = cal.date(byAdding: .day, value: -padding, to: first) ?? first
-            let rangeEnd = cal.date(byAdding: .day, value: 1 + padding, to: last) ?? last
+            let rangeStart = cal.startOfDay(for: cal.date(byAdding: .day, value: -padding, to: first) ?? first)
+            let finalDay = cal.date(byAdding: .day, value: padding, to: last) ?? last
+            let rangeEnd = cal.dateInterval(of: .day, for: finalDay)?.end ?? finalDay
 
             let mappedBlocks: [WorkspaceCalendarItem] = blocks
                 .filter { block in
@@ -323,7 +323,7 @@ final class WorkspaceViewModel {
 
         calendarItems = calendarPresentation.map { state -> [WorkspaceCalendarItem] in
             guard let start = state.dates.first, let last = state.dates.last,
-                  let end = state.calendar.date(byAdding: .day, value: 1, to: last) else { return [] }
+                  let end = state.calendar.dateInterval(of: .day, for: last)?.end else { return [] }
             return state.items.filter { $0.endDate > start && $0.startDate < end }
         }
         .distinctUntilChanged()
@@ -524,12 +524,11 @@ final class WorkspaceViewModel {
         now: Date,
         calendar: Calendar
     ) -> [WorkspaceTaskItem] {
-        let todayStart = calendar.startOfDay(for: now)
-        guard let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart) else { return [] }
+        guard let day = calendar.dateInterval(of: .day, for: now) else { return [] }
         let scheduledTaskIds = Set(blocks.map(\.taskId))
         let todayBlockTaskIds = Set(
             blocks
-                .filter { $0.endDate > todayStart && $0.startDate < todayEnd }
+                .filter { $0.endDate > day.start && $0.startDate < day.end }
                 .map(\.taskId)
         )
 
@@ -546,7 +545,7 @@ final class WorkspaceViewModel {
                 case .today:
                     return isTaskInToday(
                         task,
-                        todayStart: todayStart,
+                        todayStart: day.start,
                         todayBlockTaskIds: todayBlockTaskIds,
                         scheduledTaskIds: scheduledTaskIds,
                         calendar: calendar
@@ -1063,6 +1062,7 @@ final class WorkspaceViewModel {
                 : dayStart
             let count = includeWeekend ? 7 : fiveDaySpan
             return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+                .map { calendar.startOfDay(for: $0) }
         case .month:
             guard let monthInterval = calendar.dateInterval(of: .month, for: dayStart),
                   let firstWeek = calendar.dateInterval(of: .weekOfYear, for: monthInterval.start),
@@ -1074,7 +1074,7 @@ final class WorkspaceViewModel {
             var cursor = firstWeek.start
             while cursor < lastWeek.end {
                 dates.append(cursor)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                guard let next = calendar.dateInterval(of: .day, for: cursor)?.end, next > cursor else { break }
                 cursor = next
             }
             return dates
