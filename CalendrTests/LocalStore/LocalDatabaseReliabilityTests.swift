@@ -217,6 +217,44 @@ struct LocalDatabaseReliabilityTests {
         #expect(try live.rows("PRAGMA user_version") == ["5"])
     }
 
+    @Test func backupRejectsLivePathsAndLeavesExistingSidecarsAlone() throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("live.sqlite")
+        let live = try LocalDatabase(url: url)
+        let store = try store(live)
+        let task = try store.createTask(title: "Keep")
+        #expect(throws: LocalStoreError.self) { try live.backup(to: url) }
+        #expect(throws: LocalStoreError.self) { try live.backup(to: URL(fileURLWithPath: url.path + "-wal")) }
+        let backup = folder.appendingPathComponent("previous.sqlite")
+        let sidecar = URL(fileURLWithPath: backup.path + "-wal")
+        try live.backup(to: backup)
+        let original = try Data(contentsOf: backup)
+        let marker = Data("pending".utf8)
+        try marker.write(to: sidecar)
+        #expect(throws: LocalStoreError.self) { try live.backup(to: backup) }
+        #expect(try Data(contentsOf: backup) == original)
+        #expect(try Data(contentsOf: sidecar) == marker)
+        #expect(try store.taskSnapshot() == [task])
+    }
+
+    @Test func restoreRejectsIncompleteSchemaAndUnreadableRecordsBeforeReplacingLiveData() throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let live = try LocalDatabase(url: folder.appendingPathComponent("live.sqlite"))
+        let store = try store(live)
+        let task = try store.createTask(title: "Keep")
+        let url = folder.appendingPathComponent("partial.sqlite")
+        let partial = try LocalDatabase(url: url)
+        try partial.execute("INSERT INTO collections(id,payload) VALUES ('bad','{\"id\":\"bad\"}')")
+        #expect(throws: DecodingError.self) { try live.restore(from: url) }
+        #expect(try store.taskSnapshot() == [task])
+        try partial.execute("DELETE FROM collections")
+        try partial.execute("DROP TABLE tasks")
+        #expect(throws: LocalStoreError.self) { try live.restore(from: url) }
+        #expect(try store.taskSnapshot() == [task])
+    }
+
     @Test func narrowChangesAvoidUnrelatedRequeriesAndRetainLastGoodRead() throws {
         let db = try LocalDatabase(path: ":memory:")
         let store = try store(db)

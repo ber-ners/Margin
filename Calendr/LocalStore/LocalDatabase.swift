@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -258,9 +259,7 @@ final class LocalDatabase {
     func backup(to destinationURL: URL) throws {
         let directory = destinationURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for suffix in ["-wal", "-shm"] {
-            try? FileManager.default.removeItem(at: URL(fileURLWithPath: destinationURL.path + suffix))
-        }
+        try checkBackupDestination(destinationURL)
         let temporary = directory.appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).tmp")
         var installed = false
         defer { if !installed { try? FileManager.default.removeItem(at: temporary) } }
@@ -273,18 +272,40 @@ final class LocalDatabase {
         }
         do {
             try lock.withLock { try copyDatabase(from: handle, to: destination) }
-            try query(on: destination, "PRAGMA journal_mode = DELETE", []) { _ in nil as Void? }
+            let mode = try query(on: destination, "PRAGMA journal_mode = DELETE", []) {
+                sqlite3_column_text($0, 0).map { String(cString: $0) }
+            }
+            guard mode == ["delete"] else { throw LocalStoreError.database("Backup requires a standalone file") }
         } catch {
             sqlite3_close(destination)
             throw error
         }
         sqlite3_close(destination)
-        try replaceFile(temporary, at: destinationURL)
+        try checkBackupDestination(destinationURL)
+        // Both paths share a directory. A failed rename leaves the last backup intact.
+        guard rename(temporary.path, destinationURL.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
         installed = true
     }
 
-    /// Verifies a snapshot before overwriting the live database, then migrates
-    /// older snapshots to the current schema inside the same backup transfer.
+    private func checkBackupDestination(_ url: URL) throws {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let live = lock.withLock { sqlite3_db_filename(handle, "main").map { String(cString: $0) } }
+        let suffixes = ["-wal", "-shm", "-journal"]
+        if let live, !live.isEmpty {
+            let base = URL(fileURLWithPath: live).resolvingSymlinksInPath().standardizedFileURL.path
+            guard path != base, !suffixes.contains(where: { path == base + $0 }) else {
+                throw LocalStoreError.database("Cannot overwrite the open workspace")
+            }
+        }
+        guard !suffixes.contains(where: { FileManager.default.fileExists(atPath: path + $0) }) else {
+            throw LocalStoreError.database("Backup destination has SQLite sidecars")
+        }
+    }
+
+    /// Migrate and validate a private temporary copy. Only a complete snapshot
+    /// reaches the live handle, in a single SQLite backup transaction.
     func restore(from sourceURL: URL) throws {
         var source: OpaquePointer?
         guard sqlite3_open_v2(sourceURL.path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let source else {
@@ -294,43 +315,59 @@ final class LocalDatabase {
         }
         defer { sqlite3_close(source) }
 
-        let results = try query(on: source, "PRAGMA integrity_check", []) {
-            sqlite3_column_text($0, 0).map { String(cString: $0) }
-        }
-        guard results == ["ok"] else { throw LocalStoreError.database("Backup failed integrity check") }
-        let versionText: [String] = try query(on: source, "PRAGMA user_version", []) {
-            sqlite3_column_text($0, 0).map { String(cString: $0) }
-        }
-        guard let version = versionText.first.flatMap(Int.init), (1...5).contains(version) else {
-            throw LocalStoreError.unsupportedSchema
-        }
+        let staged = try LocalDatabase(path: "") // SQLite owns and removes the temporary file.
+        try copyDatabase(from: source, to: staged.handle)
+        guard try staged.schemaVersion() > 0 else { throw LocalStoreError.unsupportedSchema }
+        try staged.inTransaction { db in try db.migrateToCurrentVersion() }
+        try staged.validateSnapshot()
+        try lock.withLock { try copyDatabase(from: staged.handle, to: handle) }
+    }
 
-        try lock.withLock {
-            try copyDatabase(from: source, to: handle)
-            try migrateToCurrentVersion()
+    private func validateSnapshot() throws {
+        guard try rows("PRAGMA integrity_check") == ["ok"], try rows("PRAGMA foreign_key_check").isEmpty else {
+            throw LocalStoreError.database("Backup failed integrity check")
         }
+        // An unrelated database can also pass integrity_check and have user_version 5.
+        let decoder = JSONDecoder()
+        func validate<T: Decodable & Identifiable>(_ type: T.Type, table: String, columns: String) throws where T.ID == UUID {
+            _ = try query("SELECT payload, id, \(columns) FROM \(table)", []) { statement -> Void? in
+                guard let payload = sqlite3_column_text(statement, 0) else { throw LocalStoreError.unsupportedSchema }
+                let data = Data(bytes: payload, count: Int(sqlite3_column_bytes(statement, 0)))
+                let record = try decoder.decode(type, from: data)
+                guard let id = sqlite3_column_text(statement, 1), record.id.uuidString == String(cString: id) else {
+                    throw LocalStoreError.unsupportedSchema
+                }
+                return nil
+            }
+        }
+        try validate(LocalCollection.self, table: "collections", columns: "rowid")
+        try validate(LocalTask.self, table: "tasks", columns: "collection_id")
+        try validate(LocalTimeBlock.self, table: "blocks", columns: "task_id, start, end")
+        try validate(LocalEvent.self, table: "events", columns: "collection_id, start, end")
+        try validate(LocalFocusSession.self, table: "focus_sessions", columns: "group_id, start, end")
+        try validate(CaptureItem.self, table: "captures", columns: "status, created_at")
+        _ = try rows("SELECT id FROM imported_captures LIMIT 0")
+        _ = try query("SELECT contents, task_id, event_id FROM note_files", []) { statement -> Void? in
+            guard let bytes = sqlite3_column_blob(statement, 0) else { throw LocalStoreError.unsupportedSchema }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+            _ = try PropertyListDecoder().decode([NoteFile].self, from: data)
+            return nil
+        }
+        _ = try rows("SELECT id, created_at, undone_at, actor, method, summary, payload FROM agent_operations LIMIT 0")
     }
 
     private func copyDatabase(from source: OpaquePointer, to destination: OpaquePointer) throws {
         guard let backup = sqlite3_backup_init(destination, "main", source, "main") else {
             throw LocalStoreError.database(String(cString: sqlite3_errmsg(destination)))
         }
-        defer { sqlite3_backup_finish(backup) }
         let status = sqlite3_backup_step(backup, -1)
+        let finished = sqlite3_backup_finish(backup)
+        guard finished == SQLITE_OK else {
+            throw LocalStoreError.database(String(cString: sqlite3_errstr(finished)))
+        }
         guard status == SQLITE_DONE else {
             throw LocalStoreError.database(String(cString: sqlite3_errstr(status)))
         }
-    }
-
-    private func replaceFile(_ temporary: URL, at destination: URL) throws {
-        let fileManager = FileManager.default
-        for suffix in ["-wal", "-shm"] {
-            _ = try? fileManager.removeItem(at: URL(fileURLWithPath: destination.path + suffix))
-        }
-        if fileManager.fileExists(atPath: destination.path) {
-            try fileManager.removeItem(at: destination)
-        }
-        try fileManager.moveItem(at: temporary, to: destination)
     }
 
     // Each model is encoded once. Generated columns give SQLite ownership of

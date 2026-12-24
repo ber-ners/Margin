@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Protect the previous backup during replacement and validate migrated snapshots before restoring workspace data.
 - Publish compound workspace edits once after SQLite commits, so a failed save cannot leave temporary tasks, blocks or focus sessions on screen.
 - Keep nonstandard reminder times when saving card details and show calendar destinations for events and task lists for tasks.
 - Restore the latest title, notes, attachments, timezone and reminder when undoing or redoing a calendar event deletion.
