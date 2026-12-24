@@ -65,6 +65,34 @@ struct SQLiteCaptureStoreTests {
         #expect(results.last?.first?.status == .pending)
     }
 
+    @Test func unreadableLegacyInboxLeavesSQLiteVisibleAndReportsStartupFailure() throws {
+        let fixture = SQLiteCaptureFixture()
+        let item = try #require(fixture.makeStore().add(text: "Already saved"))
+        let invalid = Data("invalid inbox".utf8)
+        try invalid.write(to: fixture.inboxURL)
+        let reopened = fixture.makeStore(legacy: true)
+        #expect(reopened.items.take(1).lastValue() == [item])
+        #expect(reopened.persistenceErrors.take(1).lastValue() != nil)
+        #expect(try Data(contentsOf: fixture.inboxURL) == invalid)
+    }
+
+    @Test func subscriberEditsPublishInOrderWithoutRecursiveDelivery() throws {
+        let fixture = SQLiteCaptureFixture()
+        let store = fixture.makeStore()
+        var values: [String] = []
+        let subscription = store.items.skip(1).subscribe(onNext: { items in
+            guard let item = items.first else { return }
+            values.append(item.text)
+            if item.text == "First" {
+                _ = store.update(id: item.id, text: "Second")
+                values.append("returned")
+            }
+        })
+        defer { subscription.dispose() }
+        _ = try #require(store.add(text: "First"))
+        #expect(values == ["First", "returned", "Second"])
+    }
+
     @Test func importsLegacyInboxOnceBacksItUpAndNeverResurrectsDeletedCaptures() throws {
         let fixture = SQLiteCaptureFixture()
         let now = fixture.dateProvider.now

@@ -22,9 +22,11 @@ final class SQLiteCaptureStore: CaptureStoring {
     private let database: LocalDatabase
     private let dateProvider: DateProviding
     private let lock = NSLock()
-    private let changes: BehaviorSubject<[CaptureItem]>
-    private let errors = PublishSubject<Error>()
-    private var currentItems: [CaptureItem]
+    private let changes = BehaviorSubject<[CaptureItem]>(value: [])
+    // Startup migration can fail before AppDelegate subscribes.
+    private let errors = ReplaySubject<Error>.create(bufferSize: 1)
+    private var reloading = false
+    private var reloadRequested = false
 
     init(database: LocalDatabase, legacyInboxURL: URL? = nil, dateProvider: DateProviding) {
         self.database = database
@@ -32,22 +34,18 @@ final class SQLiteCaptureStore: CaptureStoring {
         let directory = legacyInboxURL?.deletingLastPathComponent()
             ?? BuildConfig.dataRootURL
         storageURL = directory.appending(path: "captures.sqlite")
-        // All stored properties must be initialized before instance methods run.
-        currentItems = []
-        changes = BehaviorSubject(value: currentItems)
-
         do {
             try database.inTransaction { db in
                 try db.execute(Self.capturesDDL)
                 try db.execute(Self.capturesIndexDDL)
             }
             try importLegacyInboxIfNeeded(legacyInboxURL)
-            reload()
         } catch {
-            // A failed init keeps an empty live stream and reports the error.
             errors.onNext(error)
             sqliteCaptureLogger.error("Could not initialize captures: \(error.localizedDescription, privacy: .private)")
         }
+        // Even a malformed JSON inbox or failed backup must not hide SQLite data.
+        reload()
     }
 
     var items: Observable<[CaptureItem]> { changes.asObservable() }
@@ -68,7 +66,7 @@ final class SQLiteCaptureStore: CaptureStoring {
         guard !text.isEmpty else { return nil }
         let item = CaptureItem(text: text, createdAt: dateProvider.now)
         do {
-            try database.inTransaction { db in
+            _ = try database.inTransaction { db in
                 try db.execute("INSERT INTO captures(id,payload) VALUES (?,?)",
                                [.text(item.id.uuidString), .text(try Self.encode(item))])
             }
@@ -197,13 +195,30 @@ final class SQLiteCaptureStore: CaptureStoring {
     /// Reloads from SQLite on every write. A read failure leaves the last known
     /// good snapshot on the stream instead of terminating it.
     private func reload() {
-        do {
-            let loaded = try Self.load(database)
-            lock.withLock { currentItems = loaded }
-            changes.onNext(loaded)
-        } catch {
-            errors.onNext(error)
-            sqliteCaptureLogger.error("Could not read captures: \(error.localizedDescription, privacy: .private)")
+        // A subscriber may edit again while receiving the snapshot. Coalesce
+        // concurrent reloads without holding a lock across SQLite or Rx callbacks.
+        let shouldStart = lock.withLock {
+            if reloading {
+                reloadRequested = true
+                return false
+            }
+            reloading = true
+            return true
+        }
+        guard shouldStart else { return }
+        while true {
+            do {
+                changes.onNext(try Self.load(database))
+            } catch {
+                errors.onNext(error)
+                sqliteCaptureLogger.error("Could not read captures: \(error.localizedDescription, privacy: .private)")
+            }
+            let again = lock.withLock {
+                reloading = reloadRequested
+                reloadRequested = false
+                return reloading
+            }
+            if !again { return }
         }
     }
 
