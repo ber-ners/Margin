@@ -779,8 +779,7 @@ final class WorkspaceCalendarViewController: NSViewController {
                 panel?.close()
             },
             onDelete: { [weak self, weak panel] in
-                self?.viewModel.deleteCalendarItem(item)
-                panel?.close()
+                if self?.viewModel.deleteCalendarItem(item) == true { panel?.close() }
             }
         )
         inspectorPanel = panel
@@ -871,6 +870,15 @@ final class WorkspaceCalendarViewController: NSViewController {
             styleCircleIconButton(schedulingButton, isDark: MarginTheme.isDark(view.effectiveAppearance),
                                   active: isAnalyticsActive)
         }
+    }
+
+    // The toolbar stays visible in Analytics. Its root view's alpha does not
+    // indicate whether the selected card is still a keyboard deletion target.
+    func canDeleteSelection(id: String) -> Bool {
+        guard !isAnalyticsActive, currentMode != .month, calendarContentView.alphaValue > 0.5,
+              !timelineCanvas.isHiddenOrHasHiddenAncestor, !timelineCanvas.isMorphing,
+              !motionRunner.isAnimating("navigation.slide") else { return false }
+        return timelineCanvas.hasVisibleSelection(id: id)
     }
 
     func setAnalyticsActive(_ active: Bool, animated: Bool) {

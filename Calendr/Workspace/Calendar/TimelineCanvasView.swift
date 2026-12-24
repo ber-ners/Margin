@@ -164,6 +164,16 @@ final class TimelineCanvasView: NSView {
         }
     }
 
+    func hasVisibleSelection(id: String) -> Bool {
+        guard selectedItemId == id, case .none = gesture else { return false }
+        return renderOrder.contains { key in
+            guard renderedItems[key]?.id == id, destination[key] != nil,
+                  (displayedAlpha[key] ?? 0) > 0.01,
+                  let frame = displayedFrames[key] else { return false }
+            return frame.offsetBy(dx: contentOffsetX, dy: 0).intersects(visibleRect)
+        }
+    }
+
     func nearestFrame(for taskID: UUID) -> CGRect? {
         let center = visibleRect.midY
         return placements.compactMap { key, entry -> CGRect? in

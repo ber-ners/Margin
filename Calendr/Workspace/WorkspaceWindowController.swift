@@ -371,14 +371,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             }
             if flags.isEmpty, event.keyCode == 51 || event.keyCode == 117 { // Backspace/Delete when not editing text
                 guard !isEditingText,
-                      splitViewController.calendarViewController.view.alphaValue > 0.5,
                       let selectedId = try? viewModel.selectedCalendarItemId.value(),
+                      splitViewController.calendarViewController.canDeleteSelection(id: selectedId),
                       let selected = viewModel.calendarItemForSelection(id: selectedId) else { return event }
                 if case .focusSession(let focus) = selected {
                     guard !focus.isActive else { return event }
                 }
-                viewModel.deleteCalendarItem(selected)
-                viewModel.selectedCalendarItemId.onNext(nil)
+                if viewModel.deleteCalendarItem(selected) {
+                    viewModel.selectedCalendarItemId.onNext(nil)
+                }
                 return nil
             }
             return event

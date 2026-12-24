@@ -458,6 +458,35 @@ struct WorkspaceViewModelTests {
         #expect(visibility == [true, false])
     }
 
+    @Test @MainActor func deleteRequiresAVisibleCalendarSelection() throws {
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let task = try #require(vm.quickCaptureTask(title: "Keep"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now))
+        let id = WorkspaceCalendarItem.timeBlock(block).id
+        let controller = WorkspaceCalendarViewController(viewModel: vm)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 640),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = controller.view
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        controller.view.layoutSubtreeIfNeeded()
+        let scroll = try #require(controller.onboardingTimelineView as? NSScrollView)
+        let canvas = try #require(scroll.documentView as? TimelineCanvasView)
+        let frame = try #require(canvas.frame(forItemId: id))
+        canvas.scrollToVisible(frame)
+        #expect(controller.canDeleteSelection(id: id))
+        controller.setAnalyticsActive(true, animated: false)
+        #expect(!controller.canDeleteSelection(id: id))
+        controller.setAnalyticsActive(false, animated: false)
+        #expect(controller.canDeleteSelection(id: id))
+        vm.nextPeriod()
+        #expect(!controller.canDeleteSelection(id: id))
+        vm.previousPeriod()
+        vm.setCalendarMode(.month)
+        #expect(!controller.canDeleteSelection(id: id))
+    }
+
     @Test @MainActor func calendarDragToSidebarUnschedulesOnReleaseAndSupportsUndo() throws {
         let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
         let task = try #require(vm.quickCaptureTask(title: "Review"))

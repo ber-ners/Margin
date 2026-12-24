@@ -838,17 +838,18 @@ final class WorkspaceViewModel {
         ))
     }
 
-    func deleteCalendarItem(_ item: WorkspaceCalendarItem) {
+    @discardableResult
+    func deleteCalendarItem(_ item: WorkspaceCalendarItem) -> Bool {
         switch item {
         case .timeBlock(let block):
-            unscheduleTimeBlock(blockId: block.id)
+            return unscheduleTimeBlock(blockId: block.id)
         case .event(let event):
             let deleted: DeletedWorkspaceEvent
             do {
                 deleted = try dataProvider.tryDeleteEvent(id: event.id)
             } catch {
                 reportWriteFailure(error)
-                return
+                return false
             }
             withUndoStep(named: Strings.undoDeleteEvent) {
                 undoManager.registerUndo(withTarget: self) { target in
@@ -856,22 +857,22 @@ final class WorkspaceViewModel {
                 }
             }
         case .focusSession(let focus):
-            guard !focus.isActive else { return }
+            guard !focus.isActive else { return false }
             let existing: FocusSession?
             do { existing = try focusStore?.allSessions().first(where: { $0.id == focus.id }) }
             catch {
                 reportWriteFailure(error)
-                return
+                return false
             }
-            guard let existing else { return }
+            guard let existing else { return false }
             guard pomodoroTimer?.contains(groupId: existing.groupId) != true else {
                 reportWriteFailure(FocusRecordingError.activeSession)
-                return
+                return false
             }
             do { try focusStore?.delete(id: focus.id) }
             catch {
                 reportWriteFailure(error)
-                return
+                return false
             }
             withUndoStep(named: Strings.focusDelete) {
                 undoManager.registerUndo(withTarget: self) { target in
@@ -879,6 +880,7 @@ final class WorkspaceViewModel {
                 }
             }
         }
+        return true
     }
 
     deinit {
