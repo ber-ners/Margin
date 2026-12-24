@@ -121,14 +121,12 @@ final class FileAgentTokenStore: AgentTokenStoring {
         guard written == payload.count else {
             throw AgentServiceError(code: .internalError, message: "Could not write agent token", retryable: true)
         }
-        // fsync before replacing so a crash never leaves an empty token file.
-        fsync(fd)
-        if FileManager.default.fileExists(atPath: tokenURL.path) {
-            try FileManager.default.removeItem(at: tokenURL)
+        // A failed sync or rename leaves the previous token in place. The
+        // new inode already has private permissions before it becomes visible.
+        guard fsync(fd) == 0, rename(temporary.path, tokenURL.path) == 0 else {
+            throw AgentServiceError(code: .internalError, message: "Could not install agent token", retryable: true)
         }
-        try FileManager.default.moveItem(at: temporary, to: tokenURL)
         installed = true
-        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: tokenURL.path)
     }
 
     private static func generateToken() throws -> String {

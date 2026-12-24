@@ -412,8 +412,17 @@ struct ConfigStore {
             encoder.outputFormatting = [.sortedKeys]
             var data = try encoder.encode(config)
             data.append(Data([0x0A]))
-            try data.write(to: url, options: .atomic)
-            try fileManager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: url.path)
+            let temporary = url.deletingLastPathComponent().appendingPathComponent(".agent-\(UUID().uuidString).tmp")
+            let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { _ = unlink(temporary.path) }
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
         } catch {
             throw ConfigStoreError.unwritable("Cannot write \(url.path): \(error.localizedDescription)")
         }
@@ -421,11 +430,9 @@ struct ConfigStore {
 
     static func clear() throws {
         let url = configURL
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        do {
-            try fileManager.removeItem(at: url)
-        } catch {
-            throw ConfigStoreError.unwritable("Cannot remove \(url.path): \(error.localizedDescription)")
+        // Never recursively remove a directory occupying the config path.
+        if unlink(url.path) != 0, errno != ENOENT {
+            throw ConfigStoreError.unwritable("Cannot remove \(url.path): \(String(cString: strerror(errno)))")
         }
     }
 }

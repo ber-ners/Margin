@@ -134,6 +134,18 @@ class MarginCLITest(unittest.TestCase):
         self.assertEqual(error["code"], code)
         return error
 
+    def test_auth_rotates_private_file_and_never_removes_a_directory(self):
+        path = self.home / ".config/margin/agent.json"
+        for token in ("temporary-first", "temporary-second"):
+            self.data(self.cli("auth", "set", "--token-stdin", input=token))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(path.read_text())["token"], token)
+        self.data(self.cli("auth", "clear"))
+        path.mkdir()
+        (path / "keep").touch()
+        self.assertNotEqual(self.cli("auth", "clear").returncode, 0)
+        self.assertTrue((path / "keep").is_file())
+
     def test_plan_reads_stdin_once_and_overrides_conflict_policy(self):
         payload = json.dumps({"conflictPolicy": "warn", "operations": [{"type": "createTask", "title": "Study"}]})
         result = self.cli("--endpoint", self.endpoint, "plan", "preview", "--input", "-", "--conflict", "fail", input=payload)
