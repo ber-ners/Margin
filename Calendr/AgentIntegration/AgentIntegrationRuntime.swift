@@ -34,6 +34,7 @@ final class AgentIntegrationRuntime {
     private let disposeBag = DisposeBag()
     private let statusSubject = BehaviorSubject<AgentRuntimeServerStatus>(value: .stopped)
     private var server: AgentIPCServer?
+    private var preparingRelaunch = false
     // Network callbacks read credentials and policy while Settings can rotate them.
     private let overridesLock = NSLock()
     private var overrides = DebugOverrides()
@@ -69,6 +70,7 @@ final class AgentIntegrationRuntime {
     }
 
     func startIfEnabled() {
+        guard !preparingRelaunch else { return }
         let policy = currentPolicy()
         guard policy.enabled else {
             stop()
@@ -112,6 +114,15 @@ final class AgentIntegrationRuntime {
         server?.stop()
         server = nil
         statusSubject.onNext(.stopped)
+    }
+
+    func prepareForRelaunch() -> () -> Void {
+        preparingRelaunch = true
+        stop()
+        return { [weak self] in
+            self?.preparingRelaunch = false
+            self?.startIfEnabled()
+        }
     }
 
     func currentToken() -> String? { overridesLock.withLock { overrides.token } ?? tokenStore.loadToken() }

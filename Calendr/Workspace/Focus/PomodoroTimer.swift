@@ -81,6 +81,7 @@ final class PomodoroTimer {
         var action: CloseAction
     }
     private var pendingClose: PendingClose?
+    private var preparingRelaunch = false
 
     func contains(groupId: UUID?) -> Bool {
         guard let groupId else { return false }
@@ -155,6 +156,23 @@ final class PomodoroTimer {
         closeSegment(at: now(), action: .finish)
     }
 
+    /// The next process recovers zero-length rows during startup, before this
+    /// process receives willTerminate. Close our row first, or abort the handoff.
+    func prepareForRelaunch() throws -> () -> Void {
+        let runningSession = deadline == nil ? nil : sessionId
+        preparingRelaunch = true
+        if pendingClose != nil { savePendingClose() } else { pause() }
+        guard pendingClose == nil else {
+            preparingRelaunch = false
+            throw FocusRecordingError.unsavedSegment
+        }
+        return { [weak self] in
+            guard let self else { return }
+            self.preparingRelaunch = false
+            if let runningSession, self.sessionId == runningSession { self.resume() }
+        }
+    }
+
     private func closeSegment(at date: Date, action: CloseAction) {
         guard sessionId != nil else { return }
         if pendingClose != nil {
@@ -225,7 +243,7 @@ final class PomodoroTimer {
     }
 
     func start(taskId: UUID? = nil, listId: UUID? = nil, taskTitle: String? = nil) {
-        guard sessionId == nil else { return }
+        guard sessionId == nil, !preparingRelaunch else { return }
         let date = now()
         let startedSessionId: UUID
         do {
@@ -251,6 +269,7 @@ final class PomodoroTimer {
     }
 
     func resume() {
+        guard !preparingRelaunch else { return }
         if pendingClose != nil {
             // The same control retries saving. Resume requires another press
             // after an unsuccessful pause has been safely written.

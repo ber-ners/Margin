@@ -409,7 +409,11 @@ final class AgentIPCServer {
             return
         }
         handlerQueue.async { [weak self] in
-            guard let self else { return }
+            // A fully received write can sit on the main queue while Settings
+            // stops or replaces the listener. Never dispatch a retired request.
+            guard let self, self.queue.sync(execute: {
+                self.connections[ObjectIdentifier(connection)] === connection
+            }) else { return }
             do {
                 let result = try serviceHandler(request.method, params, "agent")
                 let response = JSONRPCResponse.success(id: request.id, result: result.response)

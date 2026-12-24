@@ -37,6 +37,25 @@ struct FocusReliabilityTests {
         .make(year: 2026, month: 12, day: day, hour: hour, minute: minute, timeZone: .utc)
     }
 
+    @Test @MainActor func relaunchClosesBeforeRecoveryAndCanResumeAfterFailure() throws {
+        let (clock, store, focus, timer) = try makeTimer()
+        timer.start()
+        clock.now = now.addingTimeInterval(360)
+        let restore = try timer.prepareForRelaunch()
+        timer.resume()
+        #expect(try focus.allSessions().map(\.duration) == [360])
+        #expect(FocusStore(store: store).recoveredInterruptedSessionCount == 0)
+        clock.now = now.addingTimeInterval(400)
+        restore()
+        #expect(timer.state.lastValue()?.isRunning == true)
+        clock.now = now.addingTimeInterval(760)
+        timer.pause()
+        let restorePaused = try timer.prepareForRelaunch()
+        restorePaused()
+        #expect(timer.state.lastValue()?.isRunning == false)
+        #expect(try focus.allSessions().map(\.duration) == [360, 360])
+    }
+
     @Test @MainActor func aFailedPauseIsRetryableAndNeverCreditsTheBreak() throws {
         let (clock, store, focus, timer) = try makeTimer()
         timer.start()

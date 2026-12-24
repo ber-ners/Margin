@@ -140,6 +140,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             serviceFactory: { agentService }
         )
         agentIntegrationRuntime = runtime
+        launchServices.prepareForRelaunch = {
+            let restoreTimer = try pomodoroTimer.prepareForRelaunch()
+            let restoreAgent = runtime.prepareForRelaunch()
+            return {
+                restoreTimer()
+                restoreAgent()
+            }
+        }
 
         #if DEBUG
         let env = ProcessInfo.processInfo.environment

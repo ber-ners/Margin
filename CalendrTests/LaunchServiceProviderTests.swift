@@ -112,7 +112,9 @@ class LaunchServiceProviderTests {
         launchAgent.spyRegister = { [weak launchAgent] in launchAgent?.isEnabled = true }
 
         let expectedURL = URL(string: "file:///Applications/Margin.app")!
+        var resourcesReleased = false
         let workspace = MockApplicationLaunching { _, _, completion in
+            #expect(resourcesReleased)
             #expect(!launchAgent.isEnabled)
             completion?(nil, UnexpectedError(message: "launch failed"))
         }
@@ -123,10 +125,22 @@ class LaunchServiceProviderTests {
             workspace: workspace
         )
 
+        launchServices.prepareForRelaunch = {
+            resourcesReleased = true
+            return { resourcesReleased = false }
+        }
         await #expect(throws: (any Error).self) {
             try await launchServices.relaunch(at: expectedURL)
         }
 
+        #expect(!resourcesReleased)
+        #expect(workspace.openCount == 1)
+        #expect(launchAgent.isEnabled)
+
+        launchServices.prepareForRelaunch = { throw FocusRecordingError.unsavedSegment }
+        await #expect(throws: FocusRecordingError.unsavedSegment) {
+            try await launchServices.relaunch(at: expectedURL)
+        }
         #expect(workspace.openCount == 1)
         #expect(launchAgent.isEnabled)
     }

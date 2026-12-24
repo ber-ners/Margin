@@ -48,6 +48,9 @@ class LaunchServiceProvider: LaunchServiceProviding {
 
     @MainActor private var terminationState: TerminationState = .idle
     @MainActor private var pendingReply: ((Bool) -> Void)?
+    /// Release process-owned resources before launching the replacement.
+    /// The returned closure restores them if the launch fails.
+    @MainActor var prepareForRelaunch: (() throws -> (() -> Void))?
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
@@ -95,21 +98,27 @@ class LaunchServiceProvider: LaunchServiceProviding {
         try? await launchAgent.unregister()
 
         if let url = relaunchUrl {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.createsNewApplicationInstance = true
-            let didOpen: Bool = await withCheckedContinuation { continuation in
-                workspace.openApplication(at: url, configuration: configuration) { app, error in
-                    continuation.resume(returning: app != nil && error == nil)
+            do {
+                let restore = try prepareForRelaunch?()
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.createsNewApplicationInstance = true
+                let didOpen: Bool = await withCheckedContinuation { continuation in
+                    workspace.openApplication(at: url, configuration: configuration) { app, error in
+                        continuation.resume(returning: app != nil && error == nil)
+                    }
                 }
-            }
-            guard didOpen else {
+                guard didOpen else {
+                    restore?()
+                    throw UnexpectedError(message: "Failed to launch the updated application")
+                }
+            } catch {
                 // Keep the running instance and its previous auto-relaunch policy.
                 if wasEnabled, !launchAgent.isEnabled { try? launchAgent.register() }
                 terminationState = .idle
                 let reply = pendingReply
                 pendingReply = nil
                 reply?(false)
-                throw UnexpectedError(message: "Failed to launch the updated application")
+                throw error
             }
         }
 
