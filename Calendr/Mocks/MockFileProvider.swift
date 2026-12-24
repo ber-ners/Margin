@@ -11,8 +11,6 @@ import Foundation
 
 class MockFileProvider: FileProviding {
 
-    let temporaryDirectory: URL = .temporaryDirectory
-
     var spyUrlForDirectory: ((FileManager.SearchPathDirectory) -> URL?)?
     var spyRemoveItem: ((URL) throws -> Void)?
     var spyInstallUpdate: ((URL, URL, String) throws -> Void)?

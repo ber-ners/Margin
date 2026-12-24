@@ -5,6 +5,7 @@
 //  Created by Paker on 16/06/2026.
 //
 
+import CryptoKit
 import Foundation
 import RxSwift
 import Testing
@@ -382,7 +383,7 @@ class AutoUpdaterTests {
             .bind { statuses.append($0) }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         #expect(statuses == [.initial])
     }
@@ -431,7 +432,7 @@ class AutoUpdaterTests {
 
         #expect(error == nil)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
 
         await fulfillment(of: [downloadingExpectation, rollbackExpectation])
 
@@ -447,7 +448,7 @@ class AutoUpdaterTests {
         #expect(error.message == "Download failed")
     }
 
-    @Test func testDownloadAndInstall_setsDownloadingStatus() async {
+    @Test func testDownloadAndInstall_setsDownloadingStatus() async throws {
 
         let initialExpectation = expectation(description: "Initial")
         let fetchExpectation = expectation(description: "Fetching")
@@ -466,7 +467,8 @@ class AutoUpdaterTests {
 
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
-        networkProvider.m_downloadHandler = { $0 }
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_downloadHandler = { _ in archiveURL }
 
         // hang on the permission prompt so the flow stalls at downloading
         saveModalFactory.hang = true
@@ -506,7 +508,7 @@ class AutoUpdaterTests {
 
     // MARK: - Installation flow
 
-    @Test func testInstall_permissionDenied_returnsToNewVersion() async {
+    @Test func testInstall_permissionDenied_returnsToNewVersion() async throws {
 
         let containerURL = makeTempDir()
         let updater = makeInstallUpdater(containerURL: containerURL)
@@ -521,7 +523,7 @@ class AutoUpdaterTests {
         let env = makeReleaseMetadata(version: "99.0.0")
 
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
-        let archiveURL = makeTempDir().appendingPathComponent("Margin.zip")
+        let archiveURL = try makeFixtureArchive()
         networkProvider.m_downloadHandler = { _ in archiveURL }
         var removedItem: URL?
         fileProvider.spyRemoveItem = { removedItem = $0 }
@@ -560,14 +562,15 @@ class AutoUpdaterTests {
         #expect(removedItem == archiveURL)
     }
 
-    @Test func testInstall_permissionGrantedWrongFolder_reportsInstallError() async {
+    @Test func testInstall_permissionGrantedWrongFolder_reportsInstallError() async throws {
 
         let containerURL = makeTempDir()
         let updater = makeInstallUpdater(containerURL: containerURL)
 
         await primeRelease(updater, version: "99.0.0")
 
-        networkProvider.m_downloadHandler = { $0 }
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_downloadHandler = { _ in archiveURL }
         saveModalFactory.response = .OK
         saveModalFactory.url = containerURL.appendingPathComponent("Wrong", isDirectory: true)
 
@@ -601,7 +604,7 @@ class AutoUpdaterTests {
         #expect(localStorage.installationBookmark == nil)
     }
 
-    @Test func testInstall_existingValidBookmark_usesSecurityScope() async {
+    @Test func testInstall_existingValidBookmark_usesSecurityScope() async throws {
 
         let containerURL = makeTempDir()
         let updater = makeInstallUpdater(containerURL: containerURL)
@@ -610,7 +613,8 @@ class AutoUpdaterTests {
 
         localStorage.installationBookmark = Data([1, 2, 3])
 
-        networkProvider.m_downloadHandler = { $0 }
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_downloadHandler = { _ in archiveURL }
 
         fileProvider.spyResolveSecurityScopedURL = { _ in (containerURL, false) }
 
@@ -647,7 +651,7 @@ class AutoUpdaterTests {
         #expect(error?.message == "replacement failed")
     }
 
-    @Test func testInstall_replaceAppFails_savesBookmarkAndCleansUp() async {
+    @Test func testInstall_replaceAppFails_savesBookmarkAndCleansUp() async throws {
 
         let containerURL = makeTempDir()
         let updater = makeInstallUpdater(containerURL: containerURL)
@@ -664,7 +668,7 @@ class AutoUpdaterTests {
 
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
-        let archiveURL = makeTempDir().appendingPathComponent("Margin.zip")
+        let archiveURL = try makeFixtureArchive()
         networkProvider.m_downloadHandler = { _ in archiveURL }
 
         saveModalFactory.response = .OK
@@ -752,11 +756,13 @@ class AutoUpdaterTests {
                 #expect(String(decoding: data, as: UTF8.self) == version)
             }
         }
-        fileProvider.spyRemoveItem = { _ in }
+        var removedArchive: URL?
+        fileProvider.spyRemoveItem = { removedArchive = $0 }
 
         var relaunchURL: URL?
         let relaunchExpectation = expectation(description: "Relaunch")
         launchServices.didRelaunch = {
+            #expect(removedArchive == archiveURL)
             relaunchURL = $0
             relaunchExpectation.fulfill()
         }
@@ -836,7 +842,7 @@ class AutoUpdaterTests {
             .bind { error = $0; errorExpectation.fulfill() }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
         await fulfillment(of: [errorExpectation])
 
         guard case .download = error else {
@@ -876,7 +882,7 @@ class AutoUpdaterTests {
             }
             .disposed(by: disposeBag)
 
-        await updater.downloadAndInstall()
+        await updater.downloadAndInstallAsync()
         await fulfillment(of: [errorExpectation])
 
         guard case .download(let message) = error else {
@@ -889,7 +895,8 @@ class AutoUpdaterTests {
         #expect(removedItem == archiveURL)
     }
 
-    @Test func testCheckRelease_invalidChecksumMetadata_skipsUpdate() async {
+    @Test(arguments: [nil, "", "not-valid-hex"] as [String?])
+    func testCheckRelease_invalidChecksumMetadata_skipsUpdate(checksum: String?) async {
 
         var statuses: [UpdateStatus] = []
         updater.status
@@ -902,7 +909,7 @@ class AutoUpdaterTests {
             .disposed(by: disposeBag)
 
         let json = makeReleaseJSON(name: "v99.0.0")
-        let env = makeReleaseMetadata(version: "99.0.0", sha256: "not-valid-hex")
+        let env = makeReleaseMetadata(version: "99.0.0", sha256: checksum)
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
 
         await updater.checkRelease(userInitiated: true)
@@ -910,6 +917,29 @@ class AutoUpdaterTests {
         #expect(statuses == [.initial, .fetching, .initial])
         #expect(localStorage.lastCheckedVersion == nil)
         #expect(error == nil)
+    }
+
+    @Test func testRejectedRecheckInvalidatesPreviouslyOfferedDownload() async {
+        await primeRelease(updater, version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(
+            release: makeReleaseJSON(name: "v99.0.0"),
+            metadata: makeReleaseMetadata(version: "99.0.0", sha256: nil)
+        )
+        networkProvider.m_downloadHandler = { _ in
+            Issue.record("A stale notification must not download a rejected release")
+            throw URLError(.badServerResponse)
+        }
+
+        await updater.checkRelease(userInitiated: false)
+        var error: UpdateError?
+        updater.error.bind { error = $0 }.disposed(by: disposeBag)
+        await updater.downloadAndInstallAsync()
+        #expect(error == .install("Missing release"))
+    }
+
+    @Test(arguments: ["x.1", "1..0", "-1.0", "1.0.0.0", "1.0beta"])
+    func testMalformedDeploymentTargetIsRejected(target: String) {
+        #expect(!isOperatingSystemAtLeast(target))
     }
 
     @Test func testValidateUpdateCandidate_acceptsValidAdHocBundleAndRejectsTamperedOrWrongIdentity() throws {
@@ -1127,15 +1157,9 @@ class AutoUpdaterTests {
             fetchStarted.fulfill()
             defer { fetchFinished.fulfill() }
             await waitForFetch()
-            do {
-                try await Task.sleep(for: .seconds(10))
-            } catch {
-                if Task.isCancelled {
-                    fetchCancelled.fulfill()
-                }
-                throw error
-            }
+            #expect(Task.isCancelled)
             fetchCancelled.fulfill()
+            try Task.checkCancellation()
             return Data()
         }
 
@@ -1291,6 +1315,12 @@ class AutoUpdaterTests {
 
     // MARK: - Helpers
 
+    private func makeFixtureArchive() throws -> URL {
+        let archive = makeTempDir().appendingPathComponent("Margin.zip")
+        try fixtureData.write(to: archive)
+        return archive
+    }
+
     private func makeTempDir() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1307,15 +1337,14 @@ class AutoUpdaterTests {
             networkProvider: networkProvider,
             fileProvider: fileProvider,
             bundleInfo: .init(
-                bundleURL: containerURL.appendingPathComponent("Margin.app", isDirectory: true),
-                bundleIdentifier: "com.test.calendr"
+                bundleURL: containerURL.appendingPathComponent("Margin.app", isDirectory: true)
             ),
             updatesEnabled: true,
             saveModalFactory: saveModalFactory
         )
     }
 
-    private func primeRelease(_ updater: AutoUpdater, version: String, sha256: String? = nil) async {
+    private func primeRelease(_ updater: AutoUpdater, version: String, sha256: String? = fixtureSHA256) async {
         let json = makeReleaseJSON(name: "v\(version)")
         let env = makeReleaseMetadata(version: version, sha256: sha256)
         networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
@@ -1395,7 +1424,7 @@ class AutoUpdaterTests {
     private func makeReleaseMetadata(
         version: String,
         targetOS: String = operatingSystemVersion,
-        sha256: String? = nil
+        sha256: String? = fixtureSHA256
     ) -> Data {
         assert(!version.hasPrefix("v"))
         var lines = [
@@ -1411,6 +1440,7 @@ class AutoUpdaterTests {
 }
 
 private actor AutoUpdaterTestGate {
+    private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     static func make() -> (wait: () async -> Void, `continue`: () async -> Void) {
@@ -1419,12 +1449,14 @@ private actor AutoUpdaterTestGate {
     }
 
     func wait() async {
+        guard !isOpen else { return }
         await withCheckedContinuation { continuation in
             waiters.append(continuation)
         }
     }
 
     func `continue`() {
+        isOpen = true
         let waiters = self.waiters
         self.waiters.removeAll()
         for waiter in waiters {
@@ -1432,5 +1464,9 @@ private actor AutoUpdaterTestGate {
         }
     }
 }
+
+// Tests that mock installation still exercise the real archive checksum check.
+private let fixtureData = Data("Mock archive".utf8)
+private let fixtureSHA256 = SHA256.hash(data: fixtureData).map { String(format: "%02x", $0) }.joined()
 
 private let operatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion.description

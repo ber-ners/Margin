@@ -11,8 +11,6 @@ import Security
 import ZIPFoundation
 
 protocol FileProviding {
-    var temporaryDirectory: URL { get }
-
     func url(for directory: FileManager.SearchPathDirectory) -> URL?
     func removeItem(at url: URL) throws
     func installUpdate(at url: URL, archive: URL, version: String) throws
@@ -26,8 +24,6 @@ protocol FileProviding {
 class FileProvider: FileProviding {
 
     private let fileManager: FileManager = .default
-
-    var temporaryDirectory: URL { fileManager.temporaryDirectory }
 
     func url(for directory: FileManager.SearchPathDirectory) -> URL? {
         try? fileManager.url(for: directory, in: .localDomainMask, appropriateFor: nil, create: false)

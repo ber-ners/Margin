@@ -11,9 +11,12 @@ extension OperatingSystemVersion {
 
     init?(_ string: String) {
 
-        let parts = string.split(separator: ".").compactMap { Int($0) }
-
-        guard let major = parts.first else { return nil }
+        let components = string.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(components.count),
+              components.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } })
+        else { return nil }
+        let parts = components.compactMap { Int($0) }
+        guard parts.count == components.count, let major = parts.first else { return nil }
 
         let minor = parts[safe: 1] ?? 0
         let patch = parts[safe: 2] ?? 0

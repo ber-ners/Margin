@@ -27,9 +27,14 @@ class NetworkServiceProvider: NetworkServiceProviding {
     }
 
     func download(from url: URL) async throws -> URL {
-        let (url, response) = try await session.download(from: url)
-        try assertSuccess(response)
-        return url
+        let (download, response) = try await session.download(from: url)
+        do {
+            try assertSuccess(response)
+            return download
+        } catch {
+            try? FileManager.default.removeItem(at: download)
+            throw error
+        }
     }
 }
 

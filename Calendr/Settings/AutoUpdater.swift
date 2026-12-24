@@ -146,11 +146,9 @@ class AutoUpdater: AutoUpdating {
     }
 
     private struct Release: Sendable {
-        let tag: String
-        let version: String
         let name: String
         let downloadURL: URL
-        let expectedSHA256: String?
+        let expectedSHA256: String
     }
 
     private enum ReleaseMetadata: String {
@@ -178,13 +176,12 @@ class AutoUpdater: AutoUpdating {
 
     private let updateState: AutoUpdaterState
     private let releaseState: ReleaseState
-    private let selectedFolderURL: SelectedFolderURL
 
     private final class ReleaseState: @unchecked Sendable {
         private let lock = NSLock()
         private var release: Release?
 
-        func set(_ release: Release) {
+        func set(_ release: Release?) {
             lock.lock()
             self.release = release
             lock.unlock()
@@ -194,23 +191,6 @@ class AutoUpdater: AutoUpdating {
             lock.lock()
             defer { lock.unlock() }
             return release
-        }
-    }
-
-    private final class SelectedFolderURL: @unchecked Sendable {
-        private let lock = NSLock()
-        private var url: URL?
-
-        func set(_ url: URL?) {
-            lock.lock()
-            self.url = url
-            lock.unlock()
-        }
-
-        func get() -> URL? {
-            lock.lock()
-            defer { lock.unlock() }
-            return url
         }
     }
 
@@ -234,7 +214,6 @@ class AutoUpdater: AutoUpdating {
         self.updatesEnabled = updatesEnabled
         self.updateState = AutoUpdaterState()
         self.releaseState = ReleaseState()
-        self.selectedFolderURL = SelectedFolderURL()
 
         (status, statusObserver) = BehaviorSubject.pipe(value: .initial)
         (error, errorObserver) = PublishSubject.pipe()
@@ -242,11 +221,13 @@ class AutoUpdater: AutoUpdating {
         notificationTap = notificationProvider.notificationTap.map(NotificationAction.from)
 
         setUpNotifications()
-
-        cleanUpDownloads()
     }
 
     private var autoCheck: Task<Void, Error>?
+
+    deinit {
+        autoCheck?.cancel()
+    }
 
     @MainActor
     func start() {
@@ -255,9 +236,8 @@ class AutoUpdater: AutoUpdating {
         guard updatesEnabled else { return }
 
         autoCheck = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                await self.checkRelease(userInitiated: false)
+            while !Task.isCancelled, self != nil {
+                await self?.checkRelease(userInitiated: false)
                 try await Task.sleep(for: .seconds(3 * 60 * 60))
             }
         }
@@ -280,6 +260,8 @@ class AutoUpdater: AutoUpdating {
     func checkRelease(userInitiated: Bool) async {
         guard updatesEnabled, updateState.begin(.check) else { return }
         defer { updateState.end() }
+        // A notification may still refer to a withdrawn or superseded release.
+        releaseState.set(nil)
 
         do {
             try await checkReleaseImpl(userInitiated: userInitiated)
@@ -302,9 +284,9 @@ class AutoUpdater: AutoUpdating {
     // Async callers can wait for permission, installation and cleanup to finish.
     func downloadAndInstallAsync() async {
         guard updatesEnabled, updateState.begin(.install) else { return }
+        defer { updateState.end() }
 
         guard let release = releaseState.get() else {
-            updateState.end()
             errorObserver.onNext(.install("Missing release"))
             return
         }
@@ -318,7 +300,6 @@ class AutoUpdater: AutoUpdating {
                 expectedSHA256: release.expectedSHA256
             )
         } catch {
-            updateState.end()
             errorObserver.onNext(.download(error.localizedDescription))
             statusObserver.onNext(.initial)
             return
@@ -331,19 +312,15 @@ class AutoUpdater: AutoUpdating {
             errorObserver.onNext(.install(error.localizedDescription))
             statusObserver.onNext(.initial)
         }
-        updateState.end()
     }
 
     /// Once a download returns, the archive is owned by the updater and must be
     /// removed if verification fails; transport errors leave it to URLSession.
-    private func verifiedArchive(from url: URL, expectedSHA256: String?) async throws -> URL {
+    private func verifiedArchive(from url: URL, expectedSHA256: String) async throws -> URL {
         let archiveURL = try await networkProvider.download(from: url)
         do {
-            if let expectedSHA256 {
-                let actualSHA256 = try FileProvider.sha256Hex(of: archiveURL)
-                guard actualSHA256 == expectedSHA256 else {
-                    throw .unexpected("Release archive checksum mismatch")
-                }
+            guard try FileProvider.sha256Hex(of: archiveURL) == expectedSHA256 else {
+                throw .unexpected("Release archive checksum mismatch")
             }
         } catch {
             try? fileProvider.removeItem(at: archiveURL)
@@ -378,7 +355,7 @@ class AutoUpdater: AutoUpdating {
         notificationProvider.send(id: .uuid, content)
     }
 
-    private func fetchRelease() async throws -> Release {
+    private func fetchRelease() async throws -> (tag: String, version: String, name: String, downloadURL: URL) {
 
         let url = "https://api.github.com/repos/ber-ners/Margin/releases/latest"
         let data = try await networkProvider.data(from: URL(string: url)!)
@@ -409,13 +386,7 @@ class AutoUpdater: AutoUpdating {
             throw .unexpected("Missing release asset")
         }
 
-        return Release(
-            tag: tag,
-            version: version,
-            name: "v\(version)",
-            downloadURL: asset.browser_download_url,
-            expectedSHA256: nil
-        )
+        return (tag, version, "v\(version)", asset.browser_download_url)
     }
 
     private func fetchReleaseMetadata(tag: String) async throws -> [ReleaseMetadata: String] {
@@ -437,6 +408,7 @@ class AutoUpdater: AutoUpdating {
         statusObserver.onNext(.fetching)
 
         let release = try await fetchRelease()
+        try Task.checkCancellation()
 
         guard isNewerVersion(release.version, than: BuildConfig.shortVersion) else {
             localStorage.lastCheckedVersion = release.name
@@ -448,6 +420,7 @@ class AutoUpdater: AutoUpdating {
         }
 
         let env = try await fetchReleaseMetadata(tag: release.tag)
+        try Task.checkCancellation()
 
         guard
             let marketingVersion = env[.MARKETING_VERSION],
@@ -470,23 +443,15 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
-        let expectedSHA256: String?
-        if let rawChecksum = env[.ARCHIVE_SHA256]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawChecksum.isEmpty {
-            let normalized = rawChecksum.lowercased()
-            guard normalized.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
-                statusObserver.onNext(.initial)
-                return
-            }
-            expectedSHA256 = normalized
-        } else {
-            expectedSHA256 = nil
+        guard let expectedSHA256 = env[.ARCHIVE_SHA256]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              expectedSHA256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
+        else {
+            statusObserver.onNext(.initial)
+            return
         }
 
         releaseState.set(
             Release(
-                tag: release.tag,
-                version: release.version,
                 name: release.name,
                 downloadURL: release.downloadURL,
                 expectedSHA256: expectedSHA256
@@ -536,11 +501,14 @@ class AutoUpdater: AutoUpdating {
 
         let containerUrl = getAppContainingFolderUrl()
 
-        defer { try? fileProvider.removeItem(at: archiveUrl) }
-
-        let installed = try await withSecurityScope(for: containerUrl) { secureUrl in
-            let appUrl = secureUrl.withAppComponent()
-            try fileProvider.installUpdate(at: appUrl, archive: archiveUrl, version: version)
+        let installed: Bool
+        do {
+            // A successful relaunch can exit the process before this method returns.
+            defer { try? fileProvider.removeItem(at: archiveUrl) }
+            installed = try await withSecurityScope(for: containerUrl) { secureUrl in
+                let appUrl = secureUrl.withAppComponent()
+                try fileProvider.installUpdate(at: appUrl, archive: archiveUrl, version: version)
+            }
         }
 
         // if there's no error, the user just cancelled
@@ -577,12 +545,10 @@ class AutoUpdater: AutoUpdating {
             return true
         }
 
-        selectedFolderURL.set(nil)
-        guard await requestPermission(for: appContainerUrl) else {
+        guard let secureURL = await requestPermission(for: appContainerUrl) else {
             return false
         }
 
-        let secureURL = selectedFolderURL.get() ?? appContainerUrl
         do {
             localStorage.installationBookmark = try fileProvider.bookmarkData(for: secureURL)
         } catch {
@@ -601,34 +567,19 @@ class AutoUpdater: AutoUpdating {
     }
 
     @MainActor
-    private func requestPermission(for appContainerUrl: URL) async -> Bool {
-        NSApp?.modalWindow?.close()
-
+    private func requestPermission(for appContainerUrl: URL) async -> URL? {
         let panel = saveModalFactory.make(for: appContainerUrl)
 
         guard await panel.begin() == .OK, let url = panel.url else {
-            return false
+            return nil
         }
 
         guard url == appContainerUrl else {
             errorObserver.onNext(.install(Strings.AutoUpdate.Replace.error))
-            return false
+            return nil
         }
 
-        selectedFolderURL.set(url)
-        return true
-    }
-
-    private func cleanUpDownloads() {
-        let tmp = fileProvider.temporaryDirectory
-        guard
-            let bundleID = bundleInfo.bundleIdentifier,
-            // make sure we are sandboxed
-            tmp.absoluteString.contains(bundleID)
-        else {
-            return
-        }
-        try? fileProvider.removeItem(at: tmp)
+        return url
     }
 }
 
