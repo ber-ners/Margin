@@ -33,8 +33,10 @@ enum LocalSQLValue {
 final class LocalDatabase {
     private let handle: OpaquePointer
     private let lock = NSRecursiveLock()
-    private var transactionDepth = 0
-    private var transactionIsReadOnly = false
+    private var inTransactionScope = false
+    private var pendingActions: [() -> Void] = []
+    private var committedActions: [() -> Void] = []
+    private var delivering = false
 
     convenience init() throws {
         try self.init(url: BuildConfig.dataRootURL.appendingPathComponent("margin.sqlite"))
@@ -64,29 +66,56 @@ final class LocalDatabase {
     /// Re-entrant under NSRecursiveLock: a nested write joins the outer
     /// transaction, while a read nested in a write never issues its own BEGIN.
     func inTransaction<T>(readOnly: Bool = false, _ work: (LocalDatabase) throws -> T) throws -> T {
-        try lock.withLock {
-            if transactionDepth > 0 {
-                guard !readOnly || transactionIsReadOnly else { return try work(self) }
-                transactionDepth += 1
-                defer { transactionDepth -= 1 }
-                return try work(self)
-            }
+        var shouldDeliver = false
+        let result = try lock.withLock {
+            if inTransactionScope { return try work(self) }
 
             try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
-            transactionIsReadOnly = readOnly
-            transactionDepth += 1
+            inTransactionScope = true
+            defer {
+                inTransactionScope = false
+                pendingActions.removeAll()
+            }
             do {
-                let result = try work(self)
+                let value = try work(self)
                 try execute("COMMIT")
-                transactionIsReadOnly = false
-                transactionDepth -= 1
-                return result
+                if !pendingActions.isEmpty {
+                    committedActions.append(contentsOf: pendingActions)
+                    if !delivering {
+                        delivering = true
+                        shouldDeliver = true
+                    }
+                }
+                return value
             } catch {
                 if sqlite3_get_autocommit(handle) == 0 { _ = try? execute("ROLLBACK") }
-                transactionIsReadOnly = false
-                transactionDepth = 0
                 throw error
             }
+        }
+        if shouldDeliver { deliverCommittedActions() }
+        return result
+    }
+
+    /// Enqueue while holding the transaction lock. Rollback drops the callbacks.
+    func afterCommit(_ action: @escaping () -> Void) {
+        lock.withLock {
+            precondition(inTransactionScope)
+            pendingActions.append(action)
+        }
+    }
+
+    /// One writer drains the queue in commit order, without the database lock.
+    /// A subscriber can itself write without recursively notifying Rx observers.
+    private func deliverCommittedActions() {
+        while true {
+            let batch = lock.withLock {
+                let actions = committedActions
+                committedActions = []
+                if actions.isEmpty { delivering = false }
+                return actions
+            }
+            guard !batch.isEmpty else { return }
+            for action in batch { action() }
         }
     }
 

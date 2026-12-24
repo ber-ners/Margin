@@ -65,8 +65,8 @@ struct LocalDatabaseReliabilityTests {
             try db.inTransaction { database in
                 try database.execute("PRAGMA defer_foreign_keys = ON")
                 try database.execute("""
-                    INSERT INTO blocks(id,payload,task_id,start,end)
-                    VALUES ('orphan','{"id":"orphan","taskId":"\(task.uuidString)","startDate":1,"endDate":2}','\(task.uuidString)',1,2)
+                    INSERT INTO blocks(id,payload)
+                    VALUES ('orphan','{"id":"orphan","taskId":"\(task.uuidString)","startDate":1,"endDate":2}')
                     """)
             }
         }
@@ -82,7 +82,51 @@ struct LocalDatabaseReliabilityTests {
         #expect(try db.readTransaction { try $0.rows("SELECT 1") } == ["1"])
     }
 
-    @Test func sequentialMigrationsReachV4AndRejectNewerSchemas() throws {
+    @Test func nestedWritesPublishOnceAndOnlyAfterTheOutermostCommit() throws {
+        let db = try LocalDatabase(path: ":memory:")
+        let store = try store(db)
+        var updates: [LocalWorkspaceStore.Update] = []
+        let subscription = store.updates.subscribe(onNext: { updates.append($0) })
+        defer { subscription.dispose() }
+
+        #expect(throws: LocalStoreError.invalidOrder) {
+            try db.inTransaction { _ in
+                _ = try store.createTask(title: "Rolled back")
+                throw LocalStoreError.invalidOrder
+            }
+        }
+        #expect(updates.isEmpty)
+        #expect(try store.taskSnapshot().isEmpty)
+
+        try store.mutate(changes: .tasks) {
+            let task = try store.createTask(title: "Scheduled")
+            let block = try store.createTimeBlock(taskId: task.id, startDate: date, endDate: date + 60)
+            try store.setTimeBlockCompleted(id: block.id, isCompleted: true)
+            #expect(updates.isEmpty)
+        }
+        #expect(updates.map(\.changes) == [[.tasks, .timeBlocks]])
+        #expect(updates.first?.completion == nil)
+    }
+
+    @Test func subscriberWritesAreDeliveredAfterTheCurrentNotification() throws {
+        let store = try store(LocalDatabase(path: ":memory:"))
+        var order: [String] = []
+        let subscription = store.typedChanges.subscribe(onNext: { change in
+            if change == .tasks {
+                order.append("start")
+                do { _ = try store.createCollection(kind: .taskList, title: "Next", colorHex: "#FFFFFF") }
+                catch { Issue.record(error) }
+                order.append("end")
+            } else {
+                order.append("list")
+            }
+        })
+        defer { subscription.dispose() }
+        _ = try store.createTask(title: "First")
+        #expect(order == ["start", "end", "list"])
+    }
+
+    @Test func sequentialMigrationsReachV5AndRejectNewerSchemas() throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("versions.sqlite")

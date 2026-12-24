@@ -233,10 +233,43 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     /// during the transaction. Deliver notifications only after it commits.
     @discardableResult
     func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
-        let value = try database.inTransaction { _ in try work() }
-        let changes = changesForResult(value)
-        if !changes.isEmpty { updateSubject.onNext(Update(changes: changes)) }
-        return value
+        try mutate(updateForResult: { Update(changes: changesForResult($0)) }, work)
+    }
+
+    // Access only inside database.inTransaction, under its recursive lock.
+    private var currentMutation: Mutation?
+
+    private final class Mutation {
+        var update: Update?
+
+        func include(_ next: Update) {
+            guard !next.changes.isEmpty else { return }
+            if let previous = update {
+                // A completion patch alone cannot describe a compound write.
+                update = Update(changes: previous.changes.union(next.changes))
+            } else {
+                update = next
+            }
+        }
+    }
+
+    private func mutate<T>(updateForResult: (T) -> Update, _ work: () throws -> T) throws -> T {
+        try database.inTransaction { db in
+            if let currentMutation {
+                let result = try work()
+                currentMutation.include(updateForResult(result))
+                return result
+            }
+            let mutation = Mutation()
+            currentMutation = mutation
+            defer { currentMutation = nil }
+            let result = try work()
+            mutation.include(updateForResult(result))
+            if let update = mutation.update {
+                db.afterCommit { [updateSubject] in updateSubject.onNext(update) }
+            }
+            return result
+        }
     }
 
     private func payload<T: WorkspaceRecord>(_ item: T) throws -> String {
@@ -431,7 +464,8 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws {
-        try database.inTransaction { _ in
+        let completion = CompletionChange(taskID: id, blockID: nil)
+        try mutate(updateForResult: { _ in Update(changes: [.tasks, .timeBlocks], completion: completion) }) {
             var task = try record(LocalTask.self, id)
             for var block in try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
                 guard block.isCompleted != completed else { continue }
@@ -444,8 +478,6 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             task.updatedAt = date
             try save(task)
         }
-        let completion = CompletionChange(taskID: id, blockID: nil)
-        updateSubject.onNext(Update(changes: [.tasks, .timeBlocks], completion: completion))
     }
 
     func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws {
@@ -503,7 +535,9 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     func deleteTimeBlock(id: UUID) throws { try mutate(changes: .timeBlocks) { try remove(LocalTimeBlock.self, id) } }
 
     func setTimeBlockCompleted(id: UUID, isCompleted: Bool) throws {
-        let taskID = try database.inTransaction { _ in
+        _ = try mutate(updateForResult: { taskID in
+            Update(changes: [.tasks, .timeBlocks], completion: CompletionChange(taskID: taskID, blockID: id))
+        }) {
             let target = try record(LocalTimeBlock.self, id)
             var task = try record(LocalTask.self, target.taskId)
             let date = now()
@@ -523,8 +557,6 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             try save(task)
             return task.id
         }
-        let completion = CompletionChange(taskID: taskID, blockID: id)
-        updateSubject.onNext(Update(changes: [.tasks, .timeBlocks], completion: completion))
     }
 
     @discardableResult
