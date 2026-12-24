@@ -45,6 +45,23 @@ struct WorkspaceViewModelTests {
         return (provider, dateProvider, viewModel)
     }
 
+    @Test @MainActor func searchLimitsMatchesAcrossTasksAndBlocksInProviderOrder() throws {
+        let (provider, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let tasks = try (1...29).map { try provider.tryCreateTask(title: "Plan \($0)", listId: nil, dueDate: nil) }
+        for task in tasks.prefix(2) {
+            _ = try provider.tryCreateTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        }
+        _ = try provider.tryCreateTask(title: "Other", listId: nil, dueDate: nil)
+        var matches: [WorkspaceViewModel.SearchResult] = []
+        let token = vm.searchResults.subscribe(onNext: { matches = $0 })
+        defer { token.dispose() }
+        vm.searchQuery.onNext("  PLAN ")
+        let current = try #require(provider.tasks.take(1).lastValue())
+        let blocks = try #require(provider.timeBlocks.take(1).lastValue())
+        let first = try #require(blocks.first)
+        #expect(matches == current.dropFirst().map(WorkspaceViewModel.SearchResult.task) + [.calendarItem(.timeBlock(first))])
+    }
+
     @Test @MainActor func pinnedListsKeepTheirOrderAndDoNotChangeCalendars() throws {
         let (_, dates, _) = makeTestContext()
         let database = try LocalDatabase(path: ":memory:")

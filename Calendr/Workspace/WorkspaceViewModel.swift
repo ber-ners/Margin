@@ -339,15 +339,20 @@ final class WorkspaceViewModel {
         )
         .map { query, tasks, blocks, events, lists in
             let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            func matches(_ title: String) -> Bool {
-                needle.isEmpty || title.lowercased().contains(needle)
-            }
             var results: [SearchResult] = []
-            results += tasks.filter { matches($0.title) }.map(SearchResult.task)
-            results += blocks.filter { matches($0.title) }.map { .calendarItem(.timeBlock($0)) }
-            results += events.filter { matches($0.title) }.map { .calendarItem(.event($0)) }
-            results += lists.filter { matches($0.title) }.map(SearchResult.list)
-            return Array(results.prefix(30))
+            func appendMatches<Item>(_ items: [Item], title: (Item) -> String, result: (Item) -> SearchResult) {
+                for item in items {
+                    guard results.count < 30 else { return }
+                    if needle.isEmpty || title(item).lowercased().contains(needle) {
+                        results.append(result(item))
+                    }
+                }
+            }
+            appendMatches(tasks, title: \.title, result: SearchResult.task)
+            appendMatches(blocks, title: \.title) { .calendarItem(.timeBlock($0)) }
+            appendMatches(events, title: \.title) { .calendarItem(.event($0)) }
+            appendMatches(lists, title: \.title, result: SearchResult.list)
+            return results
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
