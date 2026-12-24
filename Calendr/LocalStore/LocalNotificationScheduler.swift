@@ -38,11 +38,11 @@ extension LocalWorkspaceStore {
                 AND b.start + json_extract(b.payload,'$.alertOffset') <= ?
                 ORDER BY b.start + json_extract(b.payload,'$.alertOffset'), b.id LIMIT 50
                 """, args)
-            for payload in blockPayloads {
-                let block = try JSONDecoder().decode(LocalTimeBlock.self, from: Data(payload.utf8))
-                guard let offset = block.alertOffset else { continue }
-                let task = try record(LocalTask.self, block.taskId)
-                guard !task.isCompleted, block.isCompleted != true else { continue }
+            let decoder = JSONDecoder()
+            let blocks = try blockPayloads.map { try decoder.decode(LocalTimeBlock.self, from: Data($0.utf8)) }
+            let tasks = try tasks(with: Set(blocks.map(\.taskId)))
+            for block in blocks {
+                guard let offset = block.alertOffset, let task = tasks[block.taskId] else { continue }
                 alerts.append(.init(id: LocalWorkspaceAlert.prefix + "block." + block.id.uuidString, title: task.title,
                                     date: block.startDate.addingTimeInterval(offset)))
             }
@@ -95,7 +95,10 @@ final class LocalNotificationScheduler {
             .map { _ in () }
         let timeZoneChange = appNotificationCenter.rx.notification(.NSSystemTimeZoneDidChange)
             .map { _ in () }
-        Observable.merge(store.changeObservable,
+        let alertChanges = store.typedChanges
+            .filter { !$0.isDisjoint(with: [.tasks, .timeBlocks, .events]) }
+            .void()
+        Observable.merge(alertChanges,
                          wake,
                          timeZoneChange,
                          Observable<Int>.interval(.seconds(3600), scheduler: MainScheduler.instance).map { _ in () })
@@ -141,7 +144,12 @@ final class LocalNotificationScheduler {
                 continue
             }
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            try await center.add(.init(identifier: alert.id, content: content, trigger: trigger))
+            do {
+                try await center.add(.init(identifier: alert.id, content: content, trigger: trigger))
+            } catch {
+                // A failed request should not prevent later alerts from being scheduled.
+                NSLog("Margin could not schedule a local alert: %@", error.localizedDescription)
+            }
         }
     }
 

@@ -324,15 +324,13 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func deleteCollection(id: UUID, reassignTo destination: UUID? = nil) throws {
-        try mutate(changes: [.collections, .tasks, .events]) {
+        _ = try mutate(changesForResult: { (changes: WorkspaceChange) in changes }) {
             let source = try record(LocalCollection.self, id)
-            let remaining = try collectionSnapshot().filter { $0.id != id }
-            guard remaining.contains(where: { $0.kind == source.kind }) else {
-                throw LocalStoreError.invalidCollection
-            }
-            if let destination {
-                guard destination != id else { throw LocalStoreError.invalidCollection }
-                try validate(destination, kind: source.kind)
+            let remaining = try collectionSnapshot().filter { $0.id != id && $0.kind == source.kind }
+            guard let fallback = remaining.first else { throw LocalStoreError.invalidCollection }
+            let target = destination ?? (source.isDefault ? fallback.id : nil)
+            if let destination = target {
+                guard remaining.contains(where: { $0.id == destination }) else { throw LocalStoreError.invalidCollection }
                 let date = now()
                 let displaced = try all(LocalTask.self, "WHERE collection_id=? ORDER BY json_extract(payload,'$.sortOrder'), id",
                                         [.text(id.uuidString)])
@@ -352,38 +350,16 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
                     event.updatedAt = date
                     try save(event)
                 }
-            } else if source.isDefault {
-                guard let fallback = remaining.first(where: { $0.kind == source.kind }) else {
-                    throw LocalStoreError.invalidCollection
-                }
-                let date = now()
-                let displaced = try all(LocalTask.self, "WHERE collection_id=? ORDER BY json_extract(payload,'$.sortOrder'), id",
-                                        [.text(id.uuidString)])
-                let occupied = Set(try all(LocalTask.self, "WHERE collection_id=?", [.text(fallback.id.uuidString)])
-                    .map(\.sortOrder))
-                var sortOrder = displaced.map(\.sortOrder).min() ?? 0
-                for var task in displaced {
-                    while occupied.contains(sortOrder) { sortOrder += 1 }
-                    task.collectionId = fallback.id
-                    task.sortOrder = sortOrder
-                    task.updatedAt = date
-                    try save(task)
-                    sortOrder += 1
-                }
-                for var event in try all(LocalEvent.self, "WHERE collection_id=?", [.text(id.uuidString)]) {
-                    event.collectionId = fallback.id
-                    event.updatedAt = date
-                    try save(event)
-                }
             }
             try remove(LocalCollection.self, id)
-            if source.isDefault, var replacement = try collectionSnapshot().first(where: {
-                $0.kind == source.kind && (destination == nil || $0.id == destination)
-            }) {
+            if source.isDefault, var replacement = remaining.first(where: { $0.id == target }) {
                 replacement.isDefault = true
                 replacement.updatedAt = now()
                 try save(replacement)
             }
+            if source.kind == .calendar { return [.collections, .events] }
+            // Deleting without reassignment cascades through tasks to their blocks.
+            return target == nil ? [.collections, .tasks, .timeBlocks] : [.collections, .tasks]
         }
     }
 

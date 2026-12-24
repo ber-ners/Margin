@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Keep rescheduled tasks and their blocks in sync, refresh observers after cascading deletes and keep scheduling later alerts if one request fails.
 - Keep saved captures visible if a legacy Inbox import fails, surface startup errors and serialize overlapping Inbox refreshes.
 - Protect the previous backup during replacement and validate migrated snapshots before restoring workspace data.
 - Publish compound workspace edits once after SQLite commits, so a failed save cannot leave temporary tasks, blocks or focus sessions on screen.

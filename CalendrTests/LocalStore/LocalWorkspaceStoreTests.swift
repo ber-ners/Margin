@@ -76,6 +76,18 @@ struct LocalWorkspaceStoreTests {
         #expect(try store.taskSnapshot().count == 1)
     }
 
+    @Test func cascadingListDeletionRefreshesBlockObservers() throws {
+        let store = try store()
+        let list = try store.createCollection(kind: .taskList, title: "Temporary", colorHex: "#FFFFFF")
+        let task = try store.createTask(title: "Task", collectionId: list.id)
+        let block = try store.createTimeBlock(taskId: task.id, startDate: date, endDate: date + 60)
+        var snapshots: [[LocalTimeBlock]] = []
+        let observer = store.timeBlocks(from: date, to: date + 60).subscribe(onNext: { snapshots.append($0) })
+        defer { observer.dispose() }
+        try store.deleteCollection(id: list.id)
+        #expect(snapshots == [[block], []])
+    }
+
     @Test func migrationPreservesBackupAndDeletedImports() throws {
         let store = try store()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -193,6 +205,7 @@ struct LocalWorkspaceStoreTests {
         try await provider.updateReminder(id: id, title: "After", calendar: list.id, date: nil,
                                           isAllDay: true, notes: "Keep due", updateDueDate: false).value
         #expect(try store.record(LocalTask.self, task.id).dueDate == date)
+        let block = try store.createTimeBlock(taskId: task.id, startDate: date, endDate: date + 60)
         try await provider.completeReminder(id: id, complete: true).value
         try await provider.rescheduleReminder(id: id, to: date + 3600, isAllDay: false,
                                               preserveCompletion: true, preserveAlarms: true).value
@@ -200,8 +213,10 @@ struct LocalWorkspaceStoreTests {
         #expect(completed.isCompleted)
         #expect(completed.completedAt == date)
         #expect(completed.dueDate == date + 3600)
+        #expect(try store.record(LocalTimeBlock.self, block.id).isCompleted == true)
         try await provider.rescheduleReminder(id: id, to: date, isAllDay: false).value
         #expect(try store.record(LocalTask.self, task.id).completedAt == nil)
+        #expect(try store.record(LocalTimeBlock.self, block.id).isCompleted == false)
         try await provider.deleteEvent(id: event.id.uuidString, date: date, scope: .thisEvent).value
         #expect(try store.all(LocalEvent.self).isEmpty)
     }

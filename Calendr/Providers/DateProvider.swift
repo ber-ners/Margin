@@ -35,7 +35,10 @@ class DateProvider: DateProviding {
         var calendar: Calendar { .current }
     }
 
-    private(set) var calendar: Calendar
+    // SQLite queries read this snapshot off the UI thread.
+    private let calendarLock = NSLock()
+    private var currentCalendar: Calendar
+    var calendar: Calendar { calendarLock.withLock { currentCalendar } }
 
     private let system: SystemTimeProviding
 
@@ -55,7 +58,7 @@ class DateProvider: DateProviding {
         self.notificationCenter = notificationCenter
         self.localStorage = localStorage
         self.system = system
-        self.calendar = system.calendar
+        self.currentCalendar = system.calendar
 
         let calendarSubject = PublishSubject<Calendar>()
         calendarUpdated = calendarSubject.asObservable()
@@ -69,9 +72,10 @@ class DateProvider: DateProviding {
             ))
             .compactMap { [weak self] firstWeekday in
                 guard let self else { return nil }
-                calendar = system.calendar
-                calendar.firstWeekday = firstWeekday
-                return calendar
+                var updated = system.calendar
+                updated.firstWeekday = firstWeekday
+                self.calendarLock.withLock { self.currentCalendar = updated }
+                return updated
             }
             .bind(to: calendarSubject)
             .disposed(by: disposeBag)

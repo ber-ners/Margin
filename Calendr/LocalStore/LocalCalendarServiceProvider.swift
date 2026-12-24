@@ -16,7 +16,12 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         self.queryScheduler = queryScheduler
     }
 
-    var changeObservable: Observable<Void> { store.changeObservable }
+    var changeObservable: Observable<Void> {
+        store.typedChanges
+            .filter { !$0.isDisjoint(with: [.collections, .tasks, .timeBlocks, .events]) }
+            .observe(on: MainScheduler.asyncInstance)
+            .void()
+    }
     func hasAccess(to entityType: CalendarEntityType) -> Bool { true }
     @MainActor func requestAccess() {}
 
@@ -52,25 +57,31 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     }
 
     func calendarEvents(from start: Date, to end: Date, calendars: [String]) -> Single<[EventModel]> {
-        read { try self.scheduled(start, end, self.selected(calendars)) }
+        read {
+            let selected = try self.selected(calendars)
+            guard !selected.isEmpty, start < end else { return [] }
+            let blocks = try self.store.intersecting(LocalTimeBlock.self, start, end)
+            return try self.scheduled(start, end, selected, blocks: blocks).sorted(by: chronological)
+        }
     }
 
     func events(from start: Date, to end: Date, calendars: [String]) -> Single<[EventModel]> {
         read {
             let selected = try self.selected(calendars)
-            let blocks = try self.blocksByTask(from: start, to: end)
-            let reminders = try self.reminders(selected, scheduledBlocks: blocks) { task in
+            guard !selected.isEmpty, start < end else { return [] }
+            let blocks = try self.store.intersecting(LocalTimeBlock.self, start, end)
+            let reminders = try self.reminders(selected, scheduledBlocks: self.firstBlocks(blocks)) { task in
                 guard let anchor = task.isCompleted ? task.completedAt : task.dueDate else { return false }
                 return start <= anchor && anchor < end
             }
-            return try (self.scheduled(start, end, selected) + reminders).sorted(by: chronological)
+            return try (self.scheduled(start, end, selected, blocks: blocks) + reminders).sorted(by: chronological)
         }
     }
 
-    private func blocksByTask(from start: Date, to end: Date) throws -> [UUID: LocalTimeBlock] {
-        guard start < end else { return [:] }
+    // Range queries are ordered by start and then ID.
+    private func firstBlocks(_ blocks: [LocalTimeBlock]) -> [UUID: LocalTimeBlock] {
         var result: [UUID: LocalTimeBlock] = [:]
-        for block in try store.intersecting(LocalTimeBlock.self, start, end) {
+        for block in blocks {
             if result[block.taskId] == nil { result[block.taskId] = block }
         }
         return result
@@ -80,7 +91,8 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         Set(try store.database.rows("SELECT DISTINCT task_id FROM blocks"))
     }
 
-    private func scheduled(_ start: Date, _ end: Date, _ calendars: [UUID: CalendarModel]) throws -> [EventModel] {
+    private func scheduled(_ start: Date, _ end: Date, _ calendars: [UUID: CalendarModel],
+                           blocks: [LocalTimeBlock]) throws -> [EventModel] {
         var models: [EventModel] = []
         for event in try store.intersecting(LocalEvent.self, start, end) {
             guard let list = calendars[event.collectionId] else { continue }
@@ -88,7 +100,6 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                                   allDay: event.isAllDay, calendar: list, location: event.location, notes: event.notes,
                                   url: event.url, zone: event.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)), alert: event.alertOffset))
         }
-        let blocks = try store.intersecting(LocalTimeBlock.self, start, end)
         let tasks = try store.tasks(with: Set(blocks.map(\.taskId)))
         for block in blocks {
             guard let task = tasks[block.taskId], let list = calendars[task.collectionId] else { continue }
@@ -96,7 +107,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                                   start: block.startDate, end: block.endDate, allDay: false, calendar: list,
                                   notes: task.notes, alert: block.alertOffset))
         }
-        return models.sorted(by: chronological)
+        return models
     }
 
     private func reminders(
@@ -124,18 +135,11 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             guard let day = self.dateProvider.calendar.dateInterval(of: .day, for: date) else { return [] }
             let selected = try self.selected(calendars)
             guard !selected.isEmpty else { return [] }
-            var firstBlockByTask: [UUID: LocalTimeBlock] = [:]
-            // Intersecting blocks are ordered by start and then ID.
-            for block in try self.store.intersecting(LocalTimeBlock.self, day.start, day.end) {
-                if firstBlockByTask[block.taskId] == nil {
-                    firstBlockByTask[block.taskId] = block
-                }
-            }
+            let blocks = try self.store.intersecting(LocalTimeBlock.self, day.start, day.end)
+            let firstBlockByTask = self.firstBlocks(blocks)
             let scheduledIDs = try self.scheduledTaskIDs()
             return try self.reminders(selected, scheduledBlocks: firstBlockByTask) { task in
                 guard let due = task.dueDate else { return false }
-                let block = firstBlockByTask[task.id]
-                if block != nil { return true }
                 guard !scheduledIDs.contains(task.id.uuidString) else { return false }
                 return due < day.end && (!task.isCompleted || due >= day.start)
             }
@@ -157,10 +161,6 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         allDay ? dateProvider.calendar.startOfDay(for: date) : date
     }
 
-    private func blocks(forTask id: UUID) throws -> [LocalTimeBlock] {
-        try store.all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)])
-    }
-
     func createReminder(title: String, calendar: String, date: Date?, isAllDay: Bool, notes: String?) -> Completable {
         write {
             let dueDate = date.map { self.dueDate($0, allDay: isAllDay) }
@@ -178,9 +178,9 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         write { _ = try self.store.createTask(title: title, collectionId: uuid(calendar)) }
     }
 
-    private func editTask(_ id: String, _ edit: @escaping (inout LocalTask) throws -> Void) -> Completable {
+    private func editTask(_ id: String, changes: WorkspaceChange = .tasks, _ edit: @escaping (inout LocalTask) throws -> Void) -> Completable {
         write {
-            try self.store.mutate {
+            try self.store.mutate(changes: changes) {
                 var task = try self.store.record(LocalTask.self, uuid(id))
                 try edit(&task)
                 try self.store.validate(task.collectionId, kind: .taskList)
@@ -212,17 +212,19 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         editTask(id) { task in
             task.dueDate = self.dueDate(to, allDay: isAllDay)
             task.isAllDayDue = task.dueDate != nil && isAllDay
-            if !preserveCompletion { task.isCompleted = false; task.completedAt = nil }
+            if !preserveCompletion, task.isCompleted {
+                try self.store.setTaskCompleted(id: task.id, completed: false, at: self.dateProvider.now)
+                task.isCompleted = false
+                task.completedAt = nil
+            }
         }
     }
 
     func unscheduleTask(id: String) -> Completable {
-        editTask(id) { task in
+        editTask(id, changes: [.tasks, .timeBlocks]) { task in
             task.dueDate = nil
             task.isAllDayDue = false
-            for block in try self.blocks(forTask: task.id) {
-                try self.store.deleteTimeBlock(id: block.id)
-            }
+            try self.store.database.execute("DELETE FROM blocks WHERE task_id=?", [.text(task.id.uuidString)])
         }
     }
 
@@ -256,8 +258,11 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                      calendar: String, start: Date, end: Date, isAllDay: Bool, location: String?, url: URL?, notes: String?,
                      alertOffset: TimeInterval?, timeZone: TimeZone?, fields: Set<EventEditField>) -> Completable {
         write {
-            try self.store.mutate {
-                if let blockId = try timeBlockId(id) {
+            let blockId = try timeBlockId(id)
+            var changes: WorkspaceChange = blockId == nil ? .events : .timeBlocks
+            if blockId != nil, !fields.isDisjoint(with: [.title, .notes]) { changes.insert(.tasks) }
+            try self.store.mutate(changes: changes) {
+                if let blockId {
                     guard fields.isSubset(of: [.start, .end, .alert, .title, .notes]) else { throw LocalStoreError.unsupportedEdit }
                     var block = try self.store.record(LocalTimeBlock.self, blockId)
                     if fields.contains(.start) { block.startDate = start }

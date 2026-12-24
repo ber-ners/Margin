@@ -63,6 +63,21 @@ struct LocalNotificationSchedulerTests {
         #expect(trigger.nextTriggerDate() == expected)
     }
 
+    @Test func oneRejectedAlertDoesNotBlockLaterRequests() async throws {
+        let store = try makeStore()
+        let task = try store.createTask(title: "Reminder")
+        let first = try store.createTimeBlock(taskId: task.id, startDate: date + 60, endDate: date + 90, alertOffset: 0)
+        let next = try store.createTimeBlock(taskId: task.id, startDate: date + 120, endDate: date + 150, alertOffset: 0)
+        let center = TestNotificationCenter()
+        center.rejectedID = LocalWorkspaceAlert.prefix + "block." + first.id.uuidString
+        let scheduler = makeScheduler(store: store, center: center, dateProvider: MockDateProvider(now: date))
+        await scheduler.refresh()
+        #expect(Array(center.requests.keys) == [LocalWorkspaceAlert.prefix + "block." + next.id.uuidString])
+        center.rejectedID = nil
+        await scheduler.refresh()
+        #expect(center.requests.count == 2)
+    }
+
     @Test func completedBlocksDoNotCrowdOutActiveAlerts() async throws {
         let store = try makeStore()
         let task = try store.createTask(title: "Active")
@@ -170,12 +185,14 @@ struct LocalNotificationSchedulerTests {
 private final class TestNotificationCenter: PendingLocalNotificationScheduling {
     var requests: [String: UNNotificationRequest] = [:]
     var onAdd: ((UNNotificationRequest) -> Void)?
+    var rejectedID: String?
 
     func pendingNotificationRequests() async -> [UNNotificationRequest] { Array(requests.values) }
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         for id in identifiers { requests.removeValue(forKey: id) }
     }
     func add(_ request: UNNotificationRequest) async throws {
+        if request.identifier == rejectedID { throw LocalStoreError.unsupportedEdit }
         requests[request.identifier] = request
         onAdd?(request)
     }
