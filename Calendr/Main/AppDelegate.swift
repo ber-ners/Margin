@@ -101,19 +101,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         let pomodoroTimer = PomodoroTimer(recorder: focusStore)
 
-        let tokenStore: AgentTokenStoring
-        #if DEBUG
-        if let debugDBPath {
-            let debugTokenURL = URL(fileURLWithPath: debugDBPath)
-                .deletingLastPathComponent()
-                .appendingPathComponent(".agent-token")
-            tokenStore = (try? FileAgentTokenStore(tokenURL: debugTokenURL)) ?? fallbackTokenStore()
-        } else {
-            tokenStore = (try? FileAgentTokenStore()) ?? fallbackTokenStore()
-        }
-        #else
-        tokenStore = (try? FileAgentTokenStore()) ?? fallbackTokenStore()
-        #endif
+        let tokenStore = FileAgentTokenStore(databaseURL: databaseURL)
         let captureConverter = CaptureConverter(
             calendarService: calendarService,
             sqliteCaptureStore: captureStore,
@@ -250,21 +238,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         edgeDockController?.stop()
         agentIntegrationRuntime?.stop()
         NoteFile.removeTemporaryPreviews()
-    }
-
-    private func fallbackTokenStore() -> AgentTokenStoring {
-        final class UnavailableTokenStore: AgentTokenStoring {
-            func loadToken() -> String? { nil }
-            func loadOrCreateToken() throws -> String {
-                throw AgentServiceError(code: .internalError, message: "Agent token storage is unavailable", retryable: true)
-            }
-            func rotateToken() throws -> String { try loadOrCreateToken() }
-            func saveToken(_ token: String) throws {
-                throw AgentServiceError(code: .internalError, message: "Agent token storage is unavailable", retryable: true)
-            }
-        }
-        NSLog("Margin agent token store could not be initialized; agent integration will remain unavailable.")
-        return UnavailableTokenStore()
     }
 
     /// Builds the interactive onboarding and connects it to the real app UI.

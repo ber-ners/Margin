@@ -50,6 +50,9 @@ struct EnvironmentIsolationTests {
         #expect(inbox.deletingLastPathComponent().lastPathComponent == BuildConfig.dataDirectory)
         #expect(inbox.deletingLastPathComponent().lastPathComponent != "Margin")
         #expect(BuildConfig.dataRootURL.lastPathComponent == BuildConfig.dataDirectory)
+        let database = BuildConfig.dataRootURL.appendingPathComponent("margin.sqlite")
+        let tokens = FileAgentTokenStore(databaseURL: database)
+        #expect(tokens.tokenURL == BuildConfig.dataRootURL.appendingPathComponent(".agent-token"))
     }
 
     @Test func debugHostRegistersOnlyItsOwnURLScheme() throws {

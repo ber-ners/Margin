@@ -61,16 +61,14 @@ func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
 final class FileAgentTokenStore: AgentTokenStoring {
     let tokenURL: URL
 
-    init(tokenURL: URL? = nil) throws {
-        if let tokenURL {
-            self.tokenURL = tokenURL
-        } else {
-            let support = try FileManager.default.url(
-                for: .applicationSupportDirectory, in: .userDomainMask,
-                appropriateFor: nil, create: true
-            )
-            self.tokenURL = support.appendingPathComponent("Margin/.agent-token")
-        }
+    init(tokenURL: URL) {
+        self.tokenURL = tokenURL
+    }
+
+    /// The selected database already accounts for the build variant and
+    /// any isolated debug workspace. Release keeps its existing token path.
+    convenience init(databaseURL: URL) {
+        self.init(tokenURL: databaseURL.deletingLastPathComponent().appendingPathComponent(".agent-token"))
     }
 
     func loadToken() -> String? {

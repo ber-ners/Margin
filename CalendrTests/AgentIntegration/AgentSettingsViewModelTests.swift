@@ -48,7 +48,7 @@ struct AgentSettingsViewModelTests {
         try manager.createSymbolicLink(atPath: link.path, withDestinationPath: "moved-app")
         let runtime = AgentIntegrationRuntime(
             localStorage: MockLocalStorageProvider(),
-            tokenStore: try FileAgentTokenStore(tokenURL: folder.appendingPathComponent(".token")),
+            tokenStore: FileAgentTokenStore(tokenURL: folder.appendingPathComponent(".token")),
             operationStore: AgentOperationStore(database: try LocalDatabase(path: ":memory:")),
             serviceFactory: { nil }
         )
