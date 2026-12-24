@@ -228,10 +228,12 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func tryUpdateList(id: UUID, title: String?, colorHex: String?) throws {
-        var collection = try store.record(LocalCollection.self, id)
-        if let title { collection.title = title }
-        if let colorHex { collection.colorHex = colorHex }
-        try store.updateCollection(collection)
+        try store.mutate(changes: .collections) {
+            var collection = try store.record(LocalCollection.self, id)
+            if let title { collection.title = title }
+            if let colorHex { collection.colorHex = colorHex }
+            try store.updateCollection(collection)
+        }
     }
 
     func tryDeleteList(id: UUID) throws {
@@ -274,12 +276,14 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func tryUpdateTask(id: UUID, title: String?, notes: String?, listId: UUID?, dueDate: Date??) throws {
-        var task = try store.record(LocalTask.self, id)
-        if let title { task.title = title }
-        if let notes { task.notes = notes }
-        if let listId { task.collectionId = listId }
-        if let dueDate { task.dueDate = dueDate }
-        try store.updateTask(task)
+        try store.mutate(changes: .tasks) {
+            var task = try store.record(LocalTask.self, id)
+            if let title { task.title = title }
+            if let notes { task.notes = notes }
+            if let listId { task.collectionId = listId }
+            if let dueDate { task.dueDate = dueDate }
+            try store.updateTask(task)
+        }
     }
 
     func trySetTaskCompleted(id: UUID, isCompleted: Bool) throws {
@@ -291,10 +295,10 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func tryReorderTasks(orderedIds: [UUID]) throws {
-        let allTasks = try store.taskSnapshot()
-        let byId = Dictionary(uniqueKeysWithValues: allTasks.map { ($0.id, $0) })
-        let affectedCollections = Set(orderedIds.compactMap { byId[$0]?.collectionId })
         try store.mutate(changes: .tasks) {
+            let allTasks = try store.taskSnapshot()
+            let byId = Dictionary(uniqueKeysWithValues: allTasks.map { ($0.id, $0) })
+            let affectedCollections = Set(orderedIds.compactMap { byId[$0]?.collectionId })
             for collectionId in affectedCollections {
                 let collectionTaskIds = allTasks.filter { $0.collectionId == collectionId }.map(\.id)
                 let visibleOrdered = orderedIds.filter { byId[$0]?.collectionId == collectionId }
@@ -318,34 +322,37 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         endDate: Date,
         alertOffset: TimeInterval?
     ) throws -> WorkspaceTimeBlockItem {
-        let task = try store.record(LocalTask.self, taskId)
-        let block = try store.createTimeBlock(
-            taskId: taskId,
-            startDate: startDate,
-            endDate: max(startDate.addingTimeInterval(300), endDate),
-            alertOffset: alertOffset
-        )
-        return Self.project(block: block, task: task)
+        return try store.mutate(changes: .timeBlocks) {
+            let task = try store.record(LocalTask.self, taskId)
+            let block = try store.createTimeBlock(
+                taskId: taskId,
+                startDate: startDate,
+                endDate: max(startDate.addingTimeInterval(300), endDate),
+                alertOffset: alertOffset
+            )
+            return Self.project(block: block, task: task)
+        }
     }
 
     @discardableResult
     func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem] {
         guard !drafts.isEmpty else { return [] }
-        // The store inserts the whole batch and validates every task reference
-        // inside one SQLite transaction, so partial batches are impossible.
-        // Projection reads the persisted tasks after the batch has committed.
-        let blocks = try store.createTimeBlocks(drafts.map {
-            LocalTimeBlockDraft(
-                taskId: $0.taskId,
-                startDate: $0.startDate,
-                endDate: max($0.startDate.addingTimeInterval(300), $0.endDate),
-                alertOffset: $0.alertOffset
-            )
-        })
-        let tasks = try store.tasks(with: Set(blocks.map(\.taskId)))
-        return blocks.compactMap { block in
-            guard let task = tasks[block.taskId] else { return nil }
-            return Self.project(block: block, task: task)
+        // A failed projection must roll back the inserts as well. Otherwise
+        // the caller sees a failed drop with persisted blocks and no undo.
+        return try store.mutate(changes: .timeBlocks) {
+            let blocks = try store.createTimeBlocks(drafts.map {
+                LocalTimeBlockDraft(
+                    taskId: $0.taskId,
+                    startDate: $0.startDate,
+                    endDate: max($0.startDate.addingTimeInterval(300), $0.endDate),
+                    alertOffset: $0.alertOffset
+                )
+            })
+            let tasks = try store.tasks(with: Set(blocks.map(\.taskId)))
+            return try blocks.map { block in
+                guard let task = tasks[block.taskId] else { throw LocalStoreError.missingRecord }
+                return Self.project(block: block, task: task)
+            }
         }
     }
 
@@ -518,16 +525,16 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         notes: String?,
         alertOffset: TimeInterval?? = nil
     ) throws {
-        var event = try store.record(LocalEvent.self, id)
-        if let title { event.title = title }
-        if let listId, let cal = try? store.record(LocalCollection.self, listId), cal.kind == .calendar {
-            event.collectionId = listId
+        try store.mutate(changes: .events) {
+            var event = try store.record(LocalEvent.self, id)
+            if let title { event.title = title }
+            if let listId { event.collectionId = listId }
+            if let startDate { event.startDate = startDate }
+            if let endDate { event.endDate = endDate }
+            if let notes { event.notes = notes }
+            if let alertOffset { event.alertOffset = alertOffset }
+            try store.updateEvent(event)
         }
-        if let startDate { event.startDate = startDate }
-        if let endDate { event.endDate = endDate }
-        if let notes { event.notes = notes }
-        if let alertOffset { event.alertOffset = alertOffset }
-        try store.updateEvent(event)
     }
 
     func tryDeleteEvent(id: UUID) throws -> DeletedWorkspaceEvent {

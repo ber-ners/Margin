@@ -201,6 +201,18 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(!vm.undoManager.canUndo)
     }
 
+    @Test func failedTaskProjectionRollsBackScheduledBlocks() throws {
+        let (store, database, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store)
+        let task = try store.createTask(title: "Read")
+        // The foreign key still exists, but decoding the task will fail.
+        try database.execute("UPDATE tasks SET payload = json_remove(payload, '$.title')")
+        let draft = WorkspaceTimeBlockDraft(taskId: task.id, startDate: dates.now,
+                                            endDate: dates.now + 1800, alertOffset: nil)
+        #expect(throws: (any Error).self) { try adapter.tryCreateTimeBlocks([draft]) }
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+    }
+
     @Test func failedBatchSchedulesNothingInSQLiteAndRecordsNoUndo() throws {
         let (store, database, dates) = try makeStore()
         let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
