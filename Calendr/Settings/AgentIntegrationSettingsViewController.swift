@@ -32,7 +32,7 @@ protocol AgentIntegrationControlling: AnyObject {
     func regenerateToken() -> String?
     func cliExecutablePath() -> String
     func installCLISymlink(to directoryURL: URL) throws -> URL
-    func undoLastOperation() throws
+    func undoLastOperation(expectedID: UUID) throws
 }
 
 final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI {
@@ -67,6 +67,8 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     private let operationsStack = NSStackView()
     private let emptyOperationsLabel = Label(text: Strings.Settings.Agent.noOperations)
     private let undoButton: NSButton
+    private var displayedOperationID: UUID?
+    private var integrationEnabled = false
 
     init(viewModel: SettingsViewModel, controller: AgentIntegrationControlling? = nil) {
         self.viewModel = viewModel
@@ -266,14 +268,14 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
             .bind(to: portField.rx.text)
             .disposed(by: disposeBag)
 
-        let deleteAllowed = Observable
+        let canWrite = Observable
             .combineLatest(viewModel.agentIntegrationEnabled, viewModel.agentIntegrationAccessMode)
             .map { $0 && $1 == "readWrite" }
             .share(replay: 1)
-        deleteAllowed
+        canWrite
             .bind(to: allowDeleteCheckbox.rx.isEnabled)
             .disposed(by: disposeBag)
-        deleteAllowed
+        canWrite
             .filter { !$0 }
             .map { _ in false }
             .bind(to: viewModel.toggleAgentIntegrationAllowDelete)
@@ -281,29 +283,36 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
 
         let controls: [NSControl] = [
             portField, applyButton, accessModeDropdown,
-            copyTokenButton, copyAuthCommandButton, regenerateTokenButton,
-            installCLIButton, copyCLIPathButton, undoButton
+            regenerateTokenButton, installCLIButton
         ]
         viewModel.agentIntegrationEnabled
-            .bind { enabled in
+            .bind { [weak self] enabled in
+                self?.integrationEnabled = enabled
                 for control in controls { control.isEnabled = enabled }
+                self?.refreshToken()
+                self?.refreshCLIPath()
             }
             .disposed(by: disposeBag)
 
         let status = controller?.serverStatus ?? .just(.stopped)
         status
-            .map(Self.statusText)
-            .bind(to: statusLabel.rx.text)
+            .bind { [weak self] state in
+                self?.statusLabel.stringValue = Self.statusText(state)
+                // First enable creates the token asynchronously after the preference changes.
+                self?.refreshToken()
+            }
             .disposed(by: disposeBag)
 
-        let operations = controller?.recentOperations ?? .just([])
-        operations
+        let operations = (controller?.recentOperations ?? .just([]))
             .map { Array($0.prefix(5)) }
+            .share(replay: 1)
+        operations
             .bind { [weak self] items in self?.renderOperations(items) }
             .disposed(by: disposeBag)
-
-        refreshToken()
-        refreshCLIPath()
+        Observable.combineLatest(canWrite, operations.startWith([]))
+            .map { allowed, items in allowed && items.first?.isUndone == false }
+            .bind(to: undoButton.rx.isEnabled)
+            .disposed(by: disposeBag)
     }
 
     private static func statusText(_ status: AgentServerStatus) -> String {
@@ -337,20 +346,20 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
         views.forEach(operationsStack.addArrangedSubview)
         emptyOperationsLabel.isHidden = !items.isEmpty
         operationsStack.isHidden = items.isEmpty
-        undoButton.isEnabled = !items.isEmpty
+        displayedOperationID = items.first?.id
     }
 
     private func refreshToken() {
         let hasToken = controller?.currentToken() != nil
         tokenLabel.stringValue = hasToken ? Strings.Settings.Agent.tokenMasked : Strings.Settings.Agent.tokenMissing
-        copyTokenButton.isEnabled = hasToken
-        copyAuthCommandButton.isEnabled = hasToken
+        copyTokenButton.isEnabled = hasToken && integrationEnabled
+        copyAuthCommandButton.isEnabled = copyTokenButton.isEnabled
     }
 
     private func refreshCLIPath() {
         let path = controller?.cliExecutablePath() ?? ""
         cliPathLabel.stringValue = path.isEmpty ? Strings.Settings.Agent.cliUnavailable : path
-        copyCLIPathButton.isEnabled = !path.isEmpty
+        copyCLIPathButton.isEnabled = !path.isEmpty && integrationEnabled
     }
 
     // MARK: - Actions
@@ -426,8 +435,9 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     }
 
     @objc private func undoLastOperation() {
+        guard let displayedOperationID else { return }
         do {
-            try controller?.undoLastOperation()
+            try controller?.undoLastOperation(expectedID: displayedOperationID)
         } catch {
             NSAlert(error: error).runModal()
         }

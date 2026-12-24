@@ -172,11 +172,11 @@ final class AgentIntegrationRuntime {
         return destination
     }
 
-    func undoLastOperation() throws {
+    func undoLastOperation(expectedID: UUID) throws {
         guard let service = serviceFactory() else {
             throw AgentServiceError(code: .invalidState, message: "Agent service is unavailable")
         }
-        _ = try service.handle(method: "undo.apply", params: nil, actor: "system")
+        _ = try service.handle(method: "undo.apply", params: ["operationId": .string(expectedID.uuidString)], actor: "system")
     }
 
     /// Debug-only bootstrap for end-to-end tests. Values are in-memory for the

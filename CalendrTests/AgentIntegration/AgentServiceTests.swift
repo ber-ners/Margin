@@ -954,6 +954,23 @@ extension AgentServiceTests {
         #expect(try h.operationStore.operation(with: operationID)?.undoneAt == nil)
     }
 
+    @Test func settingsUndoCannotReverseAnOperationThatHasNotBeenDisplayed() throws {
+        let h = try Harness(allowDelete: false)
+        func create(_ title: String) throws -> JSONValue {
+            let result = try h.service.handle(method: "tasks.create", params: ["title": .string(title)])
+            let id = try #require(result.response.operationId)
+            return .string(id.uuidString)
+        }
+        let displayed = try create("Visible")
+        let incoming = try create("Incoming")
+        Self.expectCode(.conflictStaleVersion) {
+            _ = try h.service.handle(method: "undo.apply", params: ["operationId": displayed], actor: "system")
+        }
+        #expect(try h.store.taskSnapshot().count == 2)
+        _ = try h.service.handle(method: "undo.apply", params: ["operationId": incoming], actor: "system")
+        #expect(try h.store.taskSnapshot().map(\.title) == ["Visible"])
+    }
+
     @Test func undoRequiresDeleteAccess() throws {
         let h = try Harness(allowDelete: false)
         let created = try h.service.handle(method: "tasks.create", params: ["title": .string("Undo gate")])

@@ -222,15 +222,22 @@ final class AgentOperationStore {
     }
 
     /// Applies the inverse of every recorded step and marks the operation
-    /// undone. Call INSIDE `store.mutate(changes: affectedChanges)`.
+    /// undone. Settings supplies the expected latest ID, while Agent requests
+    /// target a specific record. Call inside the workspace mutation.
     /// Return the operation actually undone and its affected workspace families.
     @discardableResult
     func undo(operationId: UUID?, actor: String, now: Date) throws -> (id: UUID, changes: WorkspaceChange) {
         let target: AgentOperationRecord?
-        if let operationId {
+        if let operationId, actor != "system" {
             target = try operation(with: operationId)
         } else {
+            // Settings displays history asynchronously. A new write may have
+            // committed between rendering the button and handling the click.
             target = try latestOperation()
+            if let operationId, target?.id != operationId {
+                throw AgentServiceError(code: .conflictStaleVersion,
+                                        message: "Recent operations changed. Review the latest operation before undoing.")
+            }
         }
         guard let operation = target else {
             throw AgentServiceError(code: .notFound, message: "No agent operation is available to undo")
