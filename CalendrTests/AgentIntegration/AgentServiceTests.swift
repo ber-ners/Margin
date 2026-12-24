@@ -903,6 +903,23 @@ extension AgentServiceTests {
             "isAllDay": .bool(true), "conflictPolicy": .string("fail")
         ])
         #expect(allDay.response.operationId != nil)
+        let move: [String: JSONValue] = [
+            "id": .string(blockID.uuidString),
+            "startDate": .string("2026-06-16T10:00:00Z"),
+            "endDate": .string("2026-06-16T11:00:00Z")
+        ]
+        Self.expectCode(.conflictSchedule) {
+            _ = try h.service.handle(method: "blocks.move", params: move.merging(["conflictPolicy": .string("fail")]) { _, new in new })
+        }
+        let plan: [String: JSONValue] = [
+            "operations": .array([.object(move.merging(["type": .string("moveTimeBlock")]) { _, new in new })])
+        ]
+        let preview = try h.service.handle(method: "plan.preview", params: plan)
+        #expect(preview.conflicts.count == 1)
+        Self.expectCode(.conflictSchedule) {
+            _ = try h.service.handle(method: "plan.apply", params: plan.merging(["conflictPolicy": .string("fail")]) { _, new in new })
+        }
+        #expect(try h.block(blockID).startDate == Self.now + 3600)
         Self.expectCode(.conflictSchedule) {
             _ = try h.service.handle(method: "blocks.create", params: [
                 "taskId": .string(taskID.uuidString),

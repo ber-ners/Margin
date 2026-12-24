@@ -1159,7 +1159,9 @@ extension MarginAgentService {
         )
         let policy = try optionalPolicy(params)
         let dryRun = try optionalBool(params, "dryRun")
-        let found = task.isCompleted ? [] : try conflicts(for: start, end: end, excluded: nil)
+        // Completion removes a block as an obstacle, but a requested slot
+        // still has to respect the caller's conflict policy.
+        let found = try conflicts(for: start, end: end, excluded: nil)
         let resolved = try resolve(conflicts: found, policy: policy)
         let operationId: UUID? = dryRun ? nil : try mutate(changes: .timeBlocks) {
             let journal = AgentUndoJournal()
@@ -1192,7 +1194,7 @@ extension MarginAgentService {
         let policy = try optionalPolicy(params)
         let dryRun = try optionalBool(params, "dryRun")
         let task = try localWorkspaceStore.record(LocalTask.self, value.taskId)
-        let found = (value.isCompleted ?? task.isCompleted) ? [] : try conflicts(for: start, end: end, excluded: id)
+        let found = try conflicts(for: start, end: end, excluded: id)
         let resolved = try resolve(conflicts: found, policy: policy)
         let operationId: UUID? = dryRun ? nil : try mutate(changes: .timeBlocks) {
             let journal = AgentUndoJournal()
@@ -1895,6 +1897,7 @@ extension MarginAgentService {
         guard let operations = params["operations"]?.arrayValue else { throw invalid("operations must be an array") }
         let policy = try optionalPolicy(params)
         var outcome = PlanOutcome()
+        var completionChanges = Set<UUID>()
         var tasks = Dictionary(uniqueKeysWithValues: try localWorkspaceStore.taskSnapshot().map { ($0.id, $0) })
         var blocks = Dictionary(uniqueKeysWithValues: try localWorkspaceStore.all(LocalTimeBlock.self).map { ($0.id, $0) })
         var events = Dictionary(uniqueKeysWithValues: try localWorkspaceStore.all(LocalEvent.self).map { ($0.id, $0) })
@@ -2007,6 +2010,7 @@ extension MarginAgentService {
 
             case "setTaskCompleted":
                 let id = try planUUID(op, "id")
+                completionChanges.insert(id)
                 guard var task = tasks[id] else { throw AgentServiceError(code: .notFound, message: "Task \(id) not found") }
                 try expectRevision(op, task.updatedAt)
                 let completed = try completionState(op)
@@ -2125,13 +2129,20 @@ extension MarginAgentService {
         // and expanding all-day events to their calendar days).
         let calendar = dateProvider.calendar
         var finalCandidates: [ScheduleCandidate] = []
+        var completedTargets: [ScheduleCandidate] = []
+        let changedIDs = Set((outcome.effects.createdBlocks + outcome.effects.updatedBlocks).map(\.id))
+            .union((outcome.effects.createdEvents + outcome.effects.updatedEvents).map(\.id))
         for block in blocks.values {
             let completed = block.isCompleted == true
                 || (block.isCompleted == nil && tasks[block.taskId]?.isCompleted == true)
-            guard !completed else { continue }
+            // As with blocks.create/move, check requested slots even for previously
+            // completed tasks. Explicitly finishing a task in this plan releases them.
+            if completed && (!changedIDs.contains(block.id) || completionChanges.contains(block.taskId)) { continue }
             let title = tasks[block.taskId]?.title ?? "Time block"
-            finalCandidates.append(ScheduleCandidate(id: block.id, kind: "timeBlock", title: title,
-                                                start: block.startDate, end: block.endDate))
+            let candidate = ScheduleCandidate(id: block.id, kind: "timeBlock", title: title,
+                                              start: block.startDate, end: block.endDate)
+            if completed { completedTargets.append(candidate) }
+            else { finalCandidates.append(candidate) }
         }
         for event in events.values {
             let range = effectiveEventInterval(start: event.startDate, end: event.endDate,
@@ -2139,9 +2150,8 @@ extension MarginAgentService {
             finalCandidates.append(ScheduleCandidate(id: event.id, kind: "event", title: event.title,
                                                 start: range.start, end: range.end))
         }
-        let changedIDs = Set((outcome.effects.createdBlocks + outcome.effects.updatedBlocks).map(\.id))
-            .union((outcome.effects.createdEvents + outcome.effects.updatedEvents).map(\.id))
-        for target in finalCandidates where changedIDs.contains(target.id) {
+        let targets = finalCandidates.filter { changedIDs.contains($0.id) } + completedTargets
+        for target in targets {
             for other in finalCandidates where other.id != target.id {
                 let seconds = overlapSeconds(target.start, target.end, other)
                 guard seconds > 0 else { continue }
