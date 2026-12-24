@@ -75,6 +75,15 @@ final class MarginAgentService {
                 throw AgentServiceError(code: .deleteNotAllowed, message: "Delete operations are not enabled")
             }
         }
+        // Include revision checks, conflict detection and response preparation
+        // in the same snapshot as the write and its undo journal.
+        let reading = tier == .read || arguments["dryRun"] == .bool(true)
+        return try localWorkspaceStore.database.inTransaction(readOnly: reading) { _ in
+            try dispatch(method: method, arguments: arguments, actor: actor)
+        }
+    }
+
+    private func dispatch(method: String, arguments: [String: JSONValue], actor: String) throws -> AgentDispatchResult {
         switch method {
         case "system.status": return try systemStatus()
         case "schema.get": return try schemaGet(arguments)
@@ -494,30 +503,21 @@ final class MarginAgentService {
             summary: summary, steps: journal.steps, planReceipt: planReceipt
         )
         try operationStore.record(operation: operation)
-        operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
-            changeSubject.onNext(())
-        }
         return operation.id
     }
 
     /// Runs a write transaction and only publishes the deferred observer
     /// notification once SQLite has committed; a throw discards it.
     private func mutate<T>(changes: WorkspaceChange, _ work: () throws -> T) throws -> T {
-        try mutate(changesForResult: { _ in changes }, work)
-    }
-
-    private func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
-        do {
-            let value = try localWorkspaceStore.mutate(changesForResult: changesForResult, work)
-            operationStore.flushPendingCommit()
+        try localWorkspaceStore.mutate(changes: changes) {
+            let value = try work()
+            if changes.contains(.captures) {
+                localWorkspaceStore.database.afterCommit { [captureStore] in captureStore.notifyChanges() }
+            }
             return value
-        } catch {
-            operationStore.discardPendingCommit()
-            throw error
         }
     }
 }
-
 
 // MARK: - Lists
 
@@ -1466,7 +1466,6 @@ extension MarginAgentService {
             return try commit(journal: journal, actor: actor, method: "captures.convert",
                               summary: "Converted capture to \(kindRaw)")
         }
-        captureStore.notifyChanges()
         if !convertedConflicts.isEmpty {
             var data = result.objectValue ?? [:]
             data["conflicts"] = .array(convertedConflicts.compactMap { try? json($0) })
@@ -1488,7 +1487,6 @@ extension MarginAgentService {
             return try commit(journal: journal, actor: actor, method: method,
                               summary: summary)
         }
-        captureStore.notifyChanges()
         return AgentDispatchResult(makeResponse(data: try responseData(), operationId: operationId))
     }
 }
@@ -1630,14 +1628,13 @@ extension MarginAgentService {
                 throw AgentServiceError(code: .deleteNotAllowed, message: "Undo requires delete access to be enabled")
             }
         }
-        let target: (id: UUID, changes: WorkspaceChange) = try mutate(changesForResult: { $0.changes }) {
+        let target: (id: UUID, changes: WorkspaceChange) = try localWorkspaceStore.mutate(changesForResult: { $0.changes }) {
             let result = try operationStore.undo(operationId: operationId, actor: actor, now: now)
-            operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
-                changeSubject.onNext(())
+            if result.changes.contains(.captures) {
+                localWorkspaceStore.database.afterCommit { [captureStore] in captureStore.notifyChanges() }
             }
             return result
         }
-        if target.changes.contains(.captures) { captureStore.notifyChanges() }
         return AgentDispatchResult(makeResponse(data: .object([
             "undone": .bool(true), "operationId": .string(target.id.uuidString)
         ])))
@@ -1790,7 +1787,7 @@ extension MarginAgentService {
         }
         // Look up and record the receipt in the same SQLite transaction as the
         // workspace changes. A lost response or restart cannot result in a second write.
-        let committed: (result: AgentDispatchResult, changes: WorkspaceChange) = try mutate(changesForResult: { $0.changes }) {
+        let committed: (result: AgentDispatchResult, changes: WorkspaceChange) = try localWorkspaceStore.mutate(changesForResult: { $0.changes }) {
             if let fingerprint, let existing = try operationStore.operation(with: operationID) {
                 guard existing.actor == actor, existing.method == "plan.apply",
                       let receipt = existing.planReceipt, receipt.fingerprint == fingerprint else {

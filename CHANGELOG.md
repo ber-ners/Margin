@@ -81,6 +81,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Check Agent revisions and schedule conflicts in the same transaction as the write, and publish history and Inbox changes only after commit.
 - Keep rescheduled tasks and their blocks in sync, refresh observers after cascading deletes and keep scheduling later alerts if one request fails.
 - Keep saved captures visible if a legacy Inbox import fails, surface startup errors and serialize overlapping Inbox refreshes.
 - Protect the previous backup during replacement and validate migrated snapshots before restoring workspace data.

@@ -122,6 +122,25 @@ struct AgentServiceTests {
 // MARK: - 1. System status & schema discovery
 
 extension AgentServiceTests {
+    @Test func rolledBackRequestCannotPublishAnInboxOrHistoryEntry() throws {
+        let h = try Harness()
+        let history = h.operationStore.recentOperations
+        var snapshots: [[CaptureItem]] = []
+        let subscription = h.captureStore.items.subscribe(onNext: { snapshots.append($0) })
+        defer { subscription.dispose() }
+        #expect(throws: LocalStoreError.invalidOrder) {
+            try h.database.inTransaction { _ in
+                _ = try h.service.handle(method: "captures.add", params: ["text": .string("Discard")])
+                throw LocalStoreError.invalidOrder
+            }
+        }
+        #expect(snapshots == [[]])
+        #expect(try h.operationStore.listOperations(limit: 10, includeUndone: true).isEmpty)
+        _ = try h.service.handle(method: "captures.add", params: ["text": .string("Keep")])
+        #expect(snapshots.map { $0.map(\.text) } == [[], ["Keep"]])
+        #expect(history.take(1).lastValue()?.map(\.method) == ["captures.add"])
+    }
+
     @Test func systemStatusAndSchemaDiscovery() throws {
         let h = try Harness()
         let status = try #require(try Self.object(try h.service.handle(method: "system.status", params: nil)))

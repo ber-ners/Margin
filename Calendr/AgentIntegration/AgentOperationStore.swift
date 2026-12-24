@@ -159,39 +159,22 @@ final class AgentUndoJournal {
 
 final class AgentOperationStore {
     private let database: LocalDatabase
-    /// Internal so `MarginAgentService` can schedule an emit that runs after
-    /// the enclosing `mutate` transaction commits.
-    let changeSubject = PublishSubject<Void>()
-    private var pendingCommit: (() -> Void)?
+    private let changeSubject = PublishSubject<Void>()
 
     init(database: LocalDatabase) {
         self.database = database
     }
 
-    /// Schedules a callback that runs once, right after the current write
-    /// transaction commits (or is dropped if the transaction rolls back).
-    func onCommit(_ work: @escaping () -> Void) {
-        pendingCommit = work
+    private func notifyAfterCommit() {
+        database.afterCommit { [changeSubject] in changeSubject.onNext(()) }
     }
 
-    /// Called by `MarginAgentService` after `mutate` returns successfully.
-    func flushPendingCommit() {
-        guard let work = pendingCommit else { return }
-        pendingCommit = nil
-        DispatchQueue.main.async(execute: work)
-    }
-
-    /// Drops any callback scheduled inside a transaction that failed.
-    func discardPendingCommit() {
-        pendingCommit = nil
-    }
-
-    var operationsChanged: Observable<Void> { changeSubject.asObservable() }
+    var operationsChanged: Observable<Void> { changeSubject.observe(on: MainScheduler.asyncInstance) }
 
     var recentOperations: Observable<[AgentOperationSummary]> {
-        operationsChanged.map { [weak self] _ in
+        operationsChanged.startWith(()).map { [weak self] _ in
             (try? self?.listOperations(limit: 20, includeUndone: false)) ?? []
-        }.startWith((try? listOperations(limit: 20, includeUndone: false)) ?? [])
+        }
     }
 
     /// Record a completed operation. Call INSIDE `store.mutate` after the
@@ -208,13 +191,17 @@ final class AgentOperationStore {
                 .text(payload),
             ]
         ) == 1 else { throw LocalStoreError.database("Could not record agent operation") }
-        // The emit itself is scheduled by `MarginAgentService` after `mutate`
-        // commits so a rollback can never publish a phantom operation.
+        notifyAfterCommit()
     }
 
     func listOperations(limit: Int, includeUndone: Bool) throws -> [AgentOperationSummary] {
         let clause = includeUndone ? "" : "WHERE undone_at IS NULL"
-        let sql = "SELECT payload FROM agent_operations \(clause) ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        // History rows need no undo images, attached files or plan receipts.
+        let sql = """
+            SELECT json_object('id', id, 'createdAt', created_at, 'undoneAt', undone_at,
+                               'actor', actor, 'method', method, 'summary', summary)
+            FROM agent_operations \(clause) ORDER BY created_at DESC, rowid DESC LIMIT ?
+            """
         return try database.rows(sql, [.int64(Int64(max(0, limit)))]).map { payload in
             try JSONDecoder().decode(AgentOperationSummary.self, from: Data(payload.utf8))
         }
@@ -304,6 +291,7 @@ final class AgentOperationStore {
             "UPDATE agent_operations SET payload=? WHERE id=?",
             [.text(payload), .text(operation.id.uuidString)]
         ) == 1 else { throw LocalStoreError.database("Could not mark agent operation undone") }
+        notifyAfterCommit()
         return (operation.id, changes)
     }
 
