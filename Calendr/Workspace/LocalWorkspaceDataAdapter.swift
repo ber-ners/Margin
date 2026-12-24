@@ -470,6 +470,33 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         }
     }
 
+    // The inspector can stay open across Agent or Edge Dock writes. Keep the
+    // current values of untouched fields and reject conflicting edits rather
+    // than overwriting either side of an interval or stale attachment offsets.
+    private static func resolve(_ edit: CalendarItemEdit, original: WorkspaceCalendarItem,
+                                current: WorkspaceCalendarItem) throws -> CalendarItemEdit {
+        func merge<T: Equatable>(_ proposed: T, _ initial: T, _ latest: T) throws -> T {
+            if proposed == initial { return latest }
+            guard latest == initial || latest == proposed else { throw LocalStoreError.unsupportedEdit }
+            return proposed
+        }
+        let moved = edit.start != original.startDate || edit.end != original.endDate
+        if moved && (original.startDate != current.startDate || original.endDate != current.endDate) &&
+            (edit.start != current.startDate || edit.end != current.endDate) {
+            throw LocalStoreError.unsupportedEdit
+        }
+        if edit.files != nil, original.notes != current.notes, edit.notes != current.notes {
+            throw LocalStoreError.unsupportedEdit
+        }
+        return try CalendarItemEdit(
+            title: merge(edit.title, original.title, current.title),
+            listId: merge(edit.listId, original.listId, current.listId),
+            start: moved ? edit.start : current.startDate, end: moved ? edit.end : current.endDate,
+            notes: merge(edit.notes, original.notes, current.notes),
+            alert: merge(edit.alert, original.alertOffset, current.alertOffset), files: edit.files
+        )
+    }
+
     func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
         let changes: WorkspaceChange
         switch item {
@@ -482,7 +509,9 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             switch item {
             case .timeBlock(let original):
                 var block = try store.record(LocalTimeBlock.self, original.id)
+                guard block.taskId == original.taskId else { throw LocalStoreError.unsupportedEdit }
                 var task = try store.record(LocalTask.self, block.taskId)
+                let edit = try Self.resolve(edit, original: item, current: .timeBlock(Self.project(block: block, task: task)))
                 try store.validate(edit.listId, kind: .taskList)
                 task.title = edit.title
                 task.notes = edit.notes
@@ -497,9 +526,9 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                 if let files = edit.files { try store.database.saveNoteFiles(files, task: true, id: task.id) }
             case .event(let original):
                 var event = try store.record(LocalEvent.self, original.id)
-                if try store.record(LocalCollection.self, edit.listId).kind == .calendar {
-                    event.collectionId = edit.listId
-                }
+                let edit = try Self.resolve(edit, original: item, current: .event(Self.project(event: event)))
+                try store.validate(edit.listId, kind: .calendar)
+                event.collectionId = edit.listId
                 event.title = edit.title
                 event.notes = edit.notes
                 event.startDate = edit.start

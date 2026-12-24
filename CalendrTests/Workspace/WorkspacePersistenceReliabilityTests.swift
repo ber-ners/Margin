@@ -397,6 +397,27 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(errors.count >= 2)
     }
 
+    @Test func inspectorPreservesConcurrentUpdatesAndRejectsConflictingNotes() throws {
+        let (store, _, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store)
+        let task = try store.createTask(title: "Plan", notes: "Original")
+        let block = try adapter.tryCreateTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        let edit = CalendarItemEdit(title: block.title, listId: block.listId, start: block.startDate,
+                                    end: block.endDate, notes: "Edited", alert: nil, files: nil)
+        try adapter.tryUpdateTask(id: task.id, title: "Renamed", notes: nil, listId: nil, dueDate: nil)
+        try adapter.tryMoveOrResizeTimeBlock(id: block.id, startDate: dates.now + 3600, endDate: dates.now + 5400)
+        try adapter.tryUpdateTimeBlockAlert(id: block.id, alertOffset: -600)
+        try adapter.saveDetails(edit, for: .timeBlock(block))
+        let saved = try #require(adapter.timeBlock(id: block.id))
+        #expect(saved.title == "Renamed")
+        #expect(saved.notes == "Edited")
+        #expect(saved.startDate == Date.make(year: 2026, month: 12, day: 15, hour: 11, minute: 30))
+        #expect(saved.alertOffset == -600)
+        try adapter.tryUpdateTask(id: task.id, title: nil, notes: "Latest", listId: nil, dueDate: nil)
+        #expect(throws: LocalStoreError.unsupportedEdit) { try adapter.saveDetails(edit, for: .timeBlock(block)) }
+        #expect(try store.record(LocalTask.self, task.id).notes == "Latest")
+    }
+
     @Test @MainActor func undoUnschedulingRetainsCreationDateAndInheritedCompletion() throws {
         let (store, _, dates) = try makeStore()
         let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
