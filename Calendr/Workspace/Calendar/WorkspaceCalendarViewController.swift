@@ -648,7 +648,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
 
         timelineCanvas.prepareNoteImages(for: state.items, dates: state.dates, calendar: state.calendar) { [viewModel] item in
-            (try? viewModel.dataProvider.noteFiles(for: item)) ?? []
+            try? viewModel.dataProvider.noteFiles(for: item)
         }
         if !datesChanged && !modeChanged {
             timelineCanvas.configure(days: displayDays, items: state.items, calendar: state.calendar,

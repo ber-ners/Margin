@@ -4,6 +4,34 @@ import Testing
 
 @MainActor
 struct WorkspaceNotesTests {
+    @Test func timelineRetriesMissingFilesAndSharesOnlyVisibleTaskPreviews() throws {
+        let calendar = Calendar.gregorian.with(timeZone: .utc)
+        let day = Date.make(year: 2026, month: 12, day: 15)
+        let next = Date.make(year: 2026, month: 12, day: 16)
+        let provider = InMemoryWorkspaceDataProvider()
+        let task = try provider.tryCreateTask(title: "Plan", listId: nil, dueDate: nil)
+        let items: [WorkspaceCalendarItem] = try [0, 3600].map { offset in
+            let start = day.addingTimeInterval(TimeInterval(offset))
+            return .timeBlock(try provider.tryCreateTimeBlock(taskId: task.id, startDate: start, endDate: start + 1800))
+        }
+        let canvas = TimelineCanvasView(frame: .zero)
+        var reads = 0
+        func prepare(_ date: Date) {
+            canvas.prepareNoteImages(for: items, dates: [date], calendar: calendar) { _ in
+                reads += 1
+                return reads == 1 ? nil : []
+            }
+        }
+        prepare(day)
+        #expect(canvas.noteImages.isEmpty)
+        prepare(day)
+        prepare(day)
+        #expect(reads == 2)
+        #expect(canvas.noteImages.count == 1)
+        prepare(next)
+        #expect(canvas.noteImages.isEmpty)
+    }
+
     @Test(arguments: [22, 28, 58, 120])
     func calendarNotesRenderImagesAtDifferentCardHeights(_ height: Int) throws {
         let date = Date(timeIntervalSinceReferenceDate: 123456)

@@ -57,52 +57,65 @@ final class TimelineCanvasView: NSView {
     // Keep only display-sized images for the current days. Drawing and animated
     // column changes never fetch the original attachments from SQLite.
     var noteImages: [NoteOwner: [NSImage]] = [:]
-    private var noteImageGenerations: [NoteOwner: Int] = [:]
-    private var thumbnailCache: [Int: NSImage] = [:]
-    private var noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
+    private final class ThumbnailRequest: Sendable {
+        let files: [NoteFile]
 
-    private static func thumbnailKey(_ file: NoteFile) -> Int {
-        var hasher = Hasher()
-        hasher.combine(file.name)
-        hasher.combine(file.data.count)
-        hasher.combine(file.data.prefix(64))
-        return hasher.finalize()
+        init(files: [NoteFile]) { self.files = files }
     }
 
+    private var thumbnailRequests: [NoteOwner: ThumbnailRequest] = [:]
+    private let noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
+
     func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
-                           load: (WorkspaceCalendarItem) -> [NoteFile]) {
+                           load: (WorkspaceCalendarItem) -> [NoteFile]?) {
         guard let start = dates.first, let last = dates.last,
-              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return }
-        var owners = Set<NoteOwner>()
-        for item in items where item.endDate > start && item.startDate < end {
-            guard let owner = NoteOwner(item), owners.insert(owner).inserted, noteImages[owner] == nil else { continue }
-            updateNoteImages(load(item), for: item)
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else {
+            thumbnailRequests.removeAll()
+            noteImages.removeAll()
+            return
         }
+        var owners = Set<NoteOwner>()
+        for item in items where !item.isAllDay && item.endDate > start && item.startDate < end {
+            guard let owner = NoteOwner(item), owners.insert(owner).inserted, noteImages[owner] == nil,
+                  let files = load(item) else { continue }
+            updateNoteImages(files, for: item)
+        }
+        thumbnailRequests = thumbnailRequests.filter { owners.contains($0.key) }
         noteImages = noteImages.filter { owners.contains($0.key) }
     }
 
     func updateNoteImages(_ files: [NoteFile], for item: WorkspaceCalendarItem) {
         guard let owner = NoteOwner(item) else { return }
-        let generation = (noteImageGenerations[owner] ?? 0) + 1
-        noteImageGenerations[owner] = generation
-        let cached = files.compactMap { thumbnailCache[Self.thumbnailKey($0)] }
-        if cached.count == files.count {
-            noteImages[owner] = Array(cached.prefix(3))
-            needsDisplay = true
-            return
+        thumbnailRequests[owner] = nil
+        if noteImages[owner]?.isEmpty == false { invalidatePreviews(for: owner) }
+        noteImages[owner] = []
+        guard !files.isEmpty else { return }
+
+        // Clipboard images often share their name, size and image header.
+        // Reuse only the current owner's previews. Dropping a request frees
+        // queued file data and makes any in-flight result ineligible.
+        let request = ThumbnailRequest(files: files)
+        thumbnailRequests[owner] = request
+        noteImageQueue.async { [weak self, weak request] in
+            guard let request else { return }
+            var images: [NSImage] = []
+            for file in request.files {
+                if let image = file.preview(maxPixels: 360) { images.append(image) }
+                if images.count == 3 { break }
+            }
+            DispatchQueue.main.async { [weak self, weak request, images] in
+                guard let self, let request, self.thumbnailRequests[owner] === request else { return }
+                self.thumbnailRequests[owner] = nil
+                self.noteImages[owner] = images
+                if !images.isEmpty { self.invalidatePreviews(for: owner) }
+            }
         }
-        noteImages[owner] = Array(cached.prefix(3))
-        noteImageQueue.async { [weak self] in
-            let resolved = files.prefix(3).compactMap { file -> (NoteFile, NSImage)? in
-                guard let image = file.preview(maxPixels: 360) else { return nil }
-                return (file, image)
-            }
-            DispatchQueue.main.async {
-                guard let self, self.noteImageGenerations[owner] == generation else { return }
-                for (file, image) in resolved { self.thumbnailCache[Self.thumbnailKey(file)] = image }
-                self.noteImages[owner] = resolved.map(\.1)
-                self.needsDisplay = true
-            }
+    }
+
+    private func invalidatePreviews(for owner: NoteOwner) {
+        for (key, item) in renderedItems where NoteOwner(item) == owner {
+            if hoverCardActiveKey == key { clearHoverCardTilt() }
+            invalidateCard(key)
         }
     }
 
