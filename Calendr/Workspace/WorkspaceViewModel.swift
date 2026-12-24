@@ -43,6 +43,7 @@ final class WorkspaceViewModel {
     let calendarHeaderTitle: Observable<String>
     struct CalendarPresentation: Equatable {
         let focus: Date
+        let today: Date
         let mode: WorkspaceCalendarMode
         let calendar: Calendar
         let dates: [Date]
@@ -273,8 +274,9 @@ final class WorkspaceViewModel {
                 .map { .event($0) }
 
             let (closedSessions, liveFocus) = focusPair
+            let now = dateProvider.now
             let qualified = Set(FocusTimeAccounting.recorded(
-                closedSessions, before: dateProvider.now, in: DateInterval(start: rangeStart, end: rangeEnd)
+                closedSessions, before: now, in: DateInterval(start: rangeStart, end: rangeEnd)
             ).map(\.id))
             let focusOrder = closedSessions
                 .filter { session in
@@ -311,7 +313,9 @@ final class WorkspaceViewModel {
                 if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
                 return $0.endDate < $1.endDate
             }
-            return CalendarPresentation(focus: focus, mode: mode, calendar: cal, dates: dates, items: items)
+            // Day rollover can change the highlight without changing any items or columns.
+            return CalendarPresentation(focus: focus, today: cal.startOfDay(for: now), mode: mode,
+                                        calendar: cal, dates: dates, items: items)
         }
         .distinctUntilChanged()
         .observe(on: scheduler)
@@ -1073,7 +1077,7 @@ final class WorkspaceViewModel {
 
     static func snapMinutes(_ minutes: Int, interval: WorkspaceSnapInterval) -> Int {
         let step = interval.minutes
-        guard step > 0 else { return max(0, min(24 * 60, minutes)) }
+        guard step > 0 else { return max(0, min(24 * 60 - 1, minutes)) }
         let snapped = Int((Double(minutes) / Double(step)).rounded()) * step
         return max(0, min(24 * 60 - step, snapped))
     }

@@ -117,7 +117,8 @@ final class WorkspaceCalendarViewController: NSViewController {
                let item = viewModel.dataProvider.calendarItem(id: itemId) {
                 let rawY = TimelineLayout.yOffset(
                     for: item.startDate,
-                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)
+                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate),
+                    calendar: viewModel.dateProvider.calendar
                 ) - 40
                 let clip = timelineScrollView.contentView
                 let y: CGFloat
@@ -442,7 +443,8 @@ final class WorkspaceCalendarViewController: NSViewController {
                 guard let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
                 let y = TimelineLayout.yOffset(
                     for: item.startDate,
-                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate)
+                    dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate),
+                    calendar: viewModel.dateProvider.calendar
                 )
                 scrollSmoothly(to: y - 40, highlight: false)
             }
@@ -637,7 +639,7 @@ final class WorkspaceCalendarViewController: NSViewController {
             previousMode = state.mode
             visibleDays = state.dates
         }
-        let now = viewModel.dateProvider.now
+        let now = state.today
         if month {
             motionRunner.cancel("columns.weight")
             monthGridView.configure(dates: state.dates, focusDate: state.focus, today: now,
@@ -683,10 +685,13 @@ final class WorkspaceCalendarViewController: NSViewController {
             let surviving = Set(zip(dates, target).filter { $0.1 > 0 }.map(\.0))
             guard surviving != Set(self.displayDays) else { return }
             self.displayDays = self.displayDays.filter { surviving.contains($0) }
-            self.dayHeaderView.configure(days: self.displayDays, today: now, calendar: state.calendar)
+            // Commit only geometry. Completion, edits and the current day may
+            // have changed while the outgoing columns were shrinking.
             let weights = Array(repeating: 1 / CGFloat(max(1, self.displayDays.count)), count: self.displayDays.count)
-            self.timelineCanvas.configure(days: self.displayDays, items: state.items,
-                                          calendar: state.calendar, weights: weights)
+            self.dayHeaderView.configure(days: self.displayDays, today: self.viewModel.dateProvider.now,
+                                         calendar: self.timelineCanvas.calendar)
+            self.dayHeaderView.columnWeights = weights
+            self.timelineCanvas.finishColumnTransition(days: self.displayDays, weights: weights)
         })
     }
 

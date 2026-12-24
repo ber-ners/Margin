@@ -34,7 +34,9 @@ final class WorkspaceMonthGridView: NSView {
     var offsetX: CGFloat = 0 { didSet { needsDisplay = true } }
 
     var onSelectDate: ((Date) -> Void)?
-    var listColors: [UUID: NSColor] = [:]
+    var listColors: [UUID: NSColor] = [:] {
+        didSet { if oldValue != listColors { needsDisplay = true } }
+    }
 
     private var dates: [Date] = []
     private var focusDate: Date = Date()

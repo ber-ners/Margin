@@ -510,7 +510,11 @@ extension TimelineCanvasView {
             let endMinutes = max(startMinutes + max(30, snapInterval.minutes), max(anchorMinutes, currentMinutes))
             guard days.indices.contains(dayIndex) else { return }
             let startDate = TimelineLayout.date(day: days[dayIndex], minutes: startMinutes, calendar: calendar)
-            let endDate = TimelineLayout.date(day: days[dayIndex], minutes: min(24 * 60, endMinutes), calendar: calendar)
+            let endSlot = min(24 * 60, endMinutes)
+            let candidateEnd = TimelineLayout.date(day: days[dayIndex], minutes: endSlot, calendar: calendar)
+            // A selection inside a skipped hour can map both ends to the same instant.
+            let endDate = candidateEnd > startDate ? candidateEnd
+                : startDate.addingTimeInterval(TimeInterval((endSlot - startMinutes) * 60))
             let preview = DragPreview(
                 title: Strings.Workspace.newEvent,
                 startDate: startDate,

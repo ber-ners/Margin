@@ -157,6 +157,10 @@ final class TimelineCanvasView: NSView {
         needsDisplay = true
     }
 
+    func finishColumnTransition(days: [Date], weights: [CGFloat]) {
+        configure(days: days, items: items, calendar: calendar, weights: weights)
+    }
+
     var listColors: [UUID: NSColor] = [:] {
         didSet {
             clearHoverCardTilt()

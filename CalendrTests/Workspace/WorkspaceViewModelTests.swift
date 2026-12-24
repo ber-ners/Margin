@@ -386,6 +386,7 @@ struct WorkspaceViewModelTests {
 
     @Test func midnightIsAnEndBoundaryAndNotAStartSlot() {
         #expect(TimelineLayout.endMinutes(forY: 1439, snap: .fifteenMinutes) == 1440)
+        #expect(TimelineLayout.snappedMinutes(forY: 1440, snap: .zero) == 1439)
         #expect(TimelineLayout.snappedMinutes(forY: 1439, snap: .fifteenMinutes) == 1425)
     }
 
@@ -400,6 +401,35 @@ struct WorkspaceViewModelTests {
             let end = TimelineLayout.date(day: start, minutes: 1440, calendar: calendar)
             #expect(end == Date.make(year: 2026, month: month, day: day + 1, timeZone: zone))
         }
+    }
+
+    @Test @MainActor func dayRolloverRefreshesTodayWithoutMovingTheCalendar() {
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        var frames: [WorkspaceViewModel.CalendarPresentation] = []
+        let token = vm.calendarPresentation.subscribe(onNext: { frames.append($0) })
+        defer { token.dispose() }
+        dates.add(1, .day)
+        dates.notifyCalendarUpdated()
+        #expect(frames.map(\.today) == [Date.make(year: 2026, month: 12, day: 15),
+                                        Date.make(year: 2026, month: 12, day: 16)])
+        #expect(frames.first?.dates == frames.last?.dates)
+    }
+
+    @Test @MainActor func closingColumnsKeepTheLatestCompletion() throws {
+        let (_, dates, vm) = makeTestContext(scheduler: ConcurrentMainScheduler.instance)
+        let task = try #require(vm.quickCaptureTask(title: "Plan"))
+        let block = try #require(vm.scheduleTask(taskId: task.id, startDate: dates.now))
+        let canvas = TimelineCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 1440))
+        let today = dates.calendar.startOfDay(for: dates.now)
+        let yesterday = Date.make(year: 2026, month: 12, day: 14)
+        canvas.configure(days: [yesterday, today], items: [.timeBlock(block)], calendar: dates.calendar, weights: [1, 1])
+        canvas.interpolateColumns([0, 1])
+        canvas.displayCompletion(true, for: block.id)
+        canvas.finishColumnTransition(days: [today], weights: [1])
+        let hit = try #require(canvas.hitTestItem(at: NSPoint(x: 300, y: 640)))
+        guard case .timeBlock(let current) = hit.item else { Issue.record("Expected a time block"); return }
+        #expect(current.isCompleted)
+        #expect(hit.dayIndex == 0)
     }
 
     @Test @MainActor func workspaceFillsResizedWindowAndRestoresItsInitialSize() throws {
