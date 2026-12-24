@@ -642,6 +642,8 @@ final class WorkspaceCalendarViewController: NSViewController {
         let now = state.today
         if month {
             motionRunner.cancel("columns.weight")
+            timelineCanvas.isMorphing = false
+            if switchingMonth { timelineCanvas.clearNoteImages() }
             monthGridView.configure(dates: state.dates, focusDate: state.focus, today: now,
                                     items: state.items, calendar: state.calendar)
             return
@@ -781,7 +783,9 @@ final class WorkspaceCalendarViewController: NSViewController {
                     files: files,
                     originalFiles: originalFiles
                 )
-                if let files { self?.timelineCanvas.updateNoteImages(files, for: item) }
+                if let self, self.previousMode != .month, let files {
+                    self.timelineCanvas.updateNoteImages(files, for: item)
+                }
                 panel?.close()
             },
             onDelete: { [weak self, weak panel] in

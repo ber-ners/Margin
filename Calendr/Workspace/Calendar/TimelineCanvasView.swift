@@ -66,12 +66,16 @@ final class TimelineCanvasView: NSView {
     private var thumbnailRequests: [NoteOwner: ThumbnailRequest] = [:]
     private let noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
 
+    func clearNoteImages() {
+        thumbnailRequests.removeAll()
+        noteImages.removeAll()
+    }
+
     func prepareNoteImages(for items: [WorkspaceCalendarItem], dates: [Date], calendar: Calendar,
                            load: (WorkspaceCalendarItem) -> [NoteFile]?) {
         guard let start = dates.first, let last = dates.last,
               let end = calendar.dateInterval(of: .day, for: last)?.end else {
-            thumbnailRequests.removeAll()
-            noteImages.removeAll()
+            clearNoteImages()
             return
         }
         var owners = Set<NoteOwner>()

@@ -28,6 +28,10 @@ struct WorkspaceNotesTests {
         prepare(day)
         #expect(reads == 2)
         #expect(canvas.noteImages.count == 1)
+        canvas.clearNoteImages()
+        #expect(canvas.noteImages.isEmpty)
+        prepare(day)
+        #expect(reads == 3)
         prepare(next)
         #expect(canvas.noteImages.isEmpty)
     }
