@@ -81,6 +81,15 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Require matching release metadata and a valid archive checksum before installation. Clean up only the downloaded archive.
+- Embed the matching launch agent for each build and coordinate clean exits with update relaunches.
+- Keep Agent credentials in the selected workspace directory, close incomplete local requests and repair broken `marginctl` links.
+- Validate CLI write receipts, prevent redirects and reject unsupported dry runs before sending changes.
+- Preserve attachments on Agent undo and check plan conflicts against the resulting schedule.
+- Save a new task and its scheduled block together. Preserve newer edits in the inspector and restore the latest block state on undo.
+- Ignore hidden calendar selections when pressing Delete. Keep columns, note thumbnails and today's highlight in sync when changing views.
+- Stop searching once the command palette has 30 results and skip unchanged inspector writes.
+- Recover only interrupted Pomodoro segments at launch. Keep focus and planned totals aligned across partial-hour and midnight clock changes.
 - Preserve document order in notes, place inline images on character boundaries and keep opened previews available until Margin quits.
 - Show event calendar colors on the Edge Dock date grid and avoid recalculating markers when only notes or titles change.
 - Check Agent revisions and schedule conflicts in the same transaction as the write, and publish history and Inbox changes only after commit.
