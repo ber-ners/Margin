@@ -13,7 +13,7 @@ import Testing
 class LaunchServiceProviderTests {
 
     private enum TerminationEvent {
-        case unregisterStarted, unregisterCompleted, terminated
+        case unregisterStarted, unregisterCompleted, replied, terminated
     }
 
     @Test(.timeLimit(.minutes(1))) func testTermination() async {
@@ -53,22 +53,26 @@ class LaunchServiceProviderTests {
         #expect(recorded == [.unregisterStarted, .unregisterCompleted, .terminated])
     }
 
-    @Test @MainActor func appKitTerminationWaitsForCleanupAndRepliesOnlyOnce() async {
-        let unregistered = expectation(description: "Unregistered")
-        let replied = expectation(description: "Replied")
+    @Test(.timeLimit(.minutes(1))) @MainActor func appKitTerminationWaitsForCleanupAndRepliesOnlyOnce() async {
+        let (events, record) = AsyncStream<TerminationEvent>.makeStream()
+        defer { record.finish() }
         let launchAgent = MockLaunchService()
-        launchAgent.spyUnregisterAsync = { unregistered.fulfill() }
+        launchAgent.spyUnregisterAsync = { record.yield(.unregisterCompleted) }
         let services = LaunchServiceProvider(launchAgent: launchAgent) {
             Issue.record("AppKit already requested termination")
+            record.finish()
         }
 
         let result = services.terminationReply { allow in
             #expect(allow)
-            replied.fulfill()
+            if case .terminated = record.yield(.replied) { Issue.record("Replied more than once") }
+            record.finish()
         }
         #expect(result == .terminateLater)
         services.terminate()
-        await fulfillment(of: [unregistered, replied], enforceOrder: true)
+        var recorded: [TerminationEvent] = []
+        for await event in events { recorded.append(event) }
+        #expect(recorded == [.unregisterCompleted, .replied])
 
         let repeated = services.terminationReply { _ in Issue.record("Already prepared") }
         #expect(repeated == .terminateNow)
