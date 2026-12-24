@@ -195,6 +195,34 @@ struct TimeAnalyticsServiceTests {
         }
     }
 
+    @Test func chartsClipOvernightPlansOnPartialHourAndMidnightTransitions() throws {
+        let cases = [
+            ("Australia/Lord_Howe", 2026, 10, 4, 23.5),
+            ("Australia/Lord_Howe", 2026, 4, 5, 24.5),
+            ("America/Sao_Paulo", 2018, 11, 4, 23.0)
+        ]
+        for (zone, year, month, day, hours) in cases {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            let noon = Date.make(year: year, month: month, day: day, hour: 12, timeZone: calendar.timeZone)
+            let start = calendar.startOfDay(for: noon)
+            let end = Date.make(year: year, month: month, day: day + 1, hour: 2, timeZone: calendar.timeZone)
+            let block = WorkspaceTimeBlockItem(
+                id: UUID(), taskId: UUID(), listId: UUID(), title: "Shift", startDate: start,
+                endDate: end, isCompleted: false, notes: nil
+            )
+            let snapshot = TimeAnalyticsService.makeSnapshot(
+                period: .day, selected: noon, filterId: nil, sessions: [.make(start: start, end: end)],
+                blocks: [block], lists: [], now: end, calendar: calendar
+            )
+            #expect(snapshot.range.duration == hours * 3600)
+            #expect(snapshot.plannedSeconds == hours * 3600)
+            #expect(snapshot.daily.totalSeconds == hours * 3600)
+            #expect(snapshot.plannedDaily == snapshot.daily)
+            #expect(snapshot.trend.reduce(0) { $0 + $1.effectiveSeconds } == hours * 3600)
+        }
+    }
+
     @Test func effectiveRatiosAndOverlapClipping() {
         let ctx = makeContext()
         let study = ctx.lists[0].id

@@ -135,8 +135,12 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     ) -> AnalyticsSnapshot {
         let range = self.range(for: period, selected: selected, calendar: calendar)
         let selectedDay = calendar.startOfDay(for: selected)
-        let heatEnd = calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay
-        let heatStart = calendar.date(byAdding: .day, value: -6, to: selectedDay) ?? selectedDay
+        let heatDays = (-6...0).map { offset in
+            let date = calendar.date(byAdding: .day, value: offset, to: selectedDay) ?? selectedDay
+            return self.range(for: .day, selected: date, calendar: calendar)
+        }
+        let heatStart = heatDays[0].start
+        let heatEnd = heatDays[6].end
         let start = min(range.start, heatStart)
         let end = max(range.end, heatEnd)
         let blocks = blocks.filter { $0.endDate > start && $0.startDate < end }
@@ -234,17 +238,26 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         var focusHours = HourlyTotals()
         var scheduledHours = HourlyTotals()
         var blocksByHour: [DateInterval: (index: Int, blocks: [WorkspaceTimeBlockItem])] = [:]
+        var dates = [Date]()
+        let hoursByDay = heatDays.enumerated().map { offset, day in
+            var cells = Array<Date?>(repeating: nil, count: 24)
+            let hours = hourlyIntervals(in: day, calendar: calendar).map { interval in
+                let hour = calendar.component(.hour, from: interval.start)
+                if cells[hour] == nil { cells[hour] = interval.start }
+                return (interval, offset * 24 + hour)
+            }
+            // Keep a slot for skipped wall hours and use the first occurrence
+            // of a repeated hour for the chart's time label.
+            for (hour, date) in cells.enumerated() {
+                dates.append(date ?? calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day.start) ?? day.start)
+            }
+            return hours
+        }
         func visitHours(from start: Date, to end: Date, _ visit: (DateInterval, Int) -> Void) {
-            var cursor = max(heatStart, start)
-            let limit = min(heatEnd, end)
-            while cursor < limit {
-                guard let interval = calendar.dateInterval(of: .hour, for: cursor),
-                      interval.end > cursor else { break }
-                let day = calendar.startOfDay(for: cursor)
-                let offset = calendar.dateComponents([.day], from: heatStart, to: day).day ?? -1
-                guard (0..<7).contains(offset) else { break }
-                visit(interval, offset * 24 + calendar.component(.hour, from: cursor))
-                cursor = interval.end
+            for (offset, day) in heatDays.enumerated() where day.start < end && day.end > start {
+                for (interval, index) in hoursByDay[offset] where interval.start < end && interval.end > start {
+                    visit(interval, index)
+                }
             }
         }
         for slice in focusSlices {
@@ -265,10 +278,6 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         for (hour, scheduled) in blocksByHour {
             let plan = plannedTime(from: hour.start, to: hour.end, blocks: scheduled.blocks, categories: byId)
             for (id, value) in plan.seconds { scheduledHours.add(value, category: id, at: scheduled.index) }
-        }
-        let dates = (0..<168).map { index -> Date in
-            let day = calendar.date(byAdding: .day, value: index / 24, to: heatStart) ?? heatStart
-            return calendar.date(bySettingHour: index % 24, minute: 0, second: 0, of: day) ?? day
         }
         let focus = focusHours.detail(dates: dates, selectedDay: selectedDay, categories: categories, cutoff: now)
         let schedule = scheduledHours.detail(dates: dates, selectedDay: selectedDay, categories: categories, cutoff: nil)
@@ -397,22 +406,28 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         let day = calendar.startOfDay(for: selected)
         switch period {
         case .day:
-            return DateInterval(
-                start: day,
-                end: calendar.date(byAdding: .day, value: 1, to: day) ?? day
-            )
+            return calendar.dateInterval(of: .day, for: day) ?? DateInterval(start: day, end: day)
         case .week:
             var mondayFirst = calendar
             mondayFirst.firstWeekday = 2
-            let start = mondayFirst.dateInterval(of: .weekOfYear, for: day)?.start ?? day
-            return DateInterval(
-                start: start,
-                end: mondayFirst.date(byAdding: .day, value: 7, to: start) ?? day
-            )
+            return mondayFirst.dateInterval(of: .weekOfYear, for: day) ?? DateInterval(start: day, end: day)
         case .month:
             return calendar.dateInterval(of: .month, for: day)
                 ?? DateInterval(start: day, end: day)
         }
+    }
+
+    // After a half-hour DST jump Foundation can return an hour whose
+    // start overlaps the previous interval. Advance only by its end.
+    private static func hourlyIntervals(in day: DateInterval, calendar: Calendar) -> [DateInterval] {
+        var hours: [DateInterval] = []
+        var cursor = day.start
+        while cursor < day.end, let end = calendar.dateInterval(of: .hour, for: cursor)?.end, end > cursor {
+            let next = min(end, day.end)
+            hours.append(DateInterval(start: cursor, end: next))
+            cursor = next
+        }
+        return hours
     }
 
     private static func buckets(
@@ -420,28 +435,24 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
     ) -> [Bucket] {
         switch period {
         case .day:
-            var result: [Bucket] = []
-            var cursor = range.start
-            while cursor < range.end {
-                guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
-                let hour = calendar.component(.hour, from: cursor)
-                result.append(Bucket(
-                    id: "\(dayId(range.start, calendar: calendar))-\(hour)-\(calendar.timeZone.secondsFromGMT(for: cursor))",
+            let id = dayId(range.start, calendar: calendar)
+            return hourlyIntervals(in: range, calendar: calendar).map { interval in
+                let hour = calendar.component(.hour, from: interval.start)
+                return Bucket(
+                    id: "\(id)-\(hour)-\(calendar.timeZone.secondsFromGMT(for: interval.start))",
                     label: String(format: "%02d", hour),
-                    date: cursor,
-                    start: cursor,
-                    end: next
-                ))
-                cursor = next
+                    date: interval.start,
+                    start: interval.start,
+                    end: interval.end
+                )
             }
-            return result
         case .week:
             var result: [Bucket] = []
             var cursor = range.start
             let formatter = DateFormatter(format: "EEE", calendar: calendar)
             formatter.locale = Locale(identifier: "en_US_POSIX")
             while cursor < range.end {
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                guard let next = calendar.dateInterval(of: .day, for: cursor)?.end, next > cursor else { break }
                 result.append(Bucket(
                     id: dayId(cursor, calendar: calendar),
                     label: formatter.string(from: cursor),
@@ -456,7 +467,7 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
             var result: [Bucket] = []
             var cursor = range.start
             while cursor < range.end {
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                guard let next = calendar.dateInterval(of: .day, for: cursor)?.end, next > cursor else { break }
                 result.append(Bucket(
                     id: dayId(cursor, calendar: calendar),
                     label: "\(calendar.component(.day, from: cursor))",
