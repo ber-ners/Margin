@@ -265,6 +265,8 @@ struct CalendarItemEdit {
     let notes: String?
     let alert: TimeInterval?
     let files: [NoteFile]?
+    // The inspector supplies its opening snapshot for concurrent note edits.
+    var originalFiles: [NoteFile]? = nil
 }
 
 protocol WorkspaceDataProviding: AnyObject {

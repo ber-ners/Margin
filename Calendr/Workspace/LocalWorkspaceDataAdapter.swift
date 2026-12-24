@@ -498,45 +498,56 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func saveDetails(_ edit: CalendarItemEdit, for item: WorkspaceCalendarItem) throws {
-        let changes: WorkspaceChange
-        switch item {
-        case .timeBlock: changes = [.tasks, .timeBlocks]
-        case .event: changes = .events
-        case .focusSession: throw LocalStoreError.unsupportedEdit
-        }
-        try store.mutate(changes: changes) {
+        try store.mutate(changesForResult: { $0 }) { () -> WorkspaceChange in
+            if let original = edit.originalFiles, edit.files != nil || edit.notes != item.notes {
+                guard try noteFiles(for: item) == original else { throw LocalStoreError.unsupportedEdit }
+            }
             let now = store.now()
             switch item {
             case .timeBlock(let original):
-                var block = try store.record(LocalTimeBlock.self, original.id)
-                guard block.taskId == original.taskId else { throw LocalStoreError.unsupportedEdit }
-                var task = try store.record(LocalTask.self, block.taskId)
-                let edit = try Self.resolve(edit, original: item, current: .timeBlock(Self.project(block: block, task: task)))
-                try store.validate(edit.listId, kind: .taskList)
+                let savedBlock = try store.record(LocalTimeBlock.self, original.id)
+                guard savedBlock.taskId == original.taskId else { throw LocalStoreError.unsupportedEdit }
+                let savedTask = try store.record(LocalTask.self, savedBlock.taskId)
+                let current = Self.project(block: savedBlock, task: savedTask)
+                let edit = try Self.resolve(edit, original: item, current: .timeBlock(current))
+                var changes: WorkspaceChange = []
+                var task = savedTask
                 task.title = edit.title
                 task.notes = edit.notes
                 task.collectionId = edit.listId
-                task.updatedAt = now
+                if task != savedTask || edit.files != nil {
+                    try store.validate(edit.listId, kind: .taskList)
+                    task.updatedAt = now
+                    try store.save(task)
+                    if let files = edit.files { try store.database.saveNoteFiles(files, task: true, id: task.id) }
+                    changes.insert(.tasks)
+                }
+                var block = savedBlock
                 block.startDate = edit.start
                 block.endDate = edit.end
                 block.alertOffset = edit.alert
-                block.updatedAt = now
-                try store.save(task)
-                try store.save(block)
-                if let files = edit.files { try store.database.saveNoteFiles(files, task: true, id: task.id) }
+                if block != savedBlock {
+                    block.updatedAt = now
+                    try store.save(block)
+                    changes.insert(.timeBlocks)
+                }
+                return changes
             case .event(let original):
-                var event = try store.record(LocalEvent.self, original.id)
-                let edit = try Self.resolve(edit, original: item, current: .event(Self.project(event: event)))
-                try store.validate(edit.listId, kind: .calendar)
+                let saved = try store.record(LocalEvent.self, original.id)
+                let edit = try Self.resolve(edit, original: item, current: .event(Self.project(event: saved)))
+                var event = saved
                 event.collectionId = edit.listId
                 event.title = edit.title
                 event.notes = edit.notes
                 event.startDate = edit.start
                 event.endDate = edit.end
                 event.alertOffset = edit.alert
+                guard event != saved || edit.files != nil else { return [] }
+                try store.validate(edit.listId, kind: .calendar)
                 event.updatedAt = now
                 try store.save(event)
                 if let files = edit.files { try store.database.saveNoteFiles(files, task: false, id: event.id) }
+                return .events
             case .focusSession: throw LocalStoreError.unsupportedEdit
             }
         }

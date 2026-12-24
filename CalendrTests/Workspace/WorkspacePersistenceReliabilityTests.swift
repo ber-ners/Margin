@@ -397,6 +397,32 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(errors.count >= 2)
     }
 
+    @Test func inspectorSkipsUnchangedRevisionsAndRejectsStaleAttachments() throws {
+        let (store, database, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store)
+        let task = try store.createTask(title: "Plan")
+        let block = try adapter.tryCreateTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        let item = WorkspaceCalendarItem.timeBlock(block)
+        func edit(files: [NoteFile]?) -> CalendarItemEdit {
+            CalendarItemEdit(title: block.title, listId: block.listId, start: block.startDate, end: block.endDate,
+                             notes: nil, alert: -600, files: files, originalFiles: [])
+        }
+        var changes: [WorkspaceChange] = []
+        let token = store.typedChanges.subscribe(onNext: { changes.append($0) })
+        defer { token.dispose() }
+        dates.add(1, .minute)
+        try adapter.saveDetails(edit(files: nil), for: item)
+        dates.add(1, .minute)
+        try adapter.saveDetails(edit(files: nil), for: item)
+        #expect(changes == [.timeBlocks])
+        #expect(try store.record(LocalTask.self, task.id) == task)
+        let newer = [NoteFile(name: "New.txt", data: Data("New".utf8))]
+        try database.saveNoteFiles(newer, task: true, id: task.id)
+        #expect(throws: LocalStoreError.unsupportedEdit) { try adapter.saveDetails(edit(files: []), for: item) }
+        #expect(try adapter.noteFiles(for: item) == newer)
+        #expect(changes == [.timeBlocks])
+    }
+
     @Test func inspectorPreservesConcurrentUpdatesAndRejectsConflictingNotes() throws {
         let (store, _, dates) = try makeStore()
         let adapter = LocalWorkspaceDataAdapter(store: store)

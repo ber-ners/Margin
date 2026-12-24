@@ -933,14 +933,15 @@ final class WorkspaceViewModel {
         endDate: Date,
         notes: String?,
         alertOffset: TimeInterval? = nil,
-        files: [NoteFile]? = nil
+        files: [NoteFile]? = nil,
+        originalFiles: [NoteFile]? = nil
     ) throws {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw LocalStoreError.unsupportedEdit }
         switch item {
         case .timeBlock, .event:
             let edit = CalendarItemEdit(title: trimmed, listId: listId, start: startDate, end: endDate,
-                                        notes: notes, alert: alertOffset, files: files)
+                                        notes: notes, alert: alertOffset, files: files, originalFiles: originalFiles)
             try dataProvider.saveDetails(edit, for: item)
         case .focusSession(let focus):
             guard !focus.isActive else { return }

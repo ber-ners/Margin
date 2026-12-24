@@ -757,16 +757,16 @@ final class WorkspaceCalendarViewController: NSViewController {
         guard let parent = timelineCanvas.window else { return }
         inspectorPanel?.close()
         let panel = CalendarInspectorPanel()
-        let files: [NoteFile]
+        let originalFiles: [NoteFile]
         do {
-            files = try viewModel.dataProvider.noteFiles(for: item)
+            originalFiles = try viewModel.dataProvider.noteFiles(for: item)
         } catch {
             NSAlert(error: error).runModal()
             return
         }
         let vc = CalendarItemInspectorViewController(
             item: item,
-            files: files,
+            files: originalFiles,
             lists: item.isTimeBlock || item.isFocusSession ? currentLists : currentCalendars,
             calendar: viewModel.dateProvider.calendar,
             onSave: { [weak self, weak panel] title, listId, start, end, notes, alertOffset, files in
@@ -778,7 +778,8 @@ final class WorkspaceCalendarViewController: NSViewController {
                     endDate: end,
                     notes: notes,
                     alertOffset: alertOffset,
-                    files: files
+                    files: files,
+                    originalFiles: originalFiles
                 )
                 if let files { self?.timelineCanvas.updateNoteImages(files, for: item) }
                 panel?.close()
