@@ -118,12 +118,16 @@
 		3474A14C2FC746F500BB0844 /* PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet;
 			attributesByRelativePath = {
+				Config/io.github.ber-ners.Margin.debug.launcher.plist = (
+					CodeSignOnCopy,
+				);
 				Config/io.github.ber-ners.Margin.launcher.plist = (
 					CodeSignOnCopy,
 				);
 			};
 			buildPhase = 3474A14A2FC745DE00BB0844 /* Copy Files */;
 			membershipExceptions = (
+				Config/io.github.ber-ners.Margin.debug.launcher.plist,
 				Config/io.github.ber-ners.Margin.launcher.plist,
 			);
 		};
@@ -678,6 +682,7 @@
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) io.github.ber-ners.Margin.launcher.plist";
 				INFOPLIST_FILE = Calendr/Config/Info.Debug.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -712,6 +717,7 @@
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) io.github.ber-ners.Margin.debug.launcher.plist";
 				INFOPLIST_FILE = Calendr/Config/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

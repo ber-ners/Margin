@@ -22,6 +22,19 @@ struct EnvironmentIsolationTests {
         #expect(BuildConfig.launcherPlistName == "io.github.ber-ners.Margin.debug.launcher.plist")
     }
 
+    @Test func debugHostEmbedsItsOwnLaunchAgent() throws {
+        let app = Bundle.main.bundleURL
+        let agents = app.appendingPathComponent("Contents/Library/LaunchAgents", isDirectory: true)
+        let plist = agents.appendingPathComponent(BuildConfig.launcherPlistName)
+        let data = try Data(contentsOf: plist)
+        let config = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        #expect(config?["Label"] as? String == BuildConfig.bundleIdentifier + ".launcher")
+        let program = try #require(config?["BundleProgram"] as? String)
+        #expect(FileManager.default.isExecutableFile(atPath: app.appendingPathComponent(program).path))
+        let releasePlist = agents.appendingPathComponent("io.github.ber-ners.Margin.launcher.plist")
+        #expect(!FileManager.default.fileExists(atPath: releasePlist.path))
+    }
+
     @Test func debugConfigurationUsesItsOwnAgentIPCPort() {
         #expect(AgentIntegrationPolicy.defaultPortForBuild == 47822)
         #expect(AgentIntegrationPolicy.defaultPort == 47821)

@@ -7,7 +7,6 @@
 
 import AppKit
 import OSLog
-import ServiceManagement
 
 let logger = Logger(subsystem: BuildConfig.loggerSubsystem, category: "main")
 
@@ -27,15 +26,26 @@ func getRunningApp() -> NSRunningApplication? {
     return nil
 }
 
+func hostApplicationURL() -> URL? {
+    // The launcher lives in <app>/Contents/MacOS. Prefer its own host when
+    // multiple copies are registered or the app is outside /Applications.
+    let host = Bundle.main.bundleURL
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    if host.pathExtension == "app", Bundle(url: host)?.bundleIdentifier == BuildConfig.appBundleIdentifier {
+        return host
+    }
+    return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: BuildConfig.appBundleIdentifier)
+        .first(where: isTargetApp(at:))
+}
+
 func launchApp() async throws -> NSRunningApplication {
-
-    let apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: BuildConfig.appBundleIdentifier)
-
-    guard let appURL = apps.first(where: isTargetApp(at:)) else {
+    guard let appURL = hostApplicationURL() else {
         logger.error("Invalid URL: Margin app could not be found.")
         throw URLError(.resourceUnavailable)
     }
-    logger.log("Relaunching Margin from: \(appURL.path, privacy: .public)")
+    logger.log("Relaunching Margin from: \(appURL.path, privacy: .private)")
 
     return try await NSWorkspace.shared.openApplication(at: appURL, configuration: .init())
 }
@@ -46,19 +56,15 @@ func main() async throws {
 
     logger.log("Waiting for termination...")
 
-    var observation: NSKeyValueObservation?
-    defer { observation?.invalidate() }
-
-    await withCheckedContinuation { continuation in
-        var resumed = false
-        observation = app.observe(\.isTerminated, options: [.initial, .new]) { observedApp, change in
-            if change.newValue == true && !resumed {
-                resumed = true
-                logger.log("Margin has terminated.")
-                continuation.resume()
-            }
-        }
+    let (termination, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let observation = app.observe(\.isTerminated, options: [.initial, .new]) { _, change in
+        if change.newValue == true { signal.yield(()) }
     }
+    defer { observation.invalidate() }
+
+    var iterator = termination.makeAsyncIterator()
+    _ = await iterator.next()
+    logger.log("Margin has terminated.")
 }
 
 try await main()

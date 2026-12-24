@@ -20,7 +20,8 @@ enum BuildConfig {
     /// Deriving it from the running launcher keeps Debug and Release from ever
     /// relaunching each other's app.
     static let appBundleIdentifier: String = {
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.ber-ners.Margin.launcher"
+        let identifier = Bundle.main.bundleIdentifier
+            ?? (isDebug ? "io.github.ber-ners.Margin.debug.launcher" : "io.github.ber-ners.Margin.launcher")
         return identifier.hasSuffix(".launcher")
             ? String(identifier.dropLast(".launcher".count))
             : identifier
