@@ -210,9 +210,10 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     /// Loads all requested tasks in a single SQLite round trip.
     func tasks(with ids: Set<UUID>) throws -> [UUID: LocalTask] {
         guard !ids.isEmpty else { return [:] }
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-        let values: [LocalSQLValue] = ids.map { .text($0.uuidString) }
-        return Dictionary(uniqueKeysWithValues: try all(LocalTask.self, "WHERE id IN (\(placeholders))", values).map { ($0.id, $0) })
+        // A full schedule can exceed SQLite's per-statement variable limit.
+        let encoded = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        let tasks = try all(LocalTask.self, "WHERE id IN (SELECT value FROM json_each(?))", [.text(encoded)])
+        return Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
     }
 
     func collectionSnapshot() throws -> [LocalCollection] {

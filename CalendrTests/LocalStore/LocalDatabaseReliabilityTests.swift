@@ -298,6 +298,16 @@ struct LocalDatabaseReliabilityTests {
         #expect(store.tasks.lastValue() == [])
     }
 
+    @Test func scheduleLookupBindsTheWholeIDSetAsOneValue() throws {
+        let store = try store(LocalDatabase(path: ":memory:"))
+        let selected = try store.createTask(title: "Selected")
+        _ = try store.createTask(title: "Unrelated")
+        var ids = Set((0..<1024).map { _ in UUID() })
+        ids.insert(selected.id)
+        #expect(try store.tasks(with: ids) == [selected.id: selected])
+        #expect(try store.tasks(with: []).isEmpty)
+    }
+
     @Test func batchTimeBlockCreationIsAtomic() throws {
         let store = try store(LocalDatabase(path: ":memory:"))
         let task = try store.createTask(title: "Batch")
