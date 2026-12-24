@@ -40,7 +40,7 @@ struct LocalDatabaseReliabilityTests {
             try run("PRAGMA journal_mode = DELETE")
             try run("PRAGMA user_version = \(version)")
             try run("CREATE TABLE collections (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)")
-            try run("CREATE TABLE tasks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL)")
+            try run("CREATE TABLE tasks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL, source_capture_id TEXT AS (json_extract(payload,'$.sourceCaptureId')) UNIQUE)")
             try run("CREATE TABLE blocks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, task_id TEXT AS (json_extract(payload,'$.taskId')) NOT NULL, start REAL AS (json_extract(payload,'$.startDate')) NOT NULL, end REAL AS (json_extract(payload,'$.endDate')) NOT NULL)")
             try run("CREATE TABLE events (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, collection_id TEXT AS (json_extract(payload,'$.collectionId')) NOT NULL, start REAL AS (json_extract(payload,'$.startDate')) NOT NULL, end REAL AS (json_extract(payload,'$.endDate')) NOT NULL)")
             try run("CREATE TABLE imported_captures (id TEXT PRIMARY KEY NOT NULL)")
@@ -191,7 +191,7 @@ struct LocalDatabaseReliabilityTests {
         #expect(try store.record(LocalTask.self, task.id).title == "Preserved")
         #expect(try live.rows("PRAGMA user_version") == ["5"])
 
-        // Restoring older snapshots migrates them in-place.
+        // Restore migrates a staged copy and leaves the original snapshot intact.
         let legacyURL = folder.appendingPathComponent("legacy.sqlite")
         try createLegacySnapshot(at: legacyURL, version: 3)
         let legacyTask = LocalTask(collectionId: UUID(), title: "Legacy", createdAt: date, updatedAt: date)
@@ -225,6 +225,10 @@ struct LocalDatabaseReliabilityTests {
         let store = try store(live)
         let task = try store.createTask(title: "Keep")
         #expect(throws: LocalStoreError.self) { try live.backup(to: url) }
+        let alias = folder.appendingPathComponent("LIVE.sqlite")
+        if FileManager.default.fileExists(atPath: alias.path) {
+            #expect(throws: LocalStoreError.self) { try live.backup(to: alias) }
+        }
         #expect(throws: LocalStoreError.self) { try live.backup(to: URL(fileURLWithPath: url.path + "-wal")) }
         let backup = folder.appendingPathComponent("previous.sqlite")
         let sidecar = URL(fileURLWithPath: backup.path + "-wal")

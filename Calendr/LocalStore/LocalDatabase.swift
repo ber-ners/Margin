@@ -298,7 +298,17 @@ final class LocalDatabase {
         let suffixes = ["-wal", "-shm", "-journal"]
         if let live, !live.isEmpty {
             let base = URL(fileURLWithPath: live).resolvingSymlinksInPath().standardizedFileURL.path
-            guard path != base, !suffixes.contains(where: { path == base + $0 }) else {
+            // String equality alone misses aliases on case-insensitive volumes.
+            var destination = stat()
+            let exists = stat(path, &destination) == 0
+            let targetsWorkspace = ([""] + suffixes).contains { suffix in
+                let protected = base + suffix
+                if path == protected { return true }
+                var file = stat()
+                return exists && stat(protected, &file) == 0
+                    && file.st_dev == destination.st_dev && file.st_ino == destination.st_ino
+            }
+            guard !targetsWorkspace else {
                 throw LocalStoreError.database("Cannot overwrite the open workspace")
             }
         }
@@ -344,7 +354,7 @@ final class LocalDatabase {
             }
         }
         try validate(LocalCollection.self, table: "collections", columns: "rowid")
-        try validate(LocalTask.self, table: "tasks", columns: "collection_id")
+        try validate(LocalTask.self, table: "tasks", columns: "collection_id, source_capture_id")
         try validate(LocalTimeBlock.self, table: "blocks", columns: "task_id, start, end")
         try validate(LocalEvent.self, table: "events", columns: "collection_id, start, end")
         try validate(LocalFocusSession.self, table: "focus_sessions", columns: "group_id, start, end")
