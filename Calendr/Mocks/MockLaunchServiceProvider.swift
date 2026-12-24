@@ -40,8 +40,6 @@ class MockLaunchServiceProvider: LaunchServiceProviding {
 
     func terminate() { didTerminate?() }
 
-    func unregisterLaunchAgentBeforeTermination() async { }
-
     func relaunch(at url: URL) throws {
         try didRelaunch?(url)
     }

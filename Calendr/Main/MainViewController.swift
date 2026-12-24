@@ -755,10 +755,6 @@ class MainViewController: NSViewController {
         terminate()
     }
 
-    func unregisterLaunchAgentBeforeTermination() async {
-        await launchServices.unregisterLaunchAgentBeforeTermination()
-    }
-
     @objc func openSettings() {
         mainViewModel.openSettingsObserver.onNext(.general)
     }

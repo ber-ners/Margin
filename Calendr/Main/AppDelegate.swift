@@ -11,6 +11,7 @@ import RxSwift
 class AppDelegate: NSObject, NSApplicationDelegate {
 
     var viewController: MainViewController?
+    private var launchServices: LaunchServiceProvider?
     private var edgeDockController: EdgeDockController?
     private var agentIntegrationRuntime: AgentIntegrationRuntime?
     private var localNotificationScheduler: LocalNotificationScheduler?
@@ -49,7 +50,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         setInitialStatusItemPositions(in: localStorage)
 
-        let launchServices: LaunchServiceProviding = LaunchServiceProvider()
+        let launchServices = LaunchServiceProvider()
+        self.launchServices = launchServices
         let autoLauncher = AutoLauncher(launchServices: launchServices, localStorage: localStorage)
         let dateProvider = DateProvider(notificationCenter: notificationCenter, localStorage: localStorage)
         let workspace = Workspace(localStorage: localStorage, dateProvider: dateProvider)
@@ -238,10 +240,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        launchServices?.terminationReply { allow in
+            sender.reply(toApplicationShouldTerminate: allow)
+        } ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         edgeDockController?.stop()
         agentIntegrationRuntime?.stop()
-        unregisterLaunchAgentOnTermination()
     }
 
     private func fallbackTokenStore() -> AgentTokenStoring {
@@ -259,15 +266,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return UnavailableTokenStore()
     }
 
-    private func unregisterLaunchAgentOnTermination() {
-        Task { [weak self] in
-            guard let self, let viewController else { return }
-            await viewController.unregisterLaunchAgentBeforeTermination()
-        }
-    }
-
-    /// Persistence failures are non-fatal, so surface them without interrupting
-    /// tests or stacking modal alerts when several streams fail together.
     /// Builds the interactive onboarding and connects it to the real app UI.
     /// Never creates, deletes or changes user data and never asks for permissions.
     @MainActor
@@ -322,6 +320,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    /// Persistence failures are non-fatal, so surface them without interrupting
+    /// tests or stacking modal alerts when several streams fail together.
     private func setUpPersistenceErrorAlerts(
         pomodoroTimer: PomodoroTimer,
         focusStore: FocusStore,

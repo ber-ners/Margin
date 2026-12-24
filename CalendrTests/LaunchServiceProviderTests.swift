@@ -53,6 +53,27 @@ class LaunchServiceProviderTests {
         #expect(recorded == [.unregisterStarted, .unregisterCompleted, .terminated])
     }
 
+    @Test @MainActor func appKitTerminationWaitsForCleanupAndRepliesOnlyOnce() async {
+        let unregistered = expectation(description: "Unregistered")
+        let replied = expectation(description: "Replied")
+        let launchAgent = MockLaunchService()
+        launchAgent.spyUnregisterAsync = { unregistered.fulfill() }
+        let services = LaunchServiceProvider(launchAgent: launchAgent) {
+            Issue.record("AppKit already requested termination")
+        }
+
+        let result = services.terminationReply { allow in
+            #expect(allow)
+            replied.fulfill()
+        }
+        #expect(result == .terminateLater)
+        services.terminate()
+        await fulfillment(of: [unregistered, replied], enforceOrder: true)
+
+        let repeated = services.terminationReply { _ in Issue.record("Already prepared") }
+        #expect(repeated == .terminateNow)
+    }
+
     @Test @MainActor func testRelaunchOpensNewApplicationInstanceBeforeTermination() async throws {
         let unregisterExpectation = expectation(description: "Unregister")
         let openExpectation = expectation(description: "Open")
@@ -61,7 +82,6 @@ class LaunchServiceProviderTests {
         let expectedURL = URL(string: "file:///Applications/Margin.app")!
         let launchAgent = MockLaunchService()
         launchAgent.spyUnregisterAsync = {
-            try await Task.sleep(for: .milliseconds(10))
             unregisterExpectation.fulfill()
         }
 
@@ -69,7 +89,7 @@ class LaunchServiceProviderTests {
             #expect(url == expectedURL)
             #expect(configuration.createsNewApplicationInstance)
             openExpectation.fulfill()
-            completion?(nil, nil)
+            completion?(NSRunningApplication.current, nil)
         }
 
         let launchServices = LaunchServiceProvider(
@@ -81,21 +101,25 @@ class LaunchServiceProviderTests {
         try await launchServices.relaunch(at: expectedURL)
 
         await fulfillment(of: [unregisterExpectation, openExpectation, terminateExpectation], enforceOrder: true)
+        let result = launchServices.terminationReply { _ in Issue.record("Must not unregister the new agent") }
+        #expect(result == .terminateNow)
     }
 
     @Test @MainActor func testRelaunch_failedToOpenNewInstance_preservesCurrentProcess() async throws {
-        let openExpectation = expectation(description: "Open")
-        let terminateExpectation = expectation(description: "Terminate")
-        terminateExpectation.isInverted = true
+        let launchAgent = MockLaunchService()
+        launchAgent.isEnabled = true
+        launchAgent.spyUnregisterAsync = { [weak launchAgent] in launchAgent?.isEnabled = false }
+        launchAgent.spyRegister = { [weak launchAgent] in launchAgent?.isEnabled = true }
 
         let expectedURL = URL(string: "file:///Applications/Margin.app")!
         let workspace = MockApplicationLaunching { _, _, completion in
+            #expect(!launchAgent.isEnabled)
             completion?(nil, UnexpectedError(message: "launch failed"))
-            openExpectation.fulfill()
         }
 
         let launchServices = LaunchServiceProvider(
-            terminator: terminateExpectation.fulfill,
+            launchAgent: launchAgent,
+            terminator: { Issue.record("Failed relaunch terminated the current process") },
             workspace: workspace
         )
 
@@ -103,8 +127,8 @@ class LaunchServiceProviderTests {
             try await launchServices.relaunch(at: expectedURL)
         }
 
-        await fulfillment(of: [openExpectation, terminateExpectation])
         #expect(workspace.openCount == 1)
+        #expect(launchAgent.isEnabled)
     }
 }
 

@@ -15,7 +15,6 @@ protocol LaunchServiceProviding {
     @MainActor
     func relaunch(at url: URL) async throws
     func terminate()
-    func unregisterLaunchAgentBeforeTermination() async
 }
 
 protocol LaunchService {
@@ -25,10 +24,6 @@ protocol LaunchService {
     func register() throws
     func unregister() throws
     func unregister() async throws
-}
-
-protocol AppKiller {
-    func terminate()
 }
 
 protocol ApplicationLaunching {
@@ -46,6 +41,13 @@ class LaunchServiceProvider: LaunchServiceProviding {
 
     private let terminator: () -> Void
     private let workspace: ApplicationLaunching
+
+    private enum TerminationState {
+        case idle, preparing, ready
+    }
+
+    @MainActor private var terminationState: TerminationState = .idle
+    @MainActor private var pendingReply: ((Bool) -> Void)?
 
     init (
         loginItem: LaunchService = SMAppService.mainApp,
@@ -69,33 +71,55 @@ class LaunchServiceProvider: LaunchServiceProviding {
         }
     }
 
-    func unregisterLaunchAgentBeforeTermination() async {
-        await unregisterLaunchAgent()
+    // AppKit can initiate termination independently of the menu and updater.
+    // Wait for the same preparation, including an in-flight relaunch, and never
+    // unregister again after the new instance has registered its own agent.
+    @MainActor
+    func terminationReply(_ reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        guard terminationState != .ready else { return .terminateNow }
+        if pendingReply == nil {
+            pendingReply = reply
+            if terminationState == .idle { terminate() }
+        }
+        return .terminateLater
     }
 
     @MainActor
     private func terminate(relaunchUrl: URL?) async throws {
-        await unregisterLaunchAgent()
+        guard terminationState == .idle else {
+            if relaunchUrl != nil { throw UnexpectedError(message: "Termination already in progress") }
+            return
+        }
+        terminationState = .preparing
+        let wasEnabled = launchAgent.isEnabled
+        try? await launchAgent.unregister()
 
         if let url = relaunchUrl {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
             let didOpen: Bool = await withCheckedContinuation { continuation in
-                workspace.openApplication(at: url, configuration: configuration) { _, error in
-                    continuation.resume(returning: error == nil)
+                workspace.openApplication(at: url, configuration: configuration) { app, error in
+                    continuation.resume(returning: app != nil && error == nil)
                 }
             }
             guard didOpen else {
-                // Keep the running instance alive so the user can relaunch manually.
+                // Keep the running instance and its previous auto-relaunch policy.
+                if wasEnabled, !launchAgent.isEnabled { try? launchAgent.register() }
+                terminationState = .idle
+                let reply = pendingReply
+                pendingReply = nil
+                reply?(false)
                 throw UnexpectedError(message: "Failed to launch the updated application")
             }
         }
 
-        terminator()
-    }
-
-    private func unregisterLaunchAgent() async {
-        try? await launchAgent.unregister()
+        terminationState = .ready
+        if let reply = pendingReply {
+            pendingReply = nil
+            reply(true)
+        } else {
+            terminator()
+        }
     }
 }
 
