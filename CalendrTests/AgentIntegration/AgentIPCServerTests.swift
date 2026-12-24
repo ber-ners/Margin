@@ -42,11 +42,10 @@ struct AgentIPCServerTests {
                 operationStore: operationStore,
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) }
             )
-            let port = Self.availableTestPort()
             server = try AgentIPCServer(
                 tokenProvider: { AgentIPCServerTests.token },
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) },
-                port: port
+                port: 0
             )
             let handlerService = self.service
             session = URLSession(configuration: .ephemeral)
@@ -57,36 +56,6 @@ struct AgentIPCServerTests {
         }
 
         deinit { server.stop(); session.invalidateAndCancel() }
-
-        private static let testPortLock = NSLock()
-        private static var nextTestPort = 47830
-
-        static func availableTestPort() -> Int {
-            // Keep each parallel harness on a distinct loopback port. Asking the
-            // kernel for port 0 and closing it before NWListener binds leaves a
-            // race on busy CI runners.
-            testPortLock.lock()
-            defer { testPortLock.unlock() }
-            while nextTestPort < 60000 {
-                let port = nextTestPort
-                nextTestPort += 1
-                let fd = socket(AF_INET, SOCK_STREAM, 0)
-                guard fd >= 0 else { continue }
-                defer { close(fd) }
-                var address = sockaddr_in()
-                address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-                address.sin_family = sa_family_t(AF_INET)
-                address.sin_port = in_port_t(UInt16(port).bigEndian)
-                address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-                let bindResult = withUnsafePointer(to: &address) { pointer in
-                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                    }
-                }
-                if bindResult == 0 { return port }
-            }
-            return 47822
-        }
 
         var baseURL: URL {
             get async throws {
@@ -213,6 +182,18 @@ struct AgentIPCServerTests {
         let body = String(decoding: Self.rpc("tasks.list"), as: UTF8.self)
         let status = try await rawRequest(h, host: "evil.example", body: body)
         #expect(status == 403)
+    }
+
+    @Test func stoppingAndRestartingClearsTheBoundPort() async throws {
+        let h = try Harness()
+        _ = try await h.baseURL
+        h.server.stop()
+        #expect(h.server.boundPort == nil)
+        try h.server.start()
+        try h.server.start()
+        let url = try await h.baseURL
+        let (_, response) = try await h.session.data(from: url.appendingPathComponent("health"))
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
     }
 
     @Test func authenticatedRpcRoundTripUpdatesSQLiteAndUndo() async throws {

@@ -70,6 +70,7 @@ final class AgentIPCServer {
     typealias Handler = (String, [String: JSONValue]?, String) throws -> AgentDispatchResult
     typealias StatusHandler = (AgentRuntimeServerStatus) -> Void
 
+    private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 4 * 1024 * 1024
     private static let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
@@ -79,25 +80,21 @@ final class AgentIPCServer {
     private let statusHandler: StatusHandler
     private let requestedPort: Int
     private let queue = DispatchQueue(label: "io.github.ber-ners.Margin.agent.ipc", qos: .userInitiated)
-    private let connectionLock = NSLock()
+    // Listeners and connections are owned by the serial Network callback queue.
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var listener: NWListener?
     /// Optional IPv6 loopback listener (`::1`) sharing the IPv4 port so
     /// `http://localhost` and `http://[::1]` clients connect too.
     private var ipv6Listener: NWListener?
-    private var isRunning = false
-    private var hasFailed = false
-    private var ephemeralPort: Int?
+    private let portLock = NSLock()
+    private var readyPort: Int?
 
-    var boundPort: Int? { (listener?.port?.rawValue).map(Int.init) ?? ephemeralPort }
+    // Settings and tests read this off queue. Never advertise a port before
+    // NWListener reports ready, even if a fixed port was requested.
+    var boundPort: Int? { portLock.withLock { readyPort } }
 
     func isConfigured(forPort port: Int) -> Bool {
-        queue.sync {
-            guard listener != nil, !hasFailed else { return false }
-            let activePort = (listener?.port?.rawValue).map(Int.init) ?? ephemeralPort
-            if activePort == port { return true }
-            return port > 0 && requestedPort == port
-        }
+        queue.sync { listener != nil && (requestedPort == port || boundPort == port) }
     }
 
     init(
@@ -114,12 +111,11 @@ final class AgentIPCServer {
         self.statusHandler = statusHandler
     }
 
-    deinit { listener?.cancel(); ipv6Listener?.cancel() }
+    deinit { cancelListenersAndConnections() }
 
     func start() throws {
         try queue.sync {
-            guard !isRunning else { return }
-            hasFailed = false
+            guard listener == nil else { return }
             let nwPort: NWEndpoint.Port
             if requestedPort == 0 {
                 nwPort = .any
@@ -134,41 +130,29 @@ final class AgentIPCServer {
             parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
             parameters.allowLocalEndpointReuse = true
             let newListener = try NWListener(using: parameters)
-            newListener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+                guard let self, let newListener, self.listener === newListener else { return }
                 switch state {
                 case .ready:
-                    let port = newListener.port?.rawValue ?? UInt16(0)
-                    self.queue.async {
-                        self.ephemeralPort = self.requestedPort == 0 ? Int(port) : nil
-                        self.isRunning = true
-                        self.hasFailed = false
-                    }
-                    if self.requestedPort == 0, let concrete = NWEndpoint.Port(rawValue: port) {
-                        self.startIPv6ListenerOnQueue(port: concrete)
-                    }
-                    self.statusHandler(.listening(port: Int(port)))
+                    guard let port = newListener.port else { return }
+                    self.portLock.withLock { self.readyPort = Int(port.rawValue) }
+                    self.startIPv6ListenerOnQueue(port: port)
+                    self.statusHandler(.listening(port: Int(port.rawValue)))
                 case .failed(let error):
-                    self.queue.async {
-                        self.isRunning = false
-                        self.hasFailed = true
-                    }
+                    self.cancelListenersAndConnections()
                     self.statusHandler(.failed(error.localizedDescription))
                 case .cancelled:
-                    self.queue.async { self.isRunning = false }
+                    self.cancelListenersAndConnections()
                     self.statusHandler(.stopped)
                 default: break
                 }
             }
-            newListener.newConnectionHandler = { [weak self] connection in
-                guard let self else { connection.cancel(); return }
+            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                guard let self, let newListener, self.listener === newListener else { connection.cancel(); return }
                 self.accept(connection)
             }
-            newListener.start(queue: queue)
             listener = newListener
-            // An ephemeral (port 0) listener gets its concrete port only once
-            // ready, so the IPv6 companion starts from the state handler.
-            if requestedPort != 0 { startIPv6ListenerOnQueue(port: nwPort) }
+            newListener.start(queue: queue)
         }
     }
 
@@ -181,64 +165,72 @@ final class AgentIPCServer {
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv6(.loopback), port: port)
         parameters.allowLocalEndpointReuse = true
         guard let v6 = try? NWListener(using: parameters) else { return }
-        v6.stateUpdateHandler = { [weak self] state in
+        v6.stateUpdateHandler = { [weak self, weak v6] state in
+            guard let self, let v6, self.ipv6Listener === v6 else { return }
             switch state {
             case .failed, .cancelled:
-                self?.queue.async {
-                    self?.ipv6Listener?.cancel()
-                    self?.ipv6Listener = nil
-                }
-            default:
-                break
+                self.ipv6Listener = nil
+                v6.cancel()
+            default: break
             }
         }
-        v6.newConnectionHandler = { [weak self] connection in
-            guard let self else { connection.cancel(); return }
+        v6.newConnectionHandler = { [weak self, weak v6] connection in
+            guard let self, let v6, self.ipv6Listener === v6 else { connection.cancel(); return }
             self.accept(connection)
         }
-        v6.start(queue: queue)
         ipv6Listener = v6
+        v6.start(queue: queue)
     }
 
     func stop() {
-        queue.sync {
-            guard let listener else { return }
-            listener.cancel()
-            self.listener = nil
-            ipv6Listener?.cancel()
-            ipv6Listener = nil
-            isRunning = false
-            hasFailed = false
-            ephemeralPort = nil
-            let active = connections
-            connections.removeAll()
-            for connection in active.values { connection.cancel() }
-        }
+        queue.sync { cancelListenersAndConnections() }
         statusHandler(.stopped)
+    }
+
+    private func cancelListenersAndConnections() {
+        portLock.withLock { readyPort = nil }
+        listener?.cancel()
+        listener = nil
+        ipv6Listener?.cancel()
+        ipv6Listener = nil
+        for connection in connections.values { connection.cancel() }
+        connections.removeAll()
     }
 
     // MARK: - Connection lifecycle
 
     private func accept(_ connection: NWConnection) {
-        connectionLock.lock()
         connections[ObjectIdentifier(connection)] = connection
-        connectionLock.unlock()
 
         connection.start(queue: queue)
+        // Bound unfinished requests only. A complete request may still be
+        // waiting for its operation to finish on the main queue.
+        let timeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.finish(connection, error: nil)
+        }
+        queue.asyncAfter(deadline: .now() + 15, execute: timeout)
 
         var buffer = Data()
         func receive() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] content, _, isComplete, error in
-                guard let self else { connection.cancel(); return }
+                guard let self, self.connections[ObjectIdentifier(connection)] != nil else {
+                    timeout.cancel()
+                    connection.cancel()
+                    return
+                }
                 if let content { buffer.append(content) }
                 if let error {
+                    timeout.cancel()
                     self.finish(connection, error: error)
                     return
                 }
-                if let handled = self.processBuffer(&buffer, on: connection) {
-                    if handled { return } // A response has been sent; close after it flushes.
+                if self.processBuffer(&buffer, on: connection) {
+                    timeout.cancel()
+                    return
                 }
                 if isComplete {
+                    timeout.cancel()
                     if !buffer.isEmpty {
                         self.send(connection, status: 400, json: JSONRPCResponse.failure(
                             id: .null, code: AgentErrorCode.invalidParams.rpcCode,
@@ -246,7 +238,7 @@ final class AgentIPCServer {
                             data: Self.errorData(code: .invalidParams)
                         ))
                     } else {
-                        connection.cancel()
+                        self.finish(connection, error: nil)
                     }
                     return
                 }
@@ -256,9 +248,17 @@ final class AgentIPCServer {
         receive()
     }
 
-    /// Returns nil when more bytes are needed, true when a response was queued.
-    private func processBuffer(_ buffer: inout Data, on connection: NWConnection) -> Bool? {
-        guard let separator = buffer.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+    /// Returns false only when more bytes are needed.
+    private func processBuffer(_ buffer: inout Data, on connection: NWConnection) -> Bool {
+        let separator = buffer.range(of: Data("\r\n\r\n".utf8))
+        guard (separator?.upperBound ?? buffer.count) <= Self.maxHeaderBytes else {
+            send(connection, status: 431, json: JSONRPCResponse.failure(
+                id: .null, code: AgentErrorCode.invalidParams.rpcCode, message: "HTTP headers exceed 32 KB",
+                data: Self.errorData(code: .invalidParams)
+            ))
+            return true
+        }
+        guard let separator else { return false }
         let headerData = buffer.subdata(in: buffer.startIndex..<separator.lowerBound)
         let bodyStart = separator.upperBound
         guard let headerText = String(data: headerData, encoding: .utf8) else {
@@ -297,7 +297,7 @@ final class AgentIPCServer {
             ))
             return true
         }
-        guard buffer.count >= bodyStart + contentLength else { return nil }
+        guard buffer.count >= bodyStart + contentLength else { return false }
         let body = buffer.subdata(in: bodyStart..<(bodyStart + contentLength))
         buffer.removeSubrange(buffer.startIndex..<(bodyStart + contentLength))
         handleRequest(headers: headers, body: body, on: connection)
@@ -330,7 +330,7 @@ final class AgentIPCServer {
             send(connection, status: 403, json: Self.forbiddenResponse(id: .null))
             return
         }
-        if let origin = headers["origin"], !Self.hostAllowed(Self.host(from: origin)) {
+        if let origin = headers["origin"], !Self.hostAllowed(origin) {
             send(connection, status: 403, json: Self.forbiddenResponse(id: .null))
             return
         }
@@ -517,9 +517,7 @@ final class AgentIPCServer {
         if let error {
             NSLog("Margin agent IPC connection error: \(error.localizedDescription)")
         }
-        connectionLock.lock()
         connections.removeValue(forKey: ObjectIdentifier(connection))
-        connectionLock.unlock()
         connection.cancel()
     }
 
@@ -534,6 +532,7 @@ final class AgentIPCServer {
         case 411: return "Length Required"
         case 413: return "Payload Too Large"
         case 415: return "Unsupported Media Type"
+        case 431: return "Request Header Fields Too Large"
         case 501: return "Not Implemented"
         default: return "Internal Server Error"
         }
