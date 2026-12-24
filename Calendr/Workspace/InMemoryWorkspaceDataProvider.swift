@@ -312,7 +312,8 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws {
+    func tryRestoreTimeBlock(_ deleted: DeletedWorkspaceTimeBlock) throws {
+        let block = deleted.block
         try lock.withLock {
             var blocks = try timeBlocksSubject.value()
             guard !blocks.contains(where: { $0.id == block.id }) else { throw LocalStoreError.database("duplicate time block") }
@@ -344,14 +345,15 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 
-    func tryDeleteTimeBlock(id: UUID) throws {
+    func tryTakeTimeBlockForUndo(id: UUID) throws -> DeletedWorkspaceTimeBlock {
         try lock.withLock {
             var blocks = try timeBlocksSubject.value()
-            guard blocks.contains(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
-            blocks.removeAll { $0.id == id }
-            timeBlocksSubject.onNext(blocks)
+            guard let index = blocks.firstIndex(where: { $0.id == id }) else { throw LocalStoreError.missingRecord }
+            let block = blocks.remove(at: index)
             let currentTasks = try tasksSubject.value()
+            timeBlocksSubject.onNext(blocks)
             tasksSubject.onNext(Self.recomputeSummaries(tasks: currentTasks, blocks: blocks))
+            return DeletedWorkspaceTimeBlock(block: block)
         }
     }
 

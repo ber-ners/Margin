@@ -91,14 +91,16 @@ private final class FailingWorkspaceDataProvider: WorkspaceDataProviding {
         return try base.tryCreateTimeBlocks(drafts)
     }
 
-    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws { try base.tryRestoreTimeBlock(block) }
+    func tryRestoreTimeBlock(_ block: DeletedWorkspaceTimeBlock) throws { try base.tryRestoreTimeBlock(block) }
     func tryMoveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws {
         try base.tryMoveOrResizeTimeBlock(id: id, startDate: startDate, endDate: endDate)
     }
     func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws {
         try base.tryUpdateTimeBlockAlert(id: id, alertOffset: alertOffset)
     }
-    func tryDeleteTimeBlock(id: UUID) throws { try base.tryDeleteTimeBlock(id: id) }
+    func tryTakeTimeBlockForUndo(id: UUID) throws -> DeletedWorkspaceTimeBlock {
+        try base.tryTakeTimeBlockForUndo(id: id)
+    }
 
     func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool,
                         notes: String?, alertOffset: TimeInterval? = nil) throws -> WorkspaceCalendarEventItem {
@@ -393,6 +395,22 @@ struct WorkspacePersistenceReliabilityTests {
         #expect(blocks == [expectedBlock])
         #expect(events == [expectedEvent])
         #expect(errors.count >= 2)
+    }
+
+    @Test @MainActor func undoUnschedulingRetainsCreationDateAndInheritedCompletion() throws {
+        let (store, _, dates) = try makeStore()
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let vm = WorkspaceViewModel(dataProvider: adapter, dateProvider: dates, scheduler: ConcurrentMainScheduler.instance)
+        let task = try store.createTask(title: "Plan")
+        let block = try store.createTimeBlock(taskId: task.id, startDate: dates.now, endDate: dates.now + 1800)
+        dates.add(1, .hour)
+        vm.unscheduleTimeBlock(blockId: block.id)
+        try store.setTaskCompleted(id: task.id, completed: true, at: dates.now)
+        vm.undoManager.undo()
+        let restored = try store.record(LocalTimeBlock.self, block.id)
+        #expect(restored.createdAt == block.createdAt)
+        #expect(restored.isCompleted == nil)
+        #expect(adapter.timeBlock(id: block.id)?.isCompleted == true)
     }
 
     @Test @MainActor func redoRestoresLatestEventAndFilesEvenAfterEditing() throws {

@@ -768,15 +768,17 @@ final class WorkspaceViewModel {
         }
     }
 
-    func unscheduleTimeBlock(blockId: UUID) {
-        guard let existing = dataProvider.timeBlock(id: blockId) else { return }
-        do { try dataProvider.tryDeleteTimeBlock(id: blockId) }
-        catch { reportWriteFailure(error); return }
+    @discardableResult
+    func unscheduleTimeBlock(blockId: UUID) -> Bool {
+        let existing: DeletedWorkspaceTimeBlock
+        do { existing = try dataProvider.tryTakeTimeBlockForUndo(id: blockId) }
+        catch { reportWriteFailure(error); return false }
         withUndoStep(named: Strings.undoUnscheduleTask) {
             undoManager.registerUndo(withTarget: self) { target in
                 target.restoreTimeBlockWithUndo(existing)
             }
         }
+        return true
     }
 
     @discardableResult
@@ -957,10 +959,10 @@ final class WorkspaceViewModel {
         undoManager.setActionName(Strings.undoScheduleTask)
     }
 
-    private func restoreTimeBlockWithUndo(_ block: WorkspaceTimeBlockItem) {
-        do { try dataProvider.tryRestoreTimeBlock(block) }
+    private func restoreTimeBlockWithUndo(_ deleted: DeletedWorkspaceTimeBlock) {
+        do { try dataProvider.tryRestoreTimeBlock(deleted) }
         catch { reportWriteFailure(error); return }
-        registerUndoSchedule(block)
+        registerUndoSchedule(deleted.block)
     }
 
     private func registerUndoCreateEvent(_ event: WorkspaceCalendarEventItem) {

@@ -118,6 +118,12 @@ struct WorkspaceCalendarEventItem: Equatable, Identifiable, Sendable {
     var alertOffset: TimeInterval? = nil
 }
 
+struct DeletedWorkspaceTimeBlock {
+    let block: WorkspaceTimeBlockItem
+    var createdAt: Date?
+    var inheritsTaskCompletion = false
+}
+
 struct DeletedWorkspaceEvent {
     let event: WorkspaceCalendarEventItem
     let files: [NoteFile]
@@ -294,10 +300,10 @@ protocol WorkspaceDataProviding: AnyObject {
 
     @discardableResult func tryCreateTimeBlock(taskId: UUID, startDate: Date, endDate: Date, alertOffset: TimeInterval?) throws -> WorkspaceTimeBlockItem
     @discardableResult func tryCreateTimeBlocks(_ drafts: [WorkspaceTimeBlockDraft]) throws -> [WorkspaceTimeBlockItem]
-    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws
+    func tryRestoreTimeBlock(_ deleted: DeletedWorkspaceTimeBlock) throws
     func tryMoveOrResizeTimeBlock(id: UUID, startDate: Date, endDate: Date) throws
     func tryUpdateTimeBlockAlert(id: UUID, alertOffset: TimeInterval?) throws
-    func tryDeleteTimeBlock(id: UUID) throws
+    func tryTakeTimeBlockForUndo(id: UUID) throws -> DeletedWorkspaceTimeBlock
 
     @discardableResult func tryCreateEvent(title: String, listId: UUID?, startDate: Date, endDate: Date, isAllDay: Bool, notes: String?, alertOffset: TimeInterval?) throws -> WorkspaceCalendarEventItem
     func tryRestoreEvent(_ deleted: DeletedWorkspaceEvent) throws
@@ -310,6 +316,10 @@ protocol WorkspaceDataProviding: AnyObject {
 }
 
 extension WorkspaceDataProviding {
+    func tryDeleteTimeBlock(id: UUID) throws {
+        _ = try tryTakeTimeBlockForUndo(id: id)
+    }
+
     var eventCalendars: Observable<[WorkspaceListItem]> { lists }
 
     var allCollectionColors: Observable<[UUID: NSColor]> {

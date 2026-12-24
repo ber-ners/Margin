@@ -366,14 +366,17 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         }
     }
 
-    func tryRestoreTimeBlock(_ block: WorkspaceTimeBlockItem) throws {
+    func tryRestoreTimeBlock(_ deleted: DeletedWorkspaceTimeBlock) throws {
+        let block = deleted.block
         let local = LocalTimeBlock(
             id: block.id,
             taskId: block.taskId,
             startDate: block.startDate,
             endDate: block.endDate,
             alertOffset: block.alertOffset,
-            isCompleted: block.isCompleted
+            isCompleted: deleted.inheritsTaskCompletion ? nil : block.isCompleted,
+            createdAt: deleted.createdAt ?? store.now(),
+            updatedAt: store.now()
         )
         try store.restoreTimeBlock(local)
     }
@@ -395,8 +398,14 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         }
     }
 
-    func tryDeleteTimeBlock(id: UUID) throws {
-        try store.deleteTimeBlock(id: id)
+    func tryTakeTimeBlockForUndo(id: UUID) throws -> DeletedWorkspaceTimeBlock {
+        try store.mutate(changes: .timeBlocks) {
+            let block = try store.record(LocalTimeBlock.self, id)
+            let task = try store.record(LocalTask.self, block.taskId)
+            try store.deleteTimeBlock(id: id)
+            return DeletedWorkspaceTimeBlock(block: Self.project(block: block, task: task),
+                                             createdAt: block.createdAt, inheritsTaskCompletion: block.isCompleted == nil)
+        }
     }
 
     @discardableResult
