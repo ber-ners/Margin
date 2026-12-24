@@ -308,8 +308,22 @@ struct LocalDatabaseReliabilityTests {
         #expect(throws: LocalStoreError.self) { try store.createTimeBlocks(drafts) }
         #expect(try store.all(LocalTimeBlock.self).isEmpty)
 
+        var updates = 0
+        let subscription = store.typedChanges.subscribe(onNext: { _ in updates += 1 })
+        defer { subscription.dispose() }
+        #expect(throws: LocalStoreError.self) {
+            try store.database.inTransaction { _ in
+                _ = try store.createTask(title: "Must roll back")
+                _ = try? store.createTimeBlocks(drafts)
+            }
+        }
+        #expect(try store.all(LocalTimeBlock.self).isEmpty)
+        #expect(try store.all(LocalTask.self) == [task])
+        #expect(updates == 0)
+
         let valid = [LocalTimeBlockDraft(taskId: task.id, startDate: date, endDate: date + 60, alertOffset: 30)]
         let blocks = try store.createTimeBlocks(valid)
+        #expect(updates == 1)
         #expect(blocks.count == 1)
         #expect(blocks.first?.alertOffset == 30)
         #expect(try store.all(LocalTimeBlock.self) == blocks)

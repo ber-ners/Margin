@@ -35,6 +35,7 @@ final class LocalDatabase {
     private let handle: OpaquePointer
     private let lock = NSRecursiveLock()
     private var inTransactionScope = false
+    private var nestedWriteFailure: Error?
     private var pendingReloads: Set<ObjectIdentifier> = []
     private var pendingActions: [() -> Void] = []
     private var committedActions: [() -> Void] = []
@@ -70,17 +71,28 @@ final class LocalDatabase {
     func inTransaction<T>(readOnly: Bool = false, _ work: (LocalDatabase) throws -> T) throws -> T {
         var shouldDeliver = false
         let result = try lock.withLock {
-            if inTransactionScope { return try work(self) }
+            if inTransactionScope {
+                do {
+                    return try work(self)
+                } catch {
+                    // Nested writes share the outer transaction. Even if a caller
+                    // catches the error, earlier statements may have succeeded.
+                    if !readOnly && nestedWriteFailure == nil { nestedWriteFailure = error }
+                    throw error
+                }
+            }
 
             try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
             inTransactionScope = true
             defer {
                 inTransactionScope = false
+                nestedWriteFailure = nil
                 pendingActions.removeAll()
                 pendingReloads.removeAll()
             }
             do {
                 let value = try work(self)
+                if let nestedWriteFailure { throw nestedWriteFailure }
                 try execute("COMMIT")
                 if !pendingActions.isEmpty {
                     committedActions.append(contentsOf: pendingActions)
