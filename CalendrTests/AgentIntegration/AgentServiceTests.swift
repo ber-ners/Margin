@@ -454,6 +454,45 @@ extension AgentServiceTests {
         #expect(h.captureStore.items.take(1).lastValue()?.first?.convertedKind == nil)
     }
 
+    @Test func undoConversionPreservesImportedTaskAndItsFiles() throws {
+        let h = try Harness()
+        let added = try h.service.handle(method: "captures.add", params: ["text": .string("Imported")])
+        let captureID = try Self.id(added, "capture")
+        var task = try h.store.createTask(title: "Previously imported task")
+        task.sourceCaptureId = captureID
+        try h.store.save(task)
+        let file = h.noteFile("imported.txt")
+        try h.database.saveNoteFiles([file], task: true, id: task.id)
+
+        let converted = try h.service.handle(method: "captures.convert", params: [
+            "id": .string(captureID.uuidString), "kind": .string("task"), "dueDate": Self.iso(Self.date12)
+        ])
+        #expect(try Self.id(converted, "task") == task.id)
+        let id = try #require(converted.response.operationId)
+        _ = try h.service.handle(method: "undo.apply", params: ["operationId": .string(id.uuidString)])
+        #expect(try h.task(task.id) == task)
+        #expect(try h.database.noteFiles(task: true, id: task.id) == [file])
+    }
+
+    @Test func undoLastUsesInsertionOrderForTiedTimestampsAndLeavesFilesAlone() throws {
+        let h = try Harness()
+        let task = try h.store.createTask(title: "Original")
+        try h.database.saveNoteFiles([h.noteFile("before.txt")], task: true, id: task.id)
+        _ = try h.service.handle(method: "tasks.update", params: [
+            "id": .string(task.id.uuidString), "title": .string("First")
+        ])
+        let second = try h.service.handle(method: "tasks.update", params: [
+            "id": .string(task.id.uuidString), "title": .string("Second")
+        ])
+        let file = h.noteFile("after.txt")
+        try h.database.saveNoteFiles([file], task: true, id: task.id)
+        let history = try h.operationStore.listOperations(limit: 2, includeUndone: false)
+        #expect(history.first?.id == second.response.operationId)
+        _ = try h.service.handle(method: "undo.apply", params: nil, actor: "system")
+        #expect(try h.task(task.id).title == "First")
+        #expect(try h.database.noteFiles(task: true, id: task.id) == [file])
+    }
+
     @Test func captureUndoAndHistoryListTrackOperations() throws {
         let h = try Harness()
         let added = try h.service.handle(method: "captures.add", params: ["text": .string("Undo me")])

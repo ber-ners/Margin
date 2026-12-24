@@ -123,9 +123,9 @@ final class AgentUndoJournal {
             let existing = steps[index]
             steps[index] = AgentUndoStep(
                 table: table, recordId: recordId,
-                beforePayload: existing.beforePayload ?? beforePayload,
+                beforePayload: existing.beforePayload,
                 afterPayload: afterPayload ?? existing.afterPayload,
-                beforeNoteFiles: beforeNoteFiles ?? existing.beforeNoteFiles
+                beforeNoteFiles: existing.beforeNoteFiles ?? beforeNoteFiles
             )
             return
         }
@@ -214,9 +214,9 @@ final class AgentOperationStore {
 
     func listOperations(limit: Int, includeUndone: Bool) throws -> [AgentOperationSummary] {
         let clause = includeUndone ? "" : "WHERE undone_at IS NULL"
-        let sql = "SELECT payload FROM agent_operations \(clause) ORDER BY created_at DESC LIMIT ?"
+        let sql = "SELECT payload FROM agent_operations \(clause) ORDER BY created_at DESC, rowid DESC LIMIT ?"
         return try database.rows(sql, [.int64(Int64(max(0, limit)))]).map { payload in
-            AgentOperationSummary(try decode(payload))
+            try JSONDecoder().decode(AgentOperationSummary.self, from: Data(payload.utf8))
         }
     }
 
@@ -229,18 +229,23 @@ final class AgentOperationStore {
 
     func latestOperation() throws -> AgentOperationRecord? {
         guard let payload = try database.rows(
-            "SELECT payload FROM agent_operations WHERE undone_at IS NULL ORDER BY created_at DESC LIMIT 1"
+            "SELECT payload FROM agent_operations WHERE undone_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1"
         ).first else { return nil }
         return try decode(payload)
     }
 
     /// Applies the inverse of every recorded step and marks the operation
     /// undone. Call INSIDE `store.mutate(changes: affectedChanges)`.
-    /// Returns the exact set of workspace families that were touched.
+    /// Return the operation actually undone and its affected workspace families.
     @discardableResult
-    func undo(operationId: UUID?, actor: String, now: Date,
-              captureStore: SQLiteCaptureStore? = nil) throws -> WorkspaceChange {
-        guard let operation = operationId == nil ? try latestOperation() : try operation(with: operationId!) else {
+    func undo(operationId: UUID?, actor: String, now: Date) throws -> (id: UUID, changes: WorkspaceChange) {
+        let target: AgentOperationRecord?
+        if let operationId {
+            target = try operation(with: operationId)
+        } else {
+            target = try latestOperation()
+        }
+        guard let operation = target else {
             throw AgentServiceError(code: .notFound, message: "No agent operation is available to undo")
         }
         guard operation.undoneAt == nil else {
@@ -285,7 +290,9 @@ final class AgentOperationStore {
             changes.insert(Self.change(for: step.table))
             if step.beforePayload == nil { try requireNoDependentRows(for: step) }
             try Self.apply(step, database: database)
-            if let files = step.beforeNoteFiles {
+            // Only a deletion cascades to binary notes. Metadata edits never
+            // write note_files, even if an older journal copied them.
+            if step.beforePayload != nil, step.afterPayload == nil, let files = step.beforeNoteFiles {
                 try database.saveNoteFiles(files, task: step.table == .tasks, id: step.recordId)
             }
         }
@@ -297,7 +304,7 @@ final class AgentOperationStore {
             "UPDATE agent_operations SET payload=? WHERE id=?",
             [.text(payload), .text(operation.id.uuidString)]
         ) == 1 else { throw LocalStoreError.database("Could not mark agent operation undone") }
-        return changes
+        return (operation.id, changes)
     }
 
     // MARK: - Internals
@@ -386,16 +393,8 @@ final class AgentOperationStore {
                     [.text(id), .text(before)]
                 ) == 1 else { throw LocalStoreError.database("Could not restore agent row") }
             }
-            if step.beforeNoteFiles == nil, step.table == .tasks || step.table == .events {
-                // No captured attachments: remove any attachments created by
-                // the undone mutation so the row returns to its original state.
-                try database.saveNoteFiles([], task: step.table == .tasks, id: step.recordId)
-            }
         } else {
             _ = try database.execute("DELETE FROM \(step.table.rawValue) WHERE id=?", [.text(id)])
-            if step.table == .tasks || step.table == .events {
-                try database.saveNoteFiles([], task: step.table == .tasks, id: step.recordId)
-            }
         }
     }
 }

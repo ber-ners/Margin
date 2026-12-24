@@ -612,8 +612,7 @@ extension MarginAgentService {
                 var order = try nextSortOrder(target)
                 for var task in displaced {
                     journal.capture(table: .tasks, recordId: task.id,
-                                    beforePayload: try record(table: "tasks", id: task.id),
-                                    beforeNoteFiles: try noteFilesIfAny(task: true, id: task.id))
+                                    beforePayload: try record(table: "tasks", id: task.id))
                     task.collectionId = target
                     task.sortOrder = order
                     task.updatedAt = date
@@ -625,8 +624,7 @@ extension MarginAgentService {
                 }
                 for var event in try localWorkspaceStore.all(LocalEvent.self, "WHERE collection_id=?", [.text(id.uuidString)]) {
                     journal.capture(table: .events, recordId: event.id,
-                                    beforePayload: try record(table: "events", id: event.id),
-                                    beforeNoteFiles: try noteFilesIfAny(task: false, id: event.id))
+                                    beforePayload: try record(table: "events", id: event.id))
                     event.collectionId = target
                     event.updatedAt = date
                     try localWorkspaceStore.database.execute(
@@ -781,8 +779,7 @@ extension MarginAgentService {
         let journal = AgentUndoJournal()
         let operationId = try mutate(changes: .tasks) {
             journal.capture(table: .tasks, recordId: id,
-                            beforePayload: try record(table: "tasks", id: id),
-                            beforeNoteFiles: try noteFilesIfAny(task: true, id: id))
+                            beforePayload: try record(table: "tasks", id: id))
             try localWorkspaceStore.database.execute(
                 "UPDATE tasks SET payload=? WHERE id=?",
                 [.text(try payloadString(value)), .text(id.uuidString)]
@@ -815,8 +812,7 @@ extension MarginAgentService {
                 blocks[index] = block
             }
             journal.capture(table: .tasks, recordId: id,
-                            beforePayload: try record(table: "tasks", id: id),
-                            beforeNoteFiles: try noteFilesIfAny(task: true, id: id))
+                            beforePayload: try record(table: "tasks", id: id))
             task.isCompleted = completed
             task.completedAt = completed ? date : nil
             task.updatedAt = date
@@ -1091,8 +1087,7 @@ extension MarginAgentService {
         let operationId = try mutate(changes: .events) {
             if !dryRun {
                 journal.capture(table: .events, recordId: id,
-                                beforePayload: try record(table: "events", id: id),
-                                beforeNoteFiles: try noteFilesIfAny(task: false, id: id))
+                                beforePayload: try record(table: "events", id: id))
                 try localWorkspaceStore.database.execute(
                     "UPDATE events SET payload=? WHERE id=?",
                     [.text(try payloadString(value)), .text(id.uuidString)]
@@ -1258,8 +1253,7 @@ extension MarginAgentService {
                 if allBlocks[index].id == id { result = allBlocks[index] }
             }
             journal.capture(table: .tasks, recordId: task.id,
-                            beforePayload: try record(table: "tasks", id: task.id),
-                            beforeNoteFiles: try noteFilesIfAny(task: true, id: task.id))
+                            beforePayload: try record(table: "tasks", id: task.id))
             task.isCompleted = allDone
             task.completedAt = allDone ? (task.completedAt ?? date) : nil
             task.updatedAt = date
@@ -1632,12 +1626,6 @@ extension MarginAgentService {
         if actor != "system", operationId == nil {
             throw invalid("operationId is required", hint: "Use history.list to find the exact operation.")
         }
-        guard let target = operationId == nil ? try operationStore.latestOperation() : try operationStore.operation(with: operationId!) else {
-            throw AgentServiceError(code: .notFound, message: "No agent operation is available to undo")
-        }
-        guard target.undoneAt == nil else {
-            throw AgentServiceError(code: .invalidState, message: "Agent operation was already undone")
-        }
         // Undo restores deleted rows or removes rows created by an agent, so
         // agent callers follow the same `allowDelete` gate as delete methods.
         // The in-app "Undo last operation" button (actor "system") is the user
@@ -1647,25 +1635,14 @@ extension MarginAgentService {
                 throw AgentServiceError(code: .deleteNotAllowed, message: "Undo requires delete access to be enabled")
             }
         }
-        let affected: WorkspaceChange = target.steps.reduce([]) { result, step in
-            switch step.table {
-            case .collections: return result.union(.collections)
-            case .tasks: return result.union(.tasks)
-            case .blocks: return result.union(.timeBlocks)
-            case .events: return result.union(.events)
-            case .captures: return result.union(.captures)
-            }
-        }
-        let capturedAffected = affected
-        let date = now
-        try mutate(changes: affected) {
-            try operationStore.undo(operationId: operationId, actor: actor, now: date,
-                                    captureStore: captureStore)
+        let target: (id: UUID, changes: WorkspaceChange) = try mutate(changesForResult: { $0.changes }) {
+            let result = try operationStore.undo(operationId: operationId, actor: actor, now: now)
             operationStore.onCommit { [changeSubject = operationStore.changeSubject] in
                 changeSubject.onNext(())
             }
+            return result
         }
-        if capturedAffected.contains(.captures) { captureStore.notifyChanges() }
+        if target.changes.contains(.captures) { captureStore.notifyChanges() }
         return AgentDispatchResult(makeResponse(data: .object([
             "undone": .bool(true), "operationId": .string(target.id.uuidString)
         ])))
@@ -1866,8 +1843,7 @@ extension MarginAgentService {
             // Parents before children on insertion/update.
             for task in outcome.effects.updatedTasks {
                 journal.capture(table: .tasks, recordId: task.id,
-                                beforePayload: try record(table: "tasks", id: task.id),
-                                beforeNoteFiles: try noteFilesIfAny(task: true, id: task.id))
+                                beforePayload: try record(table: "tasks", id: task.id))
                 try localWorkspaceStore.database.execute(
                     "UPDATE tasks SET payload=? WHERE id=?",
                     [.text(try payloadString(task)), .text(task.id.uuidString)]
@@ -1882,8 +1858,7 @@ extension MarginAgentService {
             }
             for event in outcome.effects.updatedEvents {
                 journal.capture(table: .events, recordId: event.id,
-                                beforePayload: try record(table: "events", id: event.id),
-                                beforeNoteFiles: try noteFilesIfAny(task: false, id: event.id))
+                                beforePayload: try record(table: "events", id: event.id))
                 try localWorkspaceStore.database.execute(
                     "UPDATE events SET payload=? WHERE id=?",
                     [.text(try payloadString(event)), .text(event.id.uuidString)]
