@@ -83,9 +83,13 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 - Require matching release metadata and a valid archive checksum before installation. Clean up only the downloaded archive.
 - Embed the matching launch agent for each build and coordinate clean exits with update relaunches.
+- Save the active focus segment and stop the local Agent listener before relaunching. Resume them if the replacement cannot open.
 - Keep Agent credentials in the selected workspace directory, close incomplete local requests and repair broken `marginctl` links.
 - Validate CLI write receipts, prevent redirects and reject unsupported dry runs before sending changes.
 - Preserve attachments on Agent undo and check plan conflicts against the resulting schedule.
+- Check that Settings still shows the latest operation before undoing it. Keep undo and credential controls in sync with Agent access.
+- Include due-only tasks in the Agent scheduled bucket and use local day boundaries across Workspace, Edge Dock and Agent queries.
+- Keep large schedules readable without exceeding SQLite parameter limits. Roll back the entire edit if a nested write fails.
 - Save a new task and its scheduled block together. Preserve newer edits in the inspector and restore the latest block state on undo.
 - Ignore hidden calendar selections when pressing Delete. Keep columns, note thumbnails and today's highlight in sync when changing views.
 - Stop searching once the command palette has 30 results and skip unchanged inspector writes.
