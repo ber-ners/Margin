@@ -13,6 +13,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Added
 
+- Add a native Margin-styled update download animation and live progress experience: stream real byte progress from `URLSession` through `AutoUpdater`, disclose an animated status banner in Settings -> About with a circular orbital/progress ring emblem, live byte and smooth percentage readouts, and a shimmering pill progress bar across checking, downloading, verifying, and installing phases, plus a compact status/progress indicator on the Settings About tab. Honors Reduce Motion and idles at zero CPU when inactive or hidden.
 - Add a short first-run guide inside the actual Workspace: capture your own task, then schedule it on the timeline. The guide responds to scheduling the saved task, resizing its own block, starting a focus session with Pomodoro, and opening analytics. Revisit steps without repeating the work, or exit any time. It never starts a timer on its own. **Guide** in Settings always shows the full steps and capture entry points. No sample tasks or practice window are needed.
 - Add Phase 1–3 Agent Integration: a unified local agent service with a SQLite `user_version = 5` undo journal and a loopback HTTP/JSON-RPC endpoint with bearer authentication, Settings controls, read-only/read-write permissions, and independent delete protection.
 - Bundle the `marginctl` CLI inside `Margin.app/Contents/MacOS` for lists, tasks, events, time blocks, captures, plans, analytics, history, and undo operations.

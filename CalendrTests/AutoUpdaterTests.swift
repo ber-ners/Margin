@@ -1313,6 +1313,40 @@ class AutoUpdaterTests {
         #expect(!isNewerVersion("1.2.3", than: "1.2.3"))
     }
 
+    @Test func testDownloadAndInstall_emitsPhasedDownloadProgressAndResets() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+        await primeRelease(updater, version: "99.0.0")
+
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_downloadProgressHandler = { _, report in
+            report(DownloadProgress(bytesWritten: 256, totalBytesExpected: 1024))
+            report(DownloadProgress(bytesWritten: 512, totalBytesExpected: 1024))
+            report(DownloadProgress(bytesWritten: 1024, totalBytesExpected: 1024))
+            return archiveURL
+        }
+
+        saveModalFactory.response = .OK
+        fileProvider.spyInstallUpdate = { _, _, _ in }
+
+        var events: [UpdateDownloadProgress?] = []
+        updater.downloadProgress
+            .bind { events.append($0) }
+            .disposed(by: disposeBag)
+
+        await updater.downloadAndInstallAsync()
+
+        #expect(try #require(events.first) == nil)
+        #expect(events.contains(UpdateDownloadProgress(phase: .connecting)))
+        #expect(events.contains(UpdateDownloadProgress(phase: .downloading, bytesWritten: 256, totalBytesExpected: 1024)))
+        #expect(events.contains(UpdateDownloadProgress(phase: .downloading, bytesWritten: 512, totalBytesExpected: 1024)))
+        #expect(events.contains(UpdateDownloadProgress(phase: .downloading, bytesWritten: 1024, totalBytesExpected: 1024)))
+        #expect(events.contains(UpdateDownloadProgress(phase: .verifying, bytesWritten: 1024, totalBytesExpected: 1024)))
+        #expect(events.contains(UpdateDownloadProgress(phase: .installing)))
+        #expect(try #require(events.last) == nil)
+    }
+
     // MARK: - Helpers
 
     private func makeFixtureArchive() throws -> URL {

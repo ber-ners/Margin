@@ -13,6 +13,11 @@ class AboutViewController: NSViewController, SettingsUI {
     private let licensesButton: NSButton
     private let newVersionButton: NSButton
     private let autoCheckForUpdatesCheckbox: Checkbox
+    private let updateProgressBanner = UpdateProgressBannerView()
+    private let progressDisclosureContainer = NSView()
+    private var progressDisclosureHeight: NSLayoutConstraint?
+    private let disclosureRunner = MotionRunner()
+    private var isBannerRevealed = false
     private let autoUpdater: AutoUpdating
     private let viewModel: SettingsViewModel
 
@@ -76,37 +81,50 @@ class AboutViewController: NSViewController, SettingsUI {
         let identity = makeFullWidthStack([name, subtitle], spacing: 4)
         let product = NSStackView(views: [icon, identity]).with(alignment: .centerY).with(spacing: 16)
 
-        let updates = NSStackView(views: [autoCheckForUpdatesCheckbox, .spacer, newVersionButton])
+        let updatesRow = NSStackView(views: [autoCheckForUpdatesCheckbox, .spacer, newVersionButton])
             .with(alignment: .centerY)
+
+        progressDisclosureContainer.wantsLayer = true
+        progressDisclosureContainer.clipsToBounds = true
+        progressDisclosureContainer.alphaValue = 0
+        progressDisclosureContainer.isHidden = true
+        progressDisclosureContainer.addSubview(updateProgressBanner)
+        updateProgressBanner.translatesAutoresizingMaskIntoConstraints = false
+        let bannerBottom = updateProgressBanner.bottomAnchor.constraint(equalTo: progressDisclosureContainer.bottomAnchor)
+        bannerBottom.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            updateProgressBanner.topAnchor.constraint(equalTo: progressDisclosureContainer.topAnchor, constant: 12),
+            updateProgressBanner.leadingAnchor.constraint(equalTo: progressDisclosureContainer.leadingAnchor),
+            updateProgressBanner.trailingAnchor.constraint(equalTo: progressDisclosureContainer.trailingAnchor),
+            bannerBottom
+        ])
+        let disclosureHeight = progressDisclosureContainer.heightAnchor.constraint(equalToConstant: 0)
+        disclosureHeight.isActive = true
+        progressDisclosureHeight = disclosureHeight
+
+        let updates = makeFullWidthStack([updatesRow, progressDisclosureContainer], spacing: 0)
         let credits = NSStackView(views: [licensesButton, .spacer]).with(alignment: .centerY)
         installSections([makeCard(product), makeCard(updates), credits])
+        applyPresentationState(updateProgressBanner.presentationState, animated: false)
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        disclosureRunner.finishAll()
     }
 
     private func setUpBindings() {
 
-        autoUpdater.status.observe(on: MainScheduler.instance).bind { [weak self] status in
-            guard let self else { return }
-            switch status {
-            case .initial:
-                newVersionButton.title = Strings.AutoUpdate.checkForUpdates
-                newVersionButton.action = #selector(checkForUpdates)
-                newVersionButton.isEnabled = true
-
-            case .fetching:
-                newVersionButton.isEnabled = false
-                newVersionButton.title = Strings.AutoUpdate.fetchingReleases
-
-            case .downloading(let version):
-                newVersionButton.isEnabled = false
-                newVersionButton.title = Strings.AutoUpdate.downloading(version)
-
-            case .newVersion(let version):
-                newVersionButton.title = Strings.AutoUpdate.newVersion(version)
-                newVersionButton.action = #selector(installUpdates)
-                newVersionButton.isEnabled = true
+        Observable
+            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress)
+            .map(UpdatePresentationState.make(status:progress:))
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] state in
+                guard let self else { return }
+                self.applyPresentationState(state, animated: MarginMotion.canAnimate(in: self.view))
             }
-        }
-        .disposed(by: disposeBag)
+            .disposed(by: disposeBag)
 
         bind(
             control: autoCheckForUpdatesCheckbox,
@@ -114,6 +132,90 @@ class AboutViewController: NSViewController, SettingsUI {
             observer: viewModel.toggleAutoCheckForUpdates
         )
         .disposed(by: disposeBag)
+    }
+
+    private func applyPresentationState(_ state: UpdatePresentationState, animated: Bool) {
+        switch state {
+        case .idle:
+            newVersionButton.title = Strings.AutoUpdate.checkForUpdates
+            newVersionButton.action = #selector(checkForUpdates)
+            newVersionButton.isEnabled = true
+            newVersionButton.bezelColor = nil
+
+        case .checking:
+            newVersionButton.title = Strings.AutoUpdate.fetchingReleases
+            newVersionButton.isEnabled = false
+            newVersionButton.bezelColor = nil
+
+        case .available:
+            newVersionButton.title = Strings.AutoUpdate.install
+            newVersionButton.action = #selector(installUpdates)
+            newVersionButton.isEnabled = true
+            newVersionButton.bezelColor = .controlAccentColor
+
+        case .downloading(let version, let progress):
+            newVersionButton.isEnabled = false
+            newVersionButton.bezelColor = nil
+            switch progress.phase {
+            case .connecting, .downloading:
+                newVersionButton.title = Strings.AutoUpdate.downloading(version)
+            case .verifying:
+                newVersionButton.title = Strings.AutoUpdate.verifying
+            case .installing:
+                newVersionButton.title = Strings.AutoUpdate.installing
+            }
+        }
+
+        updateProgressBanner.update(state: state, animated: animated)
+        setBannerRevealed(state.isVisible, animated: animated)
+    }
+
+    private func setBannerRevealed(_ revealed: Bool, animated: Bool) {
+        guard let progressDisclosureHeight else { return }
+        let wasRevealed = isBannerRevealed
+        isBannerRevealed = revealed
+
+        let targetHeight: CGFloat
+        if revealed {
+            progressDisclosureContainer.isHidden = false
+            updateProgressBanner.layoutSubtreeIfNeeded()
+            let bannerHeight = ceil(updateProgressBanner.fittingSize.height)
+            targetHeight = bannerHeight > 0 ? bannerHeight + 12 : 0
+        } else {
+            targetHeight = 0
+        }
+
+        let startHeight = progressDisclosureHeight.constant
+        let startAlpha = progressDisclosureContainer.alphaValue
+        let targetAlpha: CGFloat = revealed ? 1 : 0
+
+        let shouldAnimate = animated
+            && isViewLoaded
+            && (wasRevealed != revealed || abs(targetHeight - startHeight) > 0.5)
+            && MarginMotion.canAnimate(in: view)
+
+        guard shouldAnimate else {
+            disclosureRunner.cancel("update.disclosure")
+            progressDisclosureHeight.constant = targetHeight
+            progressDisclosureContainer.alphaValue = targetAlpha
+            progressDisclosureContainer.isHidden = !revealed
+            return
+        }
+
+        disclosureRunner.run(
+            "update.disclosure",
+            timing: MarginMotion.disclosure,
+            update: { [weak self] t in
+                guard let self else { return }
+                self.progressDisclosureHeight?.constant = MarginMotion.lerp(startHeight, targetHeight, t)
+                self.progressDisclosureContainer.alphaValue = MarginMotion.lerp(startAlpha, targetAlpha, t)
+                self.view.needsLayout = true
+            },
+            completion: { [weak self] in
+                guard let self, !self.isBannerRevealed else { return }
+                self.progressDisclosureContainer.isHidden = true
+            }
+        )
     }
 
     @objc private func checkForUpdates() {

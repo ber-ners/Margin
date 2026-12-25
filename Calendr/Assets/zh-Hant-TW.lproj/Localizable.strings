@@ -16,9 +16,16 @@
 "auto_update.check_for_updates" = "檢查更新";
 //"auto_update.check_automatically" = "Automatically check for updates";
 "auto_update.fetching_releases" = "正在獲取版本";
+"auto_update.checking_channel" = "正在連線更新通道…";
 "auto_update.new_version" = "有新版本可用：%@";
+"auto_update.ready_to_install" = "可立即下載並驗證安裝";
 "auto_update.updated_to" = "已更新至版本 %@";
 "auto_update.downloading" = "正在下載版本 %@";
+"auto_update.connecting" = "正在建立下載連線…";
+"auto_update.verifying" = "正在驗證安裝包";
+"auto_update.verifying_detail" = "正在驗證 SHA-256 校驗和…";
+"auto_update.installing" = "正在安裝更新";
+"auto_update.installing_detail" = "正在替換 Margin 並準備重新啟動…";
 "auto_update.install" = "安裝";
 "auto_update.replace.message" = "確認應用程式位置以便我們有權限替換它";
 //"auto_update.replace.error" = "You must not change the installation directory";

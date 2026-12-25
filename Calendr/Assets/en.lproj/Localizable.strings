@@ -16,9 +16,16 @@
 "auto_update.check_for_updates" = "Check for updates";
 "auto_update.check_automatically" = "Automatically check for updates";
 "auto_update.fetching_releases" = "Fetching releases";
+"auto_update.checking_channel" = "Contacting release channel…";
 "auto_update.new_version" = "New version available: %@";
+"auto_update.ready_to_install" = "Ready to download and verify";
 "auto_update.updated_to" = "Updated to version %@";
 "auto_update.downloading" = "Downloading version %@";
+"auto_update.connecting" = "Starting download…";
+"auto_update.verifying" = "Verifying package";
+"auto_update.verifying_detail" = "Checking SHA-256 signature…";
+"auto_update.installing" = "Installing update";
+"auto_update.installing_detail" = "Replacing Margin and relaunching…";
 "auto_update.install" = "Install";
 "auto_update.replace.message" = "Confirm the app location so we have permission to replace it";
 "auto_update.replace.error" = "You must not change the installation directory";

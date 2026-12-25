@@ -17,6 +17,42 @@ enum UpdateStatus: Equatable {
     case downloading(String)
 }
 
+struct UpdateDownloadProgress: Equatable, Sendable {
+
+    enum Phase: Equatable, Sendable {
+        case connecting
+        case downloading
+        case verifying
+        case installing
+    }
+
+    let phase: Phase
+    let bytesWritten: Int64
+    let totalBytesExpected: Int64?
+
+    init(phase: Phase, bytesWritten: Int64 = 0, totalBytesExpected: Int64? = nil) {
+        self.phase = phase
+        self.bytesWritten = max(0, bytesWritten)
+        if let totalBytesExpected, totalBytesExpected > 0 {
+            self.totalBytesExpected = totalBytesExpected
+        } else {
+            self.totalBytesExpected = nil
+        }
+    }
+
+    var fractionCompleted: Double? {
+        switch phase {
+        case .connecting:
+            return nil
+        case .downloading:
+            guard let totalBytesExpected, totalBytesExpected > 0 else { return nil }
+            return min(max(Double(bytesWritten) / Double(totalBytesExpected), 0), 1)
+        case .verifying, .installing:
+            return 1
+        }
+    }
+}
+
 enum UpdateError: Equatable {
 
     enum Check: Equatable {
@@ -58,6 +94,7 @@ protocol AutoUpdating {
     typealias NotificationAction = AutoUpdater.NotificationAction
 
     var status: Observable<UpdateStatus> { get }
+    var downloadProgress: Observable<UpdateDownloadProgress?> { get }
     var error: Observable<UpdateError> { get }
     var notificationTap: Observable<NotificationAction> { get }
 
@@ -162,6 +199,9 @@ class AutoUpdater: AutoUpdating {
     private let statusObserver: AnyObserver<UpdateStatus>
     let status: Observable<UpdateStatus>
 
+    private let downloadProgressObserver: AnyObserver<UpdateDownloadProgress?>
+    let downloadProgress: Observable<UpdateDownloadProgress?>
+
     private let errorObserver: AnyObserver<UpdateError>
     let error: Observable<UpdateError>
 
@@ -216,6 +256,9 @@ class AutoUpdater: AutoUpdating {
         self.releaseState = ReleaseState()
 
         (status, statusObserver) = BehaviorSubject.pipe(value: .initial)
+        let (rawDownloadProgress, downloadProgressObserver) = BehaviorSubject<UpdateDownloadProgress?>.pipe(value: nil)
+        self.downloadProgress = rawDownloadProgress.distinctUntilChanged()
+        self.downloadProgressObserver = downloadProgressObserver
         (error, errorObserver) = PublishSubject.pipe()
 
         notificationTap = notificationProvider.notificationTap.map(NotificationAction.from)
@@ -284,13 +327,17 @@ class AutoUpdater: AutoUpdating {
     // Async callers can wait for permission, installation and cleanup to finish.
     func downloadAndInstallAsync() async {
         guard updatesEnabled, updateState.begin(.install) else { return }
-        defer { updateState.end() }
+        defer {
+            downloadProgressObserver.onNext(nil)
+            updateState.end()
+        }
 
         guard let release = releaseState.get() else {
             errorObserver.onNext(.install("Missing release"))
             return
         }
 
+        downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .connecting))
         statusObserver.onNext(.downloading(release.name))
 
         let archiveURL: URL
@@ -300,6 +347,7 @@ class AutoUpdater: AutoUpdating {
                 expectedSHA256: release.expectedSHA256
             )
         } catch {
+            downloadProgressObserver.onNext(nil)
             errorObserver.onNext(.download(error.localizedDescription))
             statusObserver.onNext(.initial)
             return
@@ -308,6 +356,7 @@ class AutoUpdater: AutoUpdating {
         do {
             try await install(version: release.name, archiveUrl: archiveURL)
         } catch {
+            downloadProgressObserver.onNext(nil)
             SentrySDK.capture(error: error)
             errorObserver.onNext(.install(error.localizedDescription))
             statusObserver.onNext(.initial)
@@ -317,7 +366,23 @@ class AutoUpdater: AutoUpdating {
     /// Once a download returns, the archive is owned by the updater and must be
     /// removed if verification fails; transport errors leave it to URLSession.
     private func verifiedArchive(from url: URL, expectedSHA256: String) async throws -> URL {
-        let archiveURL = try await networkProvider.download(from: url)
+        let progressGate = DownloadProgressCoalescer()
+        let progressObserver = downloadProgressObserver
+
+        let archiveURL = try await networkProvider.download(from: url) { progress in
+            guard let emitted = progressGate.accept(progress) else { return }
+            progressObserver.onNext(emitted)
+        }
+
+        let finalBytes = progressGate.latestBytes
+        downloadProgressObserver.onNext(
+            UpdateDownloadProgress(
+                phase: .verifying,
+                bytesWritten: finalBytes.written,
+                totalBytesExpected: finalBytes.total
+            )
+        )
+
         do {
             guard try FileProvider.sha256Hex(of: archiveURL) == expectedSHA256 else {
                 throw .unexpected("Release archive checksum mismatch")
@@ -506,6 +571,7 @@ class AutoUpdater: AutoUpdating {
             // A successful relaunch can exit the process before this method returns.
             defer { try? fileProvider.removeItem(at: archiveUrl) }
             installed = try await withSecurityScope(for: containerUrl) { secureUrl in
+                downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .installing))
                 let appUrl = secureUrl.withAppComponent()
                 try fileProvider.installUpdate(at: appUrl, archive: archiveUrl, version: version)
             }
@@ -513,6 +579,7 @@ class AutoUpdater: AutoUpdating {
 
         // if there's no error, the user just cancelled
         guard installed else {
+            downloadProgressObserver.onNext(nil)
             statusObserver.onNext(.newVersion(version))
             return
         }
@@ -580,6 +647,52 @@ class AutoUpdater: AutoUpdating {
         }
 
         return url
+    }
+}
+
+private final class DownloadProgressCoalescer: @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var lastEmittedFraction: Double?
+    private var lastEmittedBytes: Int64 = -1
+    private var lastBytesWritten: Int64 = 0
+    private var lastTotalExpected: Int64?
+
+    var latestBytes: (written: Int64, total: Int64?) {
+        lock.withLock { (lastBytesWritten, lastTotalExpected) }
+    }
+
+    func accept(_ progress: DownloadProgress) -> UpdateDownloadProgress? {
+        lock.withLock {
+            lastBytesWritten = max(lastBytesWritten, progress.bytesWritten)
+            if let total = progress.totalBytesExpected, total > 0 {
+                lastTotalExpected = total
+            }
+
+            let candidate = UpdateDownloadProgress(
+                phase: .downloading,
+                bytesWritten: lastBytesWritten,
+                totalBytesExpected: lastTotalExpected
+            )
+
+            if let fraction = candidate.fractionCompleted {
+                let isComplete = fraction >= 1
+                let significantDelta = lastEmittedFraction.map { abs(fraction - $0) >= 0.005 } ?? true
+                guard isComplete || significantDelta || lastEmittedBytes < 0 else {
+                    return nil
+                }
+                lastEmittedFraction = fraction
+                lastEmittedBytes = lastBytesWritten
+                return candidate
+            }
+
+            // Indeterminate total size: emit first byte chunk and every >= 64 KB.
+            guard lastEmittedBytes < 0 || (lastBytesWritten - lastEmittedBytes) >= 65_536 else {
+                return nil
+            }
+            lastEmittedBytes = lastBytesWritten
+            return candidate
+        }
     }
 }
 

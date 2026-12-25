@@ -27,10 +27,12 @@ private final class SettingsDocumentView: NSView {
 private final class SidebarTabButton: CursorButton {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
+    private let trailingAccessory: NSView?
     private var isActive = false
     private var isHovered = false
 
-    init(tab: SettingsTab, target: AnyObject?, action: Selector?) {
+    init(tab: SettingsTab, trailingAccessory: NSView? = nil, target: AnyObject?, action: Selector?) {
+        self.trailingAccessory = trailingAccessory
         super.init(cursor: .pointingHand)
         self.tag = tab.rawValue
         self.target = target
@@ -50,7 +52,11 @@ private final class SidebarTabButton: CursorButton {
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
 
-        let content = NSStackView(views: [iconView, titleLabel, .spacer])
+        var rowViews: [NSView] = [iconView, titleLabel, .spacer]
+        if let trailingAccessory {
+            rowViews.append(trailingAccessory)
+        }
+        let content = NSStackView(views: rowViews)
             .with(spacing: 8)
             .with(alignment: .centerY)
         addSubview(content)
@@ -109,7 +115,9 @@ final class SettingsViewController: NSViewController {
     private let additionalRevealWindows: () -> [NSWindow]
     private let onOpenWorkspaceGuide: () -> Void
     private let keyboard = Keyboard()
+    private let disposeBag = DisposeBag()
     private let sidebar = NSStackView(.vertical)
+    private let aboutUpdateIndicator = UpdateSidebarIndicatorView()
     private let heading = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
     private let document = SettingsDocumentView()
@@ -217,12 +225,31 @@ final class SettingsViewController: NSViewController {
                 sidebar.addArrangedSubview(spacer)
                 spacer.width(equalTo: 1)
             }
-            let button = SidebarTabButton(tab: tab, target: self, action: #selector(choose(_:)))
+            let button = SidebarTabButton(
+                tab: tab,
+                trailingAccessory: tab == .about ? aboutUpdateIndicator : nil,
+                target: self,
+                action: #selector(choose(_:))
+            )
             button.height(equalTo: 36)
             sidebar.addArrangedSubview(button)
             button.width(equalTo: sidebar, constant: -20)
             buttons[tab] = button
         }
+
+        Observable
+            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress)
+            .map(UpdatePresentationState.make(status:progress:))
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] state in
+                guard let self else { return }
+                self.aboutUpdateIndicator.update(
+                    state: state,
+                    animated: MarginMotion.canAnimate(in: self.aboutUpdateIndicator)
+                )
+            }
+            .disposed(by: disposeBag)
 
         heading.font = .systemFont(ofSize: 23, weight: .bold)
         view.addSubview(heading)

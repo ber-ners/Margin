@@ -698,6 +698,7 @@ class MainViewController: NSViewController {
                     mainViewModel.openSettingsObserver.onNext(tab)
 
                 case .installUpdate:
+                    mainViewModel.openSettingsObserver.onNext(.about)
                     autoUpdater.downloadAndInstall()
 
                 case .openReleasePage:

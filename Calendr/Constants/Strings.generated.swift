@@ -66,6 +66,10 @@ internal enum Strings {
     internal static let checkAutomatically = Strings.tr("Localizable", "auto_update.check_automatically", fallback: "Automatically check for updates")
     /// Check for updates
     internal static let checkForUpdates = Strings.tr("Localizable", "auto_update.check_for_updates", fallback: "Check for updates")
+    /// Contacting release channel…
+    internal static let checkingChannel = Strings.tr("Localizable", "auto_update.checking_channel", fallback: "Contacting release channel…")
+    /// Starting download…
+    internal static let connecting = Strings.tr("Localizable", "auto_update.connecting", fallback: "Starting download…")
     /// Downloading version %@
     internal static func downloading(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.downloading", String(describing: p1), fallback: "Downloading version %@")
@@ -74,14 +78,24 @@ internal enum Strings {
     internal static let fetchingReleases = Strings.tr("Localizable", "auto_update.fetching_releases", fallback: "Fetching releases")
     /// Install
     internal static let install = Strings.tr("Localizable", "auto_update.install", fallback: "Install")
+    /// Installing update
+    internal static let installing = Strings.tr("Localizable", "auto_update.installing", fallback: "Installing update")
+    /// Replacing Margin and relaunching…
+    internal static let installingDetail = Strings.tr("Localizable", "auto_update.installing_detail", fallback: "Replacing Margin and relaunching…")
     /// New version available: %@
     internal static func newVersion(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.new_version", String(describing: p1), fallback: "New version available: %@")
     }
+    /// Ready to download and verify
+    internal static let readyToInstall = Strings.tr("Localizable", "auto_update.ready_to_install", fallback: "Ready to download and verify")
     /// Updated to version %@
     internal static func updatedTo(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.updated_to", String(describing: p1), fallback: "Updated to version %@")
     }
+    /// Verifying package
+    internal static let verifying = Strings.tr("Localizable", "auto_update.verifying", fallback: "Verifying package")
+    /// Checking SHA-256 signature…
+    internal static let verifyingDetail = Strings.tr("Localizable", "auto_update.verifying_detail", fallback: "Checking SHA-256 signature…")
     internal enum Failed {
       /// Failed to check for update
       internal static let check = Strings.tr("Localizable", "auto_update.failed.check", fallback: "Failed to check for update")

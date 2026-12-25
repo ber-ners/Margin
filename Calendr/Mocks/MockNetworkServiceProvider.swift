@@ -13,6 +13,7 @@ class MockNetworkServiceProvider: NetworkServiceProviding {
 
     var m_dataHandler: ((URL) async throws -> Data)?
     var m_downloadHandler: ((URL) async throws -> URL)?
+    var m_downloadProgressHandler: ((URL, @escaping @Sendable (DownloadProgress) -> Void) async throws -> URL)?
 
     func data(from url: URL) async throws -> Data {
         guard let handler = m_dataHandler else {
@@ -26,6 +27,16 @@ class MockNetworkServiceProvider: NetworkServiceProviding {
             throw UnexpectedError(message: "download not mocked")
         }
         return try await handler(url)
+    }
+
+    func download(
+        from url: URL,
+        progress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws -> URL {
+        if let progressHandler = m_downloadProgressHandler {
+            return try await progressHandler(url, progress)
+        }
+        return try await download(from: url)
     }
 }
 
