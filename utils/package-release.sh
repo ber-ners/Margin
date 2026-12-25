@@ -60,6 +60,8 @@ if [[ -n "$identity" ]]; then
     <true/>
     <key>com.apple.security.network.server</key>
     <true/>
+    <key>com.apple.security.personal-information.calendars</key>
+    <true/>
 </dict>
 </plist>
 PLIST
