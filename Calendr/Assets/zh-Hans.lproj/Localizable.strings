@@ -22,10 +22,24 @@
 "auto_update.updated_to" = "升级版本到 %@";
 "auto_update.downloading" = "下载版本 %@";
 "auto_update.connecting" = "正在建立下载连接…";
+"auto_update.eta_remaining" = "约剩 %@";
 "auto_update.verifying" = "正在校验安装包";
 "auto_update.verifying_detail" = "正在验证 SHA-256 校验和…";
 "auto_update.installing" = "正在安装更新";
 "auto_update.installing_detail" = "正在替换 Margin 并准备重启…";
+"auto_update.download_update" = "下载更新";
+"auto_update.retry_download" = "重试下载";
+"auto_update.cancel_download" = "取消下载";
+"auto_update.skip_version" = "跳过此版本";
+"auto_update.whats_new" = "更新内容";
+"auto_update.view_release_page" = "发布页 ↗";
+"auto_update.download_in_browser" = "在浏览器中下载 ↗";
+"auto_update.ready_to_restart" = "已就绪：%@";
+"auto_update.ready_to_restart_detail" = "已下载并校验完成，重启 Margin 即可生效";
+"auto_update.ready_to_restart_focus_safe" = "已下载并校验完成，当前专注计时会自动保存";
+"auto_update.restart_and_update" = "重启并更新";
+"auto_update.menu_update_available" = "发现新版本 (%@)…";
+"auto_update.menu_restart_to_update" = "重启以更新 (%@)…";
 "auto_update.install" = "安装";
 "auto_update.replace.message" = "请确认应用程序的位置，以便获得权限来替换。";
 "auto_update.replace.error" = "请勿更改安装目录。";
@@ -35,6 +49,11 @@
 "auto_update.failed.check" = "检查更新失败";
 "auto_update.failed.download" = "下载更新失败";
 "auto_update.failed.install" = "安装更新失败";
+"auto_update.failed.offline" = "当前无网络连接，请检查网络后重试。";
+"auto_update.failed.timed_out" = "连接超时，请重试或改用浏览器下载。";
+"auto_update.failed.unreachable" = "无法连接到 GitHub，请检查网络或代理设置。";
+"auto_update.failed.rate_limited" = "GitHub API 请求次数已达上限，请稍后重试。";
+"auto_update.failed.insufficient_space" = "磁盘可用空间不足，无法解压并安装更新。";
 
 "attachments.open.message" = "Margin 需要权限才能访问您的附件";
 "attachments.open.authorize" = "授权以访问附件";

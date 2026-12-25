@@ -35,7 +35,15 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let weekendToggleButton = ToolbarCircleButton(cursor: .pointingHand)
     private let modeSegmentContainer = NSView()
     private var modeButtons: [CursorButton] = []
+    enum UpdateBadgeStyle: Equatable {
+        case none
+        case available
+        case ready
+    }
+
     private let settingsButton = ToolbarCircleButton(cursor: .pointingHand)
+    private let settingsUpdateBadge = NSView()
+    private var settingsUpdateBadgeStyle: UpdateBadgeStyle = .none
 
     var onSearch: (() -> Void)?
     private let searchCapsule = SearchCapsuleView()
@@ -229,6 +237,19 @@ final class WorkspaceCalendarViewController: NSViewController {
             accessibilityLabel: Strings.Settings.title,
             action: #selector(handleOpenSettings)
         )
+        settingsUpdateBadge.wantsLayer = true
+        settingsUpdateBadge.layer?.cornerRadius = 3.5
+        settingsUpdateBadge.layer?.borderWidth = 1.5
+        settingsUpdateBadge.isHidden = true
+        settingsUpdateBadge.translatesAutoresizingMaskIntoConstraints = false
+        settingsUpdateBadge.setAccessibilityIdentifier("workspace.settingsUpdateBadge")
+        settingsButton.addSubview(settingsUpdateBadge)
+        NSLayoutConstraint.activate([
+            settingsUpdateBadge.widthAnchor.constraint(equalToConstant: 7),
+            settingsUpdateBadge.heightAnchor.constraint(equalToConstant: 7),
+            settingsUpdateBadge.topAnchor.constraint(equalTo: settingsButton.topAnchor, constant: 4),
+            settingsUpdateBadge.trailingAnchor.constraint(equalTo: settingsButton.trailingAnchor, constant: -4)
+        ])
 
         searchCapsule.onQueryChanged = { [weak self] query in
             self?.viewModel.searchQuery.onNext(query)
@@ -542,6 +563,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         stylePillButton(weekendToggleButton, isDark: isDark)
         styleCircleIconButton(schedulingButton, isDark: isDark, active: isAnalyticsActive)
         styleCircleIconButton(settingsButton, isDark: isDark)
+        styleSettingsUpdateBadge(isDark: isDark)
         searchCapsule.applyTheme(isDark: isDark)
 
         modeSegmentContainer.layer?.backgroundColor = MarginTheme.segmentedBackground(isDark: isDark).cgColor
@@ -927,6 +949,26 @@ final class WorkspaceCalendarViewController: NSViewController {
         isAnalyticsActive = active
         styleCircleIconButton(schedulingButton, isDark: MarginTheme.isDark(view.effectiveAppearance),
                               active: active, animated: animated)
+    }
+
+    func setUpdateBadge(style: UpdateBadgeStyle, tooltip: String? = nil) {
+        settingsUpdateBadgeStyle = style
+        settingsUpdateBadge.isHidden = (style == .none)
+        settingsButton.toolTip = tooltip ?? "\(Strings.Settings.title) (⌘,)"
+        styleSettingsUpdateBadge(isDark: MarginTheme.isDark(view.effectiveAppearance))
+    }
+
+    private func styleSettingsUpdateBadge(isDark: Bool) {
+        guard settingsUpdateBadgeStyle != .none else { return }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let fill: NSColor = switch settingsUpdateBadgeStyle {
+            case .none: .clear
+            case .available: .controlAccentColor
+            case .ready: MarginTheme.pomodoroGreen
+            }
+            settingsUpdateBadge.layer?.backgroundColor = fill.cgColor
+            settingsUpdateBadge.layer?.borderColor = MarginTheme.canvasBackground(isDark: isDark).cgColor
+        }
     }
 
     func setCalendarOpacity(_ opacity: CGFloat) {

@@ -13,12 +13,14 @@ import QuartzCore
 enum UpdatePresentationState: Equatable {
     case idle
     case checking
-    case available(version: String)
-    case downloading(version: String, progress: UpdateDownloadProgress)
+    case available(version: String, details: UpdateReleaseDetails?)
+    case downloading(version: String, progress: UpdateDownloadProgress, details: UpdateReleaseDetails?)
+    case readyToInstall(version: String, details: UpdateReleaseDetails?)
 
     static func make(
         status: UpdateStatus,
-        progress: UpdateDownloadProgress?
+        progress: UpdateDownloadProgress?,
+        details: UpdateReleaseDetails? = nil
     ) -> UpdatePresentationState {
         switch status {
         case .initial:
@@ -26,17 +28,42 @@ enum UpdatePresentationState: Equatable {
         case .fetching:
             return .checking
         case .newVersion(let version):
-            return .available(version: version)
+            return .available(version: version, details: details)
         case .downloading(let version):
             return .downloading(
                 version: version,
-                progress: progress ?? UpdateDownloadProgress(phase: .connecting)
+                progress: progress ?? UpdateDownloadProgress(phase: .connecting),
+                details: details
             )
+        case .readyToInstall(let version):
+            return .readyToInstall(version: version, details: details)
         }
     }
 
     var isVisible: Bool {
         self != .idle
+    }
+
+    var details: UpdateReleaseDetails? {
+        switch self {
+        case .idle, .checking:
+            return nil
+        case .available(_, let details),
+             .downloading(_, _, let details),
+             .readyToInstall(_, let details):
+            return details
+        }
+    }
+
+    var version: String? {
+        switch self {
+        case .idle, .checking:
+            return nil
+        case .available(let version, _),
+             .downloading(let version, _, _),
+             .readyToInstall(let version, _):
+            return version
+        }
     }
 }
 
@@ -50,11 +77,20 @@ enum UpdateByteFormatter {
             guard progress.bytesWritten > 0 else {
                 return Strings.AutoUpdate.connecting
             }
+            var segments: [String] = []
             let written = format(bytes: progress.bytesWritten)
             if let total = progress.totalBytesExpected, total > 0 {
-                return "\(written) / \(format(bytes: total))"
+                segments.append("\(written) / \(format(bytes: total))")
+            } else {
+                segments.append(written)
             }
-            return written
+            if let rate = progress.bytesPerSecond, rate >= 1024 {
+                segments.append("\(format(bytes: Int64(rate.rounded())))/s")
+            }
+            if let eta = progress.estimatedSecondsRemaining, eta >= 1, eta < 3600 {
+                segments.append(formatRemaining(seconds: eta))
+            }
+            return segments.joined(separator: " · ")
         case .verifying:
             return Strings.AutoUpdate.verifyingDetail
         case .installing:
@@ -70,13 +106,142 @@ enum UpdateByteFormatter {
         formatter.isAdaptive = true
         return formatter.string(fromByteCount: max(0, bytes))
     }
+
+    static func formatRemaining(seconds: TimeInterval) -> String {
+        let rounded = max(1, Int(seconds.rounded()))
+        let formatted: String
+        if rounded < 60 {
+            formatted = "\(rounded)s"
+        } else {
+            let mins = rounded / 60
+            let secs = rounded % 60
+            formatted = secs > 0 ? "\(mins)m \(secs)s" : "\(mins)m"
+        }
+        return Strings.AutoUpdate.etaRemaining(formatted)
+    }
+}
+
+enum UpdateReleaseNotesFormatter {
+
+    /// Converts GitHub Release Markdown into a clean native `NSAttributedString`
+    /// without WebView, preserving headings, bullets, and inline styling.
+    static func attributedString(from markdown: String, isDark: Bool) -> NSAttributedString {
+        let primary = MarginTheme.primaryText(isDark: isDark)
+        let secondary = MarginTheme.secondaryText(isDark: isDark)
+        let headingFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        let bodyFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        let codeFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+
+        let result = NSMutableAttributedString()
+        let rawLines = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+
+        var previousWasEmpty = true
+
+        for rawLine in rawLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                previousWasEmpty = true
+                continue
+            }
+
+            if result.length > 0 {
+                result.append(NSAttributedString(string: "\n"))
+            }
+
+            if trimmed.hasPrefix("#") {
+                let headingText = trimmed.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.paragraphSpacingBefore = result.length > 0 ? (previousWasEmpty ? 6 : 4) : 0
+                paragraph.paragraphSpacing = 2
+                let line = NSAttributedString(
+                    string: headingText,
+                    attributes: [
+                        .font: headingFont,
+                        .foregroundColor: primary,
+                        .paragraphStyle: paragraph
+                    ]
+                )
+                result.append(line)
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                let itemText = String(trimmed.dropFirst(2))
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.headIndent = 12
+                paragraph.firstLineHeadIndent = 0
+                paragraph.paragraphSpacing = 2.5
+                let bullet = NSAttributedString(
+                    string: "•  ",
+                    attributes: [
+                        .font: bodyFont,
+                        .foregroundColor: secondary,
+                        .paragraphStyle: paragraph
+                    ]
+                )
+                result.append(bullet)
+                result.append(inlineMarkdown(itemText, font: bodyFont, codeFont: codeFont, color: secondary, paragraph: paragraph))
+            } else {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.paragraphSpacing = 2.5
+                result.append(inlineMarkdown(trimmed, font: bodyFont, codeFont: codeFont, color: secondary, paragraph: paragraph))
+            }
+
+            previousWasEmpty = false
+        }
+
+        return result
+    }
+
+    private static func inlineMarkdown(
+        _ text: String,
+        font: NSFont,
+        codeFont: NSFont,
+        color: NSColor,
+        paragraph: NSParagraphStyle
+    ) -> NSAttributedString {
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: paragraph
+        ]
+        guard let parsed = try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) else {
+            return NSAttributedString(string: text, attributes: baseAttributes)
+        }
+
+        let mutable = NSMutableAttributedString(string: String(parsed.characters), attributes: baseAttributes)
+        var offset = 0
+        for run in parsed.runs {
+            let runText = String(parsed[run.range].characters)
+            let length = (runText as NSString).length
+            let nsRange = NSRange(location: offset, length: length)
+            offset += length
+
+            if let intent = run.inlinePresentationIntent {
+                if intent.contains(.code) {
+                    mutable.addAttribute(.font, value: codeFont, range: nsRange)
+                } else if intent.contains(.stronglyEmphasized) {
+                    mutable.addAttribute(.font, value: NSFont.systemFont(ofSize: font.pointSize, weight: .semibold), range: nsRange)
+                }
+            }
+        }
+        return mutable
+    }
 }
 
 // MARK: - Update Progress Banner
 
 /// Nested status card displayed inside the About Updates card while checking,
-/// advertising a ready release, downloading, verifying, or installing.
+/// advertising a ready release, downloading, verifying, ready to relaunch, or installing.
 final class UpdateProgressBannerView: AppearanceObservingView {
+
+    var onCancelDownload: (() -> Void)?
+    var onSkipVersion: (() -> Void)?
+    var onOpenReleasePage: ((URL) -> Void)?
+    var onHeightChanged: (() -> Void)?
 
     private let reduceMotionProvider: () -> Bool
     private let rimGradient = CAGradientLayer()
@@ -85,13 +250,32 @@ final class UpdateProgressBannerView: AppearanceObservingView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let percentLabel = NSTextField(labelWithString: "")
+    private let cancelButton = CursorButton(cursor: .pointingHand)
     private let trackView: UpdateProgressTrackView
+
+    private let errorContainer = NSView()
+    private let errorIcon = NSImageView()
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    private let manualDownloadButton = CursorButton(cursor: .pointingHand)
+
+    private let footerDivider = NSView()
+    private let footerRow = NSStackView(.horizontal)
+    private let releaseNotesToggleButton = CursorButton(cursor: .pointingHand)
+    private let releasePageButton = CursorButton(cursor: .pointingHand)
+    private let skipVersionButton = CursorButton(cursor: .pointingHand)
+
+    private let notesScrollView = NSScrollView()
+    private let notesTextView = NSTextView()
+    private var notesHeightConstraint: NSLayoutConstraint?
+
     private let contentStack = NSStackView(.vertical)
 
     private let runner: MotionRunner
     private var displayedFraction: Double = 0
     private var targetFraction: Double = 0
     private var accessibilityObserver: NSObjectProtocol?
+    private var isReleaseNotesExpanded = false
+    private var isFocusSessionActive = false
 
     private(set) var presentationState: UpdatePresentationState = .idle
 
@@ -156,13 +340,29 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         percentLabel.isHidden = true
         percentLabel.setAccessibilityIdentifier("about.updateProgress.percent")
 
+        cancelButton.isBordered = false
+        cancelButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: Strings.AccessRequired.cancel)?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
+        cancelButton.toolTip = Strings.AutoUpdate.cancelDownload
+        cancelButton.setAccessibilityLabel(Strings.AutoUpdate.cancelDownload)
+        cancelButton.setAccessibilityIdentifier("about.updateProgress.cancelButton")
+        cancelButton.target = self
+        cancelButton.action = #selector(handleCancelDownload)
+        cancelButton.size(equalTo: 20)
+        cancelButton.isHidden = true
+
         let textStack = NSStackView(views: [titleLabel, detailLabel])
             .with(orientation: .vertical)
             .with(alignment: .leading)
             .with(spacing: 2)
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let headerRow = NSStackView(views: [emblemView, textStack, .spacer, percentLabel])
+        let trailingControls = NSStackView(views: [percentLabel, cancelButton])
+            .with(orientation: .horizontal)
+            .with(alignment: .centerY)
+            .with(spacing: 6)
+
+        let headerRow = NSStackView(views: [emblemView, textStack, .spacer, trailingControls])
             .with(orientation: .horizontal)
             .with(alignment: .centerY)
             .with(spacing: 12)
@@ -171,15 +371,121 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         trackView.isHidden = true
         trackView.setAccessibilityIdentifier("about.updateProgress.track")
 
+        // Inline download error bar with manual browser fallback
+        errorContainer.wantsLayer = true
+        errorContainer.layer?.cornerRadius = 7
+        errorContainer.layer?.borderWidth = 1
+        errorContainer.isHidden = true
+        errorContainer.setAccessibilityIdentifier("about.updateProgress.errorBar")
+
+        errorIcon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold))
+        errorIcon.size(equalTo: 14)
+
+        errorLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        errorLabel.lineBreakMode = .byWordWrapping
+        errorLabel.preferredMaxLayoutWidth = 0
+        errorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        errorLabel.setAccessibilityIdentifier("about.updateProgress.errorLabel")
+
+        configureLinkButton(
+            manualDownloadButton,
+            title: Strings.AutoUpdate.downloadInBrowser,
+            action: #selector(handleOpenReleasePage),
+            identifier: "about.updateProgress.manualDownloadButton"
+        )
+
+        let errorRow = NSStackView(views: [errorIcon, errorLabel, .spacer, manualDownloadButton])
+            .with(orientation: .horizontal)
+            .with(alignment: .centerY)
+            .with(spacing: 8)
+        errorContainer.addSubview(errorRow)
+        errorRow.edges(equalTo: errorContainer, margins: .init(horizontal: 10, vertical: 7))
+
+        // Footer actions (What's New toggle, Release Page link, Skip This Version)
+        footerDivider.wantsLayer = true
+        footerDivider.height(equalTo: 1)
+        footerDivider.isHidden = true
+
+        configureLinkButton(
+            releaseNotesToggleButton,
+            title: Strings.AutoUpdate.whatsNew,
+            action: #selector(handleToggleReleaseNotes),
+            identifier: "about.updateProgress.releaseNotesToggle"
+        )
+        releaseNotesToggleButton.imagePosition = .imageLeading
+        updateReleaseNotesChevron()
+
+        configureLinkButton(
+            releasePageButton,
+            title: Strings.AutoUpdate.viewReleasePage,
+            action: #selector(handleOpenReleasePage),
+            identifier: "about.updateProgress.releasePageButton"
+        )
+
+        configureLinkButton(
+            skipVersionButton,
+            title: Strings.AutoUpdate.skipVersion,
+            action: #selector(handleSkipVersion),
+            identifier: "about.updateProgress.skipButton"
+        )
+
+        footerRow.alignment = .centerY
+        footerRow.spacing = 12
+        footerRow.addArrangedSubview(releaseNotesToggleButton)
+        footerRow.addArrangedSubview(releasePageButton)
+        footerRow.addArrangedSubview(.spacer)
+        footerRow.addArrangedSubview(skipVersionButton)
+        footerRow.isHidden = true
+
+        // Native Markdown Release Notes box (zero WebView)
+        notesScrollView.wantsLayer = true
+        notesScrollView.layer?.cornerRadius = 7
+        notesScrollView.layer?.borderWidth = 1
+        notesScrollView.drawsBackground = false
+        notesScrollView.hasVerticalScroller = true
+        notesScrollView.hasHorizontalScroller = false
+        notesScrollView.autohidesScrollers = true
+        notesScrollView.scrollerStyle = .overlay
+        notesScrollView.borderType = .noBorder
+        notesScrollView.isHidden = true
+        notesScrollView.setAccessibilityIdentifier("about.updateProgress.releaseNotesScroll")
+
+        notesTextView.isEditable = false
+        notesTextView.isSelectable = true
+        notesTextView.drawsBackground = false
+        notesTextView.textContainerInset = NSSize(width: 10, height: 8)
+        notesTextView.isVerticallyResizable = true
+        notesTextView.isHorizontallyResizable = false
+        notesTextView.autoresizingMask = [.width]
+        notesTextView.textContainer?.widthTracksTextView = true
+        notesTextView.setAccessibilityIdentifier("about.updateProgress.releaseNotesText")
+        notesScrollView.documentView = notesTextView
+
+        let notesHeight = notesScrollView.heightAnchor.constraint(equalToConstant: 120)
+        notesHeight.isActive = true
+        notesHeightConstraint = notesHeight
+
         contentStack.alignment = .leading
         contentStack.spacing = 10
-        contentStack.addArrangedSubview(headerRow)
-        contentStack.addArrangedSubview(trackView)
-        headerRow.width(equalTo: contentStack)
-        trackView.width(equalTo: contentStack)
+        for row in [headerRow, trackView, errorContainer, footerDivider, footerRow, notesScrollView] as [NSView] {
+            contentStack.addArrangedSubview(row)
+            row.width(equalTo: contentStack)
+        }
 
         addSubview(contentStack)
         contentStack.edges(equalTo: self, margins: .init(horizontal: 14, vertical: 12))
+    }
+
+    private func configureLinkButton(_ button: CursorButton, title: String, action: Selector, identifier: String) {
+        button.isBordered = false
+        button.title = title
+        button.font = .systemFont(ofSize: 11, weight: .medium)
+        button.target = self
+        button.action = action
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setAccessibilityIdentifier(identifier)
     }
 
     private func observeReduceMotion() {
@@ -227,9 +533,23 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         refreshAnimationActivity()
     }
 
+    func setFocusSessionActive(_ active: Bool) {
+        guard isFocusSessionActive != active else { return }
+        isFocusSessionActive = active
+        if case .readyToInstall = presentationState {
+            update(state: presentationState, animated: false)
+        }
+    }
+
     func update(state: UpdatePresentationState, animated: Bool = true) {
         let previousState = presentationState
+        let previousVersion = previousState.version
         presentationState = state
+
+        if state.version != previousVersion || !state.isVisible {
+            isReleaseNotesExpanded = false
+            updateReleaseNotesChevron()
+        }
 
         switch state {
         case .idle:
@@ -238,7 +558,12 @@ final class UpdateProgressBannerView: AppearanceObservingView {
             targetFraction = 0
             percentLabel.stringValue = ""
             percentLabel.isHidden = true
+            cancelButton.isHidden = true
             trackView.isHidden = true
+            errorContainer.isHidden = true
+            footerDivider.isHidden = true
+            footerRow.isHidden = true
+            notesScrollView.isHidden = true
             trackView.update(mode: .idle, animated: false)
             emblemView.update(state: .idle, animated: false)
 
@@ -249,22 +574,34 @@ final class UpdateProgressBannerView: AppearanceObservingView {
             titleLabel.stringValue = Strings.AutoUpdate.fetchingReleases
             detailLabel.stringValue = Strings.AutoUpdate.checkingChannel
             percentLabel.isHidden = true
+            cancelButton.isHidden = true
             trackView.isHidden = false
+            errorContainer.isHidden = true
+            footerDivider.isHidden = true
+            footerRow.isHidden = true
+            notesScrollView.isHidden = true
             trackView.update(mode: .indeterminate, animated: animated)
             emblemView.update(state: .checking, animated: animated)
 
-        case .available(let version):
+        case .available(let version, let details):
             runner.cancel("percent")
             displayedFraction = 0
             targetFraction = 0
             titleLabel.stringValue = Strings.AutoUpdate.newVersion(version)
-            detailLabel.stringValue = Strings.AutoUpdate.readyToInstall
+            if let size = details?.assetSize, size > 0 {
+                detailLabel.stringValue = "\(Strings.AutoUpdate.readyToInstall) · \(UpdateByteFormatter.format(bytes: size))"
+            } else {
+                detailLabel.stringValue = Strings.AutoUpdate.readyToInstall
+            }
             percentLabel.isHidden = true
+            cancelButton.isHidden = true
             trackView.isHidden = true
             trackView.update(mode: .idle, animated: false)
-            emblemView.update(state: .available(version: version), animated: animated && previousState != state)
+            emblemView.update(state: state, animated: animated && previousState != state)
+            configureInlineError(details?.lastDownloadError)
+            configureFooter(details: details, showSkip: true)
 
-        case .downloading(let version, let progress):
+        case .downloading(let version, let progress, let details):
             switch progress.phase {
             case .connecting, .downloading:
                 titleLabel.stringValue = Strings.AutoUpdate.downloading(version)
@@ -275,6 +612,9 @@ final class UpdateProgressBannerView: AppearanceObservingView {
             }
             detailLabel.stringValue = UpdateByteFormatter.detailText(for: progress)
             trackView.isHidden = false
+            cancelButton.isHidden = (progress.phase == .verifying || progress.phase == .installing)
+            errorContainer.isHidden = true
+            configureFooter(details: details, showSkip: false)
 
             if let fraction = progress.fractionCompleted {
                 let isCompletePhase = progress.phase == .verifying || progress.phase == .installing
@@ -293,8 +633,28 @@ final class UpdateProgressBannerView: AppearanceObservingView {
             }
 
             emblemView.update(state: state, animated: animated)
+
+        case .readyToInstall(let version, let details):
+            runner.cancel("percent")
+            displayedFraction = 1
+            targetFraction = 1
+            titleLabel.stringValue = Strings.AutoUpdate.readyToRestart(version)
+            if isFocusSessionActive {
+                detailLabel.stringValue = Strings.AutoUpdate.readyToRestartFocusSafe
+            } else {
+                detailLabel.stringValue = Strings.AutoUpdate.readyToRestartDetail
+            }
+            percentLabel.isHidden = false
+            percentLabel.stringValue = "100%"
+            cancelButton.isHidden = true
+            trackView.isHidden = false
+            trackView.update(mode: .ready, animated: animated)
+            emblemView.update(state: state, animated: animated && previousState != state)
+            errorContainer.isHidden = true
+            configureFooter(details: details, showSkip: true)
         }
 
+        refreshReleaseNotesContent()
         applyAppearance()
         refreshAnimationActivity()
     }
@@ -306,7 +666,94 @@ final class UpdateProgressBannerView: AppearanceObservingView {
     var renderedTitleText: String { titleLabel.stringValue }
     var renderedDetailText: String { detailLabel.stringValue }
     var renderedPercentText: String { percentLabel.isHidden ? "" : percentLabel.stringValue }
+    var renderedErrorText: String { errorContainer.isHidden ? "" : errorLabel.stringValue }
     var isTrackHidden: Bool { trackView.isHidden }
+    var isCancelVisible: Bool { !cancelButton.isHidden }
+    var isSkipVisible: Bool { !footerRow.isHidden && !skipVersionButton.isHidden }
+    var isReleaseNotesToggleVisible: Bool { !footerRow.isHidden && !releaseNotesToggleButton.isHidden }
+    var isReleaseNotesVisible: Bool { !notesScrollView.isHidden }
+
+    func toggleReleaseNotesForTesting() {
+        handleToggleReleaseNotes()
+    }
+
+    private func configureInlineError(_ message: String?) {
+        if let message, !message.isEmpty {
+            errorLabel.stringValue = message
+            errorContainer.isHidden = false
+        } else {
+            errorLabel.stringValue = ""
+            errorContainer.isHidden = true
+        }
+    }
+
+    private func configureFooter(details: UpdateReleaseDetails?, showSkip: Bool) {
+        let hasNotes = !(details?.releaseNotes?.isEmpty ?? true)
+        let hasPage = details?.releasePageURL != nil
+
+        releaseNotesToggleButton.isHidden = !hasNotes
+        releasePageButton.isHidden = !hasPage
+        skipVersionButton.isHidden = !showSkip
+
+        let showFooter = hasNotes || hasPage || showSkip
+        footerDivider.isHidden = !showFooter
+        footerRow.isHidden = !showFooter
+
+        if !hasNotes {
+            isReleaseNotesExpanded = false
+            updateReleaseNotesChevron()
+        }
+        notesScrollView.isHidden = !(hasNotes && isReleaseNotesExpanded)
+    }
+
+    private func refreshReleaseNotesContent() {
+        guard let markdown = presentationState.details?.releaseNotes, !markdown.isEmpty else {
+            notesTextView.textStorage?.setAttributedString(NSAttributedString())
+            notesScrollView.isHidden = true
+            return
+        }
+        let isDark = MarginTheme.isDark(effectiveAppearance)
+        let attributed = UpdateReleaseNotesFormatter.attributedString(from: markdown, isDark: isDark)
+        notesTextView.textStorage?.setAttributedString(attributed)
+        notesScrollView.isHidden = !isReleaseNotesExpanded
+
+        // Fit compact release notes snugly without wasting empty scroll space.
+        if let layoutManager = notesTextView.layoutManager, let container = notesTextView.textContainer {
+            let width = max(240, bounds.width - 48)
+            container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+            layoutManager.ensureLayout(for: container)
+            let usedHeight = ceil(layoutManager.usedRect(for: container).height) + 18
+            notesHeightConstraint?.constant = min(132, max(54, usedHeight))
+        }
+    }
+
+    private func updateReleaseNotesChevron() {
+        let symbol = isReleaseNotesExpanded ? "chevron.down" : "chevron.right"
+        releaseNotesToggleButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold))
+    }
+
+    @objc private func handleCancelDownload() {
+        onCancelDownload?()
+    }
+
+    @objc private func handleSkipVersion() {
+        onSkipVersion?()
+    }
+
+    @objc private func handleOpenReleasePage() {
+        guard let url = presentationState.details?.releasePageURL else { return }
+        onOpenReleasePage?(url)
+    }
+
+    @objc private func handleToggleReleaseNotes() {
+        guard presentationState.details?.releaseNotes != nil else { return }
+        isReleaseNotesExpanded.toggle()
+        updateReleaseNotesChevron()
+        refreshReleaseNotesContent()
+        invalidateIntrinsicContentSize()
+        onHeightChanged?()
+    }
 
     private var canAnimateLocally: Bool {
         guard let window, window.isVisible, window.alphaValue > 0.01 else { return false }
@@ -358,22 +805,55 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         rimGradient.startPoint = isFlipped ? CGPoint(x: 0.5, y: 0.0) : CGPoint(x: 0.5, y: 1.0)
         rimGradient.endPoint = isFlipped ? CGPoint(x: 0.5, y: 1.0) : CGPoint(x: 0.5, y: 0.0)
         rimGradient.colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor]
+
+        errorContainer.layer?.backgroundColor = MarginTheme.warningOrange.withAlphaComponent(isDark ? 0.13 : 0.11).cgColor
+        errorContainer.layer?.borderColor = MarginTheme.warningOrange.withAlphaComponent(isDark ? 0.34 : 0.28).cgColor
+        footerDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).withAlphaComponent(isDark ? 0.12 : 0.09).cgColor
+        notesScrollView.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.04 : 0.025).cgColor
+        notesScrollView.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         CATransaction.commit()
 
         titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
         detailLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
+        errorIcon.contentTintColor = MarginTheme.warningOrange
+        errorLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+        cancelButton.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+
+        let secondaryText = MarginTheme.secondaryText(isDark: isDark)
+        styleLinkButton(releaseNotesToggleButton, color: MarginTheme.primaryText(isDark: isDark))
+        styleLinkButton(skipVersionButton, color: secondaryText)
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if case .downloading(_, let progress) = presentationState,
-               progress.phase == .verifying || progress.phase == .installing {
+            let accent = resolvedAccentColor(isDark: isDark)
+            styleLinkButton(releasePageButton, color: accent)
+            styleLinkButton(manualDownloadButton, color: accent)
+
+            switch presentationState {
+            case .readyToInstall:
                 percentLabel.textColor = MarginTheme.pomodoroGreen
-            } else {
-                percentLabel.textColor = resolvedAccentColor(isDark: isDark)
+            case .downloading(_, let progress, _) where progress.phase == .verifying || progress.phase == .installing:
+                percentLabel.textColor = MarginTheme.pomodoroGreen
+            default:
+                percentLabel.textColor = accent
             }
         }
 
+        if isReleaseNotesExpanded {
+            refreshReleaseNotesContent()
+        }
         emblemView.refreshAppearance()
         trackView.refreshAppearance()
+    }
+
+    private func styleLinkButton(_ button: NSButton, color: NSColor) {
+        button.contentTintColor = color
+        button.attributedTitle = NSAttributedString(
+            string: button.title,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: color
+            ]
+        )
     }
 }
 
@@ -547,7 +1027,7 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
                 playAvailableNudge()
             }
 
-        case .downloading(_, let progress):
+        case .downloading(_, let progress, _):
             switch progress.phase {
             case .connecting:
                 previousProgress = nil
@@ -574,6 +1054,14 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
             case .installing:
                 setSymbol("arrow.triangle.2.circlepath")
                 setRingMode(orbitVisible: false, progressValue: 1, animated: canAnimate)
+            }
+
+        case .readyToInstall:
+            let changedSymbol = currentSymbolName != "checkmark"
+            setSymbol("checkmark")
+            setRingMode(orbitVisible: false, progressValue: 1, animated: canAnimate)
+            if canAnimate, changedSymbol {
+                playSymbolPop()
             }
         }
 
@@ -605,11 +1093,14 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
     }
 
     private func activeAccentColor(isDark: Bool) -> NSColor {
-        if case .downloading(_, let progress) = state,
-           progress.phase == .verifying || progress.phase == .installing {
+        switch state {
+        case .readyToInstall:
             return MarginTheme.pomodoroGreen
+        case .downloading(_, let progress, _) where progress.phase == .verifying || progress.phase == .installing:
+            return MarginTheme.pomodoroGreen
+        default:
+            return resolvedAccentColor(isDark: isDark)
         }
-        return resolvedAccentColor(isDark: isDark)
     }
 
     private func setSymbol(_ name: String?) {
@@ -667,13 +1158,13 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
         let symbolLoop: SymbolLoopMode
 
         switch state {
-        case .idle, .available:
+        case .idle, .available, .readyToInstall:
             needsOrbit = false
             symbolLoop = .none
         case .checking:
             needsOrbit = true
             symbolLoop = .pulse
-        case .downloading(_, let progress):
+        case .downloading(_, let progress, _):
             switch progress.phase {
             case .connecting:
                 needsOrbit = true
@@ -778,7 +1269,7 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
 
     private func playSymbolPop() {
         guard let layer = symbolContainer.layer else { return }
-        let size = symbolContainer.bounds.size
+        let size = symbolContainer.bounds.isEmpty ? CGSize(width: 20, height: 20) : symbolContainer.bounds.size
         let anchor = layer.anchorPoint
         let pop = CAKeyframeAnimation(keyPath: "transform")
         pop.values = [0.84, 1.06, 1.0].map { scale in
@@ -831,8 +1322,8 @@ final class UpdateStatusEmblemView: AppearanceObservingView {
 // MARK: - Precision Progress Track
 
 /// 5pt rounded pill track supporting indeterminate comet sweep, determinate
-/// GPU-animated fill with internal traveling specular sheen, and calm mint
-/// completion state for verification/installation.
+/// GPU-animated fill with internal traveling specular sheen, active mint
+/// verification/install state, and static zero-CPU ready state.
 final class UpdateProgressTrackView: AppearanceObservingView {
 
     enum Mode: Equatable {
@@ -840,6 +1331,7 @@ final class UpdateProgressTrackView: AppearanceObservingView {
         case indeterminate
         case determinate(Double)
         case completing
+        case ready
     }
 
     private let reduceMotionProvider: () -> Bool
@@ -954,17 +1446,14 @@ final class UpdateProgressTrackView: AppearanceObservingView {
         let targetWidth = bounds.width * CGFloat(targetFraction)
 
         switch mode {
-        case .idle:
-            previousFraction = nil
-            setAccessibilityValue(nil)
-        case .indeterminate:
+        case .idle, .indeterminate:
             previousFraction = nil
             setAccessibilityValue(nil)
         case .determinate(let value):
             let clamped = min(max(value, 0), 1)
             previousFraction = clamped
             setAccessibilityValue(clamped)
-        case .completing:
+        case .completing, .ready:
             previousFraction = 1
             setAccessibilityValue(1.0)
         }
@@ -990,7 +1479,7 @@ final class UpdateProgressTrackView: AppearanceObservingView {
                 cometLayer.opacity = 1
             }
 
-        case .determinate, .completing:
+        case .determinate, .completing, .ready:
             cometLayer.opacity = 0
             staticIndeterminateLayer.opacity = 0
             fillContainerLayer.opacity = targetFraction > 0 ? 1 : 0
@@ -1023,7 +1512,7 @@ final class UpdateProgressTrackView: AppearanceObservingView {
     func refreshAppearance() {
         let isDark = MarginTheme.isDark(effectiveAppearance)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let accent = (mode == .completing)
+            let accent = (mode == .completing || mode == .ready)
                 ? MarginTheme.pomodoroGreen
                 : resolvedAccentColor(isDark: isDark)
 
@@ -1060,7 +1549,7 @@ final class UpdateProgressTrackView: AppearanceObservingView {
             return 0
         case .determinate(let value):
             return min(max(value, 0), 1)
-        case .completing:
+        case .completing, .ready:
             return 1
         }
     }
@@ -1082,10 +1571,13 @@ final class UpdateProgressTrackView: AppearanceObservingView {
         }
 
         switch mode {
-        case .idle:
+        case .idle, .ready:
             cometLayer.removeAnimation(forKey: "indeterminateSweep")
             shimmerLayer.removeAnimation(forKey: "fillShimmer")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             shimmerLayer.opacity = 0
+            CATransaction.commit()
 
         case .indeterminate:
             shimmerLayer.removeAnimation(forKey: "fillShimmer")
@@ -1153,8 +1645,8 @@ final class UpdateProgressTrackView: AppearanceObservingView {
 // MARK: - Settings Sidebar Mini Indicator
 
 /// Compact 14x14 live status indicator mounted on the About tab in the Settings
-/// sidebar: accent dot when an update is ready, miniature animated progress ring
-/// while checking/downloading/verifying.
+/// sidebar: accent dot when an update is ready, mint dot when downloaded and
+/// ready to relaunch, miniature animated progress ring while active.
 final class UpdateSidebarIndicatorView: AppearanceObservingView {
 
     private static let size: CGFloat = 14
@@ -1316,7 +1808,7 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
             progressLayer.strokeEnd = 0
             progressLayer.removeAnimation(forKey: "strokeEnd")
 
-        case .available:
+        case .available, .readyToInstall:
             previousProgress = nil
             dotHaloLayer.opacity = 1
             dotLayer.opacity = 1
@@ -1334,7 +1826,7 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
             progressLayer.opacity = 0
             progressLayer.removeAnimation(forKey: "strokeEnd")
 
-        case .downloading(_, let progress):
+        case .downloading(_, let progress, _):
             dotHaloLayer.opacity = 0
             dotLayer.opacity = 0
             trackLayer.opacity = 1
@@ -1373,10 +1865,12 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
         let isDark = MarginTheme.isDark(effectiveAppearance)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let accent: NSColor
-            if case .downloading(_, let progress) = state,
-               progress.phase == .verifying || progress.phase == .installing {
+            switch state {
+            case .readyToInstall:
                 accent = MarginTheme.pomodoroGreen
-            } else {
+            case .downloading(_, let progress, _) where progress.phase == .verifying || progress.phase == .installing:
+                accent = MarginTheme.pomodoroGreen
+            default:
                 accent = resolvedAccentColor(isDark: isDark)
             }
 
@@ -1401,9 +1895,9 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
         switch state {
         case .checking:
             needsOrbit = true
-        case .downloading(_, let progress):
+        case .downloading(_, let progress, _):
             needsOrbit = progress.fractionCompleted == nil
-        case .idle, .available:
+        case .idle, .available, .readyToInstall:
             needsOrbit = false
         }
 

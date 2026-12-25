@@ -22,10 +22,24 @@
 "auto_update.updated_to" = "已更新至版本 %@";
 "auto_update.downloading" = "正在下載版本 %@";
 "auto_update.connecting" = "正在建立下載連線…";
+"auto_update.eta_remaining" = "約剩 %@";
 "auto_update.verifying" = "正在驗證安裝包";
 "auto_update.verifying_detail" = "正在驗證 SHA-256 校驗和…";
 "auto_update.installing" = "正在安裝更新";
 "auto_update.installing_detail" = "正在替換 Margin 並準備重新啟動…";
+"auto_update.download_update" = "下載更新";
+"auto_update.retry_download" = "重試下載";
+"auto_update.cancel_download" = "取消下載";
+"auto_update.skip_version" = "略過此版本";
+"auto_update.whats_new" = "更新內容";
+"auto_update.view_release_page" = "發布頁面 ↗";
+"auto_update.download_in_browser" = "在瀏覽器中下載 ↗";
+"auto_update.ready_to_restart" = "已就緒：%@";
+"auto_update.ready_to_restart_detail" = "已下載並驗證完成，重新啟動 Margin 即可套用";
+"auto_update.ready_to_restart_focus_safe" = "已下載並驗證完成，目前的專注計時會自動保存";
+"auto_update.restart_and_update" = "重新啟動並更新";
+"auto_update.menu_update_available" = "有新版本可用 (%@)…";
+"auto_update.menu_restart_to_update" = "重新啟動以更新 (%@)…";
 "auto_update.install" = "安裝";
 "auto_update.replace.message" = "確認應用程式位置以便我們有權限替換它";
 //"auto_update.replace.error" = "You must not change the installation directory";
@@ -35,6 +49,11 @@
 //"auto_update.failed.check" = "Failed to check for update";
 //"auto_update.failed.download" = "Failed to download update";
 //"auto_update.failed.install" = "Failed to install update";
+"auto_update.failed.offline" = "目前沒有網路連線，請檢查網路後重試。";
+"auto_update.failed.timed_out" = "連線逾時，請重試或改用瀏覽器下載。";
+"auto_update.failed.unreachable" = "無法連線至 GitHub，請檢查網路或代理設定。";
+"auto_update.failed.rate_limited" = "GitHub API 請求次數已達上限，請稍後再試。";
+"auto_update.failed.insufficient_space" = "磁碟可用空間不足，無法解壓縮並安裝更新。";
 
 "attachments.open.message" = "需要取得您附件的存取權限";
 "attachments.open.authorize" = "授權以存取附件";

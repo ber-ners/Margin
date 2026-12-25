@@ -36,6 +36,11 @@ enum BuildConfig {
     static let launcherPlistName: String =
         (info("MARGINLauncherPlistName") as? String) ?? "io.github.ber-ners.Margin.launcher.plist"
     static let autoUpdatesEnabled: Bool = (info("MARGINAutoUpdatesEnabled") as? Bool) ?? !isDebug
+    static let updateSigningPublicKey: String? = {
+        guard let value = info("MARGINUpdateEd25519PublicKey") as? String else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }()
 
     /// The single data root for every local store. Debug and Release resolve to
     /// different directories so neither build reads, migrates or deletes the

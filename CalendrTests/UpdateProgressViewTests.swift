@@ -15,26 +15,45 @@ struct UpdateProgressViewTests {
     @Test func presentationState_mapsStatusAndProgress() {
         #expect(UpdatePresentationState.make(status: .initial, progress: nil) == .idle)
         #expect(UpdatePresentationState.make(status: .fetching, progress: nil) == .checking)
-        #expect(UpdatePresentationState.make(status: .newVersion("v0.5.0"), progress: nil) == .available(version: "v0.5.0"))
+        #expect(
+            UpdatePresentationState.make(status: .newVersion("v0.5.0"), progress: nil)
+                == .available(version: "v0.5.0", details: nil)
+        )
 
         let fallbackDownloading = UpdatePresentationState.make(status: .downloading("v0.5.0"), progress: nil)
-        #expect(fallbackDownloading == .downloading(version: "v0.5.0", progress: UpdateDownloadProgress(phase: .connecting)))
+        #expect(
+            fallbackDownloading
+                == .downloading(version: "v0.5.0", progress: UpdateDownloadProgress(phase: .connecting), details: nil)
+        )
 
         let progress = UpdateDownloadProgress(phase: .downloading, bytesWritten: 512, totalBytesExpected: 1024)
         #expect(
             UpdatePresentationState.make(status: .downloading("v0.5.0"), progress: progress)
-                == .downloading(version: "v0.5.0", progress: progress)
+                == .downloading(version: "v0.5.0", progress: progress, details: nil)
+        )
+
+        #expect(
+            UpdatePresentationState.make(status: .readyToInstall("v0.5.0"), progress: nil)
+                == .readyToInstall(version: "v0.5.0", details: nil)
         )
     }
 
-    @Test func byteFormatter_formatsAllPhases() {
+    @Test func byteFormatter_formatsAllPhasesAndSpeedETA() {
         #expect(UpdateByteFormatter.detailText(for: UpdateDownloadProgress(phase: .connecting)) == Strings.AutoUpdate.connecting)
         #expect(UpdateByteFormatter.detailText(for: UpdateDownloadProgress(phase: .downloading, bytesWritten: 0, totalBytesExpected: 1024)) == Strings.AutoUpdate.connecting)
 
         let knownTotal = UpdateByteFormatter.detailText(
-            for: UpdateDownloadProgress(phase: .downloading, bytesWritten: 1_500_000, totalBytesExpected: 3_000_000)
+            for: UpdateDownloadProgress(
+                phase: .downloading,
+                bytesWritten: 1_500_000,
+                totalBytesExpected: 3_000_000,
+                bytesPerSecond: 500_000,
+                estimatedSecondsRemaining: 3
+            )
         )
         #expect(knownTotal.contains("/"))
+        #expect(knownTotal.contains("/s"))
+        #expect(knownTotal.contains("3s"))
 
         let unknownTotal = UpdateByteFormatter.detailText(
             for: UpdateDownloadProgress(phase: .downloading, bytesWritten: 1_500_000, totalBytesExpected: nil)
@@ -44,6 +63,18 @@ struct UpdateProgressViewTests {
 
         #expect(UpdateByteFormatter.detailText(for: UpdateDownloadProgress(phase: .verifying)) == Strings.AutoUpdate.verifyingDetail)
         #expect(UpdateByteFormatter.detailText(for: UpdateDownloadProgress(phase: .installing)) == Strings.AutoUpdate.installingDetail)
+    }
+
+    @Test func releaseNotesFormatter_parsesHeadingsBulletsAndInlineMarkdown() {
+        let markdown = """
+        ## Added
+        - Support **bold** and `code` in notes
+        - Keep animations native
+        """
+        let rendered = UpdateReleaseNotesFormatter.attributedString(from: markdown, isDark: true)
+        #expect(rendered.string.contains("Added"))
+        #expect(rendered.string.contains("•  Support bold and code in notes"))
+        #expect(!rendered.string.contains("**"))
     }
 
     @Test func bannerView_updatesTextAndAnimationsAcrossLifecycle() {
@@ -59,16 +90,33 @@ struct UpdateProgressViewTests {
         #expect(!banner.isTrackHidden)
         #expect(banner.hasActiveLoopAnimations)
 
-        banner.update(state: .available(version: "v0.5.0"), animated: false)
+        let details = UpdateReleaseDetails(
+            version: "v0.5.0",
+            releaseNotes: "## Added\n- Faster updates",
+            releasePageURL: URL(string: "https://github.com/ber-ners/Margin/releases/tag/margin-v0.5.0")!,
+            publishedAt: nil,
+            assetSize: 10_000_000,
+            lastDownloadError: Strings.AutoUpdate.Failed.timedOut
+        )
+
+        banner.update(state: .available(version: "v0.5.0", details: details), animated: false)
         #expect(banner.renderedTitleText == Strings.AutoUpdate.newVersion("v0.5.0"))
-        #expect(banner.renderedDetailText == Strings.AutoUpdate.readyToInstall)
+        #expect(banner.renderedDetailText.contains(Strings.AutoUpdate.readyToInstall))
+        #expect(banner.renderedErrorText == Strings.AutoUpdate.Failed.timedOut)
         #expect(banner.isTrackHidden)
+        #expect(banner.isSkipVisible)
+        #expect(banner.isReleaseNotesToggleVisible)
+        #expect(!banner.isReleaseNotesVisible)
         #expect(!banner.hasActiveLoopAnimations)
+
+        banner.toggleReleaseNotesForTesting()
+        #expect(banner.isReleaseNotesVisible)
 
         banner.update(
             state: .downloading(
                 version: "v0.5.0",
-                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 5_000_000, totalBytesExpected: 10_000_000)
+                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 5_000_000, totalBytesExpected: 10_000_000),
+                details: details.withDownloadError(nil)
             ),
             animated: false
         )
@@ -76,28 +124,54 @@ struct UpdateProgressViewTests {
         #expect(banner.renderedTitleText == Strings.AutoUpdate.downloading("v0.5.0"))
         #expect(banner.renderedPercentText == "50%")
         #expect(!banner.isTrackHidden)
+        #expect(banner.isCancelVisible)
+        #expect(banner.renderedErrorText.isEmpty)
         #expect(banner.hasActiveLoopAnimations)
 
         banner.update(
             state: .downloading(
                 version: "v0.5.0",
-                progress: UpdateDownloadProgress(phase: .verifying, bytesWritten: 10_000_000, totalBytesExpected: 10_000_000)
+                progress: UpdateDownloadProgress(phase: .verifying, bytesWritten: 10_000_000, totalBytesExpected: 10_000_000),
+                details: details.withDownloadError(nil)
             ),
             animated: false
         )
         #expect(banner.renderedTitleText == Strings.AutoUpdate.verifying)
         #expect(banner.renderedPercentText == "100%")
+        #expect(!banner.isCancelVisible)
         #expect(banner.hasActiveLoopAnimations)
 
         banner.update(
             state: .downloading(
                 version: "v0.5.0",
-                progress: UpdateDownloadProgress(phase: .installing)
+                progress: UpdateDownloadProgress(phase: .installing),
+                details: details.withDownloadError(nil)
             ),
             animated: false
         )
         #expect(banner.renderedTitleText == Strings.AutoUpdate.installing)
         #expect(banner.renderedPercentText == "100%")
+        #expect(banner.hasActiveLoopAnimations)
+
+        banner.setFocusSessionActive(true)
+        banner.update(
+            state: .readyToInstall(version: "v0.5.0", details: details.withDownloadError(nil)),
+            animated: false
+        )
+        #expect(banner.renderedTitleText == Strings.AutoUpdate.readyToRestart("v0.5.0"))
+        #expect(banner.renderedDetailText == Strings.AutoUpdate.readyToRestartFocusSafe)
+        #expect(banner.renderedPercentText == "100%")
+        #expect(!banner.isTrackHidden)
+        #expect(!banner.hasActiveLoopAnimations)
+
+        banner.update(
+            state: .downloading(
+                version: "v0.5.0",
+                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 5_000_000, totalBytesExpected: 10_000_000),
+                details: details.withDownloadError(nil)
+            ),
+            animated: false
+        )
         #expect(banner.hasActiveLoopAnimations)
 
         banner.isHidden = true
@@ -122,7 +196,8 @@ struct UpdateProgressViewTests {
         banner.update(
             state: .downloading(
                 version: "v0.5.0",
-                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 2_500_000, totalBytesExpected: 10_000_000)
+                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 2_500_000, totalBytesExpected: 10_000_000),
+                details: nil
             ),
             animated: true
         )
@@ -139,7 +214,7 @@ struct UpdateProgressViewTests {
         #expect(indicator.isHidden)
         #expect(!indicator.hasActiveLoopAnimation)
 
-        indicator.update(state: .available(version: "v0.5.0"), animated: false)
+        indicator.update(state: .available(version: "v0.5.0", details: nil), animated: false)
         #expect(!indicator.isHidden)
         #expect(!indicator.hasActiveLoopAnimation)
 
@@ -150,10 +225,15 @@ struct UpdateProgressViewTests {
         indicator.update(
             state: .downloading(
                 version: "v0.5.0",
-                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 500, totalBytesExpected: 1000)
+                progress: UpdateDownloadProgress(phase: .downloading, bytesWritten: 500, totalBytesExpected: 1000),
+                details: nil
             ),
             animated: false
         )
+        #expect(!indicator.isHidden)
+        #expect(!indicator.hasActiveLoopAnimation)
+
+        indicator.update(state: .readyToInstall(version: "v0.5.0", details: nil), animated: false)
         #expect(!indicator.isHidden)
         #expect(!indicator.hasActiveLoopAnimation)
 
@@ -191,6 +271,47 @@ struct UpdateProgressViewTests {
         #expect(events.last?.bytesWritten == Int64(payload.count))
         #expect(events.last?.totalBytesExpected == Int64(payload.count))
         #expect(events.last?.fractionCompleted == 1.0)
+    }
+
+    @Test func networkServiceProvider_handlesETag304AndRateLimit403() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ConditionalHTTPURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            ConditionalHTTPURLProtocol.reset()
+        }
+
+        let provider = NetworkServiceProvider(session: session)
+        let url = URL(string: "https://margin.test/releases/latest")!
+
+        ConditionalHTTPURLProtocol.setResponse(
+            statusCode: 200,
+            headers: ["ETag": "\"abc-123\""],
+            body: Data("{\"ok\":true}".utf8)
+        )
+        let first = try await provider.data(from: url, ifNoneMatch: nil)
+        #expect(first == .modified(Data("{\"ok\":true}".utf8), etag: "\"abc-123\""))
+
+        ConditionalHTTPURLProtocol.setResponse(statusCode: 304, headers: [:], body: Data())
+        let second = try await provider.data(from: url, ifNoneMatch: "\"abc-123\"")
+        #expect(second == .notModified)
+        #expect(ConditionalHTTPURLProtocol.lastIfNoneMatch() == "\"abc-123\"")
+
+        ConditionalHTTPURLProtocol.setResponse(
+            statusCode: 403,
+            headers: ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000000"],
+            body: Data()
+        )
+        do {
+            _ = try await provider.data(from: url, ifNoneMatch: nil)
+            Issue.record("Expected rateLimited error")
+        } catch let error as NetworkServiceError {
+            guard case .rateLimited = error else {
+                Issue.record("Unexpected NetworkServiceError: \(error)")
+                return
+            }
+        }
     }
 
     // MARK: - Helpers
@@ -268,6 +389,55 @@ private final class ChunkedDownloadURLProtocol: URLProtocol, @unchecked Sendable
             let end = min(offset + step, data.count)
             client?.urlProtocol(self, didLoad: data[offset..<end])
             offset = end
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class ConditionalHTTPURLProtocol: URLProtocol, @unchecked Sendable {
+
+    private static let lock = NSLock()
+    private static var statusCode = 200
+    private static var headers: [String: String] = [:]
+    private static var body = Data()
+    private static var capturedIfNoneMatch: String?
+
+    static func setResponse(statusCode: Int, headers: [String: String], body: Data) {
+        lock.withLock {
+            self.statusCode = statusCode
+            self.headers = headers
+            self.body = body
+        }
+    }
+
+    static func lastIfNoneMatch() -> String? {
+        lock.withLock { capturedIfNoneMatch }
+    }
+
+    static func reset() {
+        lock.withLock {
+            statusCode = 200
+            headers = [:]
+            body = Data()
+            capturedIfNoneMatch = nil
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let (code, hdrs, data) = Self.lock.withLock {
+            Self.capturedIfNoneMatch = request.value(forHTTPHeaderField: "If-None-Match")
+            return (Self.statusCode, Self.headers, Self.body)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: hdrs)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !data.isEmpty {
+            client?.urlProtocol(self, didLoad: data)
         }
         client?.urlProtocolDidFinishLoading(self)
     }

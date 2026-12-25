@@ -128,6 +128,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         set { splitViewController.onAnalyticsVisibilityChanged = newValue }
     }
 
+    func setUpdateBadge(style: WorkspaceCalendarViewController.UpdateBadgeStyle, tooltip: String? = nil) {
+        splitViewController.calendarViewController.setUpdateBadge(style: style, tooltip: tooltip)
+    }
+
     func showOrFocus() {
         guard let window else { return }
         if window.isMiniaturized {

@@ -15,6 +15,7 @@ enum UpdateStatus: Equatable {
     case fetching
     case newVersion(String)
     case downloading(String)
+    case readyToInstall(String)
 }
 
 struct UpdateDownloadProgress: Equatable, Sendable {
@@ -29,14 +30,32 @@ struct UpdateDownloadProgress: Equatable, Sendable {
     let phase: Phase
     let bytesWritten: Int64
     let totalBytesExpected: Int64?
+    let bytesPerSecond: Double?
+    let estimatedSecondsRemaining: TimeInterval?
 
-    init(phase: Phase, bytesWritten: Int64 = 0, totalBytesExpected: Int64? = nil) {
+    init(
+        phase: Phase,
+        bytesWritten: Int64 = 0,
+        totalBytesExpected: Int64? = nil,
+        bytesPerSecond: Double? = nil,
+        estimatedSecondsRemaining: TimeInterval? = nil
+    ) {
         self.phase = phase
         self.bytesWritten = max(0, bytesWritten)
         if let totalBytesExpected, totalBytesExpected > 0 {
             self.totalBytesExpected = totalBytesExpected
         } else {
             self.totalBytesExpected = nil
+        }
+        if let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond > 0 {
+            self.bytesPerSecond = bytesPerSecond
+        } else {
+            self.bytesPerSecond = nil
+        }
+        if let estimatedSecondsRemaining, estimatedSecondsRemaining.isFinite, estimatedSecondsRemaining >= 0 {
+            self.estimatedSecondsRemaining = estimatedSecondsRemaining
+        } else {
+            self.estimatedSecondsRemaining = nil
         }
     }
 
@@ -50,6 +69,26 @@ struct UpdateDownloadProgress: Equatable, Sendable {
         case .verifying, .installing:
             return 1
         }
+    }
+}
+
+struct UpdateReleaseDetails: Equatable, Sendable {
+    let version: String
+    let releaseNotes: String?
+    let releasePageURL: URL
+    let publishedAt: Date?
+    let assetSize: Int64?
+    let lastDownloadError: String?
+
+    func withDownloadError(_ message: String?) -> UpdateReleaseDetails {
+        UpdateReleaseDetails(
+            version: version,
+            releaseNotes: releaseNotes,
+            releasePageURL: releasePageURL,
+            publishedAt: publishedAt,
+            assetSize: assetSize,
+            lastDownloadError: message
+        )
     }
 }
 
@@ -95,6 +134,7 @@ protocol AutoUpdating {
 
     var status: Observable<UpdateStatus> { get }
     var downloadProgress: Observable<UpdateDownloadProgress?> { get }
+    var releaseDetails: Observable<UpdateReleaseDetails?> { get }
     var error: Observable<UpdateError> { get }
     var notificationTap: Observable<NotificationAction> { get }
 
@@ -102,6 +142,10 @@ protocol AutoUpdating {
     @MainActor func stop()
     @MainActor func checkRelease(userInitiated: Bool)
     @MainActor func downloadAndInstall()
+    @MainActor func downloadUpdate()
+    @MainActor func installReadyUpdate()
+    @MainActor func cancelDownload()
+    @MainActor func skipCurrentVersion()
 }
 
 private class AutoUpdaterSaveModalFactory: SaveModalFactory {
@@ -122,6 +166,7 @@ private class AutoUpdaterSaveModalFactory: SaveModalFactory {
 private final class AutoUpdaterState: @unchecked Sendable {
     enum Work {
         case check
+        case download
         case install
     }
 
@@ -144,6 +189,10 @@ private final class AutoUpdaterState: @unchecked Sendable {
 }
 
 class AutoUpdater: AutoUpdating {
+
+    private static let backgroundCheckIntervalSeconds = 12 * 60 * 60
+    private static let minimumFreeDiskBytes: Int64 = 120 * 1024 * 1024
+    private static let fallbackReleasePageURL = URL(string: "https://github.com/ber-ners/Margin/releases/latest")!
 
     enum NotificationAction {
 
@@ -183,15 +232,24 @@ class AutoUpdater: AutoUpdating {
     }
 
     private struct Release: Sendable {
+        let tag: String
+        let version: String
         let name: String
         let downloadURL: URL
         let expectedSHA256: String
+        let details: UpdateReleaseDetails
+    }
+
+    private struct StagedArchive: Sendable {
+        let release: Release
+        let archiveURL: URL
     }
 
     private enum ReleaseMetadata: String {
         case MARKETING_VERSION
         case MACOSX_DEPLOYMENT_TARGET
         case ARCHIVE_SHA256
+        case ARCHIVE_SIGNATURE
     }
 
     let notificationTap: Observable<NotificationAction>
@@ -201,6 +259,9 @@ class AutoUpdater: AutoUpdating {
 
     private let downloadProgressObserver: AnyObserver<UpdateDownloadProgress?>
     let downloadProgress: Observable<UpdateDownloadProgress?>
+
+    private let releaseDetailsObserver: AnyObserver<UpdateReleaseDetails?>
+    let releaseDetails: Observable<UpdateReleaseDetails?>
 
     private let errorObserver: AnyObserver<UpdateError>
     let error: Observable<UpdateError>
@@ -213,6 +274,7 @@ class AutoUpdater: AutoUpdating {
     private let saveModalFactory: SaveModalFactory
     private let bundleInfo: BundleInfo
     private let updatesEnabled: Bool
+    private let ed25519PublicKey: String?
 
     private let updateState: AutoUpdaterState
     private let releaseState: ReleaseState
@@ -220,17 +282,79 @@ class AutoUpdater: AutoUpdating {
     private final class ReleaseState: @unchecked Sendable {
         private let lock = NSLock()
         private var release: Release?
+        private var stagedArchive: StagedArchive?
+        private var resumeDataByVersion: [String: Data] = [:]
 
-        func set(_ release: Release?) {
+        func set(_ release: Release?) -> URL? {
             lock.lock()
+            defer { lock.unlock() }
+            let staleArchive: URL?
+            if stagedArchive?.release.name != release?.name {
+                staleArchive = stagedArchive?.archiveURL
+                stagedArchive = nil
+            } else {
+                staleArchive = nil
+            }
+            if release == nil {
+                resumeDataByVersion.removeAll()
+            } else if let name = release?.name {
+                resumeDataByVersion = resumeDataByVersion.filter { $0.key == name }
+            }
             self.release = release
-            lock.unlock()
+            return staleArchive
         }
 
         func get() -> Release? {
-            lock.lock()
-            defer { lock.unlock() }
-            return release
+            lock.withLock { release }
+        }
+
+        func setStagedArchive(_ archive: StagedArchive?) -> URL? {
+            lock.withLock {
+                let previous = stagedArchive?.archiveURL
+                stagedArchive = archive
+                if let archive {
+                    resumeDataByVersion.removeValue(forKey: archive.release.name)
+                }
+                return previous == archive?.archiveURL ? nil : previous
+            }
+        }
+
+        func getStagedArchive() -> StagedArchive? {
+            lock.withLock { stagedArchive }
+        }
+
+        func clearStagedArchive() -> URL? {
+            lock.withLock {
+                let url = stagedArchive?.archiveURL
+                stagedArchive = nil
+                return url
+            }
+        }
+
+        func setResumeData(_ data: Data?, for version: String) {
+            lock.withLock {
+                if let data, !data.isEmpty {
+                    resumeDataByVersion[version] = data
+                } else {
+                    resumeDataByVersion.removeValue(forKey: version)
+                }
+            }
+        }
+
+        func takeResumeData(for version: String) -> Data? {
+            lock.withLock {
+                resumeDataByVersion.removeValue(forKey: version)
+            }
+        }
+
+        func clearAll() -> URL? {
+            lock.withLock {
+                let url = stagedArchive?.archiveURL
+                release = nil
+                stagedArchive = nil
+                resumeDataByVersion.removeAll()
+                return url
+            }
         }
     }
 
@@ -242,7 +366,8 @@ class AutoUpdater: AutoUpdating {
         fileProvider: FileProviding,
         bundleInfo: BundleInfo,
         updatesEnabled: Bool = BuildConfig.autoUpdatesEnabled,
-        saveModalFactory: SaveModalFactory = AutoUpdaterSaveModalFactory()
+        saveModalFactory: SaveModalFactory = AutoUpdaterSaveModalFactory(),
+        ed25519PublicKey: String? = BuildConfig.updateSigningPublicKey
     ) {
         self.launchServices = launchServices
         self.localStorage = localStorage
@@ -252,6 +377,7 @@ class AutoUpdater: AutoUpdating {
         self.saveModalFactory = saveModalFactory
         self.bundleInfo = bundleInfo
         self.updatesEnabled = updatesEnabled
+        self.ed25519PublicKey = ed25519PublicKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.updateState = AutoUpdaterState()
         self.releaseState = ReleaseState()
 
@@ -259,6 +385,11 @@ class AutoUpdater: AutoUpdating {
         let (rawDownloadProgress, downloadProgressObserver) = BehaviorSubject<UpdateDownloadProgress?>.pipe(value: nil)
         self.downloadProgress = rawDownloadProgress.distinctUntilChanged()
         self.downloadProgressObserver = downloadProgressObserver
+
+        let (rawReleaseDetails, releaseDetailsObserver) = BehaviorSubject<UpdateReleaseDetails?>.pipe(value: nil)
+        self.releaseDetails = rawReleaseDetails.distinctUntilChanged()
+        self.releaseDetailsObserver = releaseDetailsObserver
+
         (error, errorObserver) = PublishSubject.pipe()
 
         notificationTap = notificationProvider.notificationTap.map(NotificationAction.from)
@@ -267,9 +398,14 @@ class AutoUpdater: AutoUpdating {
     }
 
     private var autoCheck: Task<Void, Error>?
+    private var activeDownloadTask: Task<Void, Never>?
 
     deinit {
         autoCheck?.cancel()
+        activeDownloadTask?.cancel()
+        if let leftover = releaseState.clearAll() {
+            try? fileProvider.removeItem(at: leftover)
+        }
     }
 
     @MainActor
@@ -281,7 +417,7 @@ class AutoUpdater: AutoUpdating {
         autoCheck = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 await self?.checkRelease(userInitiated: false)
-                try await Task.sleep(for: .seconds(3 * 60 * 60))
+                try await Task.sleep(for: .seconds(Self.backgroundCheckIntervalSeconds))
             }
         }
     }
@@ -304,13 +440,16 @@ class AutoUpdater: AutoUpdating {
         guard updatesEnabled, updateState.begin(.check) else { return }
         defer { updateState.end() }
         // A notification may still refer to a withdrawn or superseded release.
-        releaseState.set(nil)
+        if let stale = releaseState.set(nil) {
+            try? fileProvider.removeItem(at: stale)
+        }
+        releaseDetailsObserver.onNext(nil)
 
         do {
             try await checkReleaseImpl(userInitiated: userInitiated)
         } catch {
             if userInitiated {
-                errorObserver.onNext(.check(.error(error.localizedDescription)))
+                errorObserver.onNext(.check(.error(Self.userFacingErrorMessage(for: error))))
             }
             statusObserver.onNext(.initial)
         }
@@ -319,9 +458,49 @@ class AutoUpdater: AutoUpdating {
     @MainActor
     func downloadAndInstall() {
         guard updatesEnabled else { return }
-        Task { [weak self] in
+        activeDownloadTask?.cancel()
+        activeDownloadTask = Task { [weak self] in
             await self?.downloadAndInstallAsync()
         }
+    }
+
+    @MainActor
+    func downloadUpdate() {
+        guard updatesEnabled else { return }
+        activeDownloadTask?.cancel()
+        activeDownloadTask = Task { [weak self] in
+            await self?.downloadUpdateAsync()
+        }
+    }
+
+    @MainActor
+    func installReadyUpdate() {
+        guard updatesEnabled else { return }
+        Task { [weak self] in
+            await self?.installReadyUpdateAsync()
+        }
+    }
+
+    @MainActor
+    func cancelDownload() {
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+    }
+
+    @MainActor
+    func skipCurrentVersion() {
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+        guard let version = releaseState.get()?.name ?? releaseState.getStagedArchive()?.release.name else {
+            return
+        }
+        localStorage.skippedUpdateVersion = version
+        if let stale = releaseState.clearAll() {
+            try? fileProvider.removeItem(at: stale)
+        }
+        downloadProgressObserver.onNext(nil)
+        releaseDetailsObserver.onNext(nil)
+        statusObserver.onNext(.initial)
     }
 
     // Async callers can wait for permission, installation and cleanup to finish.
@@ -337,42 +516,149 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
+        clearSkippedIfMatching(release.name)
+        releaseDetailsObserver.onNext(release.details.withDownloadError(nil))
         downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .connecting))
         statusObserver.onNext(.downloading(release.name))
 
         let archiveURL: URL
         do {
-            archiveURL = try await verifiedArchive(
-                from: release.downloadURL,
-                expectedSHA256: release.expectedSHA256
-            )
-        } catch {
+            archiveURL = try await verifiedArchive(for: release)
+        } catch is CancellationError {
             downloadProgressObserver.onNext(nil)
-            errorObserver.onNext(.download(error.localizedDescription))
+            statusObserver.onNext(.newVersion(release.name))
+            return
+        } catch let resumeError as DownloadResumeError where resumeError.underlying is CancellationError {
+            releaseState.setResumeData(resumeError.resumeData, for: release.name)
+            downloadProgressObserver.onNext(nil)
+            statusObserver.onNext(.newVersion(release.name))
+            return
+        } catch {
+            if let resumeError = error as? DownloadResumeError {
+                releaseState.setResumeData(resumeError.resumeData, for: release.name)
+            }
+            downloadProgressObserver.onNext(nil)
+            errorObserver.onNext(.download(Self.userFacingErrorMessage(for: error)))
             statusObserver.onNext(.initial)
             return
         }
 
         do {
-            try await install(version: release.name, archiveUrl: archiveURL)
+            try await install(
+                version: release.name,
+                archiveUrl: archiveURL,
+                removeArchiveOnCancel: true,
+                cancelledStatus: .newVersion(release.name)
+            )
         } catch {
             downloadProgressObserver.onNext(nil)
             SentrySDK.capture(error: error)
-            errorObserver.onNext(.install(error.localizedDescription))
+            errorObserver.onNext(.install(Self.userFacingErrorMessage(for: error)))
             statusObserver.onNext(.initial)
+        }
+    }
+
+    /// Stage 1 of two-stage updates: download and verify the archive without
+    /// interrupting the user's active session, then transition to `.readyToInstall`.
+    func downloadUpdateAsync() async {
+        guard updatesEnabled, updateState.begin(.download) else { return }
+        defer { updateState.end() }
+
+        guard let release = releaseState.get() else {
+            errorObserver.onNext(.install("Missing release"))
+            return
+        }
+
+        clearSkippedIfMatching(release.name)
+        releaseDetailsObserver.onNext(release.details.withDownloadError(nil))
+        downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .connecting))
+        statusObserver.onNext(.downloading(release.name))
+
+        do {
+            let archiveURL = try await verifiedArchive(for: release)
+            if let replaced = releaseState.setStagedArchive(StagedArchive(release: release, archiveURL: archiveURL)) {
+                try? fileProvider.removeItem(at: replaced)
+            }
+            downloadProgressObserver.onNext(nil)
+            releaseDetailsObserver.onNext(release.details.withDownloadError(nil))
+            statusObserver.onNext(.readyToInstall(release.name))
+        } catch is CancellationError {
+            downloadProgressObserver.onNext(nil)
+            statusObserver.onNext(.newVersion(release.name))
+        } catch let resumeError as DownloadResumeError where resumeError.underlying is CancellationError {
+            releaseState.setResumeData(resumeError.resumeData, for: release.name)
+            downloadProgressObserver.onNext(nil)
+            statusObserver.onNext(.newVersion(release.name))
+        } catch {
+            if let resumeError = error as? DownloadResumeError {
+                releaseState.setResumeData(resumeError.resumeData, for: release.name)
+            }
+            let message = Self.userFacingErrorMessage(for: error)
+            downloadProgressObserver.onNext(nil)
+            releaseDetailsObserver.onNext(release.details.withDownloadError(message))
+            statusObserver.onNext(.newVersion(release.name))
+        }
+    }
+
+    /// Stage 2 of two-stage updates: install the already-downloaded & verified
+    /// archive and relaunch Margin.
+    func installReadyUpdateAsync() async {
+        guard updatesEnabled, updateState.begin(.install) else { return }
+        defer {
+            downloadProgressObserver.onNext(nil)
+            updateState.end()
+        }
+
+        guard let staged = releaseState.getStagedArchive() else {
+            errorObserver.onNext(.install("Missing staged release"))
+            if let release = releaseState.get() {
+                statusObserver.onNext(.newVersion(release.name))
+            } else {
+                statusObserver.onNext(.initial)
+            }
+            return
+        }
+
+        downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .installing))
+        statusObserver.onNext(.downloading(staged.release.name))
+
+        do {
+            let installed = try await install(
+                version: staged.release.name,
+                archiveUrl: staged.archiveURL,
+                removeArchiveOnCancel: false,
+                cancelledStatus: .readyToInstall(staged.release.name)
+            )
+            if installed {
+                _ = releaseState.clearStagedArchive()
+            }
+        } catch {
+            if let stale = releaseState.clearStagedArchive() {
+                try? fileProvider.removeItem(at: stale)
+            }
+            downloadProgressObserver.onNext(nil)
+            SentrySDK.capture(error: error)
+            errorObserver.onNext(.install(Self.userFacingErrorMessage(for: error)))
+            statusObserver.onNext(.newVersion(staged.release.name))
         }
     }
 
     /// Once a download returns, the archive is owned by the updater and must be
     /// removed if verification fails; transport errors leave it to URLSession.
-    private func verifiedArchive(from url: URL, expectedSHA256: String) async throws -> URL {
+    private func verifiedArchive(for release: Release) async throws -> URL {
         let progressGate = DownloadProgressCoalescer()
         let progressObserver = downloadProgressObserver
+        let resumeData = releaseState.takeResumeData(for: release.name)
 
-        let archiveURL = try await networkProvider.download(from: url) { progress in
+        let archiveURL = try await networkProvider.download(
+            from: release.downloadURL,
+            resumeData: resumeData
+        ) { progress in
             guard let emitted = progressGate.accept(progress) else { return }
             progressObserver.onNext(emitted)
         }
+
+        try Task.checkCancellation()
 
         let finalBytes = progressGate.latestBytes
         downloadProgressObserver.onNext(
@@ -384,7 +670,7 @@ class AutoUpdater: AutoUpdating {
         )
 
         do {
-            guard try FileProvider.sha256Hex(of: archiveURL) == expectedSHA256 else {
+            guard try FileProvider.sha256Hex(of: archiveURL) == release.expectedSHA256 else {
                 throw .unexpected("Release archive checksum mismatch")
             }
         } catch {
@@ -404,7 +690,7 @@ class AutoUpdater: AutoUpdating {
         sendUpdatedNotification()
     }
 
-    private func sendUpdatedNotification()  {
+    private func sendUpdatedNotification() {
 
         guard let updated = localStorage.updatedVersion else { return }
 
@@ -420,18 +706,46 @@ class AutoUpdater: AutoUpdating {
         notificationProvider.send(id: .uuid, content)
     }
 
-    private func fetchRelease() async throws -> (tag: String, version: String, name: String, downloadURL: URL) {
+    private struct FetchedRelease {
+        let tag: String
+        let version: String
+        let name: String
+        let downloadURL: URL
+        let details: UpdateReleaseDetails
+    }
 
-        let url = "https://api.github.com/repos/ber-ners/Margin/releases/latest"
-        let data = try await networkProvider.data(from: URL(string: url)!)
+    private func fetchRelease() async throws -> FetchedRelease {
+
+        let url = URL(string: "https://api.github.com/repos/ber-ners/Margin/releases/latest")!
+        let etag = localStorage.cachedReleaseData != nil ? localStorage.releaseETag : nil
+        let response = try await networkProvider.data(from: url, ifNoneMatch: etag)
+
+        let data: Data
+        switch response {
+        case .modified(let newData, let newETag):
+            data = newData
+            if let newETag, !newETag.isEmpty {
+                localStorage.releaseETag = newETag
+                localStorage.cachedReleaseData = newData
+            }
+        case .notModified:
+            guard let cached = localStorage.cachedReleaseData else {
+                throw .unexpected("Missing cached release payload")
+            }
+            data = cached
+        }
 
         struct Response: Decodable {
             struct Asset: Decodable {
                 let name: String
                 let browser_download_url: URL
+                let size: Int64?
             }
             let tag_name: String?
             let name: String
+            let body: String?
+            let html_url: URL?
+            let published_at: String?
             let assets: [Asset]
         }
 
@@ -451,7 +765,33 @@ class AutoUpdater: AutoUpdating {
             throw .unexpected("Missing release asset")
         }
 
-        return (tag, version, "v\(version)", asset.browser_download_url)
+        let trimmedNotes = release.body?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let releaseNotes = (trimmedNotes?.isEmpty == false) ? trimmedNotes : nil
+        let releasePageURL: URL
+        if let htmlURL = release.html_url, htmlURL.scheme?.lowercased() == "https" {
+            releasePageURL = htmlURL
+        } else {
+            releasePageURL = URL(string: "https://github.com/ber-ners/Margin/releases/tag/\(tag)")
+                ?? Self.fallbackReleasePageURL
+        }
+        let publishedAt = release.published_at.flatMap { ISO8601DateFormatter().date(from: $0) }
+        let displayName = "v\(version)"
+
+        return FetchedRelease(
+            tag: tag,
+            version: version,
+            name: displayName,
+            downloadURL: asset.browser_download_url,
+            details: UpdateReleaseDetails(
+                version: displayName,
+                releaseNotes: releaseNotes,
+                releasePageURL: releasePageURL,
+                publishedAt: publishedAt,
+                assetSize: asset.size,
+                lastDownloadError: nil
+            )
+        )
     }
 
     private func fetchReleaseMetadata(tag: String) async throws -> [ReleaseMetadata: String] {
@@ -481,6 +821,11 @@ class AutoUpdater: AutoUpdating {
             if userInitiated {
                 errorObserver.onNext(.check(.latest))
             }
+            return
+        }
+
+        if !userInitiated, localStorage.skippedUpdateVersion == release.name {
+            statusObserver.onNext(.initial)
             return
         }
 
@@ -515,13 +860,34 @@ class AutoUpdater: AutoUpdating {
             return
         }
 
-        releaseState.set(
+        if let publicKey = ed25519PublicKey, !publicKey.isEmpty {
+            guard
+                let signature = env[.ARCHIVE_SIGNATURE],
+                let signedPayload = "\(release.tag)\n\(expectedSHA256)".data(using: .utf8),
+                FileProvider.verifyEd25519Signature(
+                    signatureBase64: signature,
+                    message: signedPayload,
+                    publicKeyBase64: publicKey
+                )
+            else {
+                statusObserver.onNext(.initial)
+                return
+            }
+        }
+
+        if let stale = releaseState.set(
             Release(
+                tag: release.tag,
+                version: release.version,
                 name: release.name,
                 downloadURL: release.downloadURL,
-                expectedSHA256: expectedSHA256
+                expectedSHA256: expectedSHA256,
+                details: release.details
             )
-        )
+        ) {
+            try? fileProvider.removeItem(at: stale)
+        }
+        releaseDetailsObserver.onNext(release.details)
         statusObserver.onNext(.newVersion(release.name))
 
         guard userInitiated else {
@@ -533,6 +899,12 @@ class AutoUpdater: AutoUpdating {
         }
 
         localStorage.lastCheckedVersion = release.name
+    }
+
+    private func clearSkippedIfMatching(_ version: String) {
+        if localStorage.skippedUpdateVersion == version {
+            localStorage.skippedUpdateVersion = nil
+        }
     }
 
     private func sendNotification(version: String) async {
@@ -562,26 +934,50 @@ class AutoUpdater: AutoUpdating {
         return appUrl.deletingLastPathComponent()
     }
 
-    private func install(version: String, archiveUrl: URL) async throws {
+    @discardableResult
+    private func install(
+        version: String,
+        archiveUrl: URL,
+        removeArchiveOnCancel: Bool,
+        cancelledStatus: UpdateStatus
+    ) async throws -> Bool {
 
         let containerUrl = getAppContainingFolderUrl()
 
-        let installed: Bool
+        if let available = fileProvider.availableDiskSpace(at: containerUrl) {
+            let archiveBytes = fileProvider.fileSize(at: archiveUrl) ?? 0
+            let required = max(Self.minimumFreeDiskBytes, archiveBytes * 3)
+            if available < required {
+                try? fileProvider.removeItem(at: archiveUrl)
+                throw .unexpected(Strings.AutoUpdate.Failed.insufficientSpace)
+            }
+        }
+
+        let didInstall: Bool
         do {
-            // A successful relaunch can exit the process before this method returns.
-            defer { try? fileProvider.removeItem(at: archiveUrl) }
-            installed = try await withSecurityScope(for: containerUrl) { secureUrl in
+            // A successful relaunch can exit the process before this method returns,
+            // so clean up the archive right after installation (before relaunching).
+            var shouldRemove = removeArchiveOnCancel
+            defer {
+                if shouldRemove {
+                    try? fileProvider.removeItem(at: archiveUrl)
+                }
+            }
+            didInstall = try await withSecurityScope(for: containerUrl) { secureUrl in
                 downloadProgressObserver.onNext(UpdateDownloadProgress(phase: .installing))
                 let appUrl = secureUrl.withAppComponent()
                 try fileProvider.installUpdate(at: appUrl, archive: archiveUrl, version: version)
             }
+            if didInstall {
+                shouldRemove = true
+            }
         }
 
         // if there's no error, the user just cancelled
-        guard installed else {
+        guard didInstall else {
             downloadProgressObserver.onNext(nil)
-            statusObserver.onNext(.newVersion(version))
-            return
+            statusObserver.onNext(cancelledStatus)
+            return false
         }
 
         localStorage.updatedVersion = version
@@ -595,6 +991,8 @@ class AutoUpdater: AutoUpdating {
             localStorage.synchronize()
             throw error
         }
+
+        return true
     }
 
     private func withSecurityScope(for appContainerUrl: URL, _ task: (URL) async throws -> Void) async throws -> Bool {
@@ -648,6 +1046,34 @@ class AutoUpdater: AutoUpdating {
 
         return url
     }
+
+    static func userFacingErrorMessage(for error: Error) -> String {
+        let unwrapped: Error
+        if let resumeError = error as? DownloadResumeError {
+            unwrapped = resumeError.underlying
+        } else {
+            unwrapped = error
+        }
+
+        if let networkError = unwrapped as? NetworkServiceError {
+            return networkError.localizedDescription
+        }
+
+        if let urlError = unwrapped as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+                return Strings.AutoUpdate.Failed.offline
+            case .timedOut:
+                return Strings.AutoUpdate.Failed.timedOut
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return Strings.AutoUpdate.Failed.unreachable
+            default:
+                break
+            }
+        }
+
+        return unwrapped.localizedDescription
+    }
 }
 
 private final class DownloadProgressCoalescer: @unchecked Sendable {
@@ -657,6 +1083,9 @@ private final class DownloadProgressCoalescer: @unchecked Sendable {
     private var lastEmittedBytes: Int64 = -1
     private var lastBytesWritten: Int64 = 0
     private var lastTotalExpected: Int64?
+    private var lastSampleTime: CFAbsoluteTime?
+    private var lastSampleBytes: Int64 = 0
+    private var smoothedBytesPerSecond: Double?
 
     var latestBytes: (written: Int64, total: Int64?) {
         lock.withLock { (lastBytesWritten, lastTotalExpected) }
@@ -664,15 +1093,45 @@ private final class DownloadProgressCoalescer: @unchecked Sendable {
 
     func accept(_ progress: DownloadProgress) -> UpdateDownloadProgress? {
         lock.withLock {
+            let now = CFAbsoluteTimeGetCurrent()
+            let previousBytes = lastBytesWritten
             lastBytesWritten = max(lastBytesWritten, progress.bytesWritten)
             if let total = progress.totalBytesExpected, total > 0 {
                 lastTotalExpected = total
             }
 
+            if let prevTime = lastSampleTime {
+                let dt = now - prevTime
+                let delta = lastBytesWritten - lastSampleBytes
+                if dt >= 0.25, delta > 0 {
+                    let instantRate = Double(delta) / dt
+                    if let existing = smoothedBytesPerSecond {
+                        smoothedBytesPerSecond = existing * 0.65 + instantRate * 0.35
+                    } else {
+                        smoothedBytesPerSecond = instantRate
+                    }
+                    lastSampleTime = now
+                    lastSampleBytes = lastBytesWritten
+                }
+            } else if lastBytesWritten > previousBytes {
+                lastSampleTime = now
+                lastSampleBytes = lastBytesWritten
+            }
+
+            let eta: TimeInterval?
+            if let rate = smoothedBytesPerSecond, rate > 0,
+               let total = lastTotalExpected, total > lastBytesWritten {
+                eta = Double(total - lastBytesWritten) / rate
+            } else {
+                eta = nil
+            }
+
             let candidate = UpdateDownloadProgress(
                 phase: .downloading,
                 bytesWritten: lastBytesWritten,
-                totalBytesExpected: lastTotalExpected
+                totalBytesExpected: lastTotalExpected,
+                bytesPerSecond: smoothedBytesPerSecond,
+                estimatedSecondsRemaining: eta
             )
 
             if let fraction = candidate.fractionCompleted {

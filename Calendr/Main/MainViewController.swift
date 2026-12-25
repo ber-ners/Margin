@@ -83,6 +83,9 @@ class MainViewController: NSViewController {
     private let pomodoroTimer: PomodoroTimer
     private let dockPolicyManager = DockPolicyManager()
     private var isWorkspaceWindowLoaded = false
+    private var latestUpdateStatus: UpdateStatus = .initial
+    private let statusBarUpdateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let statusBarUpdateSeparator = NSMenuItem.separator()
     private lazy var workspaceViewModel = WorkspaceViewModel(
         dataProvider: workspaceDataProvider,
         dateProvider: dateProvider,
@@ -105,8 +108,9 @@ class MainViewController: NSViewController {
             }
         }
         controller.onOpenSettings = { [weak self] in
-            self?.openSettings()
+            self?.openSettingsFromWorkspace()
         }
+        applyWorkspaceUpdateBadge(to: controller, status: latestUpdateStatus)
         if let wiring = onboarding {
             attachOnboarding(wiring, to: controller)
         }
@@ -674,6 +678,13 @@ class MainViewController: NSViewController {
 
     private func setUpAutoUpdater() {
 
+        autoUpdater.status
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] status in
+                self?.handleUpdateStatusChange(status)
+            }
+            .disposed(by: disposeBag)
+
         mainViewModel.updateError.observe(on: MainScheduler.instance).bind { [weak self] error in
             guard let self else { return }
 
@@ -739,6 +750,7 @@ class MainViewController: NSViewController {
             autoUpdater: autoUpdater,
             agentIntegration: agentIntegration,
             onboarding: onboardingWiring,
+            isFocusSessionActive: pomodoroTimer.state.map(\.hasSession).distinctUntilChanged(),
             additionalRevealWindows: { [weak self] in
                 guard let self, self.isWorkspaceWindowLoaded,
                       let window = self.workspaceWindowController.window, window.isVisible else { return [] }
@@ -769,6 +781,54 @@ class MainViewController: NSViewController {
 
     @objc func openSettings() {
         mainViewModel.openSettingsObserver.onNext(.general)
+    }
+
+    @objc private func openAboutSettings() {
+        mainViewModel.openSettingsObserver.onNext(.about)
+    }
+
+    private func openSettingsFromWorkspace() {
+        switch latestUpdateStatus {
+        case .newVersion, .downloading, .readyToInstall:
+            mainViewModel.openSettingsObserver.onNext(.about)
+        case .initial, .fetching:
+            mainViewModel.openSettingsObserver.onNext(.general)
+        }
+    }
+
+    private func handleUpdateStatusChange(_ status: UpdateStatus) {
+        latestUpdateStatus = status
+
+        switch status {
+        case .newVersion(let version):
+            statusBarUpdateMenuItem.title = Strings.AutoUpdate.menuUpdateAvailable(version)
+            statusBarUpdateMenuItem.isHidden = false
+            statusBarUpdateSeparator.isHidden = false
+        case .readyToInstall(let version):
+            statusBarUpdateMenuItem.title = Strings.AutoUpdate.menuRestartToUpdate(version)
+            statusBarUpdateMenuItem.isHidden = false
+            statusBarUpdateSeparator.isHidden = false
+        case .initial, .fetching, .downloading:
+            statusBarUpdateMenuItem.isHidden = true
+            statusBarUpdateSeparator.isHidden = true
+        }
+
+        if isWorkspaceWindowLoaded {
+            applyWorkspaceUpdateBadge(to: workspaceWindowController, status: status)
+        }
+    }
+
+    private func applyWorkspaceUpdateBadge(to controller: WorkspaceWindowController, status: UpdateStatus) {
+        switch status {
+        case .newVersion(let version):
+            controller.setUpdateBadge(style: .available, tooltip: Strings.AutoUpdate.newVersion(version))
+        case .downloading(let version):
+            controller.setUpdateBadge(style: .available, tooltip: Strings.AutoUpdate.downloading(version))
+        case .readyToInstall(let version):
+            controller.setUpdateBadge(style: .ready, tooltip: Strings.AutoUpdate.readyToRestart(version))
+        case .initial, .fetching:
+            controller.setUpdateBadge(style: .none)
+        }
     }
 
     private func openEventEditor(at startDate: Date, editingEvent: EventModel? = nil, title: String? = nil) {
@@ -886,6 +946,12 @@ class MainViewController: NSViewController {
 
         let menu = TrackedMenu()
 
+        statusBarUpdateMenuItem.target = self
+        statusBarUpdateMenuItem.action = #selector(openAboutSettings)
+        statusBarUpdateMenuItem.isHidden = true
+        statusBarUpdateSeparator.isHidden = true
+        menu.addItem(statusBarUpdateMenuItem)
+        menu.addItem(statusBarUpdateSeparator)
         menu.addItem(withTitle: Strings.Settings.title, action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: Strings.quit, action: #selector(terminate), keyEquivalent: "q").target = self

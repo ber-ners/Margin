@@ -18,6 +18,9 @@ class MockAutoUpdater: AutoUpdating {
     let downloadProgress: Observable<UpdateDownloadProgress?>
     let downloadProgressObserver: AnyObserver<UpdateDownloadProgress?>
 
+    let releaseDetails: Observable<UpdateReleaseDetails?>
+    let releaseDetailsObserver: AnyObserver<UpdateReleaseDetails?>
+
     let error: Observable<UpdateError>
     let errorObserver: AnyObserver<UpdateError>
 
@@ -26,18 +29,28 @@ class MockAutoUpdater: AutoUpdating {
 
     var didStart: (() -> Void)?
     var didStop: (() -> Void)?
+    var didCheckRelease: ((Bool) -> Void)?
+    var didDownloadUpdate: (() -> Void)?
+    var didInstallReadyUpdate: (() -> Void)?
+    var didCancelDownload: (() -> Void)?
+    var didSkipCurrentVersion: (() -> Void)?
 
     init() {
         (status, statusObserver) = BehaviorSubject.pipe(value: .initial)
         (downloadProgress, downloadProgressObserver) = BehaviorSubject.pipe(value: nil)
+        (releaseDetails, releaseDetailsObserver) = BehaviorSubject.pipe(value: nil)
         (error, errorObserver) = PublishSubject.pipe()
         (notificationTap, notificationTapObserver) = PublishSubject.pipe()
     }
 
     func start() { didStart?() }
     func stop() { didStop?() }
-    func checkRelease(userInitiated: Bool) { }
-    func downloadAndInstall() { }
+    func checkRelease(userInitiated: Bool) { didCheckRelease?(userInitiated) }
+    func downloadAndInstall() { didDownloadUpdate?() }
+    func downloadUpdate() { didDownloadUpdate?() }
+    func installReadyUpdate() { didInstallReadyUpdate?() }
+    func cancelDownload() { didCancelDownload?() }
+    func skipCurrentVersion() { didSkipCurrentVersion?() }
 }
 
 #endif

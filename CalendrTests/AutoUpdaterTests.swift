@@ -1347,6 +1347,262 @@ class AutoUpdaterTests {
         #expect(try #require(events.last) == nil)
     }
 
+    @Test func testStagedDownloadAndInstall_twoStageFlow_stagesThenInstalls() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+        await primeRelease(updater, version: "99.0.0")
+
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_resumableDownloadHandler = { _, _, report in
+            report(DownloadProgress(bytesWritten: 1024, totalBytesExpected: 1024))
+            return archiveURL
+        }
+
+        var installCalled = false
+        fileProvider.spyInstallUpdate = { _, _, _ in installCalled = true }
+        var relaunchURL: URL?
+        launchServices.didRelaunch = { relaunchURL = $0 }
+
+        var statuses: [UpdateStatus] = []
+        updater.status
+            .bind { statuses.append($0) }
+            .disposed(by: disposeBag)
+
+        await updater.downloadUpdateAsync()
+
+        #expect(statuses.last == .readyToInstall("v99.0.0"))
+        #expect(!installCalled)
+        #expect(relaunchURL == nil)
+
+        // Cancelling permission prompt during stage 2 preserves .readyToInstall and archive.
+        saveModalFactory.response = .cancel
+        var removedURLs: [URL] = []
+        fileProvider.spyRemoveItem = { removedURLs.append($0) }
+
+        await updater.installReadyUpdateAsync()
+        #expect(statuses.last == .readyToInstall("v99.0.0"))
+        #expect(!removedURLs.contains(archiveURL))
+
+        // Confirming permission installs and relaunches.
+        saveModalFactory.response = .OK
+        await updater.installReadyUpdateAsync()
+        #expect(installCalled)
+        #expect(relaunchURL == containerURL.appendingPathComponent("Margin.app", isDirectory: true))
+    }
+
+    @Test func testDownloadUpdate_cancelAndRetryWithResumeData() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+        await primeRelease(updater, version: "99.0.0")
+
+        let expectedResume = Data("partial-resume-token".utf8)
+        let archiveURL = try makeFixtureArchive()
+        var receivedResumeData: [Data?] = []
+        var attempt = 0
+
+        networkProvider.m_resumableDownloadHandler = { _, resumeData, _ in
+            receivedResumeData.append(resumeData)
+            attempt += 1
+            if attempt == 1 {
+                throw DownloadResumeError(underlying: CancellationError(), resumeData: expectedResume)
+            }
+            return archiveURL
+        }
+
+        var statuses: [UpdateStatus] = []
+        updater.status.bind { statuses.append($0) }.disposed(by: disposeBag)
+        var errors: [UpdateError] = []
+        updater.error.bind { errors.append($0) }.disposed(by: disposeBag)
+
+        await updater.downloadUpdateAsync()
+        #expect(statuses.last == .newVersion("v99.0.0"))
+        #expect(errors.isEmpty)
+
+        await updater.downloadUpdateAsync()
+        #expect(statuses.last == .readyToInstall("v99.0.0"))
+        #expect(receivedResumeData.count == 2)
+        #expect(receivedResumeData[0] == nil)
+        #expect(receivedResumeData[1] == expectedResume)
+    }
+
+    @Test func testDownloadUpdate_failurePreservesNewVersionAndStoresInlineError() async {
+
+        await primeRelease(updater, version: "99.0.0")
+        networkProvider.m_resumableDownloadHandler = { _, _, _ in
+            throw URLError(.timedOut)
+        }
+
+        var latestStatus: UpdateStatus?
+        updater.status.bind { latestStatus = $0 }.disposed(by: disposeBag)
+        var latestDetails: UpdateReleaseDetails?
+        updater.releaseDetails.bind { latestDetails = $0 }.disposed(by: disposeBag)
+
+        await updater.downloadUpdateAsync()
+
+        #expect(latestStatus == .newVersion("v99.0.0"))
+        #expect(latestDetails?.lastDownloadError == Strings.AutoUpdate.Failed.timedOut)
+    }
+
+    @Test func testSkipCurrentVersion_suppressesBackgroundCheck_allowsManualCheck() async {
+
+        let json = makeReleaseJSON(name: "v99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
+
+        var latestStatus: UpdateStatus?
+        updater.status.bind { latestStatus = $0 }.disposed(by: disposeBag)
+
+        await updater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .newVersion("v99.0.0"))
+
+        await updater.skipCurrentVersion()
+        #expect(localStorage.skippedUpdateVersion == "v99.0.0")
+        #expect(latestStatus == .initial)
+
+        var sentNotifications = 0
+        notificationProvider.spySendNotification = { _, _ in
+            sentNotifications += 1
+            return true
+        }
+
+        await updater.checkRelease(userInitiated: false)
+        #expect(latestStatus == .initial)
+        #expect(sentNotifications == 0)
+
+        await updater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .newVersion("v99.0.0"))
+    }
+
+    @Test func testCheckRelease_usesETagAndCachedPayloadOn304() async {
+
+        let json = makeReleaseJSON(name: "v99.0.0")
+        let env = makeReleaseMetadata(version: "99.0.0")
+        var observedETags: [String?] = []
+        var callCount = 0
+
+        networkProvider.m_conditionalDataHandler = { url, etag in
+            if url.absoluteString.hasSuffix("releases/latest") {
+                observedETags.append(etag)
+                callCount += 1
+                if callCount == 1 {
+                    return .modified(json, etag: "\"etag-v99\"")
+                }
+                return .notModified
+            }
+            return .modified(env, etag: nil)
+        }
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
+
+        var latestStatus: UpdateStatus?
+        updater.status.bind { latestStatus = $0 }.disposed(by: disposeBag)
+
+        await updater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .newVersion("v99.0.0"))
+        #expect(localStorage.releaseETag == "\"etag-v99\"")
+
+        await updater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .newVersion("v99.0.0"))
+        #expect(observedETags == [nil, "\"etag-v99\""])
+    }
+
+    @Test func testCheckRelease_ed25519SignatureVerification_enforcesValidSignatureWhenConfigured() async throws {
+
+        let privateKey = Curve25519.Signing.PrivateKey()
+        let publicKeyBase64 = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        let signedUpdater = AutoUpdater(
+            launchServices: launchServices,
+            localStorage: localStorage,
+            notificationProvider: notificationProvider,
+            networkProvider: networkProvider,
+            fileProvider: fileProvider,
+            bundleInfo: .main,
+            updatesEnabled: true,
+            saveModalFactory: saveModalFactory,
+            ed25519PublicKey: publicKeyBase64
+        )
+
+        let json = makeReleaseJSON(name: "v99.0.0")
+        var latestStatus: UpdateStatus?
+        signedUpdater.status.bind { latestStatus = $0 }.disposed(by: disposeBag)
+
+        // Missing signature must be rejected when public key is configured.
+        let unsignedEnv = makeReleaseMetadata(version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: unsignedEnv)
+        await signedUpdater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .initial)
+
+        // Invalid signature must be rejected.
+        let badEnv = Data((String(decoding: unsignedEnv, as: UTF8.self) + "\nARCHIVE_SIGNATURE=aW52YWxpZA==").utf8)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: badEnv)
+        await signedUpdater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .initial)
+
+        // Valid Ed25519 signature over "margin-v99.0.0\n<sha256>" is accepted.
+        let payload = Data("margin-v99.0.0\n\(fixtureSHA256)".utf8)
+        let signature = try privateKey.signature(for: payload).base64EncodedString()
+        let validEnv = Data((String(decoding: unsignedEnv, as: UTF8.self) + "\nARCHIVE_SIGNATURE=\(signature)").utf8)
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: validEnv)
+        await signedUpdater.checkRelease(userInitiated: true)
+        #expect(latestStatus == .newVersion("v99.0.0"))
+    }
+
+    @Test func testInstall_insufficientDiskSpace_failsBeforeInstalling() async throws {
+
+        let containerURL = makeTempDir()
+        let updater = makeInstallUpdater(containerURL: containerURL)
+        await primeRelease(updater, version: "99.0.0")
+
+        let archiveURL = try makeFixtureArchive()
+        networkProvider.m_downloadHandler = { _ in archiveURL }
+        fileProvider.spyAvailableDiskSpace = { _ in 1024 }
+
+        var installCalled = false
+        fileProvider.spyInstallUpdate = { _, _, _ in installCalled = true }
+
+        var receivedError: UpdateError?
+        updater.error.bind { receivedError = $0 }.disposed(by: disposeBag)
+
+        await updater.downloadAndInstallAsync()
+
+        #expect(!installCalled)
+        #expect(receivedError == .install(Strings.AutoUpdate.Failed.insufficientSpace))
+    }
+
+    @Test func testCheckRelease_parsesReleaseNotesAndPageURL() async {
+
+        let json = """
+        {
+            "tag_name": "margin-v99.0.0",
+            "name": "Margin 99.0.0",
+            "body": "## Added\\n- Native download animation",
+            "html_url": "https://github.com/ber-ners/Margin/releases/tag/margin-v99.0.0",
+            "published_at": "2026-12-25T12:00:00Z",
+            "assets": [
+                {
+                    "name": "Margin-99.0.0.zip",
+                    "browser_download_url": "https://example.com/Margin-99.0.0.zip",
+                    "size": 18500000
+                }
+            ]
+        }
+        """.data(using: .utf8)!
+        let env = makeReleaseMetadata(version: "99.0.0")
+        networkProvider.m_dataHandler = mockResponses(release: json, metadata: env)
+
+        var details: UpdateReleaseDetails?
+        updater.releaseDetails.bind { details = $0 }.disposed(by: disposeBag)
+
+        await updater.checkRelease(userInitiated: true)
+
+        #expect(details?.version == "v99.0.0")
+        #expect(details?.releaseNotes == "## Added\n- Native download animation")
+        #expect(details?.releasePageURL.absoluteString == "https://github.com/ber-ners/Margin/releases/tag/margin-v99.0.0")
+        #expect(details?.assetSize == 18_500_000)
+        #expect(details?.publishedAt != nil)
+    }
+
     // MARK: - Helpers
 
     private func makeFixtureArchive() throws -> URL {

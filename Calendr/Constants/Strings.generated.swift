@@ -62,6 +62,8 @@ internal enum Strings {
     }
   }
   internal enum AutoUpdate {
+    /// Cancel download
+    internal static let cancelDownload = Strings.tr("Localizable", "auto_update.cancel_download", fallback: "Cancel download")
     /// Automatically check for updates
     internal static let checkAutomatically = Strings.tr("Localizable", "auto_update.check_automatically", fallback: "Automatically check for updates")
     /// Check for updates
@@ -70,9 +72,17 @@ internal enum Strings {
     internal static let checkingChannel = Strings.tr("Localizable", "auto_update.checking_channel", fallback: "Contacting release channel…")
     /// Starting download…
     internal static let connecting = Strings.tr("Localizable", "auto_update.connecting", fallback: "Starting download…")
+    /// Download in browser ↗
+    internal static let downloadInBrowser = Strings.tr("Localizable", "auto_update.download_in_browser", fallback: "Download in browser ↗")
+    /// Download update
+    internal static let downloadUpdate = Strings.tr("Localizable", "auto_update.download_update", fallback: "Download update")
     /// Downloading version %@
     internal static func downloading(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.downloading", String(describing: p1), fallback: "Downloading version %@")
+    }
+    /// ~%@ left
+    internal static func etaRemaining(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "auto_update.eta_remaining", String(describing: p1), fallback: "~%@ left")
     }
     /// Fetching releases
     internal static let fetchingReleases = Strings.tr("Localizable", "auto_update.fetching_releases", fallback: "Fetching releases")
@@ -82,12 +92,34 @@ internal enum Strings {
     internal static let installing = Strings.tr("Localizable", "auto_update.installing", fallback: "Installing update")
     /// Replacing Margin and relaunching…
     internal static let installingDetail = Strings.tr("Localizable", "auto_update.installing_detail", fallback: "Replacing Margin and relaunching…")
+    /// Restart to Update (%@)…
+    internal static func menuRestartToUpdate(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "auto_update.menu_restart_to_update", String(describing: p1), fallback: "Restart to Update (%@)…")
+    }
+    /// Update Available (%@)…
+    internal static func menuUpdateAvailable(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "auto_update.menu_update_available", String(describing: p1), fallback: "Update Available (%@)…")
+    }
     /// New version available: %@
     internal static func newVersion(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.new_version", String(describing: p1), fallback: "New version available: %@")
     }
     /// Ready to download and verify
     internal static let readyToInstall = Strings.tr("Localizable", "auto_update.ready_to_install", fallback: "Ready to download and verify")
+    /// Ready to install %@
+    internal static func readyToRestart(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "auto_update.ready_to_restart", String(describing: p1), fallback: "Ready to install %@")
+    }
+    /// Downloaded and verified — restart Margin to apply
+    internal static let readyToRestartDetail = Strings.tr("Localizable", "auto_update.ready_to_restart_detail", fallback: "Downloaded and verified — restart Margin to apply")
+    /// Downloaded and verified — active focus session will be saved
+    internal static let readyToRestartFocusSafe = Strings.tr("Localizable", "auto_update.ready_to_restart_focus_safe", fallback: "Downloaded and verified — active focus session will be saved")
+    /// Restart & Update
+    internal static let restartAndUpdate = Strings.tr("Localizable", "auto_update.restart_and_update", fallback: "Restart & Update")
+    /// Retry download
+    internal static let retryDownload = Strings.tr("Localizable", "auto_update.retry_download", fallback: "Retry download")
+    /// Skip this version
+    internal static let skipVersion = Strings.tr("Localizable", "auto_update.skip_version", fallback: "Skip this version")
     /// Updated to version %@
     internal static func updatedTo(_ p1: Any) -> String {
       return Strings.tr("Localizable", "auto_update.updated_to", String(describing: p1), fallback: "Updated to version %@")
@@ -96,6 +128,10 @@ internal enum Strings {
     internal static let verifying = Strings.tr("Localizable", "auto_update.verifying", fallback: "Verifying package")
     /// Checking SHA-256 signature…
     internal static let verifyingDetail = Strings.tr("Localizable", "auto_update.verifying_detail", fallback: "Checking SHA-256 signature…")
+    /// Release page ↗
+    internal static let viewReleasePage = Strings.tr("Localizable", "auto_update.view_release_page", fallback: "Release page ↗")
+    /// What's new
+    internal static let whatsNew = Strings.tr("Localizable", "auto_update.whats_new", fallback: "What's new")
     internal enum Failed {
       /// Failed to check for update
       internal static let check = Strings.tr("Localizable", "auto_update.failed.check", fallback: "Failed to check for update")
@@ -105,8 +141,18 @@ internal enum Strings {
       internal static let incompatible = Strings.tr("Localizable", "auto_update.failed.incompatible", fallback: "The latest version is incompatible with your macOS")
       /// Failed to install update
       internal static let install = Strings.tr("Localizable", "auto_update.failed.install", fallback: "Failed to install update")
+      /// Not enough free disk space to unpack and install the update.
+      internal static let insufficientSpace = Strings.tr("Localizable", "auto_update.failed.insufficient_space", fallback: "Not enough free disk space to unpack and install the update.")
       /// You have the latest version
       internal static let latest = Strings.tr("Localizable", "auto_update.failed.latest", fallback: "You have the latest version")
+      /// No internet connection. Check your network and try again.
+      internal static let offline = Strings.tr("Localizable", "auto_update.failed.offline", fallback: "No internet connection. Check your network and try again.")
+      /// GitHub API rate limit reached. Try again later.
+      internal static let rateLimited = Strings.tr("Localizable", "auto_update.failed.rate_limited", fallback: "GitHub API rate limit reached. Try again later.")
+      /// The connection timed out. Try again or download in your browser.
+      internal static let timedOut = Strings.tr("Localizable", "auto_update.failed.timed_out", fallback: "The connection timed out. Try again or download in your browser.")
+      /// Could not reach GitHub. Check your network or proxy settings.
+      internal static let unreachable = Strings.tr("Localizable", "auto_update.failed.unreachable", fallback: "Could not reach GitHub. Check your network or proxy settings.")
     }
     internal enum Replace {
       /// You must not change the installation directory

@@ -22,10 +22,24 @@
 "auto_update.updated_to" = "Updated to version %@";
 "auto_update.downloading" = "Downloading version %@";
 "auto_update.connecting" = "Starting download…";
+"auto_update.eta_remaining" = "~%@ left";
 "auto_update.verifying" = "Verifying package";
 "auto_update.verifying_detail" = "Checking SHA-256 signature…";
 "auto_update.installing" = "Installing update";
 "auto_update.installing_detail" = "Replacing Margin and relaunching…";
+"auto_update.download_update" = "Download update";
+"auto_update.retry_download" = "Retry download";
+"auto_update.cancel_download" = "Cancel download";
+"auto_update.skip_version" = "Skip this version";
+"auto_update.whats_new" = "What's new";
+"auto_update.view_release_page" = "Release page ↗";
+"auto_update.download_in_browser" = "Download in browser ↗";
+"auto_update.ready_to_restart" = "Ready to install %@";
+"auto_update.ready_to_restart_detail" = "Downloaded and verified — restart Margin to apply";
+"auto_update.ready_to_restart_focus_safe" = "Downloaded and verified — active focus session will be saved";
+"auto_update.restart_and_update" = "Restart & Update";
+"auto_update.menu_update_available" = "Update Available (%@)…";
+"auto_update.menu_restart_to_update" = "Restart to Update (%@)…";
 "auto_update.install" = "Install";
 "auto_update.replace.message" = "Confirm the app location so we have permission to replace it";
 "auto_update.replace.error" = "You must not change the installation directory";
@@ -35,6 +49,11 @@
 "auto_update.failed.check" = "Failed to check for update";
 "auto_update.failed.download" = "Failed to download update";
 "auto_update.failed.install" = "Failed to install update";
+"auto_update.failed.offline" = "No internet connection. Check your network and try again.";
+"auto_update.failed.timed_out" = "The connection timed out. Try again or download in your browser.";
+"auto_update.failed.unreachable" = "Could not reach GitHub. Check your network or proxy settings.";
+"auto_update.failed.rate_limited" = "GitHub API rate limit reached. Try again later.";
+"auto_update.failed.insufficient_space" = "Not enough free disk space to unpack and install the update.";
 
 "attachments.open.message" = "Margin needs permission to access your attachments";
 "attachments.open.authorize" = "Authorize access to attachments";

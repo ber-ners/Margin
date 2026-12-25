@@ -14,11 +14,18 @@ protocol FileProviding {
     func url(for directory: FileManager.SearchPathDirectory) -> URL?
     func removeItem(at url: URL) throws
     func installUpdate(at url: URL, archive: URL, version: String) throws
+    func availableDiskSpace(at url: URL) -> Int64?
+    func fileSize(at url: URL) -> Int64?
 
     func resolveSecurityScopedURL(from bookmark: Data, isStale: inout Bool) -> URL?
     func bookmarkData(for url: URL) throws -> Data
     func startAccessingSecurityScopedResource(_ url: URL) -> Bool
     func stopAccessingSecurityScopedResource(_ url: URL)
+}
+
+extension FileProviding {
+    func availableDiskSpace(at url: URL) -> Int64? { nil }
+    func fileSize(at url: URL) -> Int64? { nil }
 }
 
 class FileProvider: FileProviding {
@@ -37,6 +44,37 @@ class FileProvider: FileProviding {
         try Self.stageUpdate(at: url, archive: archive) { candidate in
             try Self.validateUpdateCandidate(at: candidate, expectedVersion: version)
         }
+    }
+
+    func availableDiskSpace(at url: URL) -> Int64? {
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 {
+            return important
+        }
+        if let regular = values?.volumeAvailableCapacity, regular > 0 {
+            return Int64(regular)
+        }
+        return nil
+    }
+
+    func fileSize(at url: URL) -> Int64? {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+        return values?.fileSize.map(Int64.init)
+    }
+
+    static func verifyEd25519Signature(
+        signatureBase64: String,
+        message: Data,
+        publicKeyBase64: String
+    ) -> Bool {
+        guard
+            let keyData = Data(base64Encoded: publicKeyBase64.trimmingCharacters(in: .whitespacesAndNewlines)),
+            let signatureData = Data(base64Encoded: signatureBase64.trimmingCharacters(in: .whitespacesAndNewlines)),
+            let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData)
+        else {
+            return false
+        }
+        return publicKey.isValidSignature(signatureData, for: message)
     }
 
     static func validateUpdateCandidate(

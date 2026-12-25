@@ -127,3 +127,30 @@ for file in "$zip" "$dmg"; do shasum -a 256 "$file" > "$file.sha256"; done
 zip_sha256=$(awk '{print $1}' "$zip.sha256")
 printf 'MARKETING_VERSION=%s\nMACOSX_DEPLOYMENT_TARGET=%s\nARCHIVE_SHA256=%s\n' \
     "$version" "$minimum" "$zip_sha256" > "update.txt"
+if [[ -n "${MARGIN_ED25519_PRIVATE_KEY_BASE64:-}" ]]; then
+    ed25519_sig=$(MARGIN_SIG_PAYLOAD="margin-v${version}"$'\n'"${zip_sha256}" python3 - <<'PY'
+import base64, os, subprocess, tempfile
+
+key_bytes = base64.b64decode(os.environ["MARGIN_ED25519_PRIVATE_KEY_BASE64"].strip())
+payload = os.environ["MARGIN_SIG_PAYLOAD"].encode("utf-8")
+# Wrap a 32-byte raw Ed25519 seed into PKCS#8 DER for OpenSSL pkeyutl.
+if len(key_bytes) == 32:
+    pkcs8_der = bytes.fromhex("302e020100300506032b657004220420") + key_bytes
+else:
+    pkcs8_der = key_bytes
+
+with tempfile.NamedTemporaryFile() as key_file, tempfile.NamedTemporaryFile() as msg_file, tempfile.NamedTemporaryFile() as sig_file:
+    key_file.write(pkcs8_der)
+    key_file.flush()
+    msg_file.write(payload)
+    msg_file.flush()
+    subprocess.run(
+        ["openssl", "pkeyutl", "-sign", "-inkey", key_file.name, "-keyform", "DER",
+         "-rawin", "-in", msg_file.name, "-out", sig_file.name],
+        check=True
+    )
+    print(base64.b64encode(open(sig_file.name, "rb").read()).decode("ascii"))
+PY
+    )
+    printf 'ARCHIVE_SIGNATURE=%s\n' "$ed25519_sig" >> "update.txt"
+fi

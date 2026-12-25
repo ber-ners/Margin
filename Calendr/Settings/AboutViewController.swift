@@ -20,13 +20,19 @@ class AboutViewController: NSViewController, SettingsUI {
     private var isBannerRevealed = false
     private let autoUpdater: AutoUpdating
     private let viewModel: SettingsViewModel
+    private let isFocusSessionActive: Observable<Bool>
 
     private let disposeBag = DisposeBag()
 
-    init(autoUpdater: AutoUpdating, settingsViewModel: SettingsViewModel) {
+    init(
+        autoUpdater: AutoUpdating,
+        settingsViewModel: SettingsViewModel,
+        isFocusSessionActive: Observable<Bool> = .just(false)
+    ) {
 
         self.autoUpdater = autoUpdater
         self.viewModel = settingsViewModel
+        self.isFocusSessionActive = isFocusSessionActive
 
         licensesButton = NSButton()
         licensesButton.title = Strings.About.licensesButton
@@ -52,6 +58,23 @@ class AboutViewController: NSViewController, SettingsUI {
         newVersionButton.target = self
         newVersionButton.refusesFirstResponder = true
         newVersionButton.bezelStyle = .rounded
+
+        updateProgressBanner.onCancelDownload = { [weak self] in
+            self?.autoUpdater.cancelDownload()
+        }
+        updateProgressBanner.onSkipVersion = { [weak self] in
+            self?.autoUpdater.skipCurrentVersion()
+        }
+        updateProgressBanner.onOpenReleasePage = { url in
+            NSWorkspace.shared.open(url)
+        }
+        updateProgressBanner.onHeightChanged = { [weak self] in
+            guard let self else { return }
+            self.setBannerRevealed(
+                self.updateProgressBanner.presentationState.isVisible,
+                animated: MarginMotion.canAnimate(in: self.view)
+            )
+        }
 
         setUpBindings()
     }
@@ -116,13 +139,21 @@ class AboutViewController: NSViewController, SettingsUI {
     private func setUpBindings() {
 
         Observable
-            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress)
-            .map(UpdatePresentationState.make(status:progress:))
+            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress, autoUpdater.releaseDetails)
+            .map(UpdatePresentationState.make(status:progress:details:))
             .distinctUntilChanged()
             .observe(on: MainScheduler.instance)
             .bind { [weak self] state in
                 guard let self else { return }
                 self.applyPresentationState(state, animated: MarginMotion.canAnimate(in: self.view))
+            }
+            .disposed(by: disposeBag)
+
+        isFocusSessionActive
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] active in
+                self?.updateProgressBanner.setFocusSessionActive(active)
             }
             .disposed(by: disposeBag)
 
@@ -147,13 +178,15 @@ class AboutViewController: NSViewController, SettingsUI {
             newVersionButton.isEnabled = false
             newVersionButton.bezelColor = nil
 
-        case .available:
-            newVersionButton.title = Strings.AutoUpdate.install
-            newVersionButton.action = #selector(installUpdates)
+        case .available(_, let details):
+            newVersionButton.title = details?.lastDownloadError != nil
+                ? Strings.AutoUpdate.retryDownload
+                : Strings.AutoUpdate.downloadUpdate
+            newVersionButton.action = #selector(downloadUpdate)
             newVersionButton.isEnabled = true
             newVersionButton.bezelColor = .controlAccentColor
 
-        case .downloading(let version, let progress):
+        case .downloading(let version, let progress, _):
             newVersionButton.isEnabled = false
             newVersionButton.bezelColor = nil
             switch progress.phase {
@@ -164,6 +197,12 @@ class AboutViewController: NSViewController, SettingsUI {
             case .installing:
                 newVersionButton.title = Strings.AutoUpdate.installing
             }
+
+        case .readyToInstall:
+            newVersionButton.title = Strings.AutoUpdate.restartAndUpdate
+            newVersionButton.action = #selector(installReadyUpdate)
+            newVersionButton.isEnabled = true
+            newVersionButton.bezelColor = MarginTheme.pomodoroGreen
         }
 
         updateProgressBanner.update(state: state, animated: animated)
@@ -222,8 +261,12 @@ class AboutViewController: NSViewController, SettingsUI {
         autoUpdater.checkRelease(userInitiated: true)
     }
 
-    @objc private func installUpdates() {
-        autoUpdater.downloadAndInstall()
+    @objc private func downloadUpdate() {
+        autoUpdater.downloadUpdate()
+    }
+
+    @objc private func installReadyUpdate() {
+        autoUpdater.installReadyUpdate()
     }
 
     @objc private func showLicenses() {

@@ -112,6 +112,7 @@ final class SettingsViewController: NSViewController {
     private let autoUpdater: AutoUpdating
     private let agentIntegration: AgentIntegrationControlling?
     private let onboarding: OnboardingWiring?
+    private let isFocusSessionActive: Observable<Bool>
     private let additionalRevealWindows: () -> [NSWindow]
     private let onOpenWorkspaceGuide: () -> Void
     private let keyboard = Keyboard()
@@ -135,6 +136,7 @@ final class SettingsViewController: NSViewController {
         autoUpdater: AutoUpdating,
         agentIntegration: AgentIntegrationControlling? = nil,
         onboarding: OnboardingWiring? = nil,
+        isFocusSessionActive: Observable<Bool> = .just(false),
         additionalRevealWindows: @escaping () -> [NSWindow] = { [] },
         onOpenWorkspaceGuide: @escaping () -> Void
     ) {
@@ -144,6 +146,7 @@ final class SettingsViewController: NSViewController {
         self.autoUpdater = autoUpdater
         self.agentIntegration = agentIntegration
         self.onboarding = onboarding
+        self.isFocusSessionActive = isFocusSessionActive
         self.additionalRevealWindows = additionalRevealWindows
         self.onOpenWorkspaceGuide = onOpenWorkspaceGuide
         super.init(nibName: nil, bundle: nil)
@@ -178,7 +181,11 @@ final class SettingsViewController: NSViewController {
                 isWorkspaceStarterRunning: onboarding?.isWorkspaceStarterRunning ?? .just(false)
             )
         case .about:
-            AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
+            AboutViewController(
+                autoUpdater: autoUpdater,
+                settingsViewModel: settingsViewModel,
+                isFocusSessionActive: isFocusSessionActive
+            )
         }
         pages[tab] = created
         return created
@@ -238,8 +245,8 @@ final class SettingsViewController: NSViewController {
         }
 
         Observable
-            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress)
-            .map(UpdatePresentationState.make(status:progress:))
+            .combineLatest(autoUpdater.status, autoUpdater.downloadProgress, autoUpdater.releaseDetails)
+            .map(UpdatePresentationState.make(status:progress:details:))
             .distinctUntilChanged()
             .observe(on: MainScheduler.instance)
             .bind { [weak self] state in
