@@ -63,12 +63,41 @@ enum MarginMotion {
 
     // MARK: - Reduce Motion
 
+    private final class ReduceMotionCache {
+        static let shared = ReduceMotionCache()
+
+        private let lock = NSLock()
+        private var cached: Bool
+
+        private init() {
+            cached = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self,
+                selector: #selector(optionsDidChange),
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                object: nil
+            )
+        }
+
+        var isEnabled: Bool {
+            lock.withLock { cached }
+        }
+
+        @objc private func optionsDidChange() {
+            let value = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            lock.withLock { cached = value }
+        }
+    }
+
     static var reduceMotionEnabled: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ReduceMotionCache.shared.isEnabled
     }
 
     static func canAnimate(in view: NSView) -> Bool {
-        view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor && !reduceMotionEnabled
+        guard let window = view.window, window.isVisible, window.alphaValue > 0.01 else {
+            return false
+        }
+        return !view.isHiddenOrHasHiddenAncestor && !reduceMotionEnabled
     }
 
     static func move(_ layer: CALayer, to rect: CGRect, animated: Bool) {
@@ -131,12 +160,11 @@ enum MarginMotion {
         t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
     }
 
-    /// A restrained spring: slight overshoot, settling quickly.
+    /// A restrained spring: continuous from 0 with slight overshoot, settling quickly.
     static func softSpring(_ t: CGFloat) -> CGFloat {
         let p = min(1, max(0, t))
         guard p > 0, p < 1 else { return p }
-        let overshoot: CGFloat = 1.12
-        return 1 - pow(1 - p, 3) * cos(p * .pi * 2) * overshoot
+        return 1 - pow(1 - p, 3) * exp(-2.5 * p) * cos(p * .pi * 2)
     }
 
     // MARK: - Interpolation

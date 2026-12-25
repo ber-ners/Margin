@@ -17,6 +17,11 @@ struct WorkspaceMotionTests {
         #expect(MarginMotion.softSpring(1) == 1)
         #expect(MarginMotion.softSpring(-1) == 0)
         #expect(MarginMotion.softSpring(2) == 1)
+        // Continuous near t=0 (no negative jump) with restrained overshoot.
+        let nearStart = MarginMotion.softSpring(0.001)
+        #expect(nearStart > 0 && nearStart < 0.02)
+        let peak = stride(from: 0.0, through: 1.0, by: 0.02).map { MarginMotion.softSpring($0) }.max() ?? 0
+        #expect(peak > 1.0 && peak < 1.1)
     }
 
     @Test func digitFlipIntrinsicHeightUsesFullAscenderDescenderSpan() {
@@ -67,9 +72,20 @@ struct WorkspaceMotionTests {
     @Test func circularRevealEvenOddMaskContainsOuterBoundsAndCutsCenter() {
         let bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
         let center = CGPoint(x: 100, y: 100)
-        let path = CircularRevealGeometry.evenOddMaskPath(bounds: bounds, center: center, radius: 50)
-        #expect(!path.contains(center, using: .evenOdd))
-        #expect(path.contains(CGPoint(x: 10, y: 10), using: .evenOdd))
+        let startPath = CircularRevealGeometry.evenOddMaskPath(bounds: bounds, center: center, radius: 0)
+        let endPath = CircularRevealGeometry.evenOddMaskPath(bounds: bounds, center: center, radius: 50)
+        #expect(!endPath.contains(center, using: .evenOdd))
+        #expect(endPath.contains(CGPoint(x: 10, y: 10), using: .evenOdd))
+
+        // Start and end paths must have identical CGPath element counts so Core Animation
+        // interpolates the circular cutout cleanly instead of snapping.
+        func elementCount(_ path: CGPath) -> Int {
+            var count = 0
+            path.applyWithBlock { _ in count += 1 }
+            return count
+        }
+        #expect(elementCount(startPath) == elementCount(endPath))
+        #expect(startPath.contains(CGPoint(x: 10, y: 10), using: .evenOdd))
     }
 
     @Test func circularRevealReduceMotionSkipsOverlayAndAppliesChange() {

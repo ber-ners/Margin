@@ -121,7 +121,9 @@ private final class GlyphView: NSView {
         let edge: CGFloat = forward ? .pi / 2 : -.pi / 2
         // Reversing before the handoff only needs to unfold the visible face.
         if visible == value {
-            runner.run(key, timing: MarginMotion.focus, update: { [weak self] t in
+            let fraction = min(1, abs(start) / (.pi / 2))
+            let timing = MarginMotion.focus.remaining(from: 0, to: fraction)
+            runner.run(key, timing: timing, update: { [weak self] t in
                 self?.render(value, angle: start * (1 - t))
             })
             return

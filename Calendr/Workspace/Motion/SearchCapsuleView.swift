@@ -158,7 +158,7 @@ final class SearchCapsuleView: NSView, NSTextFieldDelegate {
             widthConstraint.constant = MarginMotion.lerp(fromWidth, toWidth, progress)
             textField.alphaValue = MarginMotion.lerp(startAlpha, endAlpha, progress)
             fieldWidth.constant = max(1, widthConstraint.constant - Self.collapsedWidth - 10)
-            superview?.superview?.layoutSubtreeIfNeeded()
+            superview?.needsLayout = true
         }, completion: { [weak self] in
             guard let self, !isExpanded else { return }
             textField.isHidden = true

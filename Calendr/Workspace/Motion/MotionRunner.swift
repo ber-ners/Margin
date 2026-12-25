@@ -2,13 +2,126 @@
 //  MotionRunner.swift
 //  Calendr
 //
-//  A single, interruptible animation driver. Mirrors the proven 60 Hz timer
-//  design in EdgeDockAnimator, but keyed by string so any view can retarget an
-//  animation by calling run(_:timing:...) again with the same key.
+//  A single, interruptible animation driver backed by a shared VSync-aligned
+//  CADisplayLink (supporting up to 120 Hz ProMotion displays) with an automatic
+//  Timer fallback for headless environments. Keyed by string so any view can
+//  retarget an animation by calling run(_:timing:...) again with the same key.
 //
 
 import AppKit
 import QuartzCore
+
+/// Shared main-thread display-refresh pump. Runs a single `CADisplayLink` only
+/// while at least one client is active, coalescing all active view/panel motion
+/// into one VSync-aligned frame commit and idling at zero CPU when empty.
+final class MotionDisplayClock: NSObject {
+
+    static let shared = MotionDisplayClock()
+
+    private struct Client {
+        let tick: (CFTimeInterval) -> Void
+    }
+
+    private var clients: [ObjectIdentifier: Client] = [:]
+    private var displayLink: CADisplayLink?
+    private var fallbackTimer: Timer?
+    private var screenObserver: NSObjectProtocol?
+
+    var isRunning: Bool {
+        displayLink != nil || fallbackTimer?.isValid == true
+    }
+
+    private override init() {
+        super.init()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.rebuildDisplayLinkIfActive()
+        }
+    }
+
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+        stopDriver()
+    }
+
+    func register(id: ObjectIdentifier, tick: @escaping (CFTimeInterval) -> Void) {
+        clients[id] = Client(tick: tick)
+        startDriverIfNeeded()
+    }
+
+    func unregister(id: ObjectIdentifier) {
+        clients.removeValue(forKey: id)
+        if clients.isEmpty {
+            stopDriver()
+        }
+    }
+
+    private func startDriverIfNeeded() {
+        guard !isRunning else { return }
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let link = screen.displayLink(target: self, selector: #selector(displayLinkDidFire(_:)))
+            if #available(macOS 14.0, *) {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            }
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                self?.fire(timestamp: CACurrentMediaTime())
+            }
+            timer.tolerance = 0.001
+            RunLoop.main.add(timer, forMode: .common)
+            fallbackTimer = timer
+        }
+    }
+
+    private func rebuildDisplayLinkIfActive() {
+        guard !clients.isEmpty else { return }
+        stopDriver()
+        startDriverIfNeeded()
+    }
+
+    private func stopDriver() {
+        displayLink?.invalidate()
+        displayLink = nil
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+    }
+
+    @objc private func displayLinkDidFire(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let target = link.targetTimestamp
+        // Sample at the upcoming presentation timestamp when sane so custom-drawn
+        // motion lands in phase with Core Animation commits.
+        let sampleTime: CFTimeInterval
+        if target.isFinite, target >= now, (target - now) <= 0.05 {
+            sampleTime = target
+        } else {
+            sampleTime = now
+        }
+        fire(timestamp: sampleTime)
+    }
+
+    private func fire(timestamp: CFTimeInterval) {
+        guard !clients.isEmpty else {
+            stopDriver()
+            return
+        }
+        let activeIDs = Array(clients.keys)
+        for id in activeIDs {
+            guard let client = clients[id] else { continue }
+            client.tick(timestamp)
+        }
+        if clients.isEmpty {
+            stopDriver()
+        }
+    }
+}
 
 final class MotionRunner {
 
@@ -21,9 +134,9 @@ final class MotionRunner {
     }
 
     private var animations: [String: Animation] = [:]
-    private var timer: Timer?
     private let reduceMotionProvider: () -> Bool
     private var reduceMotion: Bool
+    private var isRegistered = false
 
     init(reduceMotionProvider: @escaping () -> Bool = { MarginMotion.reduceMotionEnabled }) {
         self.reduceMotionProvider = reduceMotionProvider
@@ -38,7 +151,7 @@ final class MotionRunner {
 
     deinit {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        timer?.invalidate()
+        unregisterIfNeeded()
     }
 
     /// Starts (or retargets) an animation. Reusing a key discards the previous
@@ -57,7 +170,7 @@ final class MotionRunner {
             animations[key] = nil
             update(1)
             completion?()
-            stopTimerIfIdle()
+            unregisterIfIdle()
             return id
         }
 
@@ -68,7 +181,7 @@ final class MotionRunner {
             update: update,
             completion: completion
         )
-        startTimerIfNeeded()
+        registerIfNeeded()
         return id
     }
 
@@ -78,41 +191,44 @@ final class MotionRunner {
 
     func cancel(_ key: String) {
         animations[key] = nil
-        stopTimerIfIdle()
+        unregisterIfIdle()
     }
 
     func cancelAll() {
         animations.removeAll()
-        stopTimerIfIdle()
+        unregisterIfIdle()
     }
 
-    private func startTimerIfNeeded() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
-            self?.step()
+    private func registerIfNeeded() {
+        guard !isRegistered else { return }
+        isRegistered = true
+        MotionDisplayClock.shared.register(id: ObjectIdentifier(self)) { [weak self] now in
+            self?.step(at: now)
         }
-        timer.tolerance = 0.001
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
-    private func stopTimerIfIdle() {
+    private func unregisterIfIdle() {
         guard animations.isEmpty else { return }
-        timer?.invalidate()
-        timer = nil
+        unregisterIfNeeded()
     }
 
-    @objc private func step() {
+    private func unregisterIfNeeded() {
+        guard isRegistered else { return }
+        isRegistered = false
+        MotionDisplayClock.shared.unregister(id: ObjectIdentifier(self))
+    }
+
+    private func step(at now: CFTimeInterval) {
         guard !animations.isEmpty else {
-            stopTimerIfIdle()
+            unregisterIfIdle()
             return
         }
 
-        let now = CACurrentMediaTime()
-        for (key, animation) in animations {
+        let keys = Array(animations.keys)
+        for key in keys {
             // A stale entry can survive one turn if it was replaced from a
             // callback; the UUID guard makes retargeting safe.
-            guard animations[key]?.id == animation.id else { continue }
+            guard let animation = animations[key] else { continue }
             let raw = CGFloat((now - animation.start) / animation.timing.duration)
             let progress = min(1, max(0, raw))
             animation.update(animation.timing.easing(progress))
@@ -121,7 +237,7 @@ final class MotionRunner {
                 animation.completion?()
             }
         }
-        stopTimerIfIdle()
+        unregisterIfIdle()
     }
 
     @objc private func accessibilityOptionsChanged(_ notification: Notification) {
@@ -132,13 +248,14 @@ final class MotionRunner {
     /// Commit the latest targets when a view disappears. Removing the keyed
     /// entry after its update lets disclosure delegates read the final height.
     func finishAll() {
-        for (key, animation) in animations {
-            guard animations[key]?.id == animation.id else { continue }
+        let keys = Array(animations.keys)
+        for key in keys {
+            guard let animation = animations[key] else { continue }
             animation.update(1)
             guard animations[key]?.id == animation.id else { continue }
             animations[key] = nil
             animation.completion?()
         }
-        stopTimerIfIdle()
+        unregisterIfIdle()
     }
 }

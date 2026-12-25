@@ -84,6 +84,7 @@ final class HoverTiltLightController {
     private let cornerRadius: CGFloat
     private var isDark = false
     private var isActive = false
+    private var enterAnimationEnd: CFTimeInterval = 0
 
     init(
         view: NSView,
@@ -109,9 +110,11 @@ final class HoverTiltLightController {
 
     func updateLayout() {
         guard let view = targetView else { return }
+        let targetFrame = view.bounds
+        guard spotlightLayer.frame != targetFrame || spotlightLayer.cornerRadius != cornerRadius else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        spotlightLayer.frame = view.bounds
+        spotlightLayer.frame = targetFrame
         spotlightLayer.cornerRadius = cornerRadius
         CATransaction.commit()
     }
@@ -174,21 +177,35 @@ final class HoverTiltLightController {
             y: unitY + spotRadius
         )
 
-        updateLayout()
+        if spotlightLayer.frame != bounds {
+            updateLayout()
+        }
+
+        let now = CACurrentMediaTime()
+        let canAnimate = MarginMotion.canAnimate(in: view)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         spotlightLayer.startPoint = CGPoint(x: unitX, y: unitY)
         spotlightLayer.endPoint = endPoint
 
-        let canAnimate = MarginMotion.canAnimate(in: view)
         if !isActive {
             isActive = true
+            enterAnimationEnd = canAnimate ? now + MarginMotion.hover.duration : 0
             animateOpacity(to: 1, animated: canAnimate)
+            animateTransform(to: targetTransform, duration: MarginMotion.hover.duration, animated: canAnimate)
         } else {
             spotlightLayer.opacity = 1
+            let remaining = enterAnimationEnd - now
+            if canAnimate, remaining > 0.016 {
+                // Blend smoothly into live pointer tracking during the brief enter transition.
+                animateTransform(to: targetTransform, duration: remaining, animated: true)
+            } else {
+                // Once settled, lock 3D tilt directly to the specular highlight with zero CA spam.
+                layer.removeAnimation(forKey: "hoverTilt")
+                layer.transform = targetTransform
+            }
         }
-        animateTransform(to: targetTransform, animated: canAnimate)
         CATransaction.commit()
     }
 
@@ -196,10 +213,11 @@ final class HoverTiltLightController {
         guard let view = targetView, let layer = view.layer else { return }
         let shouldAnimate = animated && MarginMotion.canAnimate(in: view)
         isActive = false
+        enterAnimationEnd = 0
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        animateTransform(to: CATransform3DIdentity, animated: shouldAnimate)
+        animateTransform(to: CATransform3DIdentity, duration: MarginMotion.hover.duration, animated: shouldAnimate)
         animateOpacity(to: 0, animated: shouldAnimate)
         if !shouldAnimate {
             layer.removeAnimation(forKey: "hoverTilt")
@@ -208,7 +226,7 @@ final class HoverTiltLightController {
         CATransaction.commit()
     }
 
-    private func animateTransform(to target: CATransform3D, animated: Bool) {
+    private func animateTransform(to target: CATransform3D, duration: TimeInterval, animated: Bool) {
         guard let layer = targetView?.layer else { return }
         let from = layer.presentation()?.transform ?? layer.transform
         layer.transform = target
@@ -216,7 +234,7 @@ final class HoverTiltLightController {
         let animation = CABasicAnimation(keyPath: "transform")
         animation.fromValue = from
         animation.toValue = target
-        animation.duration = MarginMotion.hover.duration
+        animation.duration = duration
         animation.timingFunction = MarginMotion.hover.mediaTiming
         layer.add(animation, forKey: "hoverTilt")
     }

@@ -30,15 +30,15 @@ enum CircularRevealGeometry {
     }
 
     /// Even-odd mask path covering `bounds` except for a circular cutout centered
-    /// at `center` with the given `radius`.
+    /// at `center` with the given `radius`. Always emits the ellipse subpath (with
+    /// a sub-pixel minimum radius) so `CAShapeLayer` `path` animations keep
+    /// matching subpath and Bezier element counts from start to end.
     static func evenOddMaskPath(bounds: CGRect, center: CGPoint, radius: CGFloat) -> CGPath {
         let path = CGMutablePath()
         path.addRect(bounds)
-        let r = max(0, radius)
-        if r > 0 {
-            let ellipseRect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-            path.addEllipse(in: ellipseRect)
-        }
+        let r = max(0.01, radius)
+        let ellipseRect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+        path.addEllipse(in: ellipseRect)
         return path
     }
 }
@@ -76,6 +76,7 @@ final class CircularRevealOverlayView: NSView {
 
         maskLayer.fillRule = .evenOdd
         maskLayer.frame = bounds
+        maskLayer.contentsScale = max(1, scale)
         maskLayer.isGeometryFlipped = isFlippedGeometry
         maskLayer.path = CircularRevealGeometry.evenOddMaskPath(
             bounds: bounds,
