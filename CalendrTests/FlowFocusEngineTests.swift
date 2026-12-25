@@ -23,23 +23,6 @@ struct FlowFocusEngineTests {
         }
     }
 
-    private final class MockAmbientAudio: FocusAmbientAudioPlaying {
-        var activeSound: FocusAmbientSound = .off
-        var isPlaying = false
-        var updates: [(FocusAmbientSound, Double, Bool)] = []
-
-        func update(sound: FocusAmbientSound, volume: Double, shouldPlay: Bool) {
-            activeSound = sound
-            isPlaying = shouldPlay && sound != .off
-            updates.append((sound, volume, shouldPlay))
-        }
-
-        func stop() {
-            isPlaying = false
-            activeSound = .off
-        }
-    }
-
     private final class MockShortcutRunner: FocusShortcutRunning {
         var ran: [String] = []
         func runShortcut(named name: String) { ran.append(name) }
@@ -217,41 +200,33 @@ struct FlowFocusEngineTests {
         #expect(FocusStatusItemController.capsuleTitle(for: onBreak) == "04:00")
     }
 
-    @Test @MainActor func focusAutomationBridge_syncsAmbientAudioAndShortcutsOnlyDuringFocus() throws {
-        let settings = PomodoroEngineSettings(ambientSound: .rain, ambientVolume: 0.5)
-        let (clock, _, _, timer) = try makeStack(duration: 300, engineSettings: settings)
+    @Test @MainActor func focusAutomationBridge_triggersShortcutsOnlyDuringFocus() throws {
+        let (clock, _, _, timer) = try makeStack(duration: 300, engineSettings: .default)
         let storage = MockLocalStorageProvider()
         storage.pomodoroStartShortcut = "Enable Work Focus"
         storage.pomodoroEndShortcut = "Disable Work Focus"
-        let mockAudio = MockAmbientAudio()
         let mockShortcuts = MockShortcutRunner()
 
         let bridge = FocusAutomationBridge(
             pomodoroTimer: timer,
             localStorage: storage,
-            audioEngine: mockAudio,
             shortcutRunner: mockShortcuts,
             scheduler: ConcurrentMainScheduler.instance,
             playCompletionChime: { _ in }
         )
 
-        #expect(!mockAudio.isPlaying)
         #expect(mockShortcuts.ran.isEmpty)
 
         timer.start(taskTitle: "Code")
-        #expect(mockAudio.isPlaying)
-        #expect(mockAudio.activeSound == .rain)
         #expect(mockShortcuts.ran == ["Enable Work Focus"])
 
         clock.now = baseNow.addingTimeInterval(120)
         timer.pause()
-        #expect(!mockAudio.isPlaying)
         #expect(mockShortcuts.ran == ["Enable Work Focus", "Disable Work Focus"])
 
-        // Break must NOT turn on ambient audio or trigger start shortcut
+        // Break must NOT trigger focus start/end shortcuts
         timer.reset()
         timer.startBreak(isLong: false)
-        #expect(!mockAudio.isPlaying)
         #expect(mockShortcuts.ran == ["Enable Work Focus", "Disable Work Focus"])
 
         bridge.stop()

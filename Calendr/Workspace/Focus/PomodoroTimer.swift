@@ -22,48 +22,19 @@ enum PomodoroPhase: String, Equatable, Sendable {
     var isBreak: Bool { self != .focus }
 }
 
-enum FocusAmbientSound: String, CaseIterable, Equatable, Sendable {
-    case off
-    case rain
-    case pinkNoise
-    case brownNoise
-
-    var localizedTitle: String {
-        switch self {
-        case .off: return Strings.FocusEngine.ambientOff
-        case .rain: return Strings.FocusEngine.ambientRain
-        case .pinkNoise: return Strings.FocusEngine.ambientPinkNoise
-        case .brownNoise: return Strings.FocusEngine.ambientBrownNoise
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .off: return "speaker.slash"
-        case .rain: return "cloud.rain"
-        case .pinkNoise: return "waveform"
-        case .brownNoise: return "wind"
-        }
-    }
-}
-
 struct PomodoroEngineSettings: Equatable, Sendable {
     var shortBreakMinutes: Int
     var longBreakMinutes: Int
     var longBreakInterval: Int
     var autoStartBreak: Bool
     var overflowEnabled: Bool
-    var ambientSound: FocusAmbientSound
-    var ambientVolume: Double
 
     static let `default` = Self(
         shortBreakMinutes: 5,
         longBreakMinutes: 15,
         longBreakInterval: 4,
         autoStartBreak: false,
-        overflowEnabled: false,
-        ambientSound: .off,
-        ambientVolume: 0.35
+        overflowEnabled: false
     )
 
     init(
@@ -71,17 +42,13 @@ struct PomodoroEngineSettings: Equatable, Sendable {
         longBreakMinutes: Int = 15,
         longBreakInterval: Int = 4,
         autoStartBreak: Bool = false,
-        overflowEnabled: Bool = false,
-        ambientSound: FocusAmbientSound = .off,
-        ambientVolume: Double = 0.35
+        overflowEnabled: Bool = false
     ) {
         self.shortBreakMinutes = min(30, max(1, shortBreakMinutes))
         self.longBreakMinutes = min(60, max(5, longBreakMinutes))
         self.longBreakInterval = min(8, max(2, longBreakInterval))
         self.autoStartBreak = autoStartBreak
         self.overflowEnabled = overflowEnabled
-        self.ambientSound = ambientSound
-        self.ambientVolume = min(1.0, max(0.05, ambientVolume))
     }
 }
 
@@ -108,7 +75,6 @@ struct PomodoroSnapshot: Equatable {
     let longBreakInterval: Int
     let overflowEnabled: Bool
     let autoStartBreak: Bool
-    let ambientSound: FocusAmbientSound
 
     var isBreak: Bool { phase.isBreak }
     var hasActiveActivity: Bool { hasSession || isBreak }
@@ -142,8 +108,7 @@ struct PomodoroSnapshot: Equatable {
         completedFocusRounds: Int = 0,
         longBreakInterval: Int = 4,
         overflowEnabled: Bool = false,
-        autoStartBreak: Bool = false,
-        ambientSound: FocusAmbientSound = .off
+        autoStartBreak: Bool = false
     ) {
         self.isRunning = isRunning
         self.hasSession = hasSession
@@ -167,7 +132,6 @@ struct PomodoroSnapshot: Equatable {
         self.longBreakInterval = longBreakInterval
         self.overflowEnabled = overflowEnabled
         self.autoStartBreak = autoStartBreak
-        self.ambientSound = ambientSound
     }
 }
 
@@ -198,8 +162,6 @@ final class PomodoroTimer {
     private static let longBreakIntervalDefaultsKey = Prefs.pomodoroLongBreakInterval
     private static let autoStartBreakDefaultsKey = Prefs.pomodoroAutoStartBreak
     private static let overflowEnabledDefaultsKey = Prefs.pomodoroOverflowEnabled
-    private static let ambientSoundDefaultsKey = Prefs.pomodoroAmbientSound
-    private static let ambientVolumeDefaultsKey = Prefs.pomodoroAmbientVolume
 
     let state: Observable<PomodoroSnapshot>
     let recordingErrors: Observable<Error>
@@ -307,9 +269,7 @@ final class PomodoroTimer {
             longBreakMinutes: next.longBreakMinutes,
             longBreakInterval: next.longBreakInterval,
             autoStartBreak: next.autoStartBreak,
-            overflowEnabled: next.overflowEnabled,
-            ambientSound: next.ambientSound,
-            ambientVolume: next.ambientVolume
+            overflowEnabled: next.overflowEnabled
         )
         guard next != engineSettings else { return }
         engineSettings = next
@@ -323,14 +283,6 @@ final class PomodoroTimer {
 
     func setAutoStartBreak(_ enabled: Bool) {
         updateEngineSettings { $0.autoStartBreak = enabled }
-    }
-
-    func setAmbientSound(_ sound: FocusAmbientSound) {
-        updateEngineSettings { $0.ambientSound = sound }
-    }
-
-    func setAmbientVolume(_ volume: Double) {
-        updateEngineSettings { $0.ambientVolume = volume }
     }
 
     func setBreakConfig(shortMinutes: Int? = nil, longMinutes: Int? = nil, interval: Int? = nil) {
@@ -353,18 +305,12 @@ final class PomodoroTimer {
             : PomodoroEngineSettings.default.longBreakInterval
         let autoBreak = defaults.bool(forKey: autoStartBreakDefaultsKey)
         let overflow = defaults.bool(forKey: overflowEnabledDefaultsKey)
-        let sound = defaults.string(forKey: ambientSoundDefaultsKey).flatMap(FocusAmbientSound.init(rawValue:)) ?? .off
-        let volume = defaults.object(forKey: ambientVolumeDefaultsKey) != nil
-            ? defaults.double(forKey: ambientVolumeDefaultsKey)
-            : PomodoroEngineSettings.default.ambientVolume
         return PomodoroEngineSettings(
             shortBreakMinutes: shortMins,
             longBreakMinutes: longMins,
             longBreakInterval: interval,
             autoStartBreak: autoBreak,
-            overflowEnabled: overflow,
-            ambientSound: sound,
-            ambientVolume: volume
+            overflowEnabled: overflow
         )
     }
 
@@ -374,8 +320,6 @@ final class PomodoroTimer {
         defaults.set(settings.longBreakInterval, forKey: Self.longBreakIntervalDefaultsKey)
         defaults.set(settings.autoStartBreak, forKey: Self.autoStartBreakDefaultsKey)
         defaults.set(settings.overflowEnabled, forKey: Self.overflowEnabledDefaultsKey)
-        defaults.set(settings.ambientSound.rawValue, forKey: Self.ambientSoundDefaultsKey)
-        defaults.set(settings.ambientVolume, forKey: Self.ambientVolumeDefaultsKey)
     }
 
     // MARK: - Lifecycle
@@ -814,8 +758,7 @@ final class PomodoroTimer {
             completedFocusRounds: completedFocusRounds,
             longBreakInterval: engineSettings.longBreakInterval,
             overflowEnabled: engineSettings.overflowEnabled,
-            autoStartBreak: engineSettings.autoStartBreak,
-            ambientSound: engineSettings.ambientSound
+            autoStartBreak: engineSettings.autoStartBreak
         ))
     }
 
@@ -860,8 +803,7 @@ final class PomodoroTimer {
             completedFocusRounds: 0,
             longBreakInterval: settings.longBreakInterval,
             overflowEnabled: settings.overflowEnabled,
-            autoStartBreak: settings.autoStartBreak,
-            ambientSound: settings.ambientSound
+            autoStartBreak: settings.autoStartBreak
         )
     }
 }

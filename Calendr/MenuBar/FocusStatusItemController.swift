@@ -193,23 +193,6 @@ final class FocusStatusItemController: NSObject {
             overflow.target = self
             overflow.state = snapshot.overflowEnabled ? .on : .off
             menu.addItem(overflow)
-
-            // Ambient sound submenu
-            let ambientItem = NSMenuItem(title: Strings.FocusEngine.ambientSound, action: nil, keyEquivalent: "")
-            let ambientMenu = NSMenu()
-            for sound in FocusAmbientSound.allCases {
-                let item = NSMenuItem(
-                    title: sound.localizedTitle,
-                    action: #selector(handleSelectAmbient(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = sound.rawValue
-                item.state = snapshot.ambientSound == sound ? .on : .off
-                ambientMenu.addItem(item)
-            }
-            ambientItem.submenu = ambientMenu
-            menu.addItem(ambientItem)
         }
 
         menu.addItem(.separator())
@@ -249,11 +232,6 @@ final class FocusStatusItemController: NSObject {
     @objc private func handleSkipBreak() { pomodoroTimer.skipBreak() }
     @objc private func handleToggleOverflow() {
         pomodoroTimer.setOverflowEnabled(!pomodoroTimer.currentSettings.overflowEnabled)
-    }
-    @objc private func handleSelectAmbient(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let sound = FocusAmbientSound(rawValue: raw) else { return }
-        pomodoroTimer.setAmbientSound(sound)
     }
     @objc private func handleRetroactiveLog() { onOpenRetroactiveLog?() }
     @objc private func handleToggleDesktopSticky() { onToggleDesktopSticky?() }

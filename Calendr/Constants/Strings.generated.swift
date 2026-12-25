@@ -599,8 +599,13 @@ internal enum Strings {
       internal static let createDedicated = Strings.tr("Localizable", "settings.calendar_mirror.create_dedicated", fallback: "Create \"Margin\" Calendar")
       /// Mirror time blocks to Apple Calendar
       internal static let enable = Strings.tr("Localizable", "settings.calendar_mirror.enable", fallback: "Mirror time blocks to Apple Calendar")
-      /// Also mirror Margin local events
-      internal static let includeEvents = Strings.tr("Localizable", "settings.calendar_mirror.include_events", fallback: "Also mirror Margin local events")
+      internal static let importEnable = Strings.tr("Localizable", "settings.calendar_mirror.import_enable", fallback: "Sync Apple Calendar events into Margin")
+      internal static let importNoCalendars = Strings.tr("Localizable", "settings.calendar_mirror.import_no_calendars", fallback: "No Apple Calendars available")
+      internal static let importSectionTitle = Strings.tr("Localizable", "settings.calendar_mirror.import_section_title", fallback: "Import from Apple Calendar → Margin")
+      internal static let outboundSectionTitle = Strings.tr("Localizable", "settings.calendar_mirror.outbound_section_title", fallback: "Mirror from Margin → Apple Calendar")
+      internal static let untitledEvent = Strings.tr("Localizable", "settings.calendar_mirror.untitled_event", fallback: "Untitled Event")
+      /// Also mirror Margin native events
+      internal static let includeEvents = Strings.tr("Localizable", "settings.calendar_mirror.include_events", fallback: "Also mirror Margin native events")
       /// The selected Apple Calendar is no longer available.
       internal static let missingTarget = Strings.tr("Localizable", "settings.calendar_mirror.missing_target", fallback: "The selected Apple Calendar is no longer available.")
       /// No writable calendars
@@ -626,6 +631,12 @@ internal enum Strings {
       /// Mirrored %1$d items · %2$@
       internal static func statusSynced(_ p1: Int, _ p2: Any) -> String {
         return Strings.tr("Localizable", "settings.calendar_mirror.status_synced", p1, String(describing: p2), fallback: "Mirrored %1$d items · %2$@")
+      }
+      internal static func statusImported(_ p1: Int, _ p2: Any) -> String {
+        return Strings.tr("Localizable", "settings.calendar_mirror.status_imported", p1, String(describing: p2), fallback: "Imported %1$d events · %2$@")
+      }
+      internal static func statusSyncedBoth(_ p1: Int, _ p2: Int, _ p3: Any) -> String {
+        return Strings.tr("Localizable", "settings.calendar_mirror.status_synced_both", p1, p2, String(describing: p3), fallback: "Imported %1$d · Mirrored %2$d · %3$@")
       }
       /// Syncing…
       internal static let statusSyncing = Strings.tr("Localizable", "settings.calendar_mirror.status_syncing", fallback: "Syncing…")
@@ -1439,18 +1450,12 @@ extension Strings {
     internal static let overflowModeTooltip = Strings.tr("Localizable", "focus_engine.overflow_mode_tooltip", fallback: "Keep counting up past 00:00 without interrupting deep flow")
     internal static let overflowPhase = Strings.tr("Localizable", "focus_engine.overflow_phase", fallback: "Flow Overflow")
     internal static let overflowing = Strings.tr("Localizable", "focus_engine.overflowing", fallback: "Overflow")
-    internal static let ambientSound = Strings.tr("Localizable", "focus_engine.ambient_sound", fallback: "Ambient Sound")
-    internal static let ambientOff = Strings.tr("Localizable", "focus_engine.ambient_off", fallback: "Off")
-    internal static let ambientRain = Strings.tr("Localizable", "focus_engine.ambient_rain", fallback: "Soft Rain")
-    internal static let ambientPinkNoise = Strings.tr("Localizable", "focus_engine.ambient_pink_noise", fallback: "Pink Noise")
-    internal static let ambientBrownNoise = Strings.tr("Localizable", "focus_engine.ambient_brown_noise", fallback: "Brown Noise")
     internal static let settingsMenuBarCapsule = Strings.tr("Localizable", "focus_engine.settings.menu_bar_capsule", fallback: "Show live countdown capsule in menu bar")
     internal static let settingsOverflow = Strings.tr("Localizable", "focus_engine.settings.overflow", fallback: "Overflow mode (continue recording past 00:00)")
     internal static let settingsAutoBreak = Strings.tr("Localizable", "focus_engine.settings.auto_break", fallback: "Auto-start breaks after completing focus")
     internal static let settingsShortBreak = Strings.tr("Localizable", "focus_engine.settings.short_break", fallback: "Short break")
     internal static let settingsLongBreak = Strings.tr("Localizable", "focus_engine.settings.long_break", fallback: "Long break")
     internal static let settingsLongBreakInterval = Strings.tr("Localizable", "focus_engine.settings.long_break_interval", fallback: "Rounds before long break")
-    internal static let settingsAmbientVolume = Strings.tr("Localizable", "focus_engine.settings.ambient_volume", fallback: "Ambient volume")
     internal static let settingsStartShortcut = Strings.tr("Localizable", "focus_engine.settings.start_shortcut", fallback: "Shortcut on focus start")
     internal static let settingsEndShortcut = Strings.tr("Localizable", "focus_engine.settings.end_shortcut", fallback: "Shortcut on focus end")
     internal static let settingsStartShortcutPlaceholder = Strings.tr("Localizable", "focus_engine.settings.start_shortcut_placeholder", fallback: "Optional Shortcut name")

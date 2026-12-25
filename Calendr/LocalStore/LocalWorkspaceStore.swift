@@ -765,6 +765,169 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     func deleteEvent(id: UUID) throws { try mutate(changes: .events) { try remove(LocalEvent.self, id) } }
 
+    /// Atomically reconciles inbound Apple Calendar events and their backing
+    /// local calendar collections while leaving native Margin data untouched.
+    func reconcileImportedAppleEvents(
+        calendars: [ExternalCalendarDescriptor],
+        events fetchedEvents: [ExternalCalendarEvent],
+        windowStart: Date,
+        windowEnd: Date,
+        at timestamp: Date
+    ) throws -> (created: Int, updated: Int, deleted: Int, total: Int) {
+        let activeCalendarMap = Dictionary(uniqueKeysWithValues: calendars.map { ($0.id, $0) })
+        let activeSourceIds = calendars.map(\.id)
+        let activeSourceSet = Set(activeSourceIds)
+
+        return try mutate(changes: [.collections, .events]) {
+            var collections = try collectionSnapshot()
+            var externalCollectionsByCalId: [String: LocalCollection] = [:]
+            for col in collections where col.kind == .calendar {
+                if let extId = col.externalCalendarId {
+                    externalCollectionsByCalId[extId] = col
+                }
+            }
+
+            var nextSort = (collections.map(\.sortOrder).max() ?? -1) + 1
+            for calId in activeSourceIds {
+                guard let descriptor = activeCalendarMap[calId] else { continue }
+                let displayTitle = descriptor.sourceTitle.isEmpty
+                    ? descriptor.title
+                    : "\(descriptor.title) (\(descriptor.sourceTitle))"
+
+                if var existing = externalCollectionsByCalId[calId] {
+                    if existing.title != displayTitle || existing.colorHex != descriptor.colorHex {
+                        existing.title = displayTitle
+                        existing.colorHex = descriptor.colorHex
+                        existing.updatedAt = timestamp
+                        try save(existing)
+                        externalCollectionsByCalId[calId] = existing
+                    }
+                } else {
+                    let created = LocalCollection(
+                        kind: .calendar,
+                        title: displayTitle,
+                        colorHex: descriptor.colorHex,
+                        sortOrder: nextSort,
+                        isDefault: false,
+                        isPinned: false,
+                        isHoliday: false,
+                        isVisible: true,
+                        externalCalendarId: calId,
+                        createdAt: timestamp,
+                        updatedAt: timestamp
+                    )
+                    nextSort += 1
+                    try insert(created)
+                    externalCollectionsByCalId[calId] = created
+                    collections.append(created)
+                }
+            }
+
+            let allEvents = try all(LocalEvent.self)
+            var existingByExternalKey: [String: LocalEvent] = [:]
+            for event in allEvents {
+                if let key = event.externalEventKey {
+                    existingByExternalKey[key] = event
+                }
+            }
+
+            var desiredKeys = Set<String>()
+            var createdCount = 0
+            var updatedCount = 0
+            var deletedCount = 0
+
+            for ext in fetchedEvents {
+                guard let collection = externalCollectionsByCalId[ext.calendarId] else { continue }
+                desiredKeys.insert(ext.externalKey)
+
+                if var existing = existingByExternalKey[ext.externalKey] {
+                    let changed = existing.collectionId != collection.id
+                        || existing.title != ext.title
+                        || abs(existing.startDate.timeIntervalSince(ext.startDate)) >= 1
+                        || abs(existing.endDate.timeIntervalSince(ext.endDate)) >= 1
+                        || existing.isAllDay != ext.isAllDay
+                        || existing.location != ext.location
+                        || existing.url != ext.url
+                        || existing.notes != ext.notes
+                        || existing.alertOffset != ext.alertOffset
+                        || existing.timeZoneIdentifier != ext.timeZoneIdentifier
+
+                    if changed {
+                        existing.collectionId = collection.id
+                        existing.title = ext.title
+                        existing.startDate = ext.startDate
+                        existing.endDate = ext.endDate
+                        existing.isAllDay = ext.isAllDay
+                        existing.location = ext.location
+                        existing.url = ext.url
+                        existing.notes = ext.notes
+                        existing.alertOffset = ext.alertOffset
+                        existing.timeZoneIdentifier = ext.timeZoneIdentifier
+                        existing.updatedAt = timestamp
+                        try save(existing)
+                        updatedCount += 1
+                    }
+                } else {
+                    let newEvent = LocalEvent(
+                        collectionId: collection.id,
+                        title: ext.title,
+                        startDate: ext.startDate,
+                        endDate: ext.endDate,
+                        isAllDay: ext.isAllDay,
+                        location: ext.location,
+                        url: ext.url,
+                        notes: ext.notes,
+                        alertOffset: ext.alertOffset,
+                        timeZoneIdentifier: ext.timeZoneIdentifier,
+                        externalEventKey: ext.externalKey,
+                        createdAt: timestamp,
+                        updatedAt: timestamp
+                    )
+                    try insert(newEvent)
+                    createdCount += 1
+                }
+            }
+
+            let activeCollectionIds = Set(activeSourceIds.compactMap { externalCollectionsByCalId[$0]?.id })
+            for (key, existing) in existingByExternalKey {
+                let belongsToInactiveCollection = !activeCollectionIds.contains(existing.collectionId)
+                let inSyncWindow = existing.endDate > windowStart && existing.startDate < windowEnd
+                if belongsToInactiveCollection || (inSyncWindow && !desiredKeys.contains(key)) {
+                    try remove(LocalEvent.self, existing.id)
+                    deletedCount += 1
+                }
+            }
+
+            for (extCalId, col) in externalCollectionsByCalId where !activeSourceSet.contains(extCalId) {
+                let remaining = try all(LocalEvent.self, "WHERE collection_id = ?", [.text(col.id.uuidString)])
+                if remaining.isEmpty && !col.isDefault {
+                    try remove(LocalCollection.self, col.id)
+                }
+            }
+
+            return (createdCount, updatedCount, deletedCount, desiredKeys.count)
+        }
+    }
+
+    @discardableResult
+    func removeAllImportedAppleEvents() throws -> Int {
+        try mutate(changes: [.collections, .events]) {
+            var removed = 0
+            let allEvents = try all(LocalEvent.self)
+            for event in allEvents where event.externalEventKey != nil {
+                try remove(LocalEvent.self, event.id)
+                removed += 1
+            }
+            for col in try collectionSnapshot() where col.externalCalendarId != nil && !col.isDefault {
+                let remaining = try all(LocalEvent.self, "WHERE collection_id = ?", [.text(col.id.uuidString)])
+                if remaining.isEmpty {
+                    try remove(LocalCollection.self, col.id)
+                }
+            }
+            return removed
+        }
+    }
+
     // MARK: - Focus sessions
 
     var focusSessions: Observable<[LocalFocusSession]> {

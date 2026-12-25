@@ -108,11 +108,13 @@ enum Prefs {
     static let agentIntegrationAllowDelete = "agent_integration_allow_delete"
     static let agentIntegrationPort = "agent_integration_port"
 
-    // Calendar Mirror (Apple Calendar / iCloud)
+    // Calendar Mirror & Import (Apple Calendar / iCloud)
     static let calendarMirrorEnabled = "calendar_mirror_enabled"
     static let calendarMirrorTargetId = "calendar_mirror_target_id"
     static let calendarMirrorIncludeEvents = "calendar_mirror_include_events"
     static let calendarMirrorEventMap = "calendar_mirror_event_map"
+    static let calendarImportEnabled = "calendar_import_enabled"
+    static let calendarImportSourceIds = "calendar_import_source_ids"
 
     // Focus Engine
     static let pomodoroShortBreakMinutes = "pomodoro_short_break_minutes"
@@ -121,8 +123,6 @@ enum Prefs {
     static let pomodoroAutoStartBreak = "pomodoro_auto_start_break"
     static let pomodoroOverflowEnabled = "pomodoro_overflow_enabled"
     static let pomodoroShowMenuBarCapsule = "pomodoro_show_menu_bar_capsule"
-    static let pomodoroAmbientSound = "pomodoro_ambient_sound"
-    static let pomodoroAmbientVolume = "pomodoro_ambient_volume"
     static let pomodoroStartShortcut = "pomodoro_start_shortcut"
     static let pomodoroEndShortcut = "pomodoro_end_shortcut"
 
@@ -246,6 +246,10 @@ func registerDefaultPrefs(
         Prefs.agentIntegrationAllowDelete: false,
         Prefs.agentIntegrationPort: AgentIntegrationPolicy.defaultPortForBuild,
 
+        // Calendar Import (default OFF)
+        Prefs.calendarImportEnabled: false,
+        Prefs.calendarImportSourceIds: [],
+
         // Focus Engine
         Prefs.pomodoroShortBreakMinutes: 5,
         Prefs.pomodoroLongBreakMinutes: 15,
@@ -253,8 +257,6 @@ func registerDefaultPrefs(
         Prefs.pomodoroAutoStartBreak: false,
         Prefs.pomodoroOverflowEnabled: false,
         Prefs.pomodoroShowMenuBarCapsule: true,
-        Prefs.pomodoroAmbientSound: FocusAmbientSound.off.rawValue,
-        Prefs.pomodoroAmbientVolume: 0.35,
         Prefs.pomodoroStartShortcut: "",
         Prefs.pomodoroEndShortcut: "",
 
@@ -756,6 +758,16 @@ extension LocalStorageProvider {
         set { set(newValue, forKey: Prefs.calendarMirrorEventMap) }
     }
 
+    @objc dynamic var calendarImportEnabled: Bool {
+        get { bool(forKey: Prefs.calendarImportEnabled) }
+        set { set(newValue, forKey: Prefs.calendarImportEnabled) }
+    }
+
+    @objc dynamic var calendarImportSourceIds: [String] {
+        get { stringArray(forKey: Prefs.calendarImportSourceIds) ?? [] }
+        set { set(newValue, forKey: Prefs.calendarImportSourceIds) }
+    }
+
     // Focus Engine
 
     @objc dynamic var pomodoroShortBreakMinutes: Int {
@@ -795,16 +807,6 @@ extension LocalStorageProvider {
     @objc dynamic var pomodoroShowMenuBarCapsule: Bool {
         get { object(forKey: Prefs.pomodoroShowMenuBarCapsule) == nil ? true : bool(forKey: Prefs.pomodoroShowMenuBarCapsule) }
         set { set(newValue, forKey: Prefs.pomodoroShowMenuBarCapsule) }
-    }
-
-    @objc dynamic var pomodoroAmbientSound: String {
-        get { string(forKey: Prefs.pomodoroAmbientSound) ?? FocusAmbientSound.off.rawValue }
-        set { set(newValue, forKey: Prefs.pomodoroAmbientSound) }
-    }
-
-    @objc dynamic var pomodoroAmbientVolume: Double {
-        get { object(forKey: Prefs.pomodoroAmbientVolume) == nil ? 0.35 : double(forKey: Prefs.pomodoroAmbientVolume) }
-        set { set(newValue, forKey: Prefs.pomodoroAmbientVolume) }
     }
 
     @objc dynamic var pomodoroStartShortcut: String {

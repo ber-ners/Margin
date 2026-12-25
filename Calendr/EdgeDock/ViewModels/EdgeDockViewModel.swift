@@ -355,8 +355,7 @@ final class EdgeDockViewModel {
                     overflowSeconds: state.overflowSeconds,
                     completedFocusRounds: state.completedFocusRounds,
                     longBreakInterval: state.longBreakInterval,
-                    overflowEnabled: state.overflowEnabled,
-                    ambientSound: state.ambientSound
+                    overflowEnabled: state.overflowEnabled
                 )
             }
             .distinctUntilChanged()
@@ -819,10 +818,6 @@ final class EdgeDockViewModel {
     func togglePomodoroOverflow() {
         guard let pomodoroTimer else { return }
         pomodoroTimer.setOverflowEnabled(!pomodoroTimer.currentSettings.overflowEnabled)
-    }
-
-    func setPomodoroAmbientSound(_ sound: FocusAmbientSound) {
-        pomodoroTimer?.setAmbientSound(sound)
     }
 
     func startPomodoro(taskId: UUID?, listId: UUID?, taskTitle: String?) {

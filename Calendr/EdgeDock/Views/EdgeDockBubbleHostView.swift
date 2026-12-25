@@ -48,7 +48,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onPomodoroMenuVisibilityChange: ((Bool) -> Void)?
     var onPomodoroStartOrSkipBreak: (() -> Void)?
     var onPomodoroToggleOverflow: (() -> Void)?
-    var onPomodoroSelectAmbientSound: ((FocusAmbientSound) -> Void)?
     var onPomodoroOpenRetroactiveLog: (() -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
@@ -162,10 +161,7 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 monthFocusText: stats.monthText,
                 phase: pomodoro.phase,
                 isOverflowing: pomodoro.isOverflowing,
-                completedFocusRounds: pomodoro.completedFocusRounds,
-                longBreakInterval: pomodoro.longBreakInterval,
-                overflowEnabled: pomodoro.overflowEnabled,
-                ambientSound: pomodoro.ambientSound
+                overflowEnabled: pomodoro.overflowEnabled
             )
         case .inbox, .quickAdd:
             // Temporarily retained while Wave 2 removes these kinds from the rail.
@@ -300,9 +296,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         pomodoroView.onToggleOverflow = { [weak self] in
             self?.onPomodoroToggleOverflow?()
-        }
-        pomodoroView.onSelectAmbientSound = { [weak self] sound in
-            self?.onPomodoroSelectAmbientSound?(sound)
         }
         pomodoroView.onOpenRetroactiveLog = { [weak self] in
             self?.onPomodoroOpenRetroactiveLog?()

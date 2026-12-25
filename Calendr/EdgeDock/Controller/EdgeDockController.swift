@@ -251,9 +251,6 @@ final class EdgeDockController: NSObject {
         bubbleView.onPomodoroToggleOverflow = { [weak self] in
             self?.viewModel.togglePomodoroOverflow()
         }
-        bubbleView.onPomodoroSelectAmbientSound = { [weak self] sound in
-            self?.viewModel.setPomodoroAmbientSound(sound)
-        }
         bubbleView.onPomodoroOpenRetroactiveLog = { [weak self] in
             self?.dismissBubble(restorePreviousApp: false)
             self?.onOpenRetroactiveLog?()

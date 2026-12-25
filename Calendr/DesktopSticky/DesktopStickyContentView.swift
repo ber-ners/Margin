@@ -328,7 +328,7 @@ final class DesktopStickyContentView: NSView {
         configureActionButton(stopButton, size: CGSize(width: 24, height: 24), cornerRadius: 12, action: #selector(handleStopPomodoro))
         configureActionButton(breakButton, size: CGSize(width: 24, height: 24), cornerRadius: 12, action: #selector(handleBreak))
         configureActionButton(logButton, size: CGSize(width: 24, height: 24), cornerRadius: 12, action: #selector(handleOpenLog))
-        logButton.setSymbol("clock.badge.plus", pointSize: 10.5, weight: .medium)
+        logButton.setSymbol("clock.arrow.circlepath", pointSize: 10.5, weight: .medium)
         logButton.toolTip = Strings.FocusEngine.retroactiveLogTitle
 
         let clockRow = NSStackView(views: [clockLabel, .spacer, statusPill])

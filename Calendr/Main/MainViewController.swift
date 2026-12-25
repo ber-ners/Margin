@@ -592,20 +592,16 @@ class MainViewController: NSViewController {
             settingsViewModel.pomodoroLongBreakMinutes,
             settingsViewModel.pomodoroLongBreakInterval,
             settingsViewModel.pomodoroAutoStartBreak,
-            settingsViewModel.pomodoroOverflowEnabled,
-            settingsViewModel.pomodoroAmbientSound,
-            settingsViewModel.pomodoroAmbientVolume
+            settingsViewModel.pomodoroOverflowEnabled
         )
         .observe(on: MainScheduler.instance)
-        .subscribe(onNext: { [weak pomodoroTimer] shortM, longM, interval, autoBreak, overflow, sound, vol in
+        .subscribe(onNext: { [weak pomodoroTimer] shortM, longM, interval, autoBreak, overflow in
             pomodoroTimer?.updateEngineSettings { settings in
                 settings.shortBreakMinutes = shortM
                 settings.longBreakMinutes = longM
                 settings.longBreakInterval = interval
                 settings.autoStartBreak = autoBreak
                 settings.overflowEnabled = overflow
-                settings.ambientSound = sound
-                settings.ambientVolume = vol
             }
         })
         .disposed(by: disposeBag)

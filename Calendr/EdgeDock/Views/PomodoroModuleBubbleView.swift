@@ -19,7 +19,6 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     var onMenuVisibilityChange: ((Bool) -> Void)?
     var onStartOrSkipBreak: (() -> Void)?
     var onToggleOverflow: (() -> Void)?
-    var onSelectAmbientSound: ((FocusAmbientSound) -> Void)?
     var onOpenRetroactiveLog: (() -> Void)?
 
     private var hasConfigured = false
@@ -32,9 +31,6 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private var phase: PomodoroPhase = .focus
     private var isOverflowing = false
     private var overflowEnabled = false
-    private var ambientSound: FocusAmbientSound = .off
-    private var completedFocusRounds = 0
-    private var longBreakInterval = 4
     private var phaseTitle = Strings.EdgeDock.Pomodoro.focusCycle
     private var taskTitle: String?
     private var targets: [EdgeDockPomodoroTarget] = []
@@ -58,7 +54,6 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
     private let resetButton = CursorButton(cursor: .pointingHand)
     private let breakToolButton = CursorButton(cursor: .pointingHand)
     private let overflowToolButton = CursorButton(cursor: .pointingHand)
-    private let ambientToolButton = CursorButton(cursor: .pointingHand)
     private let logToolButton = CursorButton(cursor: .pointingHand)
     private let bottomSeparator = EdgeDockBubbleUI.makeSeparator()
     private let todayCaption = NSTextField(labelWithString: Strings.EdgeDock.Pomodoro.todayFocus)
@@ -110,16 +105,13 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         monthFocusText: String = "0s",
         phase: PomodoroPhase = .focus,
         isOverflowing: Bool = false,
-        completedFocusRounds: Int = 0,
-        longBreakInterval: Int = 4,
-        overflowEnabled: Bool = false,
-        ambientSound: FocusAmbientSound = .off
+        overflowEnabled: Bool = false
     ) {
         let shouldAnimate = MarginMotion.canAnimate(in: self)
         let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing
             || self.hasSession != hasSession || self.hasPendingSave != hasPendingSave
             || self.phase != phase || self.isOverflowing != isOverflowing
-            || self.overflowEnabled != overflowEnabled || self.ambientSound != ambientSound
+            || self.overflowEnabled != overflowEnabled
         let oldHasTask = !(self.taskTitle?.isEmpty ?? true)
         let newHasTask = !(taskTitle?.isEmpty ?? true)
         let oldShowsPicker = !self.hasSession && !self.phase.isBreak && self.targets.count >= 2
@@ -134,10 +126,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         self.hasPendingSave = hasPendingSave
         self.phase = phase
         self.isOverflowing = isOverflowing
-        self.completedFocusRounds = completedFocusRounds
-        self.longBreakInterval = max(2, longBreakInterval)
         self.overflowEnabled = overflowEnabled
-        self.ambientSound = ambientSound
         self.phaseTitle = phaseTitle
         self.taskTitle = taskTitle
         self.targets = targets
@@ -269,15 +258,14 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             .with(spacing: 8)
         leftSpacer.width(equalTo: rightSpacer.widthAnchor)
 
-        // Compact Flow Focus Engine tool strip (break / overflow / ambient sound / retroactive log)
+        // Compact Flow Focus Engine tool strip (break / overflow / retroactive log)
         configureToolButton(breakToolButton, symbol: "cup.and.saucer", tooltip: Strings.FocusEngine.startBreak, action: #selector(handleBreakTool))
         configureToolButton(overflowToolButton, symbol: "infinity", tooltip: Strings.FocusEngine.overflowMode, action: #selector(handleOverflowTool))
-        configureToolButton(ambientToolButton, symbol: "speaker.slash", tooltip: Strings.FocusEngine.ambientSound, action: #selector(handleAmbientTool))
-        configureToolButton(logToolButton, symbol: "clock.badge.plus", tooltip: Strings.FocusEngine.retroactiveLogTitle, action: #selector(handleLogTool))
+        configureToolButton(logToolButton, symbol: "clock.arrow.circlepath", tooltip: Strings.FocusEngine.retroactiveLogTitle, action: #selector(handleLogTool))
         let toolLeftSpacer = NSView()
         let toolRightSpacer = NSView()
         let toolRow = NSStackView(views: [
-            toolLeftSpacer, breakToolButton, overflowToolButton, ambientToolButton, logToolButton, toolRightSpacer
+            toolLeftSpacer, breakToolButton, overflowToolButton, logToolButton, toolRightSpacer
         ])
         .with(alignment: .centerY)
         .with(spacing: 8)
@@ -449,16 +437,13 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         let resetAlpha: CGFloat = canReset ? 1 : 0.45
         if resetButton.alphaValue != resetAlpha { resetButton.alphaValue = resetAlpha }
 
-        let filledRounds = completedFocusRounds % longBreakInterval
-        let dots = (0..<longBreakInterval).map { $0 < filledRounds ? "●" : "○" }.joined(separator: " ")
-        let decoratedPhase = isOverflowing ? "+ \(phaseTitle)  \(dots)" : "\(phaseTitle)  \(dots)"
+        let decoratedPhase = isOverflowing ? "+ \(phaseTitle)" : phaseTitle
         if phaseLabel.stringValue != decoratedPhase { phaseLabel.stringValue = decoratedPhase }
 
         let breakAvailable = phase.isBreak || !hasSession
         breakToolButton.isEnabled = breakAvailable
         breakToolButton.alphaValue = breakAvailable ? 1 : 0.32
         breakToolButton.toolTip = phase.isBreak ? Strings.FocusEngine.skipBreak : Strings.FocusEngine.startBreak
-        ambientToolButton.toolTip = "\(Strings.FocusEngine.ambientSound): \(ambientSound.localizedTitle)"
         overflowToolButton.toolTip = Strings.FocusEngine.overflowModeTooltip
         if todayValue.stringValue != todayFocusText { todayValue.stringValue = todayFocusText }
         if weekValue.stringValue != weekFocusText { weekValue.stringValue = weekFocusText }
@@ -513,8 +498,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             }
             styleTool(breakToolButton, symbol: phase.isBreak ? "forward.end" : "cup.and.saucer", active: phase.isBreak, activeTint: .systemTeal)
             styleTool(overflowToolButton, symbol: "infinity", active: overflowEnabled || isOverflowing, activeTint: .systemOrange)
-            styleTool(ambientToolButton, symbol: ambientSound.symbolName, active: ambientSound != .off, activeTint: pomodoroMintColor)
-            styleTool(logToolButton, symbol: "clock.badge.plus", active: false, activeTint: primary)
+            styleTool(logToolButton, symbol: "clock.arrow.circlepath", active: false, activeTint: primary)
 
             flipClock.refreshAppearance()
             phaseLabel.textColor = isOverflowing ? .systemOrange : muted
@@ -582,30 +566,6 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
 
     @objc private func handleOverflowTool() {
         onToggleOverflow?()
-    }
-
-    @objc private func handleAmbientTool() {
-        let menu = NSMenu()
-        for sound in FocusAmbientSound.allCases {
-            let item = NSMenuItem(
-                title: sound.localizedTitle,
-                action: #selector(handlePickAmbientSound(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = sound.rawValue
-            item.state = sound == ambientSound ? .on : .off
-            menu.addItem(item)
-        }
-        onMenuVisibilityChange?(true)
-        defer { onMenuVisibilityChange?(false) }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: ambientToolButton.bounds.maxY + 4), in: ambientToolButton)
-    }
-
-    @objc private func handlePickAmbientSound(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let sound = FocusAmbientSound(rawValue: raw) else { return }
-        onSelectAmbientSound?(sound)
     }
 
     @objc private func handleLogTool() {

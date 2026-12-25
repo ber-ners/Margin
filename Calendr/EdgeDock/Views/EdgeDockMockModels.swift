@@ -68,7 +68,6 @@ struct EdgeDockPomodoroState: Equatable {
     let completedFocusRounds: Int
     let longBreakInterval: Int
     let overflowEnabled: Bool
-    let ambientSound: FocusAmbientSound
 
     init(
         isRunning: Bool,
@@ -89,8 +88,7 @@ struct EdgeDockPomodoroState: Equatable {
         overflowSeconds: Int = 0,
         completedFocusRounds: Int = 0,
         longBreakInterval: Int = 4,
-        overflowEnabled: Bool = false,
-        ambientSound: FocusAmbientSound = .off
+        overflowEnabled: Bool = false
     ) {
         self.isRunning = isRunning
         self.hasSession = hasSession
@@ -111,7 +109,6 @@ struct EdgeDockPomodoroState: Equatable {
         self.completedFocusRounds = completedFocusRounds
         self.longBreakInterval = longBreakInterval
         self.overflowEnabled = overflowEnabled
-        self.ambientSound = ambientSound
     }
 
     /// Neutral live fallback when no Pomodoro timer is wired up. No fake session

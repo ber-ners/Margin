@@ -209,8 +209,6 @@ class SettingsViewModel:
     let pomodoroShortBreakMinutesObserver: AnyObserver<Int>
     let pomodoroLongBreakMinutesObserver: AnyObserver<Int>
     let pomodoroLongBreakIntervalObserver: AnyObserver<Int>
-    let pomodoroAmbientSoundObserver: AnyObserver<FocusAmbientSound>
-    let pomodoroAmbientVolumeObserver: AnyObserver<Double>
     let pomodoroStartShortcutObserver: AnyObserver<String>
     let pomodoroEndShortcutObserver: AnyObserver<String>
     let toggleDesktopStickyEnabled: AnyObserver<Bool>
@@ -284,8 +282,6 @@ class SettingsViewModel:
     let pomodoroShortBreakMinutes: Observable<Int>
     let pomodoroLongBreakMinutes: Observable<Int>
     let pomodoroLongBreakInterval: Observable<Int>
-    let pomodoroAmbientSound: Observable<FocusAmbientSound>
-    let pomodoroAmbientVolume: Observable<Double>
     let pomodoroStartShortcut: Observable<String>
     let pomodoroEndShortcut: Observable<String>
     let desktopStickyEnabled: Observable<Bool>
@@ -426,8 +422,6 @@ class SettingsViewModel:
         pomodoroShortBreakMinutesObserver = localStorage.rx.observer(for: \.pomodoroShortBreakMinutes).mapObserver { max(1, min(30, $0)) }
         pomodoroLongBreakMinutesObserver = localStorage.rx.observer(for: \.pomodoroLongBreakMinutes).mapObserver { max(5, min(60, $0)) }
         pomodoroLongBreakIntervalObserver = localStorage.rx.observer(for: \.pomodoroLongBreakInterval).mapObserver { max(2, min(8, $0)) }
-        pomodoroAmbientSoundObserver = localStorage.rx.observer(for: \.pomodoroAmbientSound).mapObserver(\.rawValue)
-        pomodoroAmbientVolumeObserver = localStorage.rx.observer(for: \.pomodoroAmbientVolume).mapObserver { max(0.05, min(1.0, $0)) }
         pomodoroStartShortcutObserver = localStorage.rx.observer(for: \.pomodoroStartShortcut)
         pomodoroEndShortcutObserver = localStorage.rx.observer(for: \.pomodoroEndShortcut)
         toggleDesktopStickyEnabled = localStorage.rx.observer(for: \.desktopStickyEnabled)
@@ -491,8 +485,6 @@ class SettingsViewModel:
         pomodoroShortBreakMinutes = localStorage.rx.observe(\.pomodoroShortBreakMinutes).map { max(1, min(30, $0)) }
         pomodoroLongBreakMinutes = localStorage.rx.observe(\.pomodoroLongBreakMinutes).map { max(5, min(60, $0)) }
         pomodoroLongBreakInterval = localStorage.rx.observe(\.pomodoroLongBreakInterval).map { max(2, min(8, $0)) }
-        pomodoroAmbientSound = localStorage.rx.observe(\.pomodoroAmbientSound).map { FocusAmbientSound(rawValue: $0) ?? .off }
-        pomodoroAmbientVolume = localStorage.rx.observe(\.pomodoroAmbientVolume).map { max(0.05, min(1.0, $0)) }
         pomodoroStartShortcut = localStorage.rx.observe(\.pomodoroStartShortcut)
         pomodoroEndShortcut = localStorage.rx.observe(\.pomodoroEndShortcut)
         desktopStickyEnabled = localStorage.rx.observe(\.desktopStickyEnabled)

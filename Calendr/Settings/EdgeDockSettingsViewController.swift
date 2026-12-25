@@ -50,10 +50,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let breakIntervalLabel = Label(text: Strings.FocusEngine.settingsLongBreakInterval)
     private let breakIntervalValueLabel = Label(text: "4")
     private let breakIntervalStepper = NSStepper()
-    private let ambientSoundLabel = Label(text: Strings.FocusEngine.ambientSound)
-    private let ambientSoundDropdown = Dropdown()
-    private let ambientVolumeSlider = Slider.makeContinuous()
-    private let ambientVolumeValueLabel = Label(text: "35%")
     private let startShortcutField = NSTextField()
     private let endShortcutField = NSTextField()
     private let retroactiveLogButton = NSButton(title: Strings.FocusEngine.retroactiveLogTitle, target: nil, action: nil)
@@ -238,9 +234,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     }()
 
     private lazy var focusEngineContent: NSView = {
-        ambientSoundDropdown.isBordered = false
-        ambientSoundDropdown.setContentHuggingPriority(.required, for: .horizontal)
-
         for (stepper, minV, maxV, inc) in [
             (shortBreakStepper, 1.0, 30.0, 1.0),
             (longBreakStepper, 5.0, 60.0, 5.0),
@@ -272,12 +265,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         let shortRow = makeSettingRow([shortBreakLabel, .spacer, shortBreakValueLabel, shortBreakStepper])
         let longRow = makeSettingRow([longBreakLabel, .spacer, longBreakValueLabel, longBreakStepper])
         let intervalRow = makeSettingRow([breakIntervalLabel, .spacer, breakIntervalValueLabel, breakIntervalStepper])
-        let ambientRow = makeSettingRow([ambientSoundLabel, .spacer, ambientSoundDropdown])
-        let volumeRow = makeOpacitySliderRow(
-            title: Strings.FocusEngine.settingsAmbientVolume,
-            slider: ambientVolumeSlider,
-            valueLabel: ambientVolumeValueLabel
-        )
         let startShortcutRow = makeSettingRow([Label(text: Strings.FocusEngine.settingsStartShortcut), .spacer, startShortcutField])
         let endShortcutRow = makeSettingRow([Label(text: Strings.FocusEngine.settingsEndShortcut), .spacer, endShortcutField])
 
@@ -288,8 +275,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             shortRow,
             longRow,
             intervalRow,
-            ambientRow,
-            volumeRow,
             startShortcutRow,
             endShortcutRow
         ]
@@ -302,7 +287,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             .with(alignment: .leading)
             .with(spacing: 11)
 
-        stretchArrangedSubviews(in: stack, matching: [shortRow, longRow, intervalRow, ambientRow, volumeRow, startShortcutRow, endShortcutRow])
+        stretchArrangedSubviews(in: stack, matching: [shortRow, longRow, intervalRow, startShortcutRow, endShortcutRow])
         return stack
     }()
 
@@ -520,23 +505,6 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             .skip(1)
             .bind(to: viewModel.pomodoroLongBreakIntervalObserver)
             .disposed(by: disposeBag)
-
-        setUpDropdown(
-            ambientSoundDropdown,
-            options: FocusAmbientSound.allCases.map { ($0.rawValue, $0.localizedTitle) },
-            observable: viewModel.pomodoroAmbientSound.map(\.rawValue),
-            observer: viewModel.pomodoroAmbientSoundObserver.mapObserver { FocusAmbientSound(rawValue: $0) ?? .off }
-        )
-
-        ambientVolumeSlider.minValue = 5
-        ambientVolumeSlider.maxValue = 100
-        bindPercent(
-            control: ambientVolumeSlider,
-            valueLabel: ambientVolumeValueLabel,
-            observable: viewModel.pomodoroAmbientVolume.map { Int(($0 * 100).rounded()) },
-            observer: viewModel.pomodoroAmbientVolumeObserver.mapObserver { Double($0) / 100.0 }
-        )
-        .disposed(by: disposeBag)
 
         viewModel.pomodoroStartShortcut
             .observe(on: MainScheduler.instance)

@@ -25,6 +25,13 @@ class CalendarListViewController: NSViewController, SettingsUI {
 
     private let source: CalendarListSource
 
+    private lazy var importEnabledCheckbox = Checkbox(title: Strings.Settings.CalendarMirror.importEnable)
+    private lazy var importCalendarsStack = NSStackView(.vertical)
+    private lazy var importEmptyLabel = Label(
+        text: Strings.Settings.CalendarMirror.importNoCalendars,
+        font: .systemFont(ofSize: 11.5),
+        color: .secondaryLabelColor
+    )
     private lazy var mirrorEnabledCheckbox = Checkbox(title: Strings.Settings.CalendarMirror.enable)
     private lazy var mirrorIncludeEventsCheckbox = Checkbox(title: Strings.Settings.CalendarMirror.includeEvents)
     private lazy var mirrorTargetDropdown = Dropdown()
@@ -45,6 +52,7 @@ class CalendarListViewController: NSViewController, SettingsUI {
     )
     private lazy var mirrorStatusLabel = Label(text: Strings.Settings.CalendarMirror.statusDisabled)
     private var mirrorCalendarChoices: [MirrorTargetCalendar] = []
+    private var importCalendarChoices: [ExternalCalendarDescriptor] = []
     private var mirrorCardView: NSView?
 
     init(
@@ -161,6 +169,30 @@ class CalendarListViewController: NSViewController, SettingsUI {
         subtitle.preferredMaxLayoutWidth = 0
         subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        // Inbound section (Apple Calendar -> Margin)
+        let inboundHeading = Label(
+            text: Strings.Settings.CalendarMirror.importSectionTitle,
+            font: .systemFont(ofSize: 11.5, weight: .semibold),
+            color: .secondaryLabelColor
+        )
+        importEnabledCheckbox.target = self
+        importEnabledCheckbox.action = #selector(handleImportEnabledToggle)
+        importEnabledCheckbox.setAccessibilityIdentifier("settings.calendarMirror.importEnabled")
+
+        importCalendarsStack.alignment = .leading
+        importCalendarsStack.spacing = 6
+        importCalendarsStack.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 2, right: 0)
+
+        let divider = NSBox()
+        divider.boxType = .separator
+
+        // Outbound section (Margin -> Apple Calendar)
+        let outboundHeading = Label(
+            text: Strings.Settings.CalendarMirror.outboundSectionTitle,
+            font: .systemFont(ofSize: 11.5, weight: .semibold),
+            color: .secondaryLabelColor
+        )
+
         mirrorEnabledCheckbox.target = self
         mirrorEnabledCheckbox.action = #selector(handleMirrorEnabledToggle)
         mirrorEnabledCheckbox.setAccessibilityIdentifier("settings.calendarMirror.enabled")
@@ -191,30 +223,91 @@ class CalendarListViewController: NSViewController, SettingsUI {
         let statusRow = makeSettingRow([mirrorStatusLabel, .spacer, mirrorPrivacyButton, mirrorSyncButton])
 
         let content = makeFullWidthStack(
-            [heading, subtitle, mirrorEnabledCheckbox, targetRow, mirrorIncludeEventsCheckbox, statusRow],
-            spacing: 10
+            [
+                heading,
+                subtitle,
+                inboundHeading,
+                importEnabledCheckbox,
+                importCalendarsStack,
+                divider,
+                outboundHeading,
+                mirrorEnabledCheckbox,
+                targetRow,
+                mirrorIncludeEventsCheckbox,
+                statusRow
+            ],
+            spacing: 9
         )
         return makeCard(content)
     }
 
     private func bindCalendarMirror(_ mirror: CalendarMirrorControlling) {
         Observable
-            .combineLatest(mirror.isEnabled, mirror.targetCalendarId, mirror.includeLocalEvents, mirror.status)
+            .combineLatest(
+                mirror.isEnabled,
+                mirror.targetCalendarId,
+                mirror.includeLocalEvents,
+                mirror.isImportEnabled,
+                mirror.importSourceIds,
+                mirror.status
+            )
             .observe(on: MainScheduler.instance)
-            .bind { [weak self] enabled, targetId, includeEvents, status in
+            .bind { [weak self] enabled, targetId, includeEvents, importEnabled, importIds, status in
                 guard let self else { return }
+                importEnabledCheckbox.state = importEnabled ? .on : .off
                 mirrorEnabledCheckbox.state = enabled ? .on : .off
                 mirrorIncludeEventsCheckbox.state = includeEvents ? .on : .off
                 mirrorIncludeEventsCheckbox.isEnabled = enabled
                 mirrorTargetDropdown.isEnabled = enabled
                 mirrorCreateButton.isEnabled = enabled
-                mirrorSyncButton.isEnabled = enabled && targetId != nil && status != .syncing
+                let canSync = (importEnabled || (enabled && targetId != nil)) && status != .syncing
+                mirrorSyncButton.isEnabled = canSync
                 mirrorPrivacyButton.isHidden = status != .permissionDenied
 
+                refreshImportCalendarChoices(enabled: importEnabled, selectedIds: Set(importIds), mirror: mirror)
                 refreshMirrorCalendarChoices(selectedId: targetId, mirror: mirror)
                 mirrorStatusLabel.stringValue = Self.statusText(for: status)
             }
             .disposed(by: pickerDisposeBag)
+    }
+
+    private func refreshImportCalendarChoices(
+        enabled: Bool,
+        selectedIds: Set<String>,
+        mirror: CalendarMirrorControlling
+    ) {
+        importCalendarsStack.arrangedSubviews.forEach {
+            importCalendarsStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        importCalendarsStack.isHidden = !enabled
+        guard enabled else { return }
+
+        importCalendarChoices = mirror.readableCalendars()
+        if importCalendarChoices.isEmpty {
+            importCalendarsStack.addArrangedSubview(importEmptyLabel)
+            return
+        }
+
+        for (idx, cal) in importCalendarChoices.enumerated() {
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 4
+            dot.layer?.backgroundColor = (MarginTheme.color(fromHex: cal.colorHex) ?? .systemBlue).cgColor
+            dot.size(equalTo: CGSize(width: 8, height: 8))
+
+            let label = cal.sourceTitle.isEmpty ? cal.title : "\(cal.title) (\(cal.sourceTitle))"
+            let checkbox = Checkbox(title: label)
+            checkbox.state = selectedIds.contains(cal.id) ? .on : .off
+            checkbox.tag = idx
+            checkbox.target = self
+            checkbox.action = #selector(handleImportSourceToggle(_:))
+
+            let row = NSStackView(views: [dot, checkbox])
+                .with(alignment: .centerY)
+                .with(spacing: 6)
+            importCalendarsStack.addArrangedSubview(row)
+        }
     }
 
     private func refreshMirrorCalendarChoices(selectedId: String?, mirror: CalendarMirrorControlling) {
@@ -254,14 +347,34 @@ class CalendarListViewController: NSViewController, SettingsUI {
             return Strings.Settings.CalendarMirror.statusNeedsCalendar
         case .syncing:
             return Strings.Settings.CalendarMirror.statusSyncing
-        case .synced(let count, let date):
+        case .synced(let imported, let mirrored, let date):
             let formatter = DateFormatter()
             formatter.timeStyle = .short
             formatter.dateStyle = .none
-            return Strings.Settings.CalendarMirror.statusSynced(count, formatter.string(from: date))
+            let time = formatter.string(from: date)
+            if imported > 0 && mirrored > 0 {
+                return Strings.Settings.CalendarMirror.statusSyncedBoth(imported, mirrored, time)
+            } else if imported > 0 {
+                return Strings.Settings.CalendarMirror.statusImported(imported, time)
+            } else {
+                return Strings.Settings.CalendarMirror.statusSynced(mirrored, time)
+            }
         case .failed(let message):
             return Strings.Settings.CalendarMirror.statusFailed(message)
         }
+    }
+
+    @objc private func handleImportEnabledToggle() {
+        let enabled = importEnabledCheckbox.state == .on
+        Task { [weak self] in
+            await self?.calendarMirror?.setImportEnabled(enabled)
+        }
+    }
+
+    @objc private func handleImportSourceToggle(_ sender: NSButton) {
+        let idx = sender.tag
+        guard importCalendarChoices.indices.contains(idx) else { return }
+        calendarMirror?.toggleImportSourceCalendar(importCalendarChoices[idx].id)
     }
 
     @objc private func handleMirrorEnabledToggle() {

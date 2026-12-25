@@ -3,7 +3,6 @@
 //  Calendr
 //
 //  Coordinates Focus Engine side effects strictly via public macOS APIs:
-//  - Procedural ambient audio start/stop synced with active focus stretches
 //  - Optional Apple Shortcuts execution when focus starts/ends (e.g. toggling
 //    macOS System Focus Mode via a user-configured Shortcut)
 //  - Gentle local chime when a focus goal or break concludes
@@ -40,7 +39,6 @@ final class FocusAutomationBridge {
 
     private let pomodoroTimer: PomodoroTimer
     private let localStorage: LocalStorageProvider
-    private let audioEngine: FocusAmbientAudioPlaying
     private let shortcutRunner: FocusShortcutRunning
     private let playCompletionChime: (PomodoroPhase) -> Void
     private let disposeBag = DisposeBag()
@@ -49,7 +47,6 @@ final class FocusAutomationBridge {
     init(
         pomodoroTimer: PomodoroTimer,
         localStorage: LocalStorageProvider,
-        audioEngine: FocusAmbientAudioPlaying = FocusAmbientAudioEngine(),
         shortcutRunner: FocusShortcutRunning = SystemFocusShortcutRunner(),
         scheduler: SchedulerType = MainScheduler.instance,
         playCompletionChime: @escaping (PomodoroPhase) -> Void = { _ in
@@ -58,7 +55,6 @@ final class FocusAutomationBridge {
     ) {
         self.pomodoroTimer = pomodoroTimer
         self.localStorage = localStorage
-        self.audioEngine = audioEngine
         self.shortcutRunner = shortcutRunner
         self.playCompletionChime = playCompletionChime
 
@@ -75,7 +71,6 @@ final class FocusAutomationBridge {
     }
 
     func stop() {
-        audioEngine.stop()
         if wasFocusing {
             wasFocusing = false
             let endName = localStorage.pomodoroEndShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,11 +82,6 @@ final class FocusAutomationBridge {
 
     private func handleState(_ snapshot: PomodoroSnapshot) {
         let isActivelyFocusing = snapshot.phase == .focus && snapshot.isRunning
-        audioEngine.update(
-            sound: snapshot.ambientSound,
-            volume: pomodoroTimer.currentSettings.ambientVolume,
-            shouldPlay: isActivelyFocusing
-        )
 
         if isActivelyFocusing && !wasFocusing {
             wasFocusing = true

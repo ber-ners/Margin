@@ -15,6 +15,8 @@ struct LocalCollection: Codable, Equatable, Identifiable, Sendable {
     var isPinned: Bool? // Older collections omit this key.
     var isHoliday = false
     var isVisible = true
+    /// Non-nil when this calendar collection mirrors an external Apple Calendar (inbound sync).
+    var externalCalendarId: String? = nil
     var createdAt = Date()
     var updatedAt = Date()
 }
@@ -100,6 +102,8 @@ struct LocalEvent: Codable, Equatable, Identifiable, Sendable {
     var notes: String?
     var alertOffset: TimeInterval?
     var timeZoneIdentifier: String?
+    /// Non-nil when imported from an external Apple Calendar occurrence (prevents outbound ping-pong).
+    var externalEventKey: String? = nil
     var createdAt = Date()
     var updatedAt = Date()
 }

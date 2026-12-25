@@ -36,12 +36,12 @@
   - [x] Overflow 超流模式（倒计时归零不打断，支持继续正向计时并完整记录真实心流与暂停分段）
   - [x] 漏开计时器后的事后补录专注记录（Retroactive Logging，支持快捷时长预设、关联任务与严格校验）
   - [x] 菜单栏实时倒计时胶囊（空闲自动隐藏，专注/超流/休息期展示状态与快捷控制菜单）
-  - [x] 本地纯算法零依赖白噪音（`AVAudioEngine` + `AVAudioSourceNode` 轻雨声/粉红噪音/褐噪音）与公开 Apple Shortcuts 专注联动钩子
-- [x] **6. iCloud / 系统日历镜像同步（低成本解决移动端查看与手表提醒）**
+  - [x] 公开 Apple Shortcuts 专注开始/结束联动钩子
+- [x] **6. Apple 日历 / iCloud 双向同步（导入 Apple 日历到 Margin + 镜像 Margin 到 Apple 日历）**
   - [x] 补齐沙盒日历权限声明（`com.apple.security.personal-information.calendars` + `NSCalendarsFullAccessUsageDescription`），默认关闭、用户主动开启才申请权限
-  - [x] 抽象 `SystemCalendarMirroring` 与基于 EventKit 的 `EventKitCalendarMirrorStore`（支持列出可写系统/iCloud 日历与一键创建专属 `Margin` 日历）
-  - [x] 单向幂等同步引擎 `CalendarMirrorService`（Margin SQLite 始终为单一事实源，托管标识防重复，按变更防抖差量增删改，完成态标记 `✓`）
-  - [x] 「设置 → 日历」新增 Apple 日历 / iCloud 镜像设置卡片（开关、目标日历选择、创建专属日历、立即同步、状态反馈）
+  - [x] 支持从 Apple 日历（iCloud / 订阅 / Google 等已接入系统日历）按所选日历导入日程至 Margin 本地 SQLite，并监听 `EKEventStoreChanged` 自动刷新
+  - [x] 支持将 Margin 时间块与自建日程镜像到指定或新建的 `Margin` Apple 日历，双边标记防回环、按变更防抖差量增删改、完成态标记 `✓`
+  - [x] 「设置 → 日历」提供分方向开关、可读日历勾选列表、目标日历选择、创建专属日历、立即同步与状态反馈
 
 ---
 
