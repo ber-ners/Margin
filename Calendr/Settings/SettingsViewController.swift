@@ -111,10 +111,12 @@ final class SettingsViewController: NSViewController {
     private let notificationCenter: NotificationCenter
     private let autoUpdater: AutoUpdating
     private let agentIntegration: AgentIntegrationControlling?
+    private let calendarMirror: CalendarMirrorControlling?
     private let onboarding: OnboardingWiring?
     private let isFocusSessionActive: Observable<Bool>
     private let additionalRevealWindows: () -> [NSWindow]
     private let onOpenWorkspaceGuide: () -> Void
+    private let onOpenRetroactiveLog: (() -> Void)?
     private let keyboard = Keyboard()
     private let disposeBag = DisposeBag()
     private let sidebar = NSStackView(.vertical)
@@ -135,20 +137,24 @@ final class SettingsViewController: NSViewController {
         notificationCenter: NotificationCenter,
         autoUpdater: AutoUpdating,
         agentIntegration: AgentIntegrationControlling? = nil,
+        calendarMirror: CalendarMirrorControlling? = nil,
         onboarding: OnboardingWiring? = nil,
         isFocusSessionActive: Observable<Bool> = .just(false),
         additionalRevealWindows: @escaping () -> [NSWindow] = { [] },
-        onOpenWorkspaceGuide: @escaping () -> Void
+        onOpenWorkspaceGuide: @escaping () -> Void,
+        onOpenRetroactiveLog: (() -> Void)? = nil
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
         self.calendarsViewModel = calendarsViewModel
         self.autoUpdater = autoUpdater
         self.agentIntegration = agentIntegration
+        self.calendarMirror = calendarMirror
         self.onboarding = onboarding
         self.isFocusSessionActive = isFocusSessionActive
         self.additionalRevealWindows = additionalRevealWindows
         self.onOpenWorkspaceGuide = onOpenWorkspaceGuide
+        self.onOpenRetroactiveLog = onOpenRetroactiveLog
         super.init(nibName: nil, bundle: nil)
         title = Strings.Settings.title
         preferredContentSize = NSSize(width: 780, height: 560)
@@ -165,11 +171,14 @@ final class SettingsViewController: NSViewController {
                 additionalRevealWindows: additionalRevealWindows
             )
         case .calendars:
-            CalendarListViewController(viewModel: calendarsViewModel, source: .settings)
+            CalendarListViewController(viewModel: calendarsViewModel, source: .settings, calendarMirror: calendarMirror)
         case .keyboard:
             KeyboardViewController()
         case .edgeDock:
-            EdgeDockSettingsViewController(viewModel: settingsViewModel)
+            EdgeDockSettingsViewController(
+                viewModel: settingsViewModel,
+                onOpenRetroactiveLog: onOpenRetroactiveLog
+            )
         case .agentIntegration:
             AgentIntegrationSettingsViewController(
                 viewModel: settingsViewModel,

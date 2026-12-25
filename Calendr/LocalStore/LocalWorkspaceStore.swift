@@ -445,10 +445,18 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func setTaskCompleted(id: UUID, completed: Bool, at date: Date) throws {
-        let completion = CompletionChange(taskID: id, blockID: nil)
-        try mutate(updateForResult: { _ in Update(changes: [.tasks, .timeBlocks], completion: completion) }) {
+        try setTaskCompleted(id: id, completed: completed, at: date, calendar: .current)
+    }
+
+    func setTaskCompleted(id: UUID, completed: Bool, at date: Date, calendar: Calendar) throws {
+        var spawnedNext = false
+        try mutate(updateForResult: { _ in
+            let completion: CompletionChange? = spawnedNext ? nil : CompletionChange(taskID: id, blockID: nil)
+            return Update(changes: [.tasks, .timeBlocks], completion: completion)
+        }) {
             var task = try record(LocalTask.self, id)
-            for var block in try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)]) {
+            let taskBlocks = try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(id.uuidString)])
+            for var block in taskBlocks {
                 guard block.isCompleted != completed else { continue }
                 block.isCompleted = completed
                 block.updatedAt = date
@@ -457,7 +465,186 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             task.isCompleted = completed
             task.completedAt = completed ? date : nil
             task.updatedAt = date
+
+            if completed, let rule = task.recurrenceRule, task.recurrenceGeneratedNext != true {
+                let anchor = taskBlocks.map(\.startDate).max() ?? task.dueDate ?? date
+                if let nextDate = RecurrenceEngine.nextDate(after: anchor, rule: rule, calendar: calendar) {
+                    task.recurrenceGeneratedNext = true
+                    let nextDue: Date? = task.dueDate != nil ? (task.isAllDayDue ? calendar.startOfDay(for: nextDate) : nextDate) : (taskBlocks.isEmpty ? calendar.startOfDay(for: nextDate) : nil)
+                    let nextTask = LocalTask(
+                        collectionId: task.collectionId,
+                        title: task.title,
+                        notes: task.notes,
+                        dueDate: nextDue,
+                        isAllDayDue: task.isAllDayDue || taskBlocks.isEmpty,
+                        sortOrder: try nextOrder(task.collectionId),
+                        recurrenceRule: rule,
+                        createdAt: date,
+                        updatedAt: date
+                    )
+                    try insert(nextTask)
+
+                    // Mirror the latest non-series block onto the next occurrence if this task had one.
+                    if let lastBlock = taskBlocks.max(by: { $0.startDate < $1.startDate }), lastBlock.routineSeriesId == nil {
+                        let duration = lastBlock.endDate.timeIntervalSince(lastBlock.startDate)
+                        if duration > 0 {
+                            let nextBlock = LocalTimeBlock(
+                                taskId: nextTask.id,
+                                startDate: nextDate,
+                                endDate: nextDate.addingTimeInterval(duration),
+                                alertOffset: lastBlock.alertOffset,
+                                createdAt: date,
+                                updatedAt: date
+                            )
+                            try insert(nextBlock)
+                        }
+                    }
+                    spawnedNext = true
+                }
+            }
             try save(task)
+        }
+    }
+
+    func setTaskRecurrence(id: UUID, rule: LocalRecurrenceRule?) throws {
+        try mutate(changes: .tasks) {
+            var task = try record(LocalTask.self, id)
+            task.recurrenceRule = rule
+            if rule == nil {
+                task.recurrenceGeneratedNext = nil
+            }
+            task.updatedAt = now()
+            try save(task)
+        }
+    }
+
+    @discardableResult
+    func applyRoutineRecurrence(
+        blockId: UUID,
+        rule: LocalRecurrenceRule?,
+        horizonDays: Int = RecurrenceEngine.defaultHorizonDays,
+        calendar: Calendar = .current
+    ) throws -> [LocalTimeBlock] {
+        try mutate(changes: [.tasks, .timeBlocks]) {
+            var anchor = try record(LocalTimeBlock.self, blockId)
+            let date = now()
+
+            // Remove existing future uncompleted occurrences in this series before regenerating.
+            if let existingSeries = anchor.routineSeriesId {
+                let siblings = try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(anchor.taskId.uuidString)])
+                    .filter { $0.routineSeriesId == existingSeries && $0.id != anchor.id && $0.startDate > anchor.startDate && $0.isCompleted != true }
+                for sibling in siblings {
+                    try remove(LocalTimeBlock.self, sibling.id)
+                }
+            }
+
+            guard let rule else {
+                anchor.recurrenceRule = nil
+                anchor.routineSeriesId = nil
+                anchor.updatedAt = date
+                try save(anchor)
+                return [anchor]
+            }
+
+            let seriesId = anchor.routineSeriesId ?? UUID()
+            anchor.routineSeriesId = seriesId
+            anchor.recurrenceRule = rule
+            anchor.updatedAt = date
+            try save(anchor)
+
+            let duration = anchor.endDate.timeIntervalSince(anchor.startDate)
+            let futureSlots = RecurrenceEngine.futureOccurrences(
+                after: anchor.startDate,
+                duration: duration,
+                rule: rule,
+                horizonDays: horizonDays,
+                calendar: calendar
+            )
+
+            var created: [LocalTimeBlock] = [anchor]
+            for slot in futureSlots {
+                let block = LocalTimeBlock(
+                    taskId: anchor.taskId,
+                    startDate: slot.start,
+                    endDate: slot.end,
+                    alertOffset: anchor.alertOffset,
+                    isCompleted: false,
+                    routineSeriesId: seriesId,
+                    recurrenceRule: rule,
+                    createdAt: date,
+                    updatedAt: date
+                )
+                try insert(block)
+                created.append(block)
+            }
+            return created
+        }
+    }
+
+    func updateRoutineTimeBlock(
+        id: UUID,
+        startDate: Date,
+        endDate: Date,
+        alertOffset: TimeInterval?,
+        scope: RecurrenceEditScope
+    ) throws {
+        guard endDate > startDate else { throw LocalStoreError.invalidDateRange }
+        try mutate(changes: .timeBlocks) {
+            var target = try record(LocalTimeBlock.self, id)
+            let date = now()
+            let delta = startDate.timeIntervalSince(target.startDate)
+            let newDuration = endDate.timeIntervalSince(startDate)
+
+            switch scope {
+            case .thisOnly:
+                target.startDate = startDate
+                target.endDate = endDate
+                target.alertOffset = alertOffset
+                target.routineSeriesId = nil
+                target.recurrenceRule = nil
+                target.updatedAt = date
+                try save(target)
+
+            case .thisAndFuture:
+                guard let seriesId = target.routineSeriesId else {
+                    target.startDate = startDate
+                    target.endDate = endDate
+                    target.alertOffset = alertOffset
+                    target.updatedAt = date
+                    try save(target)
+                    return
+                }
+                let siblings = try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(target.taskId.uuidString)])
+                    .filter { $0.routineSeriesId == seriesId && $0.startDate >= target.startDate }
+                for var sibling in siblings {
+                    let shiftedStart = sibling.startDate.addingTimeInterval(delta)
+                    sibling.startDate = shiftedStart
+                    sibling.endDate = shiftedStart.addingTimeInterval(newDuration)
+                    sibling.alertOffset = alertOffset
+                    sibling.updatedAt = date
+                    try save(sibling)
+                }
+            }
+        }
+    }
+
+    func deleteRoutineTimeBlock(id: UUID, scope: RecurrenceEditScope) throws {
+        try mutate(changes: [.tasks, .timeBlocks]) {
+            let target = try record(LocalTimeBlock.self, id)
+            switch scope {
+            case .thisOnly:
+                try remove(LocalTimeBlock.self, id)
+            case .thisAndFuture:
+                guard let seriesId = target.routineSeriesId else {
+                    try remove(LocalTimeBlock.self, id)
+                    return
+                }
+                let siblings = try all(LocalTimeBlock.self, "WHERE task_id = ?", [.text(target.taskId.uuidString)])
+                    .filter { $0.routineSeriesId == seriesId && $0.startDate >= target.startDate }
+                for sibling in siblings {
+                    try remove(LocalTimeBlock.self, sibling.id)
+                }
+            }
         }
     }
 

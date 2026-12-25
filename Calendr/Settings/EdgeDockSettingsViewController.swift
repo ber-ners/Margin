@@ -13,6 +13,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
     private let disposeBag = DisposeBag()
     private let viewModel: SettingsViewModel
+    private let onOpenRetroactiveLog: (() -> Void)?
 
     // General
     private let enabledCheckbox = Checkbox(title: Strings.Settings.EdgeDock.enable)
@@ -36,8 +37,43 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     private let eventsModuleCheckbox = Checkbox(title: Strings.Settings.events)
     private let pomodoroModuleCheckbox = Checkbox(title: Strings.EdgeDock.Pomodoro.title)
 
-    init(viewModel: SettingsViewModel) {
+    // Flow Focus Engine
+    private let focusMenuBarCapsuleCheckbox = Checkbox(title: Strings.FocusEngine.settingsMenuBarCapsule)
+    private let focusOverflowCheckbox = Checkbox(title: Strings.FocusEngine.settingsOverflow)
+    private let focusAutoBreakCheckbox = Checkbox(title: Strings.FocusEngine.settingsAutoBreak)
+    private let shortBreakLabel = Label(text: Strings.FocusEngine.settingsShortBreak)
+    private let shortBreakValueLabel = Label(text: "5m")
+    private let shortBreakStepper = NSStepper()
+    private let longBreakLabel = Label(text: Strings.FocusEngine.settingsLongBreak)
+    private let longBreakValueLabel = Label(text: "15m")
+    private let longBreakStepper = NSStepper()
+    private let breakIntervalLabel = Label(text: Strings.FocusEngine.settingsLongBreakInterval)
+    private let breakIntervalValueLabel = Label(text: "4")
+    private let breakIntervalStepper = NSStepper()
+    private let ambientSoundLabel = Label(text: Strings.FocusEngine.ambientSound)
+    private let ambientSoundDropdown = Dropdown()
+    private let ambientVolumeSlider = Slider.makeContinuous()
+    private let ambientVolumeValueLabel = Label(text: "35%")
+    private let startShortcutField = NSTextField()
+    private let endShortcutField = NSTextField()
+    private let retroactiveLogButton = NSButton(title: Strings.FocusEngine.retroactiveLogTitle, target: nil, action: nil)
+
+    // Desktop Sticky Widget
+    private let stickyEnabledCheckbox = Checkbox(title: Strings.DesktopSticky.settingsEnable)
+    private let stickyLayerLabel = Label(text: Strings.DesktopSticky.settingsLayer)
+    private let stickyLayerDropdown = Dropdown()
+    private let stickySizeLabel = Label(text: Strings.DesktopSticky.settingsSize)
+    private let stickySizeDropdown = Dropdown()
+    private let stickyLockedCheckbox = Checkbox(title: Strings.DesktopSticky.lockPosition)
+    private let stickyOpacitySlider = Slider.makeContinuous()
+    private let stickyOpacityValueLabel = Label(text: "84%")
+    private let stickyGoalLabel = Label(text: Strings.DesktopSticky.settingsDailyGoal)
+    private let stickyGoalValueLabel = Label(text: "120m")
+    private let stickyGoalStepper = NSStepper()
+
+    init(viewModel: SettingsViewModel, onOpenRetroactiveLog: (() -> Void)? = nil) {
         self.viewModel = viewModel
+        self.onOpenRetroactiveLog = onOpenRetroactiveLog
         super.init(nibName: nil, bundle: nil)
         title = Strings.Settings.Tab.edgeDock
         setUpBindings()
@@ -53,7 +89,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
         installSections([
             makeCard(generalContent),
-            makeSection(title: Strings.Settings.EdgeDock.modules, content: modulesContent)
+            makeSection(title: Strings.Settings.EdgeDock.modules, content: modulesContent),
+            makeSection(title: Strings.DesktopSticky.sectionTitle, content: desktopStickyContent),
+            makeSection(title: Strings.FocusEngine.sectionTitle, content: focusEngineContent)
         ])
         configureAccessibility()
     }
@@ -154,6 +192,124 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .with(spacing: 12)
     }()
 
+    private lazy var desktopStickyContent: NSView = {
+        stickyLayerDropdown.isBordered = false
+        stickyLayerDropdown.setContentHuggingPriority(.required, for: .horizontal)
+        stickySizeDropdown.isBordered = false
+        stickySizeDropdown.setContentHuggingPriority(.required, for: .horizontal)
+
+        stickyGoalStepper.minValue = 15
+        stickyGoalStepper.maxValue = 720
+        stickyGoalStepper.increment = 15
+        stickyGoalStepper.valueWraps = false
+        stickyGoalValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        stickyGoalValueLabel.textColor = .secondaryLabelColor
+
+        let subtitle = Label(text: Strings.DesktopSticky.settingsSubtitle)
+        subtitle.font = .systemFont(ofSize: 11.5)
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.maximumNumberOfLines = 0
+        subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let layerRow = makeSettingRow([stickyLayerLabel, .spacer, stickyLayerDropdown])
+        let sizeRow = makeSettingRow([stickySizeLabel, .spacer, stickySizeDropdown])
+        let opacityRow = makeOpacitySliderRow(
+            title: Strings.Settings.Appearance.backgroundOpacity,
+            slider: stickyOpacitySlider,
+            valueLabel: stickyOpacityValueLabel
+        )
+        let goalRow = makeSettingRow([stickyGoalLabel, .spacer, stickyGoalValueLabel, stickyGoalStepper])
+
+        let stack = NSStackView(views: [
+            subtitle,
+            stickyEnabledCheckbox,
+            layerRow,
+            sizeRow,
+            stickyLockedCheckbox,
+            opacityRow,
+            goalRow
+        ])
+        .with(orientation: .vertical)
+        .with(alignment: .leading)
+        .with(spacing: 11)
+
+        stretchArrangedSubviews(in: stack, matching: [subtitle, layerRow, sizeRow, opacityRow, goalRow])
+        return stack
+    }()
+
+    private lazy var focusEngineContent: NSView = {
+        ambientSoundDropdown.isBordered = false
+        ambientSoundDropdown.setContentHuggingPriority(.required, for: .horizontal)
+
+        for (stepper, minV, maxV, inc) in [
+            (shortBreakStepper, 1.0, 30.0, 1.0),
+            (longBreakStepper, 5.0, 60.0, 5.0),
+            (breakIntervalStepper, 2.0, 8.0, 1.0)
+        ] {
+            stepper.minValue = minV
+            stepper.maxValue = maxV
+            stepper.increment = inc
+            stepper.valueWraps = false
+        }
+
+        for lbl in [shortBreakValueLabel, longBreakValueLabel, breakIntervalValueLabel] {
+            lbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            lbl.textColor = .secondaryLabelColor
+        }
+
+        startShortcutField.placeholderString = Strings.FocusEngine.settingsStartShortcutPlaceholder
+        endShortcutField.placeholderString = Strings.FocusEngine.settingsEndShortcutPlaceholder
+        for field in [startShortcutField, endShortcutField] {
+            field.controlSize = .small
+            field.width(equalTo: 180)
+        }
+
+        retroactiveLogButton.bezelStyle = .rounded
+        retroactiveLogButton.controlSize = .small
+        retroactiveLogButton.target = self
+        retroactiveLogButton.action = #selector(handleOpenRetroactiveLog)
+
+        let shortRow = makeSettingRow([shortBreakLabel, .spacer, shortBreakValueLabel, shortBreakStepper])
+        let longRow = makeSettingRow([longBreakLabel, .spacer, longBreakValueLabel, longBreakStepper])
+        let intervalRow = makeSettingRow([breakIntervalLabel, .spacer, breakIntervalValueLabel, breakIntervalStepper])
+        let ambientRow = makeSettingRow([ambientSoundLabel, .spacer, ambientSoundDropdown])
+        let volumeRow = makeOpacitySliderRow(
+            title: Strings.FocusEngine.settingsAmbientVolume,
+            slider: ambientVolumeSlider,
+            valueLabel: ambientVolumeValueLabel
+        )
+        let startShortcutRow = makeSettingRow([Label(text: Strings.FocusEngine.settingsStartShortcut), .spacer, startShortcutField])
+        let endShortcutRow = makeSettingRow([Label(text: Strings.FocusEngine.settingsEndShortcut), .spacer, endShortcutField])
+
+        var rows: [NSView] = [
+            focusMenuBarCapsuleCheckbox,
+            focusOverflowCheckbox,
+            focusAutoBreakCheckbox,
+            shortRow,
+            longRow,
+            intervalRow,
+            ambientRow,
+            volumeRow,
+            startShortcutRow,
+            endShortcutRow
+        ]
+        if onOpenRetroactiveLog != nil {
+            rows.append(retroactiveLogButton)
+        }
+
+        let stack = NSStackView(views: rows)
+            .with(orientation: .vertical)
+            .with(alignment: .leading)
+            .with(spacing: 11)
+
+        stretchArrangedSubviews(in: stack, matching: [shortRow, longRow, intervalRow, ambientRow, volumeRow, startShortcutRow, endShortcutRow])
+        return stack
+    }()
+
+    @objc private func handleOpenRetroactiveLog() {
+        onOpenRetroactiveLog?()
+    }
+
     private func setUpBindings() {
         bind(
             control: enabledCheckbox,
@@ -242,6 +398,166 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
                 self?.blurValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
                 self?.opacityValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
             }
+            .disposed(by: disposeBag)
+
+        setUpDesktopStickyBindings()
+        setUpFocusEngineBindings()
+    }
+
+    private func setUpDesktopStickyBindings() {
+        bind(
+            control: stickyEnabledCheckbox,
+            observable: viewModel.desktopStickyEnabled,
+            observer: viewModel.toggleDesktopStickyEnabled
+        )
+        .disposed(by: disposeBag)
+
+        bind(
+            control: stickyLockedCheckbox,
+            observable: viewModel.desktopStickyLocked,
+            observer: viewModel.toggleDesktopStickyLocked
+        )
+        .disposed(by: disposeBag)
+
+        setUpDropdown(
+            stickyLayerDropdown,
+            options: DesktopStickyLayerMode.allCases.map { ($0.rawValue, $0.localizedTitle) },
+            observable: viewModel.desktopStickyLayerMode.map(\.rawValue),
+            observer: viewModel.desktopStickyLayerModeObserver.mapObserver { DesktopStickyLayerMode(rawValue: $0) ?? .desktop }
+        )
+
+        setUpDropdown(
+            stickySizeDropdown,
+            options: DesktopStickySize.allCases.map { ($0.rawValue, $0.localizedTitle) },
+            observable: viewModel.desktopStickySize.map(\.rawValue),
+            observer: viewModel.desktopStickySizeObserver.mapObserver { DesktopStickySize(rawValue: $0) ?? .medium }
+        )
+
+        stickyOpacitySlider.minValue = 30
+        stickyOpacitySlider.maxValue = 100
+        bindPercent(
+            control: stickyOpacitySlider,
+            valueLabel: stickyOpacityValueLabel,
+            observable: viewModel.desktopStickyOpacity,
+            observer: viewModel.desktopStickyOpacityObserver
+        )
+        .disposed(by: disposeBag)
+
+        viewModel.desktopStickyDailyGoalMinutes
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] mins in
+                self?.stickyGoalStepper.integerValue = mins
+                self?.stickyGoalValueLabel.stringValue = AnalyticsFormat.duration(TimeInterval(mins * 60))
+            }
+            .disposed(by: disposeBag)
+
+        stickyGoalStepper.rx.controlProperty(getter: \.integerValue, setter: { $0.integerValue = $1 })
+            .skip(1)
+            .bind(to: viewModel.desktopStickyDailyGoalMinutesObserver)
+            .disposed(by: disposeBag)
+
+        for control in [stickyLayerDropdown, stickySizeDropdown, stickyLockedCheckbox, stickyOpacitySlider, stickyGoalStepper] as [NSControl] {
+            viewModel.desktopStickyEnabled
+                .bind(to: control.rx.isEnabled)
+                .disposed(by: disposeBag)
+        }
+    }
+
+    private func setUpFocusEngineBindings() {
+        bind(
+            control: focusMenuBarCapsuleCheckbox,
+            observable: viewModel.pomodoroShowMenuBarCapsule,
+            observer: viewModel.togglePomodoroShowMenuBarCapsule
+        )
+        .disposed(by: disposeBag)
+
+        bind(
+            control: focusOverflowCheckbox,
+            observable: viewModel.pomodoroOverflowEnabled,
+            observer: viewModel.togglePomodoroOverflowEnabled
+        )
+        .disposed(by: disposeBag)
+
+        bind(
+            control: focusAutoBreakCheckbox,
+            observable: viewModel.pomodoroAutoStartBreak,
+            observer: viewModel.togglePomodoroAutoStartBreak
+        )
+        .disposed(by: disposeBag)
+
+        viewModel.pomodoroShortBreakMinutes
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] mins in
+                self?.shortBreakStepper.integerValue = mins
+                self?.shortBreakValueLabel.stringValue = "\(mins)m"
+            }
+            .disposed(by: disposeBag)
+        shortBreakStepper.rx.controlProperty(getter: \.integerValue, setter: { $0.integerValue = $1 })
+            .skip(1)
+            .bind(to: viewModel.pomodoroShortBreakMinutesObserver)
+            .disposed(by: disposeBag)
+
+        viewModel.pomodoroLongBreakMinutes
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] mins in
+                self?.longBreakStepper.integerValue = mins
+                self?.longBreakValueLabel.stringValue = "\(mins)m"
+            }
+            .disposed(by: disposeBag)
+        longBreakStepper.rx.controlProperty(getter: \.integerValue, setter: { $0.integerValue = $1 })
+            .skip(1)
+            .bind(to: viewModel.pomodoroLongBreakMinutesObserver)
+            .disposed(by: disposeBag)
+
+        viewModel.pomodoroLongBreakInterval
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] count in
+                self?.breakIntervalStepper.integerValue = count
+                self?.breakIntervalValueLabel.stringValue = "\(count)"
+            }
+            .disposed(by: disposeBag)
+        breakIntervalStepper.rx.controlProperty(getter: \.integerValue, setter: { $0.integerValue = $1 })
+            .skip(1)
+            .bind(to: viewModel.pomodoroLongBreakIntervalObserver)
+            .disposed(by: disposeBag)
+
+        setUpDropdown(
+            ambientSoundDropdown,
+            options: FocusAmbientSound.allCases.map { ($0.rawValue, $0.localizedTitle) },
+            observable: viewModel.pomodoroAmbientSound.map(\.rawValue),
+            observer: viewModel.pomodoroAmbientSoundObserver.mapObserver { FocusAmbientSound(rawValue: $0) ?? .off }
+        )
+
+        ambientVolumeSlider.minValue = 5
+        ambientVolumeSlider.maxValue = 100
+        bindPercent(
+            control: ambientVolumeSlider,
+            valueLabel: ambientVolumeValueLabel,
+            observable: viewModel.pomodoroAmbientVolume.map { Int(($0 * 100).rounded()) },
+            observer: viewModel.pomodoroAmbientVolumeObserver.mapObserver { Double($0) / 100.0 }
+        )
+        .disposed(by: disposeBag)
+
+        viewModel.pomodoroStartShortcut
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] val in
+                guard let self, self.startShortcutField.stringValue != val else { return }
+                self.startShortcutField.stringValue = val
+            }
+            .disposed(by: disposeBag)
+        startShortcutField.rx.text.skip(1).skipNil()
+            .bind(to: viewModel.pomodoroStartShortcutObserver)
+            .disposed(by: disposeBag)
+
+        viewModel.pomodoroEndShortcut
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] val in
+                guard let self, self.endShortcutField.stringValue != val else { return }
+                self.endShortcutField.stringValue = val
+            }
+            .disposed(by: disposeBag)
+        endShortcutField.rx.text.skip(1).skipNil()
+            .bind(to: viewModel.pomodoroEndShortcutObserver)
             .disposed(by: disposeBag)
     }
 

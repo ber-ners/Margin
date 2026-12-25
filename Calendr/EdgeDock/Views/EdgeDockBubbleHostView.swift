@@ -46,6 +46,10 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onPomodoroStepDuration: ((Int) -> Void)?
     var onPomodoroSelectTarget: ((String) -> Void)?
     var onPomodoroMenuVisibilityChange: ((Bool) -> Void)?
+    var onPomodoroStartOrSkipBreak: (() -> Void)?
+    var onPomodoroToggleOverflow: (() -> Void)?
+    var onPomodoroSelectAmbientSound: ((FocusAmbientSound) -> Void)?
+    var onPomodoroOpenRetroactiveLog: (() -> Void)?
 
     private(set) var currentKind: EdgeDockModuleKind = .date
 
@@ -155,7 +159,13 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
                 selectedTargetId: pomodoro.selectedTargetId,
                 todayFocusText: stats.todayText,
                 weekFocusText: stats.weekText,
-                monthFocusText: stats.monthText
+                monthFocusText: stats.monthText,
+                phase: pomodoro.phase,
+                isOverflowing: pomodoro.isOverflowing,
+                completedFocusRounds: pomodoro.completedFocusRounds,
+                longBreakInterval: pomodoro.longBreakInterval,
+                overflowEnabled: pomodoro.overflowEnabled,
+                ambientSound: pomodoro.ambientSound
             )
         case .inbox, .quickAdd:
             // Temporarily retained while Wave 2 removes these kinds from the rail.
@@ -284,6 +294,18 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
         }
         pomodoroView.onMenuVisibilityChange = { [weak self] isVisible in
             self?.onPomodoroMenuVisibilityChange?(isVisible)
+        }
+        pomodoroView.onStartOrSkipBreak = { [weak self] in
+            self?.onPomodoroStartOrSkipBreak?()
+        }
+        pomodoroView.onToggleOverflow = { [weak self] in
+            self?.onPomodoroToggleOverflow?()
+        }
+        pomodoroView.onSelectAmbientSound = { [weak self] sound in
+            self?.onPomodoroSelectAmbientSound?(sound)
+        }
+        pomodoroView.onOpenRetroactiveLog = { [weak self] in
+            self?.onPomodoroOpenRetroactiveLog?()
         }
     }
 

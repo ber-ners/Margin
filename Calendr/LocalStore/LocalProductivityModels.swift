@@ -19,6 +19,43 @@ struct LocalCollection: Codable, Equatable, Identifiable, Sendable {
     var updatedAt = Date()
 }
 
+enum LocalRecurrenceFrequency: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case daily
+    case weekdays
+    case weekly
+    case monthly
+}
+
+struct LocalRecurrenceRule: Codable, Equatable, Hashable, Sendable {
+    var frequency: LocalRecurrenceFrequency
+    var interval: Int
+    /// Calendar weekday numbers (`1` = Sunday ... `7` = Saturday), used when `frequency == .weekly`.
+    var weekdays: [Int]?
+    var endDate: Date?
+
+    init(
+        frequency: LocalRecurrenceFrequency,
+        interval: Int = 1,
+        weekdays: [Int]? = nil,
+        endDate: Date? = nil
+    ) {
+        self.frequency = frequency
+        self.interval = max(1, interval)
+        self.weekdays = weekdays?.filter { (1...7).contains($0) }.sorted()
+        self.endDate = endDate
+    }
+
+    static let daily = LocalRecurrenceRule(frequency: .daily)
+    static let weekdays = LocalRecurrenceRule(frequency: .weekdays)
+    static let weekly = LocalRecurrenceRule(frequency: .weekly)
+    static let monthly = LocalRecurrenceRule(frequency: .monthly)
+}
+
+enum RecurrenceEditScope: Equatable, Sendable {
+    case thisOnly
+    case thisAndFuture
+}
+
 struct LocalTask: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var collectionId: UUID
@@ -30,6 +67,9 @@ struct LocalTask: Codable, Equatable, Identifiable, Sendable {
     var isAllDayDue = false
     var sortOrder = 0
     var sourceCaptureId: UUID?
+    var recurrenceRule: LocalRecurrenceRule? = nil
+    /// Prevents unchecking & rechecking a completed recurring task from spawning duplicates.
+    var recurrenceGeneratedNext: Bool? = nil
     var createdAt = Date()
     var updatedAt = Date()
 }
@@ -42,6 +82,8 @@ struct LocalTimeBlock: Codable, Equatable, Identifiable, Sendable {
     var alertOffset: TimeInterval?
     /// Per-session completion; `nil` follows the task (records created before sessions tracked it).
     var isCompleted: Bool?
+    var routineSeriesId: UUID? = nil
+    var recurrenceRule: LocalRecurrenceRule? = nil
     var createdAt = Date()
     var updatedAt = Date()
 }

@@ -10,14 +10,23 @@ import AppKit
 
 /// Self-contained parsed preview metadata for `CaptureView` live chips.
 struct CapturePreviewMetadata: Equatable {
+    let scheduleLabel: String?
+    let listQuery: String?
     let urls: [URL]
     let tags: [String]
 
-    var isEmpty: Bool {
-        urls.isEmpty && tags.isEmpty
+    init(scheduleLabel: String? = nil, listQuery: String? = nil, urls: [URL], tags: [String]) {
+        self.scheduleLabel = scheduleLabel
+        self.listQuery = listQuery
+        self.urls = urls
+        self.tags = tags
     }
 
-    static let empty = CapturePreviewMetadata(urls: [], tags: [])
+    var isEmpty: Bool {
+        scheduleLabel == nil && listQuery == nil && urls.isEmpty && tags.isEmpty
+    }
+
+    static let empty = CapturePreviewMetadata(scheduleLabel: nil, listQuery: nil, urls: [], tags: [])
 }
 
 /// Compact AppKit Quick Capture input view (`width ~ 420pt`) with dark/light adaptive
@@ -43,6 +52,16 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     private let separator = EdgeDockBubbleUI.makeSeparator()
     private let hintsLabel = NSTextField(labelWithString: Strings.Inbox.captureHint)
     private let saveButton = EdgeDockBubbleUI.makePillButton(title: Strings.Editor.save, fontSize: 11.5, weight: .semibold)
+
+    private static let scheduleChipIcon: NSImage? = NSImage(
+        systemSymbolName: "calendar.badge.clock",
+        accessibilityDescription: nil
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+
+    private static let listChipIcon: NSImage? = NSImage(
+        systemSymbolName: "folder",
+        accessibilityDescription: nil
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
 
     private static let linkChipIcon: NSImage? = NSImage(
         systemSymbolName: "link",
@@ -279,6 +298,22 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
             $0.removeFromSuperview()
         }
 
+        if let scheduleLabel = parsed.scheduleLabel {
+            chipsStack.addArrangedSubview(makeChipView(
+                iconImage: Self.scheduleChipIcon,
+                text: scheduleLabel,
+                tintColor: MarginTheme.pomodoroGreen
+            ))
+        }
+
+        if let listQuery = parsed.listQuery {
+            chipsStack.addArrangedSubview(makeChipView(
+                iconImage: Self.listChipIcon,
+                text: "/\(listQuery)",
+                tintColor: .systemOrange
+            ))
+        }
+
         for url in parsed.urls {
             chipsStack.addArrangedSubview(makeChipView(
                 iconImage: Self.linkChipIcon,
@@ -357,6 +392,11 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
 /// Chips use exactly the same parsing (and safe-scheme filtering) as stored captures.
 private func parseCaptureMetadata(from text: String) -> CapturePreviewMetadata {
-    let extracted = CaptureItem.extractMetadata(from: text)
-    return CapturePreviewMetadata(urls: extracted.urls, tags: extracted.tags)
+    let parsed = QuickCaptureParser.parse(text)
+    return CapturePreviewMetadata(
+        scheduleLabel: QuickCaptureParser.scheduleSummary(for: parsed),
+        listQuery: parsed.listQuery,
+        urls: parsed.urls,
+        tags: parsed.tags
+    )
 }

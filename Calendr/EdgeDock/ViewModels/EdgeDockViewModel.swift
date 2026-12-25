@@ -340,16 +340,23 @@ final class EdgeDockViewModel {
                     isRunning: state.isRunning,
                     hasSession: state.hasSession,
                     hasPendingSave: state.hasPendingSave,
-                    remainingSeconds: state.remainingSeconds,
+                    remainingSeconds: state.displaySeconds,
                     totalSeconds: state.totalSeconds,
                     durationMinutes: state.durationMinutes,
-                    remainingText: Self.clockText(state.remainingSeconds),
+                    remainingText: state.formattedClockText,
                     progress: state.progress,
                     phaseTitle: state.phaseTitle,
                     statusText: state.statusText,
                     taskTitle: resolvedTitle,
                     targets: targets,
-                    selectedTargetId: selectedTargetId
+                    selectedTargetId: selectedTargetId,
+                    phase: state.phase,
+                    isOverflowing: state.isOverflowing,
+                    overflowSeconds: state.overflowSeconds,
+                    completedFocusRounds: state.completedFocusRounds,
+                    longBreakInterval: state.longBreakInterval,
+                    overflowEnabled: state.overflowEnabled,
+                    ambientSound: state.ambientSound
                 )
             }
             .distinctUntilChanged()
@@ -461,15 +468,49 @@ final class EdgeDockViewModel {
     }
 
     func quickCreateUnscheduledTask(title: String, calendarId: String) -> Completable {
-        mutate { [calendarService, workspaceDataProvider] in
-            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        mutate { [calendarService, workspaceDataProvider, dateProvider] in
+            let raw = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsed = QuickCaptureParser.parse(
+                raw,
+                referenceDate: dateProvider.now,
+                calendar: dateProvider.calendar
+            )
+
+            // When NLP extracts a schedule or `/list` and we have the workspace provider,
+            // create the task with its cleaned title, list match, and time block / due date.
+            if let workspaceDataProvider, (parsed.hasSchedule || parsed.listQuery != nil) {
+                return workspaceDataProvider.lists
+                    .take(1)
+                    .asSingle()
+                    .flatMapCompletable { lists in
+                        Completable.deferred {
+                            let matchedList = QuickCaptureParser.matchListId(query: parsed.listQuery, in: lists)
+                            let targetList = matchedList ?? UUID(uuidString: calendarId)
+                            let task = try workspaceDataProvider.tryCreateTask(
+                                title: parsed.cleanedTitle,
+                                listId: targetList,
+                                dueDate: parsed.timeBlockStart == nil ? parsed.dueDate : nil
+                            )
+                            if let start = parsed.timeBlockStart, let end = parsed.timeBlockEnd, end > start {
+                                _ = try workspaceDataProvider.tryCreateTimeBlock(
+                                    taskId: task.id,
+                                    startDate: start,
+                                    endDate: end,
+                                    alertOffset: nil
+                                )
+                            }
+                            return .empty()
+                        }
+                    }
+            }
+
             if let localService = calendarService as? LocalCalendarServiceProvider {
-                return localService.createUnscheduledTask(title: title, calendar: calendarId)
+                return localService.createUnscheduledTask(title: raw, calendar: calendarId)
             }
             guard let workspaceDataProvider else { return .error(LocalStoreError.unsupportedEdit) }
             guard let listID = UUID(uuidString: calendarId) else { return .error(LocalStoreError.invalidCollection) }
             return Completable.deferred {
-                try workspaceDataProvider.tryCreateTask(title: title, listId: listID, dueDate: nil)
+                try workspaceDataProvider.tryCreateTask(title: raw, listId: listID, dueDate: nil)
                 return .empty()
             }
         }
@@ -643,7 +684,7 @@ final class EdgeDockViewModel {
     @discardableResult
     func togglePomodoro() -> Bool {
         guard let pomodoroTimer else { return false }
-        if pomodoroTimer.hasActiveSession {
+        if pomodoroTimer.hasActiveSession || pomodoroTimer.isBreakActive {
             pomodoroTimer.toggle()
             return false
         }
@@ -766,6 +807,23 @@ final class EdgeDockViewModel {
     }
 
     func resetPomodoro() { pomodoroTimer?.reset() }
+
+    func startPomodoroBreak(isLong: Bool? = nil) {
+        pomodoroTimer?.startBreak(isLong: isLong)
+    }
+
+    func skipPomodoroBreak() {
+        pomodoroTimer?.skipBreak()
+    }
+
+    func togglePomodoroOverflow() {
+        guard let pomodoroTimer else { return }
+        pomodoroTimer.setOverflowEnabled(!pomodoroTimer.currentSettings.overflowEnabled)
+    }
+
+    func setPomodoroAmbientSound(_ sound: FocusAmbientSound) {
+        pomodoroTimer?.setAmbientSound(sound)
+    }
 
     func startPomodoro(taskId: UUID?, listId: UUID?, taskTitle: String?) {
         pomodoroTimer?.start(taskId: taskId, listId: listId, taskTitle: taskTitle)

@@ -18,6 +18,7 @@ final class EdgeDockController: NSObject {
     var onRevealEvent: ((EventModel) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
     var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
+    var onOpenRetroactiveLog: (() -> Void)?
 
     // MARK: - Interactive onboarding hooks (read-only observers)
 
@@ -238,6 +239,24 @@ final class EdgeDockController: NSObject {
             if !isVisible {
                 self.pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
             }
+        }
+        bubbleView.onPomodoroStartOrSkipBreak = { [weak self] in
+            guard let self else { return }
+            if self.dashboard?.pomodoro.phase.isBreak == true {
+                self.viewModel.skipPomodoroBreak()
+            } else {
+                self.viewModel.startPomodoroBreak()
+            }
+        }
+        bubbleView.onPomodoroToggleOverflow = { [weak self] in
+            self?.viewModel.togglePomodoroOverflow()
+        }
+        bubbleView.onPomodoroSelectAmbientSound = { [weak self] sound in
+            self?.viewModel.setPomodoroAmbientSound(sound)
+        }
+        bubbleView.onPomodoroOpenRetroactiveLog = { [weak self] in
+            self?.dismissBubble(restorePreviousApp: false)
+            self?.onOpenRetroactiveLog?()
         }
         bubbleView.onOpenCalendarApp = { [weak self] in
             guard let self, let date = dashboard?.date.selectedDate else { return }

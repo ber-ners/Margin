@@ -834,8 +834,29 @@ final class WorkspaceCalendarViewController: NSViewController {
                 }
                 panel?.close()
             },
+            onUpdateRecurrence: { [weak self] rule in
+                if case .timeBlock(let block) = item {
+                    self?.viewModel.applyRoutineRecurrence(blockId: block.id, rule: rule)
+                }
+            },
             onDelete: { [weak self, weak panel] in
-                if self?.viewModel.deleteCalendarItem(item) == true { panel?.close() }
+                guard let self else { return }
+                if case .timeBlock(let block) = item, block.routineSeriesId != nil {
+                    let alert = NSAlert()
+                    alert.messageText = Strings.Recurrence.deleteRoutineTitle
+                    alert.informativeText = Strings.Recurrence.deleteRoutineMessage
+                    alert.addButton(withTitle: Strings.Recurrence.onlyThis)
+                    alert.addButton(withTitle: Strings.Recurrence.thisAndFuture)
+                    alert.addButton(withTitle: Strings.Workspace.cancel)
+                    let response = alert.runModal()
+                    if response == .alertFirstButtonReturn {
+                        if self.viewModel.deleteRoutineTimeBlock(id: block.id, scope: .thisOnly) { panel?.close() }
+                    } else if response == .alertSecondButtonReturn {
+                        if self.viewModel.deleteRoutineTimeBlock(id: block.id, scope: .thisAndFuture) { panel?.close() }
+                    }
+                    return
+                }
+                if self.viewModel.deleteCalendarItem(item) { panel?.close() }
             }
         )
         inspectorPanel = panel

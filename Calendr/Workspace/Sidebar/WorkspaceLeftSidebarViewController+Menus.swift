@@ -31,6 +31,25 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
         schedule.representedObject = task
         menu.addItem(schedule)
 
+        let repeatMenu = NSMenu()
+        let repeatOptions: [(String, LocalRecurrenceRule?)] = [
+            (Strings.Recurrence.never, nil),
+            (Strings.Recurrence.daily, .daily),
+            (Strings.Recurrence.weekdays, .weekdays),
+            (Strings.Recurrence.weekly, .weekly),
+            (Strings.Recurrence.monthly, .monthly)
+        ]
+        for (title, rule) in repeatOptions {
+            let item = NSMenuItem(title: title, action: #selector(contextSetRecurrence(_:)), keyEquivalent: "")
+            item.representedObject = (task.id, rule)
+            item.state = task.recurrenceRule?.frequency == rule?.frequency ? .on : .off
+            item.target = self
+            repeatMenu.addItem(item)
+        }
+        let repeatItem = NSMenuItem(title: Strings.Recurrence.repeatTitle, action: nil, keyEquivalent: "")
+        repeatItem.submenu = repeatMenu
+        menu.addItem(repeatItem)
+
         let listMenu = NSMenu()
         for list in currentLists {
             let item = NSMenuItem(title: list.title, action: #selector(contextAssignList(_:)), keyEquivalent: "")
@@ -85,6 +104,11 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
     @objc private func contextToggleTask(_ sender: NSMenuItem) {
         guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
         viewModel.toggleTaskCompleted(id: task.id, isCompleted: !task.isCompleted)
+    }
+
+    @objc private func contextSetRecurrence(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? (UUID, LocalRecurrenceRule?) else { return }
+        viewModel.setTaskRecurrence(id: pair.0, rule: pair.1)
     }
 
     @objc private func contextAssignList(_ sender: NSMenuItem) {

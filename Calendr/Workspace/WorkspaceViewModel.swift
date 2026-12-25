@@ -76,6 +76,10 @@ final class WorkspaceViewModel {
     private var cachedTasks: [WorkspaceTaskItem] = []
     private var cachedTimeBlocks: [WorkspaceTimeBlockItem] = []
     private var cachedEvents: [WorkspaceCalendarEventItem] = []
+    private var cachedLists: [WorkspaceListItem] = []
+
+    var currentTasksSnapshot: [WorkspaceTaskItem] { cachedTasks }
+    var currentListsSnapshot: [WorkspaceListItem] { cachedLists }
 
     /// Workspace-only callback for creating a scheduled block, emitted after
     /// persistence succeeds. Moving, resizing or restoring never emits it.
@@ -386,6 +390,11 @@ final class WorkspaceViewModel {
                 self?.cachedEvents = events
             })
             .disposed(by: disposeBag)
+        dataProvider.lists
+            .subscribe(onNext: { [weak self] lists in
+                self?.cachedLists = lists
+            })
+            .disposed(by: disposeBag)
     }
 
     /// Records a failed mutation without touching undo state or selection.
@@ -475,11 +484,33 @@ final class WorkspaceViewModel {
     func quickCaptureTask(title: String) -> WorkspaceTaskItem? {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let listId = try? selectedListFilterId.value()
+
+        let parsed = QuickCaptureParser.parse(
+            trimmed,
+            referenceDate: dateProvider.now,
+            calendar: dateProvider.calendar
+        )
+        let matchedListId = QuickCaptureParser.matchListId(query: parsed.listQuery, in: cachedLists)
+        let listId = matchedListId ?? (try? selectedListFilterId.value())
         let bucket = (try? selectedBucket.value()) ?? .inbox
-        let dueDate: Date? = bucket == .today ? dateProvider.calendar.startOfDay(for: dateProvider.now) : nil
+        let fallbackDueDate: Date? = bucket == .today ? dateProvider.calendar.startOfDay(for: dateProvider.now) : nil
+        let effectiveDueDate: Date? = parsed.timeBlockStart != nil ? nil : (parsed.dueDate ?? fallbackDueDate)
+
         do {
-            return try dataProvider.tryCreateTask(title: trimmed, listId: listId, dueDate: dueDate)
+            let task = try dataProvider.tryCreateTask(
+                title: parsed.cleanedTitle,
+                listId: listId,
+                dueDate: effectiveDueDate
+            )
+            if let start = parsed.timeBlockStart, let end = parsed.timeBlockEnd, end > start {
+                _ = try dataProvider.tryCreateTimeBlock(
+                    taskId: task.id,
+                    startDate: start,
+                    endDate: end,
+                    alertOffset: nil
+                )
+            }
+            return task
         } catch {
             reportWriteFailure(error)
             return nil
@@ -502,6 +533,34 @@ final class WorkspaceViewModel {
     func toggleTaskCompleted(id: UUID, isCompleted: Bool) {
         performWrite {
             try dataProvider.trySetTaskCompleted(id: id, isCompleted: isCompleted)
+        }
+    }
+
+    func setTaskRecurrence(id: UUID, rule: LocalRecurrenceRule?) {
+        performWrite {
+            try dataProvider.trySetTaskRecurrence(id: id, rule: rule)
+        }
+    }
+
+    func applyRoutineRecurrence(blockId: UUID, rule: LocalRecurrenceRule?) {
+        performWrite {
+            try dataProvider.tryApplyRoutineRecurrence(blockId: blockId, rule: rule)
+        }
+    }
+
+    @discardableResult
+    func deleteRoutineTimeBlock(id: UUID, scope: RecurrenceEditScope) -> Bool {
+        if scope == .thisOnly {
+            if let block = dataProvider.timeBlock(id: id) {
+                return deleteCalendarItem(.timeBlock(block))
+            }
+        }
+        do {
+            try dataProvider.tryDeleteRoutineTimeBlock(id: id, scope: scope)
+            return true
+        } catch {
+            reportWriteFailure(error)
+            return false
         }
     }
 
@@ -755,7 +814,9 @@ final class WorkspaceViewModel {
                         endDate: endDate,
                         isCompleted: block.isCompleted,
                         notes: block.notes,
-                        alertOffset: block.alertOffset
+                        alertOffset: block.alertOffset,
+                        routineSeriesId: block.routineSeriesId,
+                        recurrenceRule: block.recurrenceRule
                     )), toStart: prevStart, endDate: prevEnd)
                 }
             }

@@ -49,6 +49,10 @@
 	<string>io.github.ber-ners.Margin.debug.launcher.plist</string>
 	<key>MARGINURLScheme</key>
 	<string>margin-dev</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Margin Dev optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Margin Dev optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
 	<key>SENTRY_DSN</key>
 	<string>$(SENTRY_DSN)</string>
 </dict>

@@ -172,10 +172,16 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         if titleField.stringValue != task.title {
             titleField.stringValue = task.title
         }
-        if task.scheduledBlockCount > 0 {
+        let hasRepeat = task.recurrenceRule != nil
+        if task.scheduledBlockCount > 0 || hasRepeat {
             durationBadge.isHidden = false
-            let duration = WorkspaceViewModel.formattedDuration(task.scheduledDuration)
-            let badgeText = task.scheduledBlockCount > 1 ? "\(task.scheduledBlockCount) · \(duration)" : duration
+            var parts: [String] = []
+            if hasRepeat { parts.append("↻") }
+            if task.scheduledBlockCount > 0 {
+                let duration = WorkspaceViewModel.formattedDuration(task.scheduledDuration)
+                parts.append(task.scheduledBlockCount > 1 ? "\(task.scheduledBlockCount) · \(duration)" : duration)
+            }
+            let badgeText = parts.joined(separator: " · ")
             if durationBadge.stringValue != badgeText {
                 durationBadge.stringValue = badgeText
             }

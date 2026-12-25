@@ -108,6 +108,34 @@ enum Prefs {
     static let agentIntegrationAllowDelete = "agent_integration_allow_delete"
     static let agentIntegrationPort = "agent_integration_port"
 
+    // Calendar Mirror (Apple Calendar / iCloud)
+    static let calendarMirrorEnabled = "calendar_mirror_enabled"
+    static let calendarMirrorTargetId = "calendar_mirror_target_id"
+    static let calendarMirrorIncludeEvents = "calendar_mirror_include_events"
+    static let calendarMirrorEventMap = "calendar_mirror_event_map"
+
+    // Focus Engine
+    static let pomodoroShortBreakMinutes = "pomodoro_short_break_minutes"
+    static let pomodoroLongBreakMinutes = "pomodoro_long_break_minutes"
+    static let pomodoroLongBreakInterval = "pomodoro_long_break_interval"
+    static let pomodoroAutoStartBreak = "pomodoro_auto_start_break"
+    static let pomodoroOverflowEnabled = "pomodoro_overflow_enabled"
+    static let pomodoroShowMenuBarCapsule = "pomodoro_show_menu_bar_capsule"
+    static let pomodoroAmbientSound = "pomodoro_ambient_sound"
+    static let pomodoroAmbientVolume = "pomodoro_ambient_volume"
+    static let pomodoroStartShortcut = "pomodoro_start_shortcut"
+    static let pomodoroEndShortcut = "pomodoro_end_shortcut"
+
+    // Desktop Sticky Widget
+    static let desktopStickyEnabled = "desktop_sticky_enabled"
+    static let desktopStickyLayerMode = "desktop_sticky_layer_mode"
+    static let desktopStickySize = "desktop_sticky_size"
+    static let desktopStickyLocked = "desktop_sticky_locked"
+    static let desktopStickyOpacity = "desktop_sticky_opacity"
+    static let desktopStickyDailyGoalMinutes = "desktop_sticky_daily_goal_minutes"
+    static let desktopStickyOriginX = "desktop_sticky_origin_x"
+    static let desktopStickyOriginY = "desktop_sticky_origin_y"
+
     // Security Scope Bookmarks
     static let installationBookmark = "installation_bookmark"
 
@@ -217,6 +245,26 @@ func registerDefaultPrefs(
         Prefs.agentIntegrationAccessMode: "readOnly",
         Prefs.agentIntegrationAllowDelete: false,
         Prefs.agentIntegrationPort: AgentIntegrationPolicy.defaultPortForBuild,
+
+        // Focus Engine
+        Prefs.pomodoroShortBreakMinutes: 5,
+        Prefs.pomodoroLongBreakMinutes: 15,
+        Prefs.pomodoroLongBreakInterval: 4,
+        Prefs.pomodoroAutoStartBreak: false,
+        Prefs.pomodoroOverflowEnabled: false,
+        Prefs.pomodoroShowMenuBarCapsule: true,
+        Prefs.pomodoroAmbientSound: FocusAmbientSound.off.rawValue,
+        Prefs.pomodoroAmbientVolume: 0.35,
+        Prefs.pomodoroStartShortcut: "",
+        Prefs.pomodoroEndShortcut: "",
+
+        // Desktop Sticky Widget
+        Prefs.desktopStickyEnabled: false,
+        Prefs.desktopStickyLayerMode: DesktopStickyLayerMode.desktop.rawValue,
+        Prefs.desktopStickySize: DesktopStickySize.medium.rawValue,
+        Prefs.desktopStickyLocked: false,
+        Prefs.desktopStickyOpacity: 84,
+        Prefs.desktopStickyDailyGoalMinutes: 120,
 
         // Misc
         Prefs.defaultBrowserPerCalendar: [:],
@@ -684,6 +732,124 @@ extension LocalStorageProvider {
             return (1024...65535).contains(port) ? port : AgentIntegrationPolicy.defaultPortForBuild
         }
         set { set(newValue, forKey: Prefs.agentIntegrationPort) }
+    }
+
+    // Calendar Mirror (Apple Calendar / iCloud)
+
+    @objc dynamic var calendarMirrorEnabled: Bool {
+        get { bool(forKey: Prefs.calendarMirrorEnabled) }
+        set { set(newValue, forKey: Prefs.calendarMirrorEnabled) }
+    }
+
+    @objc dynamic var calendarMirrorTargetId: String? {
+        get { string(forKey: Prefs.calendarMirrorTargetId) }
+        set { set(newValue, forKey: Prefs.calendarMirrorTargetId) }
+    }
+
+    @objc dynamic var calendarMirrorIncludeEvents: Bool {
+        get { bool(forKey: Prefs.calendarMirrorIncludeEvents) }
+        set { set(newValue, forKey: Prefs.calendarMirrorIncludeEvents) }
+    }
+
+    @objc dynamic var calendarMirrorEventMap: [String: String] {
+        get { dictionary(forKey: Prefs.calendarMirrorEventMap) as? [String: String] ?? [:] }
+        set { set(newValue, forKey: Prefs.calendarMirrorEventMap) }
+    }
+
+    // Focus Engine
+
+    @objc dynamic var pomodoroShortBreakMinutes: Int {
+        get {
+            let v = integer(forKey: Prefs.pomodoroShortBreakMinutes)
+            return v > 0 ? v : 5
+        }
+        set { set(newValue, forKey: Prefs.pomodoroShortBreakMinutes) }
+    }
+
+    @objc dynamic var pomodoroLongBreakMinutes: Int {
+        get {
+            let v = integer(forKey: Prefs.pomodoroLongBreakMinutes)
+            return v > 0 ? v : 15
+        }
+        set { set(newValue, forKey: Prefs.pomodoroLongBreakMinutes) }
+    }
+
+    @objc dynamic var pomodoroLongBreakInterval: Int {
+        get {
+            let v = integer(forKey: Prefs.pomodoroLongBreakInterval)
+            return v > 0 ? v : 4
+        }
+        set { set(newValue, forKey: Prefs.pomodoroLongBreakInterval) }
+    }
+
+    @objc dynamic var pomodoroAutoStartBreak: Bool {
+        get { bool(forKey: Prefs.pomodoroAutoStartBreak) }
+        set { set(newValue, forKey: Prefs.pomodoroAutoStartBreak) }
+    }
+
+    @objc dynamic var pomodoroOverflowEnabled: Bool {
+        get { bool(forKey: Prefs.pomodoroOverflowEnabled) }
+        set { set(newValue, forKey: Prefs.pomodoroOverflowEnabled) }
+    }
+
+    @objc dynamic var pomodoroShowMenuBarCapsule: Bool {
+        get { object(forKey: Prefs.pomodoroShowMenuBarCapsule) == nil ? true : bool(forKey: Prefs.pomodoroShowMenuBarCapsule) }
+        set { set(newValue, forKey: Prefs.pomodoroShowMenuBarCapsule) }
+    }
+
+    @objc dynamic var pomodoroAmbientSound: String {
+        get { string(forKey: Prefs.pomodoroAmbientSound) ?? FocusAmbientSound.off.rawValue }
+        set { set(newValue, forKey: Prefs.pomodoroAmbientSound) }
+    }
+
+    @objc dynamic var pomodoroAmbientVolume: Double {
+        get { object(forKey: Prefs.pomodoroAmbientVolume) == nil ? 0.35 : double(forKey: Prefs.pomodoroAmbientVolume) }
+        set { set(newValue, forKey: Prefs.pomodoroAmbientVolume) }
+    }
+
+    @objc dynamic var pomodoroStartShortcut: String {
+        get { string(forKey: Prefs.pomodoroStartShortcut) ?? "" }
+        set { set(newValue, forKey: Prefs.pomodoroStartShortcut) }
+    }
+
+    @objc dynamic var pomodoroEndShortcut: String {
+        get { string(forKey: Prefs.pomodoroEndShortcut) ?? "" }
+        set { set(newValue, forKey: Prefs.pomodoroEndShortcut) }
+    }
+
+    // Desktop Sticky Widget
+
+    @objc dynamic var desktopStickyEnabled: Bool {
+        get { bool(forKey: Prefs.desktopStickyEnabled) }
+        set { set(newValue, forKey: Prefs.desktopStickyEnabled) }
+    }
+
+    @objc dynamic var desktopStickyLayerMode: String {
+        get { string(forKey: Prefs.desktopStickyLayerMode) ?? DesktopStickyLayerMode.desktop.rawValue }
+        set { set(newValue, forKey: Prefs.desktopStickyLayerMode) }
+    }
+
+    @objc dynamic var desktopStickySize: String {
+        get { string(forKey: Prefs.desktopStickySize) ?? DesktopStickySize.medium.rawValue }
+        set { set(newValue, forKey: Prefs.desktopStickySize) }
+    }
+
+    @objc dynamic var desktopStickyLocked: Bool {
+        get { bool(forKey: Prefs.desktopStickyLocked) }
+        set { set(newValue, forKey: Prefs.desktopStickyLocked) }
+    }
+
+    @objc dynamic var desktopStickyOpacity: Int {
+        get { object(forKey: Prefs.desktopStickyOpacity) == nil ? 84 : integer(forKey: Prefs.desktopStickyOpacity) }
+        set { set(newValue, forKey: Prefs.desktopStickyOpacity) }
+    }
+
+    @objc dynamic var desktopStickyDailyGoalMinutes: Int {
+        get {
+            let v = integer(forKey: Prefs.desktopStickyDailyGoalMinutes)
+            return v > 0 ? v : 120
+        }
+        set { set(newValue, forKey: Prefs.desktopStickyDailyGoalMinutes) }
     }
 
     // Security Scope Bookmarks

@@ -7,12 +7,14 @@ import Foundation
 
 enum EventTitleParserLanguage: String, CaseIterable, Equatable {
     case english = "en"
+    case chinese = "zh"
     case czech = "cs"
     case universal = "*"
 
     var parser: EventTitleParsing.Type {
         switch self {
             case .english: EnglishEventTitleParser.self
+            case .chinese: ChineseEventTitleParser.self
             case .czech: CzechEventTitleParser.self
             case .universal: UniversalEventTitleParser.self
         }

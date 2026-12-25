@@ -136,6 +136,75 @@ enum EventTitleParser {
         referenceDate: Date,
         language: EventTitleParserLanguage
     ) async -> EventTitleParseResult {
+        let context = prepareContext(for: text)
+        let instructions = await language.parser.instructions(
+            in: text,
+            calendar: calendar,
+            referenceDate: referenceDate,
+            excluding: context.excludedRanges,
+            firstWordRange: context.firstWordRange
+        )
+        return finalizeResult(
+            text: text,
+            calendar: calendar,
+            referenceDate: referenceDate,
+            context: context,
+            instructions: instructions
+        )
+    }
+
+    /// Synchronous parse entry point for deterministic language parsers
+    /// (Chinese / English / Czech) used by real-time Quick Capture previews.
+    static func parseSynchronous(
+        _ text: String,
+        calendar: Calendar,
+        referenceDate: Date,
+        language: EventTitleParserLanguage
+    ) -> EventTitleParseResult {
+        let context = prepareContext(for: text)
+        let instructions: EventTitleInstructions = switch language {
+        case .chinese:
+            ChineseEventTitleParser.instructions(
+                in: text,
+                calendar: calendar,
+                referenceDate: referenceDate,
+                excluding: context.excludedRanges,
+                firstWordRange: context.firstWordRange
+            )
+        case .english, .universal:
+            EnglishEventTitleParser.instructions(
+                in: text,
+                calendar: calendar,
+                referenceDate: referenceDate,
+                excluding: context.excludedRanges,
+                firstWordRange: context.firstWordRange
+            )
+        case .czech:
+            CzechEventTitleParser.instructions(
+                in: text,
+                calendar: calendar,
+                referenceDate: referenceDate,
+                excluding: context.excludedRanges,
+                firstWordRange: context.firstWordRange
+            )
+        }
+        return finalizeResult(
+            text: text,
+            calendar: calendar,
+            referenceDate: referenceDate,
+            context: context,
+            instructions: instructions
+        )
+    }
+
+    private struct ParseContext {
+        let firstWordRange: NSRange?
+        let calendarMatch: CalendarMatch?
+        let calendarRanges: [NSRange]
+        let excludedRanges: [NSRange]
+    }
+
+    private static func prepareContext(for text: String) -> ParseContext {
         let firstWordRange = firstWordRange(in: text)
         let calendarMatches =
             calendarExpression
@@ -154,14 +223,22 @@ enum EventTitleParser {
         let calendarMatch = calendarMatches.last
         let calendarRanges = calendarMatches.map(\.range)
         let excludedRanges = calendarRanges + [firstWordRange].compactMap { $0 }
-
-        var instructions = await language.parser.instructions(
-            in: text,
-            calendar: calendar,
-            referenceDate: referenceDate,
-            excluding: excludedRanges,
-            firstWordRange: firstWordRange
+        return ParseContext(
+            firstWordRange: firstWordRange,
+            calendarMatch: calendarMatch,
+            calendarRanges: calendarRanges,
+            excludedRanges: excludedRanges
         )
+    }
+
+    private static func finalizeResult(
+        text: String,
+        calendar: Calendar,
+        referenceDate: Date,
+        context: ParseContext,
+        instructions initialInstructions: EventTitleInstructions
+    ) -> EventTitleParseResult {
+        var instructions = initialInstructions
         instructions.dates.removeAll { match in
             guard let numericDate = match.info.numericDate else { return false }
             return !isValid(numericDate, calendar: calendar, referenceDate: referenceDate)
@@ -173,7 +250,7 @@ enum EventTitleParser {
         let durationMatch = instructions.durations.first?.info
         let isAllDay = !instructions.allDayRanges.isEmpty
 
-        var tokens = calendarRanges.map { EventTitleToken(kind: .calendar, range: $0) }
+        var tokens = context.calendarRanges.map { EventTitleToken(kind: .calendar, range: $0) }
         tokens += instructions.dates.map { EventTitleToken(kind: .date, range: $0.range) }
         tokens += instructions.times.map { EventTitleToken(kind: .time, range: $0.range) }
         tokens += instructions.relativeStarts.map { EventTitleToken(kind: .time, range: $0.range) }
@@ -190,7 +267,7 @@ enum EventTitleParser {
             relativeStart: relativeStartMatch?.relativeStart,
             duration: durationMatch?.duration,
             isAllDay: isAllDay,
-            calendarQuery: calendarMatch?.query,
+            calendarQuery: context.calendarMatch?.query,
             tokens: tokens.sorted { $0.range.location < $1.range.location }
         )
     }

@@ -433,7 +433,14 @@ extension TimelineCanvasView {
                 textRight = tile.minX
             }
 
-            let titleText = (item.isActiveFocus ? Strings.focusNote : item.title) as NSString
+            let isRoutineBlock: Bool = {
+                if case .timeBlock(let block) = item {
+                    return block.routineSeriesId != nil || block.recurrenceRule != nil
+                }
+                return false
+            }()
+            let resolvedTitle = item.isActiveFocus ? Strings.focusNote : (isRoutineBlock ? "↻ \(item.title)" : item.title)
+            let titleText = resolvedTitle as NSString
             let noteY: CGFloat
             if !isSingleLine {
                 let titleTop = rect.minY + (rect.height >= 40 ? 5 : (rect.height >= 34 ? 3 : 1))

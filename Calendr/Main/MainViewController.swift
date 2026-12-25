@@ -14,6 +14,7 @@ class MainViewController: NSViewController {
     // ViewControllers
     private var settingsWindowController: SettingsWindowController?
     private let agentIntegration: AgentIntegrationControlling?
+    private let calendarMirror: CalendarMirrorControlling?
 
     // Views
     private let mainStatusItem: NSStatusItem
@@ -81,6 +82,10 @@ class MainViewController: NSViewController {
     private let focusStore: FocusStoring
     private let timeAnalyticsService: TimeAnalyticsProviding
     private let pomodoroTimer: PomodoroTimer
+    private var focusStatusItemController: FocusStatusItemController?
+    private var desktopStickyController: DesktopStickyController?
+    private var retroactiveFocusSheetController: RetroactiveFocusSheetController?
+    private let statusBarDesktopStickyItem = NSMenuItem(title: Strings.DesktopSticky.title, action: nil, keyEquivalent: "")
     private let dockPolicyManager = DockPolicyManager()
     private var isWorkspaceWindowLoaded = false
     private var latestUpdateStatus: UpdateStatus = .initial
@@ -139,7 +144,8 @@ class MainViewController: NSViewController {
         localStorage: LocalStorageProvider,
         notificationCenter: NotificationCenter,
         fileProvider: FileProviding,
-        agentIntegration: AgentIntegrationControlling? = nil
+        agentIntegration: AgentIntegrationControlling? = nil,
+        calendarMirror: CalendarMirrorControlling? = nil
     ) {
 
         self.deeplink = deeplink
@@ -157,6 +163,7 @@ class MainViewController: NSViewController {
         self.localStorage = localStorage
         self.notificationCenter = notificationCenter
         self.agentIntegration = agentIntegration
+        self.calendarMirror = calendarMirror
 
         mainStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         mainStatusItem.autosaveName = StatusItemName.main
@@ -432,6 +439,9 @@ class MainViewController: NSViewController {
                 self?.openReminderEditor(at: date, title: title)
             }
         }
+        controller.onOpenRetroactiveLog = { [weak self] in
+            self?.openRetroactiveFocusSheet()
+        }
 
         KeyboardShortcuts.onKeyUp(for: .toggleEdgeDock) { [weak controller] in controller?.toggleDock() }
         KeyboardShortcuts.onKeyUp(for: .edgeDockQuickAdd) { [weak controller] in controller?.openQuickAdd() }
@@ -571,6 +581,90 @@ class MainViewController: NSViewController {
         setUpDateSuggestion()
 
         setUpFullScreenAlerts()
+
+        setUpFocusEngineAndDesktopSticky()
+    }
+
+    private func setUpFocusEngineAndDesktopSticky() {
+        // Keep PomodoroTimer engine settings synced live with SettingsViewModel prefs.
+        Observable.combineLatest(
+            settingsViewModel.pomodoroShortBreakMinutes,
+            settingsViewModel.pomodoroLongBreakMinutes,
+            settingsViewModel.pomodoroLongBreakInterval,
+            settingsViewModel.pomodoroAutoStartBreak,
+            settingsViewModel.pomodoroOverflowEnabled,
+            settingsViewModel.pomodoroAmbientSound,
+            settingsViewModel.pomodoroAmbientVolume
+        )
+        .observe(on: MainScheduler.instance)
+        .subscribe(onNext: { [weak pomodoroTimer] shortM, longM, interval, autoBreak, overflow, sound, vol in
+            pomodoroTimer?.updateEngineSettings { settings in
+                settings.shortBreakMinutes = shortM
+                settings.longBreakMinutes = longM
+                settings.longBreakInterval = interval
+                settings.autoStartBreak = autoBreak
+                settings.overflowEnabled = overflow
+                settings.ambientSound = sound
+                settings.ambientVolume = vol
+            }
+        })
+        .disposed(by: disposeBag)
+
+        let focusCapsule = FocusStatusItemController(
+            pomodoroTimer: pomodoroTimer,
+            isEnabled: settingsViewModel.pomodoroShowMenuBarCapsule
+        )
+        focusCapsule.onOpenWorkspace = { [weak self] in self?.openWorkspaceWindow() }
+        focusCapsule.onOpenRetroactiveLog = { [weak self] in self?.openRetroactiveFocusSheet() }
+        focusCapsule.onToggleDesktopSticky = { [weak self] in self?.toggleDesktopStickyFromMenu() }
+        focusCapsule.isDesktopStickyEnabled = { [weak self] in self?.localStorage.desktopStickyEnabled ?? false }
+        focusStatusItemController = focusCapsule
+
+        let sticky = DesktopStickyController(
+            dataProvider: workspaceDataProvider,
+            focusStore: focusStore,
+            pomodoroTimer: pomodoroTimer,
+            dateProvider: dateProvider,
+            settingsViewModel: settingsViewModel,
+            localStorage: localStorage,
+            notificationCenter: notificationCenter
+        )
+        sticky.onOpenWorkspace = { [weak self] in self?.openWorkspaceWindow() }
+        sticky.onOpenSettings = { [weak self] in self?.openSettingsWindow(tab: .edgeDock) }
+        sticky.onOpenRetroactiveLog = { [weak self] in self?.openRetroactiveFocusSheet() }
+        desktopStickyController = sticky
+
+        settingsViewModel.desktopStickyEnabled
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] enabled in
+                self?.statusBarDesktopStickyItem.state = enabled ? .on : .off
+            }
+            .disposed(by: disposeBag)
+    }
+
+    @objc private func toggleDesktopStickyFromMenu() {
+        settingsViewModel.toggleDesktopStickyEnabled.onNext(!localStorage.desktopStickyEnabled)
+    }
+
+    @objc func openRetroactiveFocusSheet() {
+        guard let recorder = focusStore as? FocusRecording else { return }
+        if retroactiveFocusSheetController == nil {
+            retroactiveFocusSheetController = RetroactiveFocusSheetController(
+                focusRecorder: recorder,
+                tasksProvider: { [weak self] in
+                    self?.workspaceViewModel.currentTasksSnapshot ?? []
+                },
+                listsProvider: { [weak self] in
+                    self?.workspaceViewModel.currentListsSnapshot ?? []
+                },
+                now: { [dateProvider] in dateProvider.now }
+            )
+        }
+        retroactiveFocusSheetController?.present()
+    }
+
+    func stopDesktopSticky() {
+        desktopStickyController?.stop()
     }
 
     private func setUpFullScreenAlerts() {
@@ -749,6 +843,7 @@ class MainViewController: NSViewController {
             notificationCenter: notificationCenter,
             autoUpdater: autoUpdater,
             agentIntegration: agentIntegration,
+            calendarMirror: calendarMirror,
             onboarding: onboardingWiring,
             isFocusSessionActive: pomodoroTimer.state.map(\.hasSession).distinctUntilChanged(),
             additionalRevealWindows: { [weak self] in
@@ -756,7 +851,8 @@ class MainViewController: NSViewController {
                       let window = self.workspaceWindowController.window, window.isVisible else { return [] }
                 return [window]
             },
-            onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() }
+            onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() },
+            onOpenRetroactiveLog: { [weak self] in self?.openRetroactiveFocusSheet() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
         settingsWindowController = controller
@@ -952,6 +1048,18 @@ class MainViewController: NSViewController {
         statusBarUpdateSeparator.isHidden = true
         menu.addItem(statusBarUpdateMenuItem)
         menu.addItem(statusBarUpdateSeparator)
+        statusBarDesktopStickyItem.target = self
+        statusBarDesktopStickyItem.action = #selector(toggleDesktopStickyFromMenu)
+        statusBarDesktopStickyItem.state = localStorage.desktopStickyEnabled ? .on : .off
+        menu.addItem(statusBarDesktopStickyItem)
+        let logFocusItem = NSMenuItem(
+            title: Strings.FocusEngine.retroactiveLogTitle,
+            action: #selector(openRetroactiveFocusSheet),
+            keyEquivalent: ""
+        )
+        logFocusItem.target = self
+        menu.addItem(logFocusItem)
+        menu.addItem(.separator())
         menu.addItem(withTitle: Strings.Settings.title, action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: Strings.quit, action: #selector(terminate), keyEquivalent: "q").target = self

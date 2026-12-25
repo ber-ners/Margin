@@ -592,6 +592,50 @@ internal enum Strings {
     internal static let nextEvent = Strings.tr("Localizable", "settings.next_event", fallback: "Next Event")
     /// Preferences
     internal static let title = Strings.tr("Localizable", "settings.title", fallback: "Preferences")
+    internal enum CalendarMirror {
+      /// Choose a calendar…
+      internal static let chooseCalendar = Strings.tr("Localizable", "settings.calendar_mirror.choose_calendar", fallback: "Choose a calendar…")
+      /// Create "Margin" Calendar
+      internal static let createDedicated = Strings.tr("Localizable", "settings.calendar_mirror.create_dedicated", fallback: "Create \"Margin\" Calendar")
+      /// Mirror time blocks to Apple Calendar
+      internal static let enable = Strings.tr("Localizable", "settings.calendar_mirror.enable", fallback: "Mirror time blocks to Apple Calendar")
+      /// Also mirror Margin local events
+      internal static let includeEvents = Strings.tr("Localizable", "settings.calendar_mirror.include_events", fallback: "Also mirror Margin local events")
+      /// The selected Apple Calendar is no longer available.
+      internal static let missingTarget = Strings.tr("Localizable", "settings.calendar_mirror.missing_target", fallback: "The selected Apple Calendar is no longer available.")
+      /// No writable calendars
+      internal static let noCalendars = Strings.tr("Localizable", "settings.calendar_mirror.no_calendars", fallback: "No writable calendars")
+      /// No writable iCloud or local calendar account found.
+      internal static let noWritableSource = Strings.tr("Localizable", "settings.calendar_mirror.no_writable_source", fallback: "No writable iCloud or local calendar account found.")
+      /// Privacy Settings
+      internal static let openPrivacy = Strings.tr("Localizable", "settings.calendar_mirror.open_privacy", fallback: "Privacy Settings")
+      /// Calendar access denied — enable in System Settings
+      internal static let permissionDenied = Strings.tr("Localizable", "settings.calendar_mirror.permission_denied", fallback: "Calendar access denied — enable in System Settings")
+      /// Apple Calendar / iCloud Mirror
+      internal static let sectionTitle = Strings.tr("Localizable", "settings.calendar_mirror.section_title", fallback: "Apple Calendar / iCloud Mirror")
+      /// Mirroring is off
+      internal static let statusDisabled = Strings.tr("Localizable", "settings.calendar_mirror.status_disabled", fallback: "Mirroring is off")
+      /// Sync failed: %@
+      internal static func statusFailed(_ p1: Any) -> String {
+        return Strings.tr("Localizable", "settings.calendar_mirror.status_failed", String(describing: p1), fallback: "Sync failed: %@")
+      }
+      /// Choose or create a target calendar
+      internal static let statusNeedsCalendar = Strings.tr("Localizable", "settings.calendar_mirror.status_needs_calendar", fallback: "Choose or create a target calendar")
+      /// Calendar permission required
+      internal static let statusNeedsPermission = Strings.tr("Localizable", "settings.calendar_mirror.status_needs_permission", fallback: "Calendar permission required")
+      /// Mirrored %1$d items · %2$@
+      internal static func statusSynced(_ p1: Int, _ p2: Any) -> String {
+        return Strings.tr("Localizable", "settings.calendar_mirror.status_synced", p1, String(describing: p2), fallback: "Mirrored %1$d items · %2$@")
+      }
+      /// Syncing…
+      internal static let statusSyncing = Strings.tr("Localizable", "settings.calendar_mirror.status_syncing", fallback: "Syncing…")
+      /// Mirror Margin time blocks one-way to an Apple Calendar so they appear on iPhone, iPad, and Apple Watch. Margin remains the single source of truth.
+      internal static let subtitle = Strings.tr("Localizable", "settings.calendar_mirror.subtitle", fallback: "Mirror Margin time blocks one-way to an Apple Calendar so they appear on iPhone, iPad, and Apple Watch. Margin remains the single source of truth.")
+      /// Sync Now
+      internal static let syncNow = Strings.tr("Localizable", "settings.calendar_mirror.sync_now", fallback: "Sync Now")
+      /// Target calendar
+      internal static let targetCalendar = Strings.tr("Localizable", "settings.calendar_mirror.target_calendar", fallback: "Target calendar")
+    }
     internal enum Agent {
       /// Access mode
       internal static let accessMode = Strings.tr("Localizable", "settings.agent.access_mode", fallback: "Access mode")
@@ -1355,5 +1399,101 @@ extension Strings {
   /// 剩 %@
   internal static func edgeDockEventsRemainingZh(_ p1: Any) -> String {
     return Strings.tr("Localizable", "edge_dock.events.remaining_zh", String(describing: p1), fallback: "剩 %@")
+  }
+  internal enum Recurrence {
+    /// Every Day
+    internal static let daily = Strings.tr("Localizable", "recurrence.daily", fallback: "Every Day")
+    /// Remove only this occurrence or this and all future occurrences in the series?
+    internal static let deleteRoutineMessage = Strings.tr("Localizable", "recurrence.delete_routine_message", fallback: "Remove only this occurrence or this and all future occurrences in the series?")
+    /// Remove routine time block
+    internal static let deleteRoutineTitle = Strings.tr("Localizable", "recurrence.delete_routine_title", fallback: "Remove routine time block")
+    /// Every Month
+    internal static let monthly = Strings.tr("Localizable", "recurrence.monthly", fallback: "Every Month")
+    /// Never
+    internal static let never = Strings.tr("Localizable", "recurrence.never", fallback: "Never")
+    /// Only This Occurrence
+    internal static let onlyThis = Strings.tr("Localizable", "recurrence.only_this", fallback: "Only This Occurrence")
+    /// Repeat
+    internal static let repeatTitle = Strings.tr("Localizable", "recurrence.repeat_title", fallback: "Repeat")
+    /// This & Future Occurrences
+    internal static let thisAndFuture = Strings.tr("Localizable", "recurrence.this_and_future", fallback: "This & Future Occurrences")
+    /// Weekdays
+    internal static let weekdays = Strings.tr("Localizable", "recurrence.weekdays", fallback: "Weekdays")
+    /// Every Week
+    internal static let weekly = Strings.tr("Localizable", "recurrence.weekly", fallback: "Every Week")
+  }
+  internal enum FocusEngine {
+    internal static let sectionTitle = Strings.tr("Localizable", "focus_engine.section_title", fallback: "Flow Focus Engine")
+    internal static let shortBreak = Strings.tr("Localizable", "focus_engine.short_break", fallback: "Short Break")
+    internal static let longBreak = Strings.tr("Localizable", "focus_engine.long_break", fallback: "Long Break")
+    internal static func shortBreakPhase(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "focus_engine.short_break_phase", p1, fallback: "%ld min Short Break")
+    }
+    internal static func longBreakPhase(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "focus_engine.long_break_phase", p1, fallback: "%ld min Long Break")
+    }
+    internal static let startBreak = Strings.tr("Localizable", "focus_engine.start_break", fallback: "Start Break")
+    internal static let skipBreak = Strings.tr("Localizable", "focus_engine.skip_break", fallback: "Skip Break")
+    internal static let finishSession = Strings.tr("Localizable", "focus_engine.finish_session", fallback: "Finish Focus")
+    internal static let overflowMode = Strings.tr("Localizable", "focus_engine.overflow_mode", fallback: "Overflow Flow Mode")
+    internal static let overflowModeTooltip = Strings.tr("Localizable", "focus_engine.overflow_mode_tooltip", fallback: "Keep counting up past 00:00 without interrupting deep flow")
+    internal static let overflowPhase = Strings.tr("Localizable", "focus_engine.overflow_phase", fallback: "Flow Overflow")
+    internal static let overflowing = Strings.tr("Localizable", "focus_engine.overflowing", fallback: "Overflow")
+    internal static let ambientSound = Strings.tr("Localizable", "focus_engine.ambient_sound", fallback: "Ambient Sound")
+    internal static let ambientOff = Strings.tr("Localizable", "focus_engine.ambient_off", fallback: "Off")
+    internal static let ambientRain = Strings.tr("Localizable", "focus_engine.ambient_rain", fallback: "Soft Rain")
+    internal static let ambientPinkNoise = Strings.tr("Localizable", "focus_engine.ambient_pink_noise", fallback: "Pink Noise")
+    internal static let ambientBrownNoise = Strings.tr("Localizable", "focus_engine.ambient_brown_noise", fallback: "Brown Noise")
+    internal static let settingsMenuBarCapsule = Strings.tr("Localizable", "focus_engine.settings.menu_bar_capsule", fallback: "Show live countdown capsule in menu bar")
+    internal static let settingsOverflow = Strings.tr("Localizable", "focus_engine.settings.overflow", fallback: "Overflow mode (continue recording past 00:00)")
+    internal static let settingsAutoBreak = Strings.tr("Localizable", "focus_engine.settings.auto_break", fallback: "Auto-start breaks after completing focus")
+    internal static let settingsShortBreak = Strings.tr("Localizable", "focus_engine.settings.short_break", fallback: "Short break")
+    internal static let settingsLongBreak = Strings.tr("Localizable", "focus_engine.settings.long_break", fallback: "Long break")
+    internal static let settingsLongBreakInterval = Strings.tr("Localizable", "focus_engine.settings.long_break_interval", fallback: "Rounds before long break")
+    internal static let settingsAmbientVolume = Strings.tr("Localizable", "focus_engine.settings.ambient_volume", fallback: "Ambient volume")
+    internal static let settingsStartShortcut = Strings.tr("Localizable", "focus_engine.settings.start_shortcut", fallback: "Shortcut on focus start")
+    internal static let settingsEndShortcut = Strings.tr("Localizable", "focus_engine.settings.end_shortcut", fallback: "Shortcut on focus end")
+    internal static let settingsStartShortcutPlaceholder = Strings.tr("Localizable", "focus_engine.settings.start_shortcut_placeholder", fallback: "Optional Shortcut name")
+    internal static let settingsEndShortcutPlaceholder = Strings.tr("Localizable", "focus_engine.settings.end_shortcut_placeholder", fallback: "Optional Shortcut name")
+    internal static let retroactiveLogTitle = Strings.tr("Localizable", "focus_engine.retroactive.title", fallback: "Log Past Focus…")
+    internal static let retroactiveLogSubtitle = Strings.tr("Localizable", "focus_engine.retroactive.subtitle", fallback: "Forgot to start the timer? Record a completed focus stretch so your timeline and analytics stay accurate.")
+    internal static let retroactiveTask = Strings.tr("Localizable", "focus_engine.retroactive.task", fallback: "Task")
+    internal static let retroactiveTitle = Strings.tr("Localizable", "focus_engine.retroactive.label_title", fallback: "Title")
+    internal static let retroactiveTitlePlaceholder = Strings.tr("Localizable", "focus_engine.retroactive.title_placeholder", fallback: "Optional focus label")
+    internal static let retroactiveList = Strings.tr("Localizable", "focus_engine.retroactive.list", fallback: "List")
+    internal static let retroactiveNoList = Strings.tr("Localizable", "focus_engine.retroactive.no_list", fallback: "Uncategorized")
+    internal static let retroactiveQuickPreset = Strings.tr("Localizable", "focus_engine.retroactive.quick_preset", fallback: "Quick fill")
+    internal static let retroactiveStart = Strings.tr("Localizable", "focus_engine.retroactive.start", fallback: "Start")
+    internal static let retroactiveEnd = Strings.tr("Localizable", "focus_engine.retroactive.end", fallback: "End")
+    internal static let retroactiveSave = Strings.tr("Localizable", "focus_engine.retroactive.save", fallback: "Save Focus")
+    internal static let retroactiveErrorOrder = Strings.tr("Localizable", "focus_engine.retroactive.error_order", fallback: "End time must be after start time.")
+    internal static let retroactiveErrorFuture = Strings.tr("Localizable", "focus_engine.retroactive.error_future", fallback: "End time cannot be in the future.")
+    internal static let retroactiveErrorTooShort = Strings.tr("Localizable", "focus_engine.retroactive.error_too_short", fallback: "Focus stretch must be at least 1 minute.")
+    internal static let retroactiveErrorTooLong = Strings.tr("Localizable", "focus_engine.retroactive.error_too_long", fallback: "Focus stretch cannot exceed 12 hours.")
+  }
+  internal enum DesktopSticky {
+    internal static let title = Strings.tr("Localizable", "desktop_sticky.title", fallback: "Desktop Sticky")
+    internal static let sectionTitle = Strings.tr("Localizable", "desktop_sticky.section_title", fallback: "Desktop Sticky Card")
+    internal static let settingsSubtitle = Strings.tr("Localizable", "desktop_sticky.settings_subtitle", fallback: "A native glass card pinned directly on your desktop wallpaper showing today's timeline, tasks, and live focus ring.")
+    internal static let settingsEnable = Strings.tr("Localizable", "desktop_sticky.settings_enable", fallback: "Show Desktop Sticky card")
+    internal static let settingsLayer = Strings.tr("Localizable", "desktop_sticky.settings_layer", fallback: "Window layer")
+    internal static let settingsSize = Strings.tr("Localizable", "desktop_sticky.settings_size", fallback: "Card size")
+    internal static let settingsDailyGoal = Strings.tr("Localizable", "desktop_sticky.settings_daily_goal", fallback: "Daily focus ring goal")
+    internal static let layerDesktop = Strings.tr("Localizable", "desktop_sticky.layer_desktop", fallback: "Pinned to Wallpaper")
+    internal static let layerFloating = Strings.tr("Localizable", "desktop_sticky.layer_floating", fallback: "Floating Above Windows")
+    internal static let sizeCompact = Strings.tr("Localizable", "desktop_sticky.size_compact", fallback: "Compact (Focus Ring)")
+    internal static let sizeMedium = Strings.tr("Localizable", "desktop_sticky.size_medium", fallback: "Medium (Focus + Timeline)")
+    internal static let switchToCompact = Strings.tr("Localizable", "desktop_sticky.switch_to_compact", fallback: "Switch to Compact")
+    internal static let switchToMedium = Strings.tr("Localizable", "desktop_sticky.switch_to_medium", fallback: "Switch to Medium")
+    internal static let switchToFloating = Strings.tr("Localizable", "desktop_sticky.switch_to_floating", fallback: "Float Above Windows")
+    internal static let switchToDesktop = Strings.tr("Localizable", "desktop_sticky.switch_to_desktop", fallback: "Pin to Wallpaper")
+    internal static let lockPosition = Strings.tr("Localizable", "desktop_sticky.lock_position", fallback: "Lock card position")
+    internal static let todayTimeline = Strings.tr("Localizable", "desktop_sticky.today_timeline", fallback: "Today")
+    internal static let emptyTimeline = Strings.tr("Localizable", "desktop_sticky.empty_timeline", fallback: "No plans scheduled for today")
+    internal static func goalProgress(_ p1: Any, _ p2: Any) -> String {
+      return Strings.tr("Localizable", "desktop_sticky.goal_progress", String(describing: p1), String(describing: p2), fallback: "%1$@ / %2$@ goal")
+    }
+    internal static let openWorkspace = Strings.tr("Localizable", "desktop_sticky.open_workspace", fallback: "Open Workspace")
+    internal static let hide = Strings.tr("Localizable", "desktop_sticky.hide", fallback: "Hide Desktop Sticky")
   }
 }

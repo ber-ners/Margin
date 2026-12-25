@@ -15,4 +15,5 @@ enum StatusItemName {
     static let main = "main_status_item"
     static let event = "event_status_item"
     static let reminder = "reminder_status_item"
+    static let focus = "focus_status_item"
 }

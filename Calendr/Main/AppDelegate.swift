@@ -15,6 +15,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var edgeDockController: EdgeDockController?
     private var agentIntegrationRuntime: AgentIntegrationRuntime?
     private var localNotificationScheduler: LocalNotificationScheduler?
+    private var calendarMirrorService: CalendarMirrorService?
+    private var focusAutomationBridge: FocusAutomationBridge?
     private var isShowingPersistenceAlert = false
     private var onboardingWiring: OnboardingWiring?
 
@@ -97,6 +99,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dateProvider: dateProvider
         )
         let pomodoroTimer = PomodoroTimer(recorder: focusStore)
+        focusAutomationBridge = FocusAutomationBridge(
+            pomodoroTimer: pomodoroTimer,
+            localStorage: localStorage
+        )
 
         let tokenStore = FileAgentTokenStore(databaseURL: databaseURL)
         let captureConverter = CaptureConverter(
@@ -172,6 +178,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.startObservingPreferences()
         runtime.startIfEnabled()
 
+        let calendarMirror = CalendarMirrorService(
+            store: localWorkspaceStore,
+            localStorage: localStorage,
+            dateProvider: dateProvider
+        )
+        calendarMirrorService = calendarMirror
+
         let autoUpdater = AutoUpdater(
             launchServices: launchServices,
             localStorage: localStorage,
@@ -205,7 +218,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             localStorage: localStorage,
             notificationCenter: notificationCenter,
             fileProvider: fileProvider,
-            agentIntegration: runtime
+            agentIntegration: runtime,
+            calendarMirror: calendarMirror
         )
 
         setUpEditShortcuts()
@@ -240,6 +254,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        focusAutomationBridge?.stop()
+        viewController?.stopDesktopSticky()
         edgeDockController?.stop()
         agentIntegrationRuntime?.stop()
         NoteFile.removeTemporaryPreviews()

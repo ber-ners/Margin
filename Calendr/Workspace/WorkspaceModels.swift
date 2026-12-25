@@ -61,6 +61,7 @@ struct WorkspaceTaskItem: Equatable, Identifiable, Sendable {
     var scheduledBlockCount: Int
     var scheduledDuration: TimeInterval
     var createdAt: Date
+    var recurrenceRule: LocalRecurrenceRule? = nil
 
     var isUnscheduled: Bool {
         scheduledBlockCount == 0 && dueDate == nil
@@ -94,6 +95,8 @@ struct WorkspaceTimeBlockItem: Equatable, Identifiable, Sendable {
     var isCompleted: Bool
     var notes: String?
     var alertOffset: TimeInterval? = nil
+    var routineSeriesId: UUID? = nil
+    var recurrenceRule: LocalRecurrenceRule? = nil
 }
 
 /// Input for an atomic multi-block scheduling batch. No identity is supplied:
@@ -315,6 +318,10 @@ protocol WorkspaceDataProviding: AnyObject {
     func timeBlock(id: UUID) -> WorkspaceTimeBlockItem?
     func calendarItem(id: String) -> WorkspaceCalendarItem?
     func syncPendingCapturesIfNeeded(from inboxURL: URL)
+
+    func trySetTaskRecurrence(id: UUID, rule: LocalRecurrenceRule?) throws
+    func tryApplyRoutineRecurrence(blockId: UUID, rule: LocalRecurrenceRule?) throws
+    func tryDeleteRoutineTimeBlock(id: UUID, scope: RecurrenceEditScope) throws
 }
 
 extension WorkspaceDataProviding {
@@ -342,4 +349,10 @@ extension WorkspaceDataProviding {
                            isAllDay: isAllDay, notes: notes, alertOffset: nil)
     }
     func syncPendingCapturesIfNeeded(from inboxURL: URL) {}
+
+    func trySetTaskRecurrence(id: UUID, rule: LocalRecurrenceRule?) throws {}
+    func tryApplyRoutineRecurrence(blockId: UUID, rule: LocalRecurrenceRule?) throws {}
+    func tryDeleteRoutineTimeBlock(id: UUID, scope: RecurrenceEditScope) throws {
+        try tryDeleteTimeBlock(id: id)
+    }
 }

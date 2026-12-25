@@ -105,7 +105,10 @@ final class CalendarItemInspectorViewController: NSViewController {
     private let titleField = NSTextField()
     private let listPopup = NSPopUpButton()
     private let alertPopup = NSPopUpButton()
+    private let repeatPopup = NSPopUpButton()
     private let notesField: WorkspaceNotesEditor
+    private let onUpdateRecurrence: ((LocalRecurrenceRule?) -> Void)?
+    private let initialRecurrence: LocalRecurrenceRule?
 
     init(
         item: WorkspaceCalendarItem,
@@ -113,6 +116,7 @@ final class CalendarItemInspectorViewController: NSViewController {
         lists: [WorkspaceListItem],
         calendar: Calendar,
         onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void,
+        onUpdateRecurrence: ((LocalRecurrenceRule?) -> Void)? = nil,
         onDelete: @escaping () -> Void
     ) {
         self.item = item
@@ -120,6 +124,12 @@ final class CalendarItemInspectorViewController: NSViewController {
         self.lists = lists
         self.calendar = calendar
         self.onSave = onSave
+        self.onUpdateRecurrence = onUpdateRecurrence
+        if case .timeBlock(let block) = item {
+            self.initialRecurrence = block.recurrenceRule
+        } else {
+            self.initialRecurrence = nil
+        }
         self.onDelete = onDelete
         super.init(nibName: nil, bundle: nil)
     }
@@ -180,6 +190,23 @@ final class CalendarItemInspectorViewController: NSViewController {
         WorkspaceAlertPreset.populate(alertPopup, selectedOffset: item.alertOffset)
         alertPopup.isHidden = item.isFocusSession
 
+        let repeatOptions: [(String, LocalRecurrenceRule?)] = [
+            (Strings.Recurrence.never, nil),
+            (Strings.Recurrence.daily, .daily),
+            (Strings.Recurrence.weekdays, .weekdays),
+            (Strings.Recurrence.weekly, .weekly),
+            (Strings.Recurrence.monthly, .monthly)
+        ]
+        repeatPopup.removeAllItems()
+        for (title, rule) in repeatOptions {
+            let menuItem = NSMenuItem(title: "\(Strings.Recurrence.repeatTitle): \(title)", action: nil, keyEquivalent: "")
+            menuItem.representedObject = rule
+            repeatPopup.menu?.addItem(menuItem)
+        }
+        let selectedRepeatIdx = repeatOptions.firstIndex { $0.1?.frequency == initialRecurrence?.frequency } ?? 0
+        repeatPopup.selectItem(at: selectedRepeatIdx)
+        repeatPopup.isHidden = !item.isTimeBlock || onUpdateRecurrence == nil
+
         notesField.isHidden = item.isFocusSession
 
         let deleteTitle: String
@@ -205,7 +232,7 @@ final class CalendarItemInspectorViewController: NSViewController {
             .with(alignment: .centerY)
             .with(distribution: .fillEqually)
             .with(spacing: 8)
-        let stack = NSStackView(views: [headerRow, titleField, popups, notesField, actions])
+        let stack = NSStackView(views: [headerRow, titleField, popups, repeatPopup, notesField, actions])
             .with(orientation: .vertical)
             .with(alignment: .width)
             .with(spacing: 8)
@@ -234,6 +261,12 @@ final class CalendarItemInspectorViewController: NSViewController {
         do {
             try onSave(titleField.stringValue, listId, item.startDate, item.endDate, notes.isEmpty ? nil : notes, alertOffset,
                        notesField.changedFiles)
+            if item.isTimeBlock, !repeatPopup.isHidden {
+                let selectedRule = repeatPopup.selectedItem?.representedObject as? LocalRecurrenceRule
+                if selectedRule?.frequency != initialRecurrence?.frequency {
+                    onUpdateRecurrence?(selectedRule)
+                }
+            }
         } catch {
             NSAlert(error: error).runModal()
         }

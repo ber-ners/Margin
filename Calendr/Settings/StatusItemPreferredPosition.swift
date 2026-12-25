@@ -22,7 +22,8 @@ func setInitialStatusItemPositions(in localStorage: LocalStorageProvider) {
     let names = [
         StatusItemName.main,
         StatusItemName.event,
-        StatusItemName.reminder
+        StatusItemName.reminder,
+        StatusItemName.focus
     ]
 
     for name in names {

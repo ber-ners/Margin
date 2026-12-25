@@ -203,6 +203,22 @@ class SettingsViewModel:
     let agentIntegrationAccessModeObserver: AnyObserver<String>
     let toggleAgentIntegrationAllowDelete: AnyObserver<Bool>
     let agentIntegrationPortObserver: AnyObserver<Int>
+    let togglePomodoroShowMenuBarCapsule: AnyObserver<Bool>
+    let togglePomodoroOverflowEnabled: AnyObserver<Bool>
+    let togglePomodoroAutoStartBreak: AnyObserver<Bool>
+    let pomodoroShortBreakMinutesObserver: AnyObserver<Int>
+    let pomodoroLongBreakMinutesObserver: AnyObserver<Int>
+    let pomodoroLongBreakIntervalObserver: AnyObserver<Int>
+    let pomodoroAmbientSoundObserver: AnyObserver<FocusAmbientSound>
+    let pomodoroAmbientVolumeObserver: AnyObserver<Double>
+    let pomodoroStartShortcutObserver: AnyObserver<String>
+    let pomodoroEndShortcutObserver: AnyObserver<String>
+    let toggleDesktopStickyEnabled: AnyObserver<Bool>
+    let desktopStickyLayerModeObserver: AnyObserver<DesktopStickyLayerMode>
+    let desktopStickySizeObserver: AnyObserver<DesktopStickySize>
+    let toggleDesktopStickyLocked: AnyObserver<Bool>
+    let desktopStickyOpacityObserver: AnyObserver<Int>
+    let desktopStickyDailyGoalMinutesObserver: AnyObserver<Int>
 
     var currentAgentIntegrationPort: Int {
         let port = localStorage.agentIntegrationPort
@@ -262,6 +278,22 @@ class SettingsViewModel:
     let agentIntegrationAccessMode: Observable<String>
     let agentIntegrationAllowDelete: Observable<Bool>
     let agentIntegrationPort: Observable<Int>
+    let pomodoroShowMenuBarCapsule: Observable<Bool>
+    let pomodoroOverflowEnabled: Observable<Bool>
+    let pomodoroAutoStartBreak: Observable<Bool>
+    let pomodoroShortBreakMinutes: Observable<Int>
+    let pomodoroLongBreakMinutes: Observable<Int>
+    let pomodoroLongBreakInterval: Observable<Int>
+    let pomodoroAmbientSound: Observable<FocusAmbientSound>
+    let pomodoroAmbientVolume: Observable<Double>
+    let pomodoroStartShortcut: Observable<String>
+    let pomodoroEndShortcut: Observable<String>
+    let desktopStickyEnabled: Observable<Bool>
+    let desktopStickyLayerMode: Observable<DesktopStickyLayerMode>
+    let desktopStickySize: Observable<DesktopStickySize>
+    let desktopStickyLocked: Observable<Bool>
+    let desktopStickyOpacity: Observable<Int>
+    let desktopStickyDailyGoalMinutes: Observable<Int>
     let holidayCalendars: Observable<[String]>
     let showDeclinedEvents: Observable<Bool>
     let preserveSelectedDate: Observable<Bool>
@@ -388,6 +420,22 @@ class SettingsViewModel:
         agentIntegrationAccessModeObserver = localStorage.rx.observer(for: \.agentIntegrationAccessMode)
         toggleAgentIntegrationAllowDelete = localStorage.rx.observer(for: \.agentIntegrationAllowDelete)
         agentIntegrationPortObserver = localStorage.rx.observer(for: \.agentIntegrationPort).mapObserver { max(1024, min(65535, $0)) }
+        togglePomodoroShowMenuBarCapsule = localStorage.rx.observer(for: \.pomodoroShowMenuBarCapsule)
+        togglePomodoroOverflowEnabled = localStorage.rx.observer(for: \.pomodoroOverflowEnabled)
+        togglePomodoroAutoStartBreak = localStorage.rx.observer(for: \.pomodoroAutoStartBreak)
+        pomodoroShortBreakMinutesObserver = localStorage.rx.observer(for: \.pomodoroShortBreakMinutes).mapObserver { max(1, min(30, $0)) }
+        pomodoroLongBreakMinutesObserver = localStorage.rx.observer(for: \.pomodoroLongBreakMinutes).mapObserver { max(5, min(60, $0)) }
+        pomodoroLongBreakIntervalObserver = localStorage.rx.observer(for: \.pomodoroLongBreakInterval).mapObserver { max(2, min(8, $0)) }
+        pomodoroAmbientSoundObserver = localStorage.rx.observer(for: \.pomodoroAmbientSound).mapObserver(\.rawValue)
+        pomodoroAmbientVolumeObserver = localStorage.rx.observer(for: \.pomodoroAmbientVolume).mapObserver { max(0.05, min(1.0, $0)) }
+        pomodoroStartShortcutObserver = localStorage.rx.observer(for: \.pomodoroStartShortcut)
+        pomodoroEndShortcutObserver = localStorage.rx.observer(for: \.pomodoroEndShortcut)
+        toggleDesktopStickyEnabled = localStorage.rx.observer(for: \.desktopStickyEnabled)
+        desktopStickyLayerModeObserver = localStorage.rx.observer(for: \.desktopStickyLayerMode).mapObserver(\.rawValue)
+        desktopStickySizeObserver = localStorage.rx.observer(for: \.desktopStickySize).mapObserver(\.rawValue)
+        toggleDesktopStickyLocked = localStorage.rx.observer(for: \.desktopStickyLocked)
+        desktopStickyOpacityObserver = localStorage.rx.observer(for: \.desktopStickyOpacity).mapObserver { max(30, min(100, $0)) }
+        desktopStickyDailyGoalMinutesObserver = localStorage.rx.observer(for: \.desktopStickyDailyGoalMinutes).mapObserver { max(15, min(720, $0)) }
 
         // MARK: - Observables
 
@@ -437,6 +485,22 @@ class SettingsViewModel:
         agentIntegrationAccessMode = localStorage.rx.observe(\.agentIntegrationAccessMode)
         agentIntegrationAllowDelete = localStorage.rx.observe(\.agentIntegrationAllowDelete)
         agentIntegrationPort = localStorage.rx.observe(\.agentIntegrationPort).map { (1024...65535).contains($0) ? $0 : AgentIntegrationPolicy.defaultPortForBuild }
+        pomodoroShowMenuBarCapsule = localStorage.rx.observe(\.pomodoroShowMenuBarCapsule)
+        pomodoroOverflowEnabled = localStorage.rx.observe(\.pomodoroOverflowEnabled)
+        pomodoroAutoStartBreak = localStorage.rx.observe(\.pomodoroAutoStartBreak)
+        pomodoroShortBreakMinutes = localStorage.rx.observe(\.pomodoroShortBreakMinutes).map { max(1, min(30, $0)) }
+        pomodoroLongBreakMinutes = localStorage.rx.observe(\.pomodoroLongBreakMinutes).map { max(5, min(60, $0)) }
+        pomodoroLongBreakInterval = localStorage.rx.observe(\.pomodoroLongBreakInterval).map { max(2, min(8, $0)) }
+        pomodoroAmbientSound = localStorage.rx.observe(\.pomodoroAmbientSound).map { FocusAmbientSound(rawValue: $0) ?? .off }
+        pomodoroAmbientVolume = localStorage.rx.observe(\.pomodoroAmbientVolume).map { max(0.05, min(1.0, $0)) }
+        pomodoroStartShortcut = localStorage.rx.observe(\.pomodoroStartShortcut)
+        pomodoroEndShortcut = localStorage.rx.observe(\.pomodoroEndShortcut)
+        desktopStickyEnabled = localStorage.rx.observe(\.desktopStickyEnabled)
+        desktopStickyLayerMode = localStorage.rx.observe(\.desktopStickyLayerMode).map { DesktopStickyLayerMode(rawValue: $0) ?? .desktop }
+        desktopStickySize = localStorage.rx.observe(\.desktopStickySize).map { DesktopStickySize(rawValue: $0) ?? .medium }
+        desktopStickyLocked = localStorage.rx.observe(\.desktopStickyLocked)
+        desktopStickyOpacity = localStorage.rx.observe(\.desktopStickyOpacity).map { max(30, min(100, $0)) }
+        desktopStickyDailyGoalMinutes = localStorage.rx.observe(\.desktopStickyDailyGoalMinutes).map { max(15, min(720, $0)) }
         holidayCalendars = localStorage.rx.observe(\.holidayCalendars)
         showDeclinedEvents = localStorage.rx.observe(\.showDeclinedEvents)
         preserveSelectedDate = localStorage.rx.observe(\.preserveSelectedDate)

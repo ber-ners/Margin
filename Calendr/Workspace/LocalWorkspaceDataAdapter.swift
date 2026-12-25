@@ -152,7 +152,8 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                 sortOrder: task.sortOrder,
                 scheduledBlockCount: summary?.count ?? 0,
                 scheduledDuration: summary?.duration ?? 0,
-                createdAt: task.createdAt
+                createdAt: task.createdAt,
+                recurrenceRule: task.recurrenceRule
             )
         }
     }
@@ -433,7 +434,9 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
             endDate: block.endDate,
             isCompleted: block.isCompleted ?? task.isCompleted,
             notes: task.notes,
-            alertOffset: block.alertOffset
+            alertOffset: block.alertOffset,
+            routineSeriesId: block.routineSeriesId,
+            recurrenceRule: block.recurrenceRule
         )
     }
 
@@ -666,6 +669,18 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     func syncPendingCapturesIfNeeded(from inboxURL: URL) {
         do { try store.migrateCaptureInboxIfNeeded(from: inboxURL) }
         catch { reportPersistenceError(error) }
+    }
+
+    func trySetTaskRecurrence(id: UUID, rule: LocalRecurrenceRule?) throws {
+        try store.setTaskRecurrence(id: id, rule: rule)
+    }
+
+    func tryApplyRoutineRecurrence(blockId: UUID, rule: LocalRecurrenceRule?) throws {
+        _ = try store.applyRoutineRecurrence(blockId: blockId, rule: rule)
+    }
+
+    func tryDeleteRoutineTimeBlock(id: UUID, scope: RecurrenceEditScope) throws {
+        try store.deleteRoutineTimeBlock(id: id, scope: scope)
     }
 
     private func resolveCalendarCollectionId(preferred: UUID?) throws -> UUID {
