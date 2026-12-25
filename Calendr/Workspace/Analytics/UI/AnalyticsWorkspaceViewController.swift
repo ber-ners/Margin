@@ -27,10 +27,15 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     private let bottom: BottomSwitcherView
 
     private let disposeBag = DisposeBag()
+    private let paneVisible = BehaviorSubject<Bool>(value: false)
     private var timer: Timer?
 
     private var currentAppearance: WorkspaceAppearance = .glass
     private var snapshot: AnalyticsSnapshot?
+    private var renderedSnapshot: AnalyticsSnapshot?
+    private var renderedMetric: AnalyticsMetric?
+    private var renderedIsDark: Bool?
+    private var renderedAppearance: WorkspaceAppearance?
     private var currentPeriod: AnalyticsPeriod = .day
     private var currentSelectedDate: Date = Date()
     private var currentFilter: UUID?
@@ -203,10 +208,17 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     // MARK: - Bindings
 
     private func bind() {
-        provider.snapshot
+        // Gate snapshot aggregation on pane visibility so hidden Calendar edits never
+        // recompute the 168-hour heatmap and sweep-line metrics in the background.
+        paneVisible
+            .distinctUntilChanged()
+            .flatMapLatest { [provider] visible -> Observable<AnalyticsSnapshot> in
+                visible ? provider.snapshot : .empty()
+            }
             .subscribe(onNext: { [weak self] s in
                 guard let self else { return }
-                if self.snapshot == nil && s.plannedSeconds == 0 && s.effectiveSeconds > 0 {
+                let wasFirst = self.snapshot == nil
+                if wasFirst && s.plannedSeconds == 0 && s.effectiveSeconds > 0 {
                     self.metric = .focus
                 }
                 self.snapshot = s
@@ -215,7 +227,7 @@ final class AnalyticsWorkspaceViewController: NSViewController {
                 self.currentSelectedDate = s.selectedDate
                 self.currentFilter = s.filterCategoryId
                 guard self.isViewLoaded, !self.view.isHiddenOrHasHiddenAncestor else { return }
-                self.render(animated: true)
+                self.render(animated: !wasFirst && self.renderedSnapshot != nil)
             })
             .disposed(by: disposeBag)
 
@@ -224,8 +236,13 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             .subscribe(onNext: { [weak self] mode in
                 guard let self else { return }
                 self.currentMode = mode
-                if mode == .heatmap, let snapshot = self.snapshot, !self.view.isHiddenOrHasHiddenAncestor {
-                    self.configureHeatmap(snapshot, animated: false)
+                if let snapshot = self.snapshot, !self.view.isHiddenOrHasHiddenAncestor {
+                    let palette = AnalyticsPalette(isDark: MarginTheme.isDark(self.view.effectiveAppearance))
+                    if mode == .heatmap {
+                        self.configureHeatmap(snapshot, palette: palette, animated: false)
+                    } else {
+                        self.configureDailyLine(snapshot, palette: palette, animated: false)
+                    }
                 }
                 self.bottom.dailyLineView.updateNow(self.dateProvider.now)
                 self.bottom.setMode(mode, animated: true)
@@ -234,8 +251,9 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
         appearance
             .subscribe(onNext: { [weak self] appearance in
-                guard let self, !self.view.isHiddenOrHasHiddenAncestor else { return }
+                guard let self else { return }
                 self.currentAppearance = appearance
+                guard !self.view.isHiddenOrHasHiddenAncestor else { return }
                 MarginTheme.workspaceAppearance = appearance
                 self.render(animated: false)
             })
@@ -248,7 +266,10 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             })
             .disposed(by: disposeBag)
 
-        if !view.isHiddenOrHasHiddenAncestor { startTimer() }
+        if !view.isHiddenOrHasHiddenAncestor {
+            paneVisible.onNext(true)
+            startTimer()
+        }
     }
 
     private func startTimer() {
@@ -267,14 +288,18 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         metric = .focus
         highlightHour = nil
         provider.openFocus(period: period)
-        render(animated: false)
+        if !view.isHiddenOrHasHiddenAncestor {
+            render(animated: false)
+        }
     }
 
     func setPaneVisible(_ visible: Bool) {
         if visible {
+            paneVisible.onNext(true)
             startTimer()
             refreshTime()
         } else {
+            paneVisible.onNext(false)
             timer?.invalidate()
             timer = nil
         }
@@ -282,9 +307,11 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
     func refreshTime() {
         provider.refreshTime()
-        // The latest snapshot may already have arrived while hidden. The
-        // provider won't emit it again when an identical refresh is deduped.
-        render(animated: false)
+        // Only perform a fallback render if the refresh did not already emit & render the latest snapshot.
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        if renderedSnapshot != snapshot || renderedMetric != metric || renderedIsDark != isDark || renderedAppearance != currentAppearance {
+            render(animated: false)
+        }
     }
 
     // MARK: - Rendering
@@ -320,7 +347,13 @@ final class AnalyticsWorkspaceViewController: NSViewController {
 
     private func render(snapshot s: AnalyticsSnapshot, animated: Bool) {
         MarginTheme.workspaceAppearance = currentAppearance
-        let palette = AnalyticsPalette(isDark: MarginTheme.isDark(view.effectiveAppearance))
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        renderedSnapshot = s
+        renderedMetric = metric
+        renderedIsDark = isDark
+        renderedAppearance = currentAppearance
+
+        let palette = AnalyticsPalette(isDark: isDark)
         let dividerColor = palette.hairline.cgColor
         divider1.layer?.backgroundColor = dividerColor
         midDivider.layer?.backgroundColor = dividerColor
@@ -343,30 +376,39 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         trend.configure(points: s.trend, period: currentPeriod, selectedDate: currentSelectedDate,
                         palette: palette, calendar: calendar, animated: animated)
         let showPlan = metric == .plan
-        let daily = showPlan ? s.plannedDaily : s.daily
         distribution.configure(distribution: showPlan ? s.plannedDistribution : s.distribution,
                                showingPlan: showPlan, filterCategoryId: currentFilter,
                                palette: palette, animated: animated)
         bottom.metric = metric
         bottom.updatePalette(palette)
 
-        if currentMode == .heatmap { configureHeatmap(s, animated: animated) }
+        if currentMode == .heatmap {
+            configureHeatmap(s, palette: palette, animated: animated)
+        }
+        configureDailyLine(s, palette: palette, animated: currentMode == .dailyLine && animated)
+    }
+
+    private func configureHeatmap(_ snapshot: AnalyticsSnapshot, palette: AnalyticsPalette, animated: Bool) {
+        var calendar = dateProvider.calendar
+        if calendar.locale == nil { calendar.locale = .current }
+        bottom.heatmapView.configure(
+            cells: metric == .plan ? snapshot.plannedHeatmap : snapshot.heatmap,
+            metric: metric, selectedDate: snapshot.selectedDate, filterCategoryId: currentFilter,
+            palette: palette,
+            calendar: calendar, animated: animated
+        )
+    }
+
+    private func configureDailyLine(_ snapshot: AnalyticsSnapshot, palette: AnalyticsPalette, animated: Bool) {
+        var calendar = dateProvider.calendar
+        if calendar.locale == nil { calendar.locale = .current }
+        let isToday = dateProvider.isDateInToday(currentSelectedDate)
+        let daily = metric == .plan ? snapshot.plannedDaily : snapshot.daily
         bottom.dailyLineView.configure(detail: daily, metric: metric, selectedDate: currentSelectedDate,
                                        calendar: calendar, now: dateProvider.now,
                                        palette: palette,
                                        animated: animated)
         bottom.dailyLineHeaderView.configure(detail: daily, metric: metric, calendar: calendar,
                                              isToday: isToday, palette: palette)
-    }
-
-    private func configureHeatmap(_ snapshot: AnalyticsSnapshot, animated: Bool) {
-        var calendar = dateProvider.calendar
-        if calendar.locale == nil { calendar.locale = .current }
-        bottom.heatmapView.configure(
-            cells: metric == .plan ? snapshot.plannedHeatmap : snapshot.heatmap,
-            metric: metric, selectedDate: snapshot.selectedDate, filterCategoryId: currentFilter,
-            palette: AnalyticsPalette(isDark: MarginTheme.isDark(view.effectiveAppearance)),
-            calendar: calendar, animated: animated
-        )
     }
 }

@@ -45,9 +45,14 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let motionRunner = MotionRunner()
     private let modeSelectionPill = CALayer()
     private var headingFocus: Date?
+    private var headingFormatterCalendar: Calendar?
+    private var headingMonthFormatter: DateFormatter?
+    private var headingDayFormatter: DateFormatter?
+    private var headingWeekdayFormatter: DateFormatter?
     private var previousMode: WorkspaceCalendarMode = .week
     private var visibleDays: [Date] = []
     private var displayDays: [Date] = []
+    private var isRevealingSession = false
 
     // Sticky Day Column Header
     private let dayHeaderView = WorkspaceDayHeaderView()
@@ -400,10 +405,11 @@ final class WorkspaceCalendarViewController: NSViewController {
             .distinctUntilChanged()
             .bind { [weak self] mode in
                 guard let self else { return }
+                let previous = currentMode
                 currentMode = mode
                 weekendToggleButton.isHidden = calendarContentView.isHidden || mode != .week
                 updateModeSelectionPill(animated: true)
-                applyTheme(moveModePill: false)
+                updateModeButtonTitles(isDark: MarginTheme.isDark(view.effectiveAppearance), animated: true, previousMode: previous)
             }
             .disposed(by: disposeBag)
 
@@ -434,13 +440,14 @@ final class WorkspaceCalendarViewController: NSViewController {
             .disposed(by: disposeBag)
 
         viewModel.selectedCalendarItemId
+            .distinctUntilChanged()
             .bind { [weak self] itemId in
                 guard let self else { return }
                 timelineCanvas.selectedItemId = itemId
-                guard let itemId else { return }
+                guard let itemId, !isRevealingSession else { return }
                 if let frame = timelineCanvas.frame(forItemId: itemId),
                    frame.intersects(timelineCanvas.visibleRect) { return }
-                guard let item = viewModel.dataProvider.calendarItem(id: itemId) else { return }
+                guard let item = viewModel.cachedCalendarItem(id: itemId) ?? viewModel.dataProvider.calendarItem(id: itemId) else { return }
                 let y = TimelineLayout.yOffset(
                     for: item.startDate,
                     dayStart: viewModel.dateProvider.calendar.startOfDay(for: item.startDate),
@@ -470,24 +477,56 @@ final class WorkspaceCalendarViewController: NSViewController {
         let mode = state.mode
         let dates = state.dates
         let cal = state.calendar
+        if headingFormatterCalendar != cal {
+            headingFormatterCalendar = cal
+            headingMonthFormatter = DateFormatter(format: "yyyy.MM", calendar: cal)
+            headingDayFormatter = DateFormatter(format: "MM.dd", calendar: cal)
+            headingWeekdayFormatter = DateFormatter(template: "EEE", calendar: cal)
+        }
+        let monthFormatter = headingMonthFormatter ?? DateFormatter(format: "yyyy.MM", calendar: cal)
+        let dayFormatter = headingDayFormatter ?? DateFormatter(format: "MM.dd", calendar: cal)
+        let weekdayFormatter = headingWeekdayFormatter ?? DateFormatter(template: "EEE", calendar: cal)
         let forward = focus >= (headingFocus ?? focus)
         let animate = headingFocus != nil && headingFocus != focus
         headingFocus = focus
-        let title = DateFormatter(format: "yyyy.MM", calendar: cal).string(from: focus)
+        let title = monthFormatter.string(from: focus)
         monthTitle.display(title, forward: forward, animated: animate)
         periodLabel.isHidden = mode == .month
-        let dayFormatter = DateFormatter(format: "MM.dd", calendar: cal)
         let period: String
         if mode == .week, let start = dates.first, let end = dates.last {
             let number = cal.component(.weekOfYear, from: start)
             period = "\(dayFormatter.string(from: start)) - \(dayFormatter.string(from: end)) · W\(number)"
         } else {
-            let weekday = DateFormatter(template: "EEE", calendar: cal).string(from: focus)
+            let weekday = weekdayFormatter.string(from: focus)
             period = "\(dayFormatter.string(from: focus)) · \(weekday)"
         }
         let rangeChanged = mode == .week && previousMode == .week && !visibleDays.isEmpty && dates != visibleDays
         let rangeForward = animate ? forward : (dates.first ?? focus) >= (visibleDays.first ?? focus)
         periodLabel.display(period, forward: rangeForward, animated: animate || rangeChanged)
+    }
+
+    private func updateModeButtonTitles(isDark: Bool, animated: Bool, previousMode: WorkspaceCalendarMode? = nil) {
+        let canAnimate = animated && MarginMotion.canAnimate(in: modeSegmentContainer)
+        for (idx, btn) in modeButtons.enumerated() {
+            let active = idx == currentMode.rawValue
+            let changed = previousMode == nil || idx == previousMode?.rawValue || active
+            guard changed else { continue }
+            if canAnimate {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = MarginMotion.selection.duration
+                fade.timingFunction = MarginMotion.selection.mediaTiming
+                btn.layer?.add(fade, forKey: "mode.title")
+            }
+            btn.layer?.backgroundColor = NSColor.clear.cgColor
+            btn.attributedTitle = NSAttributedString(
+                string: btn.title,
+                attributes: [
+                    .foregroundColor: active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark),
+                    .font: NSFont.systemFont(ofSize: 12, weight: active ? .semibold : .medium)
+                ]
+            )
+        }
     }
 
     private func applyTheme(moveModePill: Bool = true) {
@@ -510,24 +549,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         modeSelectionPill.backgroundColor = MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
         if moveModePill { updateModeSelectionPill(animated: false) }
 
-        for (idx, btn) in modeButtons.enumerated() {
-            let active = idx == currentMode.rawValue
-            if !moveModePill, !MarginMotion.reduceMotionEnabled {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = MarginMotion.selection.duration
-                fade.timingFunction = MarginMotion.selection.mediaTiming
-                btn.layer?.add(fade, forKey: "mode.title")
-            }
-            btn.layer?.backgroundColor = NSColor.clear.cgColor
-            btn.attributedTitle = NSAttributedString(
-                string: btn.title,
-                attributes: [
-                    .foregroundColor: active ? MarginTheme.primaryText(isDark: isDark) : MarginTheme.secondaryText(isDark: isDark),
-                    .font: NSFont.systemFont(ofSize: 12, weight: active ? .semibold : .medium)
-                ]
-            )
-        }
+        updateModeButtonTitles(isDark: isDark, animated: !moveModePill)
 
         monthTitle.textColor = MarginTheme.primaryText(isDark: isDark)
         periodLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
@@ -643,13 +665,12 @@ final class WorkspaceCalendarViewController: NSViewController {
         if month {
             motionRunner.cancel("columns.weight")
             timelineCanvas.isMorphing = false
-            if switchingMonth { timelineCanvas.clearNoteImages() }
             monthGridView.configure(dates: state.dates, focusDate: state.focus, today: now,
                                     items: state.items, calendar: state.calendar)
             return
         }
 
-        timelineCanvas.prepareNoteImages(for: state.items, dates: state.dates, calendar: state.calendar) { [viewModel] item in
+        timelineCanvas.prepareNoteImagesAsync(for: state.items, dates: state.dates, calendar: state.calendar) { [viewModel] item in
             try? viewModel.dataProvider.noteFiles(for: item)
         }
         if !datesChanged && !modeChanged {
@@ -710,8 +731,11 @@ final class WorkspaceCalendarViewController: NSViewController {
             rect.origin.x += TimelineLayout.rulerWidth
             rect.size.width -= TimelineLayout.rulerWidth
         }
-        let snapshot = animated ? CalendarSnapshot.capture(calendarContentView, rect: rect) : nil
+        // Remove any previous in-flight outgoing snapshot before capturing so rapid
+        // Next/Prev clicks never bake a double-exposed ghost snapshot.
         outgoing?.removeFromSuperview()
+        outgoing = nil
+        let snapshot = animated ? CalendarSnapshot.capture(calendarContentView, rect: rect) : nil
         outgoing = snapshot
         for child in timeline + [monthGridView] {
             child.alphaValue = 1
@@ -842,6 +866,8 @@ final class WorkspaceCalendarViewController: NSViewController {
     }
 
     func revealSession(_ block: WorkspaceTimeBlockItem) {
+        isRevealingSession = true
+        defer { isRevealingSession = false }
         viewModel.linkedTaskID.onNext(nil)
         viewModel.navigate(date: block.startDate, mode: currentMode == .month ? .day : nil,
                            itemId: WorkspaceCalendarItem.timeBlock(block).id)
@@ -853,12 +879,18 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     @objc private func cancelScroll(_ notification: Notification) {
         motionRunner.cancel("scroll")
+        timelineCanvas.clearHoverOnScroll()
     }
 
     private func scrollSmoothly(to y: CGFloat, highlight: Bool) {
         let clip = timelineScrollView.contentView
         let start = clip.bounds.minY
         let target = max(0, min(y, timelineCanvas.bounds.height - clip.bounds.height))
+        guard abs(target - start) >= 0.5 else {
+            motionRunner.cancel("scroll")
+            if highlight { timelineCanvas.flashCurrentTime() }
+            return
+        }
         motionRunner.run("scroll", timing: MarginMotion.reflow, update: { [weak self] t in
             guard let self else { return }
             clip.scroll(to: NSPoint(x: 0, y: MarginMotion.lerp(start, target, t)))

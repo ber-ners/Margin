@@ -127,9 +127,33 @@ final class DailyLineView: NSView {
     private let topPad: CGFloat = 12
     private let bottomPad: CGFloat = 22
 
+    private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+    private static let defaultPlanAccent = MarginTheme.color(fromHex: MarginTheme.presetPaletteHexes[0].hex) ?? .systemBlue
+
+    private struct GradientKey: Equatable {
+        let metric: AnalyticsMetric
+        let isDark: Bool
+    }
+    private var cachedGradientKey: GradientKey?
+    private var cachedAreaGradient: CGGradient?
+
     private var accent: NSColor {
-        if metric == .focus { return palette.focusGreen }
-        return MarginTheme.color(fromHex: MarginTheme.presetPaletteHexes[0].hex) ?? palette.primaryText
+        metric == .focus ? palette.focusGreen : Self.defaultPlanAccent
+    }
+
+    private func areaGradient() -> CGGradient? {
+        let key = GradientKey(metric: metric, isDark: palette.isDark)
+        if cachedGradientKey == key, let cachedAreaGradient {
+            return cachedAreaGradient
+        }
+        let colors = [
+            accent.withAlphaComponent(0.24).cgColor,
+            accent.withAlphaComponent(0.01).cgColor
+        ] as CFArray
+        let grad = CGGradient(colorsSpace: Self.rgbColorSpace, colors: colors, locations: [0, 1])
+        cachedGradientKey = key
+        cachedAreaGradient = grad
+        return grad
     }
 
     init(palette: AnalyticsPalette) {
@@ -211,10 +235,15 @@ final class DailyLineView: NSView {
     func flashCurrentTime() {
         guard !MarginMotion.reduceMotionEnabled else { return }
         timePulse = 1
+        let plot = plotRect()
+        let comps = calendar.dateComponents([.hour, .minute], from: now)
+        let fraction = (CGFloat(comps.hour ?? 0) + CGFloat(comps.minute ?? 0) / 60) / 23
+        let x = plot.minX + plot.width * min(1, max(0, fraction))
+        let dirty = CGRect(x: x - 14, y: plot.minY - 14, width: 28, height: 28)
         runner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] t in
             guard let self else { return }
             self.timePulse = 1 - t
-            self.needsDisplay = true
+            self.setNeedsDisplay(dirty)
         })
     }
 
@@ -373,11 +402,7 @@ final class DailyLineView: NSView {
             }
             area.addLine(to: CGPoint(x: xForHour(sampled.last!.hour, in: plot), y: plot.maxY))
             area.closeSubpath()
-            let colors = [
-                accent.withAlphaComponent(0.24).cgColor,
-                accent.withAlphaComponent(0.01).cgColor
-            ] as CFArray
-            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            if let grad = areaGradient() {
                 ctx.saveGState()
                 ctx.addPath(area)
                 ctx.clip()

@@ -200,16 +200,54 @@ struct AnalyticsSnapshot: Equatable, Sendable {
     let plannedAverageSeconds: TimeInterval
     let plannedTaskCount: Int
     let completedPlannedSeconds: TimeInterval
+    /// Precomputed once per snapshot from the same normalized plan segments as `trend`.
+    let plannedDistribution: [AnalyticsCategoryTotal]
 
-    // Use the same normalized plan segments as the trend, including overlaps.
-    var plannedDistribution: [AnalyticsCategoryTotal] {
-        guard plannedSeconds > 0 else { return [] }
-        let groups = Dictionary(grouping: trend.flatMap(\.plannedByCategory), by: \.id)
-        return groups.values.compactMap { parts -> AnalyticsCategoryTotal? in
-            guard let category = parts.first?.category else { return nil }
-            let seconds = parts.reduce(0) { $0 + $1.seconds }
-            return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: seconds / plannedSeconds)
-        }.sorted { $0.seconds == $1.seconds ? $0.category.name < $1.category.name : $0.seconds > $1.seconds }
+    init(
+        period: AnalyticsPeriod,
+        range: DateInterval,
+        selectedDate: Date,
+        filterCategoryId: UUID?,
+        effectiveSeconds: TimeInterval,
+        plannedSeconds: TimeInterval,
+        dailyAverageSeconds: TimeInterval,
+        trend: [AnalyticsTrendPoint],
+        distribution: [AnalyticsCategoryTotal],
+        heatmap: [AnalyticsHourCell],
+        daily: AnalyticsDailyDetail,
+        plannedHeatmap: [AnalyticsHourCell],
+        plannedDaily: AnalyticsDailyDetail,
+        plannedAverageSeconds: TimeInterval,
+        plannedTaskCount: Int,
+        completedPlannedSeconds: TimeInterval
+    ) {
+        self.period = period
+        self.range = range
+        self.selectedDate = selectedDate
+        self.filterCategoryId = filterCategoryId
+        self.effectiveSeconds = effectiveSeconds
+        self.plannedSeconds = plannedSeconds
+        self.dailyAverageSeconds = dailyAverageSeconds
+        self.trend = trend
+        self.distribution = distribution
+        self.heatmap = heatmap
+        self.daily = daily
+        self.plannedHeatmap = plannedHeatmap
+        self.plannedDaily = plannedDaily
+        self.plannedAverageSeconds = plannedAverageSeconds
+        self.plannedTaskCount = plannedTaskCount
+        self.completedPlannedSeconds = completedPlannedSeconds
+
+        if plannedSeconds > 0 {
+            let groups = Dictionary(grouping: trend.flatMap(\.plannedByCategory), by: \.id)
+            self.plannedDistribution = groups.values.compactMap { parts -> AnalyticsCategoryTotal? in
+                guard let category = parts.first?.category else { return nil }
+                let seconds = parts.reduce(0) { $0 + $1.seconds }
+                return AnalyticsCategoryTotal(category: category, seconds: seconds, ratio: seconds / plannedSeconds)
+            }.sorted { $0.seconds == $1.seconds ? $0.category.name < $1.category.name : $0.seconds > $1.seconds }
+        } else {
+            self.plannedDistribution = []
+        }
     }
 }
 
@@ -285,10 +323,17 @@ protocol FocusStoring: AnyObject {
     var sessions: Observable<[FocusSession]> { get }
     func allSessions() throws -> [FocusSession]
     func sessions(from start: Date, to end: Date) throws -> [FocusSession]
+    func session(id: UUID) throws -> FocusSession?
     @discardableResult
     func create(_ session: FocusSession) throws -> FocusSession
     func update(_ session: FocusSession) throws
     func delete(id: UUID) throws
+}
+
+extension FocusStoring {
+    func session(id: UUID) throws -> FocusSession? {
+        try allSessions().first { $0.id == id }
+    }
 }
 
 // MARK: - Formatting helpers (shared UI semantics)

@@ -25,12 +25,20 @@ final class WorkspaceDayHeaderView: NSView {
     override var isFlipped: Bool { true }
 
     private var labels: [(weekday: String, number: String)] = []
+    private var formatterCalendar: Calendar?
+    private var weekdayFormatter: DateFormatter?
+    private var dayFormatter: DateFormatter?
 
     func configure(days: [Date], today: Date, calendar: Calendar) {
         guard self.days != days || self.calendar != calendar || !calendar.isDate(self.today, inSameDayAs: today) else { return }
         if self.days != days || self.calendar != calendar {
-            let weekday = DateFormatter(template: "EEE", calendar: calendar)
-            let day = DateFormatter(format: "d", calendar: calendar)
+            if formatterCalendar != calendar {
+                formatterCalendar = calendar
+                weekdayFormatter = DateFormatter(template: "EEE", calendar: calendar)
+                dayFormatter = DateFormatter(format: "d", calendar: calendar)
+            }
+            let weekday = weekdayFormatter ?? DateFormatter(template: "EEE", calendar: calendar)
+            let day = dayFormatter ?? DateFormatter(format: "d", calendar: calendar)
             labels = days.map { (weekday.string(from: $0), day.string(from: $0)) }
         }
         self.days = days

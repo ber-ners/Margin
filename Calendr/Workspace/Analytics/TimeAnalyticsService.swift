@@ -449,13 +449,13 @@ final class TimeAnalyticsService: TimeAnalyticsProviding {
         case .week:
             var result: [Bucket] = []
             var cursor = range.start
-            let formatter = DateFormatter(format: "EEE", calendar: calendar)
-            formatter.locale = Locale(identifier: "en_US_POSIX")
+            let posixWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
             while cursor < range.end {
                 guard let next = calendar.dateInterval(of: .day, for: cursor)?.end, next > cursor else { break }
+                let wd = (calendar.component(.weekday, from: cursor) - 1 + 7) % 7
                 result.append(Bucket(
                     id: dayId(cursor, calendar: calendar),
-                    label: formatter.string(from: cursor),
+                    label: posixWeekdays[wd],
                     date: cursor,
                     start: cursor,
                     end: next

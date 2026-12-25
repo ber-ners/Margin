@@ -62,11 +62,28 @@ extension TimelineCanvasView {
         return nil
     }
 
+    func clearHoverOnScroll() {
+        if let old = hoveredItemId {
+            hoveredItemId = nil
+            toolTip = nil
+            invalidateCards(forItemId: old)
+        }
+        clearHoverCardTilt()
+        setActiveCursor(.arrow)
+    }
+
+    private func setActiveCursor(_ cursor: NSCursor) {
+        guard activeCursor !== cursor else { return }
+        activeCursor = cursor
+        cursor.set()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let hitResult = hitTestEntry(at: pt)
         let hit = hitResult?.entry
         if hoveredItemId != hit?.item.id {
+            let previousHoverId = hoveredItemId
             hoveredItemId = hit?.item.id
             toolTip = hit.map {
                 let range = timeRange(start: $0.item.startDate, end: $0.item.endDate)
@@ -84,7 +101,8 @@ extension TimelineCanvasView {
                 }
                 return $0.item.title + " · " + range + ($0.item.isTimeBlock ? "\n" + Strings.Workspace.dayCopy : "")
             }
-            needsDisplay = true
+            invalidateCards(forItemId: previousHoverId)
+            invalidateCards(forItemId: hoveredItemId)
         }
 
         let isAnimatingCanvas: Bool
@@ -101,7 +119,7 @@ extension TimelineCanvasView {
         // Keep the button stationary and draw it live instead of tilting a snapshot.
         if let hit, hitsCompletion(hit, at: pt) {
             if hoverCardActiveKey != nil { clearHoverCardTilt() }
-            NSCursor.pointingHand.set()
+            setActiveCursor(.pointingHand)
             return
         }
         if let hitResult,
@@ -119,25 +137,25 @@ extension TimelineCanvasView {
 
         if let hit {
             if hit.item.isFocusSession {
-                NSCursor.pointingHand.set()
+                setActiveCursor(.pointingHand)
             } else if resizeGesture(for: hit, at: pt) != nil {
-                NSCursor.resizeUpDown.set()
+                setActiveCursor(.resizeUpDown)
             } else {
-                NSCursor.openHand.set()
+                setActiveCursor(.openHand)
             }
         } else {
-            NSCursor.arrow.set()
+            setActiveCursor(.arrow)
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hoveredItemId != nil {
+        if let old = hoveredItemId {
             hoveredItemId = nil
             toolTip = nil
-            needsDisplay = true
+            invalidateCards(forItemId: old)
         }
         resetHoverCardTilt(animated: true)
-        NSCursor.arrow.set()
+        setActiveCursor(.arrow)
     }
 
     private func ensureHoverCardLayers() -> (card: CALayer, spotlight: CAGradientLayer)? {
@@ -240,6 +258,7 @@ extension TimelineCanvasView {
         let unitX = max(0, min(1, (pointer.x - rect.minX) / max(1, rect.width)))
         let unitY = max(0, min(1, (pointer.y - rect.minY) / max(1, rect.height)))
         let spotRadius: CGFloat = 0.72
+        let now = CACurrentMediaTime()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -247,6 +266,7 @@ extension TimelineCanvasView {
         spotlight.endPoint = CGPoint(x: unitX + spotRadius, y: unitY + spotRadius)
 
         if needsSnapshot {
+            hoverCardEnterEnd = now + MarginMotion.hover.duration
             spotlight.opacity = 1
             let opacityAnim = CABasicAnimation(keyPath: "opacity")
             opacityAnim.fromValue = 0
@@ -254,16 +274,32 @@ extension TimelineCanvasView {
             opacityAnim.duration = MarginMotion.hover.duration
             opacityAnim.timingFunction = MarginMotion.hover.mediaTiming
             spotlight.add(opacityAnim, forKey: "spotlightOpacity")
-        }
 
-        let fromTransform = card.presentation()?.transform ?? card.transform
-        card.transform = transform
-        let tiltAnim = CABasicAnimation(keyPath: "transform")
-        tiltAnim.fromValue = fromTransform
-        tiltAnim.toValue = transform
-        tiltAnim.duration = MarginMotion.hover.duration
-        tiltAnim.timingFunction = MarginMotion.hover.mediaTiming
-        card.add(tiltAnim, forKey: "hoverTilt")
+            let fromTransform = card.presentation()?.transform ?? card.transform
+            card.transform = transform
+            let tiltAnim = CABasicAnimation(keyPath: "transform")
+            tiltAnim.fromValue = fromTransform
+            tiltAnim.toValue = transform
+            tiltAnim.duration = MarginMotion.hover.duration
+            tiltAnim.timingFunction = MarginMotion.hover.mediaTiming
+            card.add(tiltAnim, forKey: "hoverTilt")
+        } else {
+            let remaining = hoverCardEnterEnd - now
+            if remaining > 0.016 {
+                let fromTransform = card.presentation()?.transform ?? card.transform
+                card.transform = transform
+                let tiltAnim = CABasicAnimation(keyPath: "transform")
+                tiltAnim.fromValue = fromTransform
+                tiltAnim.toValue = transform
+                tiltAnim.duration = remaining
+                tiltAnim.timingFunction = MarginMotion.hover.mediaTiming
+                card.add(tiltAnim, forKey: "hoverTilt")
+            } else {
+                // Keep 3D tilt locked 1:1 with the specular highlight without CA animation spam.
+                card.removeAnimation(forKey: "hoverTilt")
+                card.transform = transform
+            }
+        }
         CATransaction.commit()
     }
 
@@ -333,8 +369,7 @@ extension TimelineCanvasView {
     }
 
     private func resizeGesture(for hit: TimelinePositionedItem, at point: NSPoint) -> GestureMode? {
-        guard days.indices.contains(hit.dayIndex),
-              let day = calendar.dateInterval(of: .day, for: days[hit.dayIndex]) else { return nil }
+        guard let day = cachedDayInterval(at: hit.dayIndex) else { return nil }
         // A continuation at midnight is not a resize handle.
         if abs(point.y - hit.frame.minY) <= 5, hit.item.startDate >= day.start {
             return .resizeTop(item: hit.item)
@@ -523,8 +558,10 @@ extension TimelineCanvasView {
                 accentColor: NSColor.systemBlue
             )
             guard selectionPreview != preview else { return }
+            let previousPreview = selectionPreview
             selectionPreview = preview
-            needsDisplay = true
+            invalidateSelectionPreviewRect(previousPreview)
+            invalidateSelectionPreviewRect(preview)
         }
     }
 
@@ -621,6 +658,8 @@ extension TimelineCanvasView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         dropPlan = []
+        cachedDragTasks = []
+        cachedDragPasteboardChangeCount = -1
         cancelEdgeTurnTimer()
     }
 
@@ -628,6 +667,8 @@ extension TimelineCanvasView {
         cancelEdgeTurnTimer()
         let plan = taskDropPlan(for: sender)
         dropPlan = []
+        cachedDragTasks = []
+        cachedDragPasteboardChangeCount = -1
         guard !plan.isEmpty else { return false }
         return commitDrop(plan)
     }
@@ -664,11 +705,20 @@ extension TimelineCanvasView {
 
     private func taskDropPlan(for info: NSDraggingInfo) -> [WorkspaceTimeBlockItem] {
         let point = convert(info.draggingLocation, from: nil)
-        guard TimelineLayout.canSchedule(atY: point.y), let index = dayIndex(forX: point.x),
-              let raw = info.draggingPasteboard.string(forType: .marginTaskIds) else { return [] }
-        let ids = raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
-        let tasks = ids.compactMap { sidebarTasks[$0] }
-        guard tasks.count == ids.count else { return [] }
+        guard TimelineLayout.canSchedule(atY: point.y), let index = dayIndex(forX: point.x) else { return [] }
+        let changeCount = info.draggingPasteboard.changeCount
+        let tasks: [WorkspaceTaskItem]
+        if changeCount == cachedDragPasteboardChangeCount, !cachedDragTasks.isEmpty {
+            tasks = cachedDragTasks
+        } else {
+            guard let raw = info.draggingPasteboard.string(forType: .marginTaskIds) else { return [] }
+            let ids = raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+            let resolved = ids.compactMap { sidebarTasks[$0] }
+            guard resolved.count == ids.count else { return [] }
+            cachedDragPasteboardChangeCount = changeCount
+            cachedDragTasks = resolved
+            tasks = resolved
+        }
         let minutes = TimelineLayout.snappedMinutes(forY: point.y, snap: snapInterval)
         let start = TimelineLayout.date(day: days[index], minutes: minutes, calendar: calendar)
         return dropOptions.plan(tasks: tasks, start: start, optionPressed: NSEvent.modifierFlags.contains(.option))

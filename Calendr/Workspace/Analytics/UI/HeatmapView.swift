@@ -113,12 +113,14 @@ final class HeatmapView: NSView {
                         let start = from[d][h]
                         let end = newTargets[d][h]
                         self.shownIntensity[d][h] = MarginMotion.lerp(start, end, t)
-                        if end == 0, t < 1, let outgoing = outgoingCategories[d][h] {
-                            self.categories[d][h] = outgoing
+                        if end == 0 {
+                            self.categories[d][h] = t < 1 ? outgoingCategories[d][h] : nil
                         }
                     }
                 }
                 self.needsDisplay = true
+            }, completion: { [weak self] in
+                self?.categories = newCats
             })
         } else {
             runner.cancel("heatmap.colors")
@@ -226,7 +228,6 @@ final class HeatmapView: NSView {
     override func mouseExited(with event: NSEvent) {
         hovered = nil
         tooltip.hide()
-        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -274,15 +275,23 @@ final class HeatmapView: NSView {
                 align: .center)
         }
 
-        // Neutral tracks show the hour grid without suggesting recorded focus.
-        AnalyticsDrawing.scalingAlpha(of: palette.nestedOverlay, by: 0.78).setFill()
-        for d in 0..<7 {
-            for h in 0..<24 where lookup[d][h] == nil {
-                let rect = cellRect(day: d, hour: h, in: plot)
-                NSBezierPath(cgPath: AnalyticsDrawing.roundedRect(rect, radius: 3)).fill()
+        // Batch all empty neutral hour tracks into one CGPath fill instead of 168 fills.
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            let emptyTracks = CGMutablePath()
+            for d in 0..<7 {
+                for h in 0..<24 where lookup[d][h] == nil {
+                    let rect = cellRect(day: d, hour: h, in: plot)
+                    emptyTracks.addPath(AnalyticsDrawing.roundedRect(rect, radius: 3))
+                }
             }
+            ctx.saveGState()
+            ctx.setFillColor(AnalyticsDrawing.scalingAlpha(of: palette.nestedOverlay, by: 0.78).cgColor)
+            ctx.addPath(emptyTracks)
+            ctx.fillPath()
+            ctx.restoreGState()
         }
 
+        var colorCache: [String: NSColor] = [:]
         var hasRecord = false
         var hasVisibleCell = false
         for d in 0..<7 {
@@ -292,7 +301,14 @@ final class HeatmapView: NSView {
                 guard intensity > 0.001, let cat = categories[d][h] else { continue }
                 hasVisibleCell = true
                 let rect = cellRect(day: d, hour: h, in: plot)
-                let base = palette.categoryColor(cat.colorHex)
+                let base: NSColor
+                if let cached = colorCache[cat.colorHex] {
+                    base = cached
+                } else {
+                    let resolved = palette.categoryColor(cat.colorHex)
+                    colorCache[cat.colorHex] = resolved
+                    base = resolved
+                }
                 let emphasized = hovered?.day == d && hovered?.hour == h
                 let alpha = min(1, intensity + (emphasized ? 0.12 : 0))
                 let radius = min(3, rect.height / 2)

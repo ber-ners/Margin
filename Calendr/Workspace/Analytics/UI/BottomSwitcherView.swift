@@ -16,12 +16,29 @@ private final class BottomSegmentedControl: NSView {
 
     var onSelect: ((AnalyticsBottomMode) -> Void)?
     var palette: AnalyticsPalette {
-        didSet { needsDisplay = true }
+        didSet {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            indicatorLayer.backgroundColor = palette.activeSegment.cgColor
+            CATransaction.commit()
+            needsDisplay = true
+        }
     }
 
     private let segments = AnalyticsBottomMode.allCases
+    private let indicatorLayer = CALayer()
     private var selected: AnalyticsBottomMode
-    var position: CGFloat = 0 { didSet { needsDisplay = true } }
+    var position: CGFloat = 0 {
+        didSet {
+            guard position != oldValue else { return }
+            updateIndicatorFrame()
+            let activeChanged = (position < 0.5) != (oldValue < 0.5)
+            let settledEdge = position == 0 || position == 1 || oldValue == 0 || oldValue == 1
+            if activeChanged || settledEdge {
+                needsDisplay = true
+            }
+        }
+    }
     private var hovered: AnalyticsBottomMode?
 
     init(selected: AnalyticsBottomMode, palette: AnalyticsPalette) {
@@ -30,12 +47,31 @@ private final class BottomSegmentedControl: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = true
+        indicatorLayer.zPosition = -1
+        indicatorLayer.backgroundColor = palette.activeSegment.cgColor
+        layer?.insertSublayer(indicatorLayer, at: 0)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        updateIndicatorFrame()
+    }
+
+    private func updateIndicatorFrame() {
+        let w = bounds.width / CGFloat(segments.count)
+        let pillRadius = max(0, (bounds.height - 6) / 2)
+        let rect = CGRect(x: position * w + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        indicatorLayer.frame = rect
+        indicatorLayer.cornerRadius = pillRadius
+        CATransaction.commit()
+    }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
@@ -91,9 +127,6 @@ private final class BottomSegmentedControl: NSView {
         let labels = [Strings.analyticsHeatmap, Strings.analyticsDailyLine]
         let w = bounds.width / CGFloat(segments.count)
         let pillRadius = max(0, (bounds.height - 6) / 2)
-        let indicator = CGRect(x: position * w + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
-        palette.activeSegment.setFill()
-        NSBezierPath(roundedRect: indicator, xRadius: pillRadius, yRadius: pillRadius).fill()
         for (i, label) in labels.enumerated() {
             let mode = segments[i]
             let active = mode == (position < 0.5 ? .heatmap : .dailyLine)

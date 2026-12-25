@@ -59,7 +59,12 @@ final class AnalyticsTooltipView: NSView {
         if origin.y + height > parentBounds.maxY - 4 { origin.y = parentBounds.maxY - height - 4 }
         let wasVisible = !isHidden && reveal > 0.05
         let fromOrigin = frame.origin
+        let sizeChanged = frame.size != NSSize(width: width, height: height)
         setFrameSize(NSSize(width: width, height: height))
+        if sizeChanged || layer?.shadowPath == nil {
+            layer?.shadowPath = CGPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height),
+                                       cornerWidth: corner, cornerHeight: corner, transform: nil)
+        }
         invalidateIntrinsicContentSize()
         needsDisplay = true
         isHidden = false

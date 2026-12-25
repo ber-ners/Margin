@@ -64,9 +64,13 @@ final class TimelineCanvasView: NSView {
     }
 
     private var thumbnailRequests: [NoteOwner: ThumbnailRequest] = [:]
+    private var asyncLoadOwners = Set<NoteOwner>()
+    private var asyncNoteLoadGeneration: UInt64 = 0
     private let noteImageQueue = DispatchQueue(label: "margin.timeline.thumbnails", qos: .utility)
 
     func clearNoteImages() {
+        asyncNoteLoadGeneration &+= 1
+        asyncLoadOwners.removeAll()
         thumbnailRequests.removeAll()
         noteImages.removeAll()
     }
@@ -126,11 +130,75 @@ final class TimelineCanvasView: NSView {
     func configure(days: [Date], items: [WorkspaceCalendarItem], calendar: Calendar, weights: [CGFloat]) {
         let geometryChanged = self.days != days || self.calendar != calendar || columnWeights != weights
         guard geometryChanged || self.items != items else { return }
+        if self.days != days || self.calendar != calendar {
+            cachedDayIntervals = days.map { calendar.dateInterval(of: .day, for: $0) }
+        }
         self.days = days
         self.items = items
         self.calendar = calendar
         columnWeights = weights
         relayout(immediate: geometryChanged)
+    }
+
+    /// Async counterpart of `prepareNoteImages` for live UI navigation: fetches attachment
+    /// existence/BLOBs and generates thumbnails completely off the main thread.
+    func prepareNoteImagesAsync(
+        for items: [WorkspaceCalendarItem],
+        dates: [Date],
+        calendar: Calendar,
+        load: @escaping (WorkspaceCalendarItem) -> [NoteFile]?
+    ) {
+        guard let start = dates.first, let last = dates.last,
+              let end = calendar.dateInterval(of: .day, for: last)?.end else {
+            clearNoteImages()
+            return
+        }
+        var owners = Set<NoteOwner>()
+        var toLoad: [(owner: NoteOwner, item: WorkspaceCalendarItem)] = []
+        for item in items where !item.isAllDay && item.endDate > start && item.startDate < end {
+            guard let owner = NoteOwner(item), owners.insert(owner).inserted else { continue }
+            if noteImages[owner] == nil && asyncLoadOwners.insert(owner).inserted {
+                toLoad.append((owner, item))
+            }
+        }
+        thumbnailRequests = thumbnailRequests.filter { owners.contains($0.key) }
+        asyncLoadOwners = asyncLoadOwners.intersection(owners)
+        // Retain recently visible thumbnails up to a small bound so Month <-> Week
+        // or Prev <-> Next browsing stays instant without unbounded memory growth.
+        if noteImages.count > 48 {
+            noteImages = noteImages.filter { owners.contains($0.key) }
+        }
+        guard !toLoad.isEmpty else { return }
+        let generation = asyncNoteLoadGeneration
+        noteImageQueue.async { [weak self] in
+            var loaded: [(owner: NoteOwner, images: [NSImage]?)] = []
+            loaded.reserveCapacity(toLoad.count)
+            for entry in toLoad {
+                guard let files = load(entry.item) else {
+                    loaded.append((entry.owner, nil))
+                    continue
+                }
+                var images: [NSImage] = []
+                for file in files {
+                    if let image = file.preview(maxPixels: 360) { images.append(image) }
+                    if images.count == 3 { break }
+                }
+                loaded.append((entry.owner, images))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.asyncNoteLoadGeneration == generation else { return }
+                for entry in loaded {
+                    self.asyncLoadOwners.remove(entry.owner)
+                    guard let images = entry.images else { continue }
+                    if self.thumbnailRequests[entry.owner] == nil {
+                        self.noteImages[entry.owner] = images
+                        if !images.isEmpty {
+                            self.invalidatePreviews(for: entry.owner)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Paint the committed check and strike-through on every visible day of
@@ -148,10 +216,54 @@ final class TimelineCanvasView: NSView {
         }
     }
 
-    private func invalidateCard(_ key: String) {
+    func invalidateCard(_ key: String) {
         guard let frame = displayedFrames[key] else { return }
         setNeedsDisplay(frame.offsetBy(dx: contentOffsetX, dy: 0)
             .insetBy(dx: -Self.drawingOutset, dy: -Self.drawingOutset))
+    }
+
+    func invalidateCards(forItemId id: String?) {
+        guard let id else { return }
+        for (key, item) in renderedItems where item.id == id {
+            invalidateCard(key)
+        }
+    }
+
+    func cachedDayInterval(at dayIndex: Int) -> DateInterval? {
+        if cachedDayIntervals.indices.contains(dayIndex) {
+            return cachedDayIntervals[dayIndex]
+        }
+        guard days.indices.contains(dayIndex) else { return nil }
+        return calendar.dateInterval(of: .day, for: days[dayIndex])
+    }
+
+    func resolvedReadableAccent(for rawColor: NSColor, listId: UUID?, isFocus: Bool, isDark: Bool) -> NSColor {
+        let key = AccentCacheKey(listId: listId, isFocus: isFocus, isDark: isDark)
+        if let cached = readableAccentCache[key] {
+            return cached
+        }
+        let resolved = MarginTheme.readableAccent(rawColor, isDark: isDark)
+        if readableAccentCache.count >= 64 {
+            readableAccentCache.removeAll(keepingCapacity: true)
+        }
+        readableAccentCache[key] = resolved
+        return resolved
+    }
+
+    func invalidateSelectionPreviewRect(_ preview: DragPreview?) {
+        guard let preview, days.indices.contains(preview.dayIndex) else { return }
+        let columnFrames = TimelineLayout.dayColumnFrames(
+            canvasWidth: bounds.width,
+            weights: columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+        )
+        guard columnFrames.indices.contains(preview.dayIndex) else { return }
+        let dayStart = cachedDayInterval(at: preview.dayIndex)?.start ?? calendar.startOfDay(for: days[preview.dayIndex])
+        let hourHeight = TimelineLayout.defaultHourHeight
+        let topY = TimelineLayout.yOffset(for: preview.startDate, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar)
+        let bottomY = max(topY + 22, TimelineLayout.yOffset(for: preview.endDate, dayStart: dayStart, hourHeight: hourHeight, calendar: calendar))
+        let column = columnFrames[preview.dayIndex]
+        let rect = NSRect(x: column.minX, y: topY - 4, width: column.width, height: bottomY - topY + 12)
+        setNeedsDisplay(rect.insetBy(dx: -8, dy: -8))
     }
 
     /// Per-day width weights. All 1s is an ordinary week; weekend entries go
@@ -180,6 +292,8 @@ final class TimelineCanvasView: NSView {
 
     var listColors: [UUID: NSColor] = [:] {
         didSet {
+            guard oldValue != listColors else { return }
+            readableAccentCache.removeAll(keepingCapacity: true)
             clearHoverCardTilt()
             needsDisplay = true
         }
@@ -323,6 +437,16 @@ final class TimelineCanvasView: NSView {
     var sidebarDragID: String? {
         didSet { if oldValue != sidebarDragID { needsDisplay = true } }
     }
+    private struct AccentCacheKey: Hashable {
+        let listId: UUID?
+        let isFocus: Bool
+        let isDark: Bool
+    }
+
+    private var cachedDayIntervals: [DateInterval?] = []
+    private var readableAccentCache: [AccentCacheKey: NSColor] = [:]
+    private var lastBoundsWidth: CGFloat = 0
+    var activeCursor: NSCursor?
     var hoveredItemId: String?
     var hoverCardLayer: CALayer?
     var hoverSpotlightLayer: CAGradientLayer?
@@ -331,6 +455,9 @@ final class TimelineCanvasView: NSView {
     var hoverCardIsResetting = false
     var hoverCardIsDark = false
     var hoverCardGeneration = 0
+    var hoverCardEnterEnd: CFTimeInterval = 0
+    var cachedDragTasks: [WorkspaceTaskItem] = []
+    var cachedDragPasteboardChangeCount: Int = -1
     var dragPreview: WorkspaceCalendarItem? {
         didSet {
             if oldValue != dragPreview { relayout(immediate: sidebarDragID != nil) }
@@ -455,8 +582,25 @@ final class TimelineCanvasView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - lastBoundsWidth) > 0.01
         super.setFrameSize(newSize)
-        relayout(immediate: true)
+        lastBoundsWidth = bounds.width
+        guard widthChanged else { return }
+        if !placements.isEmpty, !isMorphing, dragPreview == nil, dropPlan.isEmpty, selectionPreview == nil {
+            // Width changes never alter time clustering; horizontally re-project cached placements in O(N).
+            clearHoverCardTilt()
+            motionRunner.cancel(reflowKey)
+            let weights = columnWeights.isEmpty ? Array(repeating: 1, count: days.count) : columnWeights
+            let columns = TimelineLayout.dayColumnFrames(canvasWidth: bounds.width, weights: weights)
+            for (key, entry) in placements where columns.indices.contains(entry.dayIndex) {
+                let frame = TimelineLayout.projectedFrame(for: entry, in: columns[entry.dayIndex])
+                destination[key] = frame
+                displayedFrames[key] = frame
+            }
+            needsDisplay = true
+        } else {
+            relayout(immediate: true)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -476,10 +620,14 @@ final class TimelineCanvasView: NSView {
     /// One-shot emphasis of the current-time line after "Today".
     func flashCurrentTime() {
         guard !MarginMotion.reduceMotionEnabled else { return }
+        let now = nowProvider()
+        let todayStart = calendar.startOfDay(for: now)
+        let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
+        let band = NSRect(x: 0, y: max(0, nowY - 22), width: bounds.width, height: 44)
         motionRunner.run("time.flash", timing: MarginMotion.navigation, update: { [weak self] progress in
             guard let self else { return }
             timeLineHighlight = 1 - progress
-            needsDisplay = true
+            setNeedsDisplay(band)
         })
     }
 
@@ -534,9 +682,17 @@ final class TimelineCanvasView: NSView {
             return
         }
 
+        var changedContentKeys: [String] = []
+        for (key, newItem) in currentItems {
+            if renderedItems[key] != newItem {
+                changedContentKeys.append(key)
+            }
+        }
         renderedItems.merge(currentItems) { _, new in new }
         displayedDayIndex.merge(indices) { _, new in new }
-        needsDisplay = true
+        for key in changedContentKeys {
+            invalidateCard(key)
+        }
         guard !unchanged else { return }
 
         let exiting = renderOrder.filter { targets[$0] == nil }

@@ -22,7 +22,7 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
     var onSelect: ((Option) -> Void)?
     var palette: AnalyticsPalette {
         didSet {
-            indicator.layer?.backgroundColor = palette.activeSegment.cgColor
+            indicatorLayer.backgroundColor = palette.activeSegment.cgColor
             needsDisplay = true
         }
     }
@@ -30,7 +30,7 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
     private let segments = Array(Option.allCases)
 
     private var selected: Option
-    private let indicator = NSView()
+    private let indicatorLayer = CALayer()
     private var hovered: Option?
 
     init(selected: Option, palette: AnalyticsPalette) {
@@ -38,9 +38,8 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
         self.palette = palette
         super.init(frame: .zero)
         wantsLayer = true
-        indicator.wantsLayer = true
-        indicator.layer?.zPosition = -1
-        addSubview(indicator)
+        indicatorLayer.zPosition = -1
+        layer?.insertSublayer(indicatorLayer, at: 0)
         updateIndicator(animated: false)
     }
 
@@ -67,16 +66,19 @@ final class AnalyticsSelector<Option: AnalyticsSegment>: NSView {
         let idx = segments.firstIndex(of: selected) ?? 0
         let rect = CGRect(x: w * CGFloat(idx) + 3, y: 3, width: max(0, w - 6), height: max(0, bounds.height - 6))
         if animated && MarginMotion.canAnimate(in: self) {
-            MarginMotion.move(indicator.layer!, to: rect, animated: true)
+            MarginMotion.move(indicatorLayer, to: rect, animated: true)
         } else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            indicator.layer?.removeAnimation(forKey: "position")
-            indicator.frame = rect
+            indicatorLayer.removeAnimation(forKey: "position")
+            indicatorLayer.frame = rect
             CATransaction.commit()
         }
-        indicator.layer?.backgroundColor = palette.activeSegment.cgColor
-        indicator.layer?.cornerRadius = max(0, (bounds.height - 6) / 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        indicatorLayer.backgroundColor = palette.activeSegment.cgColor
+        indicatorLayer.cornerRadius = max(0, (bounds.height - 6) / 2)
+        CATransaction.commit()
     }
 
     override func resetCursorRects() {
@@ -155,22 +157,24 @@ final class AnalyticsTextButton: NSView {
     var isEnabled: Bool {
         didSet {
             if !isEnabled {
-                runner.cancel("btn.hover")
                 hovered = false
                 pressed = false
-                hoverProgress = 0
+                updateBackgroundFill(animated: false)
             }
             updateTrackingAreas()
             window?.invalidateCursorRects(for: self)
             needsDisplay = true
         }
     }
-    var palette: AnalyticsPalette { didSet { needsDisplay = true } }
+    var palette: AnalyticsPalette {
+        didSet {
+            updateBackgroundFill(animated: false)
+            needsDisplay = true
+        }
+    }
 
-    private let runner = MotionRunner()
     private var hovered = false
     private var pressed = false
-    private var hoverProgress: CGFloat = 0
 
     init(title: String, palette: AnalyticsPalette, isEnabled: Bool = true) {
         self.title = title
@@ -178,6 +182,8 @@ final class AnalyticsTextButton: NSView {
         self.isEnabled = isEnabled
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.masksToBounds = true
+        updateBackgroundFill(animated: false)
     }
 
     @available(*, unavailable)
@@ -187,6 +193,11 @@ final class AnalyticsTextButton: NSView {
     override var intrinsicContentSize: NSSize {
         NSSize(width: (title as NSString).size(withAttributes: [.font: font]).width + 16,
                height: 26)
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = min(cornerRadius, bounds.height / 2)
     }
 
     override func resetCursorRects() {
@@ -208,19 +219,22 @@ final class AnalyticsTextButton: NSView {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         guard inside != hovered else { return }
         hovered = inside
-        animateHover(to: inside ? 1 : 0)
+        updateBackgroundFill(animated: true)
+        needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
+        guard hovered || pressed else { return }
         hovered = false
         pressed = false
-        animateHover(to: 0)
+        updateBackgroundFill(animated: true)
         needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
         pressed = true
+        updateBackgroundFill(animated: false)
         needsDisplay = true
     }
 
@@ -228,38 +242,32 @@ final class AnalyticsTextButton: NSView {
         guard isEnabled else { return }
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         pressed = false
+        updateBackgroundFill(animated: true)
         needsDisplay = true
         if inside { onTap?() }
     }
 
-    private func animateHover(to target: CGFloat) {
-        let from = hoverProgress
-        let timing = MarginMotion.hover.remaining(from: from, to: target, animated: MarginMotion.canAnimate(in: self))
-        runner.run("btn.hover", timing: timing, update: { [weak self] t in
-            guard let self else { return }
-            self.hoverProgress = MarginMotion.lerp(from, target, t)
-            self.needsDisplay = true
-        })
+    private func updateBackgroundFill(animated: Bool) {
+        let fill: NSColor
+        if pressed && isEnabled {
+            fill = palette.activeSegment
+        } else if hovered && isEnabled {
+            fill = palette.nestedOverlay
+        } else {
+            fill = .clear
+        }
+        MarginMotion.fill(layer, with: fill, timing: MarginMotion.hover, animated: animated && MarginMotion.canAnimate(in: self))
     }
 
     override func viewDidHide() {
         super.viewDidHide()
-        runner.cancelAll()
         hovered = false
         pressed = false
-        hoverProgress = 0
+        updateBackgroundFill(animated: false)
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = min(cornerRadius, bounds.height / 2)
-        if pressed {
-            palette.activeSegment.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
-        } else if hoverProgress > 0.001 {
-            AnalyticsDrawing.scalingAlpha(of: palette.nestedOverlay, by: hoverProgress).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
-        }
         let color: NSColor = isEnabled
             ? (hovered || pressed ? palette.primaryText : palette.secondaryText)
             : palette.subtleText

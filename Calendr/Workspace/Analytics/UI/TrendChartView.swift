@@ -137,19 +137,14 @@ final class TrendChartView: NSView {
 
         if animated, MarginMotion.canAnimate(in: self) {
             progress = 0
-            runner.run("trend.bars", timing: MarginMotion.reflow, update: { [weak self] t in
+            runner.run("trend", timing: MarginMotion.reflow, update: { [weak self] t in
                 guard let self else { return }
                 self.progress = t
-                self.needsDisplay = true
-            })
-            runner.run("trend.width", timing: MarginMotion.reflow, update: { [weak self] t in
-                guard let self else { return }
                 self.displayedWidth = MarginMotion.lerp(self.fromWidth, self.toWidth, t)
                 self.needsDisplay = true
             })
         } else {
-            runner.cancel("trend.bars")
-            runner.cancel("trend.width")
+            runner.cancel("trend")
             progress = 1
             displayedWidth = newWidth
         }
@@ -166,7 +161,7 @@ final class TrendChartView: NSView {
         displayedWidth = max(6, min(slot * 0.48, 32))
         fromWidth = displayedWidth
         toWidth = displayedWidth
-        tooltip.isHidden = true
+        tooltip.dismiss()
     }
 
     override func viewDidHide() {
@@ -184,27 +179,23 @@ final class TrendChartView: NSView {
         let values = (0..<count).map { value(a.values, b.values, $0) }
         let planned = (0..<count).map { value(a.planned, b.planned, $0) }
         let max = MarginMotion.lerp(a.max, b.max, t)
-        // Categories can appear/disappear between snapshots, so align by id
-        // instead of index for both the actual and the planned matrices.
-        func lerpMatrix(_ from: [[CGFloat]], _ fromCats: [AnalyticsCategory],
-                        _ to: [[CGFloat]], _ toCats: [AnalyticsCategory],
-                        _ i: Int, _ j: Int, _ cat: AnalyticsCategory) -> CGFloat {
-            let av: CGFloat = {
-                guard from.indices.contains(i),
-                      let ai = fromCats.firstIndex(where: { $0.id == cat.id }),
-                      from[i].indices.contains(ai) else { return 0 }
-                return from[i][ai]
-            }()
-            return MarginMotion.lerp(av, to[i][j], t)
-        }
+        // Pre-index source categories by ID once (O(C) instead of O(B * C^2) per frame).
+        let fromCatIndex = Dictionary(uniqueKeysWithValues: a.categories.enumerated().map { ($1.id, $0) })
+        let mappedIndices: [Int?] = b.categories.map { fromCatIndex[$0.id] }
         let matrix = (0..<count).map { i -> [CGFloat] in
-            b.categories.enumerated().map { j, cat in
-                lerpMatrix(a.matrix, a.categories, b.matrix, b.categories, i, j, cat)
+            let fromRow = a.matrix.indices.contains(i) ? a.matrix[i] : nil
+            let toRow = b.matrix[i]
+            return mappedIndices.enumerated().map { j, ai in
+                let av: CGFloat = (ai.flatMap { fromRow?.indices.contains($0) == true ? fromRow?[$0] : nil }) ?? 0
+                return MarginMotion.lerp(av, toRow[j], t)
             }
         }
         let plannedMatrix = (0..<count).map { i -> [CGFloat] in
-            b.categories.enumerated().map { j, cat in
-                lerpMatrix(a.plannedMatrix, a.categories, b.plannedMatrix, b.categories, i, j, cat)
+            let fromRow = a.plannedMatrix.indices.contains(i) ? a.plannedMatrix[i] : nil
+            let toRow = b.plannedMatrix[i]
+            return mappedIndices.enumerated().map { j, ai in
+                let av: CGFloat = (ai.flatMap { fromRow?.indices.contains($0) == true ? fromRow?[$0] : nil }) ?? 0
+                return MarginMotion.lerp(av, toRow[j], t)
             }
         }
         return ChartData(values: values, planned: planned,

@@ -24,6 +24,10 @@ final class DistributionView: NSView {
     private var visibleRowCount: Int { max(0, Int((bounds.height - barTop - barHeight - 8) / rowHeight)) }
     private var hoveredId: UUID?
     private var hoveredClear = false
+    private var cachedClearFilterWidth: CGFloat?
+    private var cachedSegmentsWidth: CGFloat = -1
+    private var cachedSegmentsRatios: [CGFloat] = []
+    private var cachedSegments: [BarSegment] = []
 
     private let barInset: CGFloat = 2
     private let barTop: CGFloat = 30
@@ -82,6 +86,7 @@ final class DistributionView: NSView {
         if let id = filterCategoryId, !distribution.contains(where: { $0.id == id }) {
             hoveredClear = false
         }
+        cachedSegmentsWidth = -1
         firstRow = min(firstRow, max(0, categories.count - visibleRowCount))
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
@@ -117,11 +122,15 @@ final class DistributionView: NSView {
     /// one-to-one correspondence with `categories`. Carry the category id on
     /// every segment instead of relying on the array index.
     private func barSegments() -> [BarSegment] {
+        if cachedSegmentsWidth == bounds.width, cachedSegmentsRatios == displayedRatios, cachedSegments.count <= categories.count {
+            return cachedSegments
+        }
         let nonZeroCount = categories.indices.filter { $0 < displayedRatios.count && displayedRatios[$0] > 0 }.count
         let gap: CGFloat = nonZeroCount > 1 ? 2 : 0
         let totalGap = gap * CGFloat(max(0, nonZeroCount - 1))
         let width = max(0, bounds.width.isFinite ? bounds.width - barInset * 2 - totalGap : 0)
         var segments: [BarSegment] = []
+        segments.reserveCapacity(nonZeroCount)
         var x = barInset
         for (i, cat) in categories.enumerated() {
             guard i < displayedRatios.count, displayedRatios[i] > 0 else { continue }
@@ -129,6 +138,9 @@ final class DistributionView: NSView {
             segments.append(BarSegment(id: cat.id, rect: CGRect(x: x, y: barTop, width: w, height: barHeight)))
             x += w + gap
         }
+        cachedSegmentsWidth = bounds.width
+        cachedSegmentsRatios = displayedRatios
+        cachedSegments = segments
         return segments
     }
 
@@ -144,10 +156,18 @@ final class DistributionView: NSView {
 
     private func clearFilterRect() -> CGRect? {
         guard filterCategoryId != nil else { return nil }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
-        let size = (Strings.analyticsClearFilter as NSString).size(withAttributes: attrs)
-        return CGRect(x: bounds.width - 2 - size.width - 6, y: 12 - size.height / 2 - 3,
-                      width: size.width + 10, height: size.height + 6)
+        let textWidth: CGFloat
+        if let cached = cachedClearFilterWidth {
+            textWidth = cached
+        } else {
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
+            let measured = (Strings.analyticsClearFilter as NSString).size(withAttributes: attrs).width
+            cachedClearFilterWidth = measured
+            textWidth = measured
+        }
+        let textHeight: CGFloat = 14
+        return CGRect(x: bounds.width - 2 - textWidth - 6, y: 12 - textHeight / 2 - 3,
+                      width: textWidth + 10, height: textHeight + 6)
     }
 
     private func rowRect(for index: Int) -> CGRect {
@@ -163,7 +183,7 @@ final class DistributionView: NSView {
             addCursorRect(segment.rect, cursor: .pointingHand)
         }
         for i in firstRow..<categories.count {
-            let rect = rowRect(for: i)
+            let rect = rowRect(for: i - firstRow)
             guard rect.maxY <= bounds.height + 4 else { break }
             addCursorRect(rect, cursor: .pointingHand)
         }
