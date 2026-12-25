@@ -74,10 +74,25 @@ struct DesktopStickyTests {
         panel.setFrame(NSRect(origin: .zero, size: ringsSize), display: false)
         panel.layoutIfNeeded()
 
-        // Hidden cardStack must never lock the horizontal rings strip taller than 338 × 158.
+        // Hidden cardStack must never lock the horizontal rings strip taller than 346 × 166.
         #expect(abs(panel.frame.size.width - ringsSize.width) < 0.5)
         #expect(abs(panel.frame.size.height - ringsSize.height) < 0.5)
         #expect(panel.frame.size.width / panel.frame.size.height > 2.0)
+
+        // Every gauge ring CAShapeLayer must draw a full circular arc (~60pt), never collapse to a 1pt dot.
+        func allViews(of root: NSView) -> [NSView] {
+            [root] + root.subviews.flatMap(allViews(of:))
+        }
+        func allShapeLayers(of layer: CALayer?) -> [CAShapeLayer] {
+            guard let layer else { return [] }
+            let selfMatch = (layer as? CAShapeLayer).map { [$0] } ?? []
+            return selfMatch + (layer.sublayers ?? []).flatMap(allShapeLayers(of:))
+        }
+        let ringShapes = allViews(of: content)
+            .flatMap { allShapeLayers(of: $0.layer) }
+            .filter { ($0.path?.boundingBox.width ?? 0) > 50 && ($0.path?.boundingBox.height ?? 0) > 50 }
+        // 4 gauges × (track + progress) = 8 full ring shape layers
+        #expect(ringShapes.count >= 8)
     }
 
     @Test func layerModes_useDesktopWallpaperLevelBelowRegularWindows() {

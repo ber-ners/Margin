@@ -1152,16 +1152,73 @@ private final class DesktopStickyRimView: NSView {
     }
 }
 
+/// Self-sizing circular track + progress ring view so its `CAShapeLayer` paths
+/// always rebuild inside its own `layout()` pass (never reading stale `.zero` bounds).
+private final class DesktopRingCircleView: NSView {
+    let trackLayer = CAShapeLayer()
+    let progressLayer = CAShapeLayer()
+    let iconView = NSImageView()
+    let ringLineWidth: CGFloat
+
+    init(diameter: CGFloat, lineWidth: CGFloat, iconSize: CGFloat) {
+        self.ringLineWidth = lineWidth
+        super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
+        wantsLayer = true
+        size(equalTo: CGSize(width: diameter, height: diameter))
+
+        trackLayer.fillColor = nil
+        trackLayer.lineWidth = lineWidth
+        trackLayer.lineCap = .round
+
+        progressLayer.fillColor = nil
+        progressLayer.lineWidth = lineWidth
+        progressLayer.lineCap = .round
+        progressLayer.strokeEnd = 0
+
+        layer?.addSublayer(trackLayer)
+        layer?.addSublayer(progressLayer)
+
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+        iconView.center(in: self)
+        iconView.size(equalTo: CGSize(width: iconSize, height: iconSize))
+
+        updatePaths()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        updatePaths()
+    }
+
+    private func updatePaths() {
+        let side = min(bounds.width, bounds.height)
+        guard side > ringLineWidth else { return }
+        let radius = (side - ringLineWidth - 1) / 2
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let path = CGMutablePath()
+        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        trackLayer.path = path
+        progressLayer.frame = bounds
+        progressLayer.path = path
+        CATransaction.commit()
+    }
+}
+
 /// Large circular gauge matching Apple's macOS 26 Clear Batteries widget:
-/// 64pt sleek rounded ring + centered SF Symbol + monospaced caption below.
+/// 66pt sleek rounded ring + centered SF Symbol + monospaced caption below.
 private final class DesktopRingGaugeView: NSView {
 
     var onClick: (() -> Void)?
 
-    private let ringContainer = NSView()
-    private let trackLayer = CAShapeLayer()
-    private let progressLayer = CAShapeLayer()
-    private let iconView = NSImageView()
+    private let ringView = DesktopRingCircleView(diameter: 66, lineWidth: 5.5, iconSize: 26)
     private let captionLabel = NSTextField(labelWithString: "")
 
     private var currentProgress: Double = 0
@@ -1172,36 +1229,15 @@ private final class DesktopRingGaugeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        ringContainer.wantsLayer = true
-        ringContainer.size(equalTo: CGSize(width: 64, height: 64))
-
-        trackLayer.fillColor = nil
-        trackLayer.lineWidth = 5.5
-        trackLayer.lineCap = .round
-
-        progressLayer.fillColor = nil
-        progressLayer.lineWidth = 5.5
-        progressLayer.lineCap = .round
-        progressLayer.strokeEnd = 0
-
-        ringContainer.layer?.addSublayer(trackLayer)
-        ringContainer.layer?.addSublayer(progressLayer)
-
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        ringContainer.addSubview(iconView)
-        iconView.center(in: ringContainer)
-        iconView.size(equalTo: CGSize(width: 26, height: 26))
-
         captionLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         captionLabel.alignment = .center
         captionLabel.lineBreakMode = .byTruncatingTail
         captionLabel.maximumNumberOfLines = 1
 
-        let stack = NSStackView(views: [ringContainer, captionLabel])
+        let stack = NSStackView(views: [ringView, captionLabel])
             .with(orientation: .vertical)
             .with(alignment: .centerX)
-            .with(spacing: 9)
+            .with(spacing: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         stack.edges(equalTo: self)
@@ -1209,19 +1245,6 @@ private final class DesktopRingGaugeView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layout() {
-        super.layout()
-        let b = ringContainer.bounds
-        let radius = max(1, (min(b.width, b.height) - 7) / 2)
-        let center = CGPoint(x: b.midX, y: b.midY)
-        let path = CGMutablePath()
-        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
-        trackLayer.frame = b
-        trackLayer.path = path
-        progressLayer.frame = b
-        progressLayer.path = path
-    }
 
     override func resetCursorRects() {
         if onClick != nil {
@@ -1248,41 +1271,41 @@ private final class DesktopRingGaugeView: NSView {
         self.currentAccent = accentColor
         self.isLiquidGlass = isLiquidGlass
 
-        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
+        ringView.iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
             .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
-        iconView.contentTintColor = isLiquidGlass
+        ringView.iconView.contentTintColor = isLiquidGlass
             ? NSColor.white.withAlphaComponent(0.92)
             : accentColor
         captionLabel.stringValue = caption
 
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
-        progressLayer.strokeColor = accentColor.cgColor
-        progressLayer.strokeEnd = CGFloat(currentProgress)
+        ringView.progressLayer.strokeColor = accentColor.cgColor
+        ringView.progressLayer.strokeEnd = CGFloat(currentProgress)
         CATransaction.commit()
     }
 
     func applyAppearance(isDark: Bool, isLiquidGlass: Bool) {
         self.isLiquidGlass = isLiquidGlass
         if isLiquidGlass {
-            trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
-            progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
-            iconView.contentTintColor = NSColor.white.withAlphaComponent(0.92)
-            captionLabel.textColor = NSColor.white.withAlphaComponent(0.84)
+            ringView.trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
+            ringView.progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
+            ringView.iconView.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+            captionLabel.textColor = NSColor.white.withAlphaComponent(0.88)
 
             let shadow = NSShadow()
             shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
             shadow.shadowBlurRadius = 3
             shadow.shadowOffset = NSSize(width: 0, height: -0.5)
             captionLabel.shadow = shadow
-            iconView.shadow = shadow
+            ringView.iconView.shadow = shadow
         } else {
-            trackLayer.strokeColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)).cgColor
-            progressLayer.strokeColor = currentAccent.cgColor
-            iconView.contentTintColor = currentAccent
+            ringView.trackLayer.strokeColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)).cgColor
+            ringView.progressLayer.strokeColor = currentAccent.cgColor
+            ringView.iconView.contentTintColor = currentAccent
             captionLabel.textColor = MarginTheme.primaryText(isDark: isDark)
             captionLabel.shadow = nil
-            iconView.shadow = nil
+            ringView.iconView.shadow = nil
         }
     }
 }
