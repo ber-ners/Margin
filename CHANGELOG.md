@@ -18,7 +18,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Add opt-in bidirectional Apple Calendar / iCloud sync (`CalendarMirrorService` + Settings -> Calendars controls): import events from selected Apple Calendars (iCloud, subscribed, CalDAV) directly into Margin with live `EKEventStoreChanged` refresh, and optionally mirror Margin time blocks and native events back to a dedicated `Margin` Apple Calendar with strict loop prevention.
 - Add long-term product roadmap and TODO tracker in `docs/roadmap-todo.md`.
 - Upgrade Pomodoro into a Flow Focus Engine (`PomodoroTimer`, `FocusAutomationBridge`, `FocusStatusItemController`, `RetroactiveFocusSheetController`): short/long breaks strictly isolated from `FocusStore`, Overflow mode (counts up past `00:00` while preserving real pause-split segments), retroactive manual focus logging sheet, menu bar live countdown capsule, and optional Apple Shortcuts focus triggers.
-- Add a native AppKit Desktop Sticky card (`Calendr/DesktopSticky`) that pins directly onto the desktop wallpaper layer (below regular windows) or floats above windows, showing a live daily Focus Ring, Pomodoro controls, and today's checkable timeline and tasks with drag-to-position, lock, size, and opacity controls in Settings.
+- Add a native AppKit Desktop Sticky card (`Calendr/DesktopSticky`) with both Clear Liquid Glass (`NSGlassEffectView` on macOS 26+ with macOS 15 clear-vibrancy fallback) and Classic Frosted styles, plus Horizontal 4-Ring Strip, Compact, and Medium layouts pinned to the desktop wallpaper layer or floating above windows.
 
 ### Fixed
 

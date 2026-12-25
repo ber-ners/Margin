@@ -56,6 +56,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
     // Desktop Sticky Widget
     private let stickyEnabledCheckbox = Checkbox(title: Strings.DesktopSticky.settingsEnable)
+    private let stickyStyleLabel = Label(text: Strings.DesktopSticky.settingsStyle)
+    private let stickyStyleDropdown = Dropdown()
     private let stickyLayerLabel = Label(text: Strings.DesktopSticky.settingsLayer)
     private let stickyLayerDropdown = Dropdown()
     private let stickySizeLabel = Label(text: Strings.DesktopSticky.settingsSize)
@@ -189,6 +191,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     }()
 
     private lazy var desktopStickyContent: NSView = {
+        stickyStyleDropdown.isBordered = false
+        stickyStyleDropdown.setContentHuggingPriority(.required, for: .horizontal)
         stickyLayerDropdown.isBordered = false
         stickyLayerDropdown.setContentHuggingPriority(.required, for: .horizontal)
         stickySizeDropdown.isBordered = false
@@ -207,6 +211,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         subtitle.maximumNumberOfLines = 0
         subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let styleRow = makeSettingRow([stickyStyleLabel, .spacer, stickyStyleDropdown])
         let layerRow = makeSettingRow([stickyLayerLabel, .spacer, stickyLayerDropdown])
         let sizeRow = makeSettingRow([stickySizeLabel, .spacer, stickySizeDropdown])
         let opacityRow = makeOpacitySliderRow(
@@ -219,6 +224,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         let stack = NSStackView(views: [
             subtitle,
             stickyEnabledCheckbox,
+            styleRow,
             layerRow,
             sizeRow,
             stickyLockedCheckbox,
@@ -229,7 +235,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .with(alignment: .leading)
         .with(spacing: 11)
 
-        stretchArrangedSubviews(in: stack, matching: [subtitle, layerRow, sizeRow, opacityRow, goalRow])
+        stretchArrangedSubviews(in: stack, matching: [subtitle, styleRow, layerRow, sizeRow, opacityRow, goalRow])
         return stack
     }()
 
@@ -405,6 +411,13 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         setUpDropdown(
+            stickyStyleDropdown,
+            options: DesktopStickyStyle.allCases.map { ($0.rawValue, $0.localizedTitle) },
+            observable: viewModel.desktopStickyStyle.map(\.rawValue),
+            observer: viewModel.desktopStickyStyleObserver.mapObserver { DesktopStickyStyle(rawValue: $0) ?? .liquidGlass }
+        )
+
+        setUpDropdown(
             stickyLayerDropdown,
             options: DesktopStickyLayerMode.allCases.map { ($0.rawValue, $0.localizedTitle) },
             observable: viewModel.desktopStickyLayerMode.map(\.rawValue),
@@ -441,7 +454,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
             .bind(to: viewModel.desktopStickyDailyGoalMinutesObserver)
             .disposed(by: disposeBag)
 
-        for control in [stickyLayerDropdown, stickySizeDropdown, stickyLockedCheckbox, stickyOpacitySlider, stickyGoalStepper] as [NSControl] {
+        for control in [stickyStyleDropdown, stickyLayerDropdown, stickySizeDropdown, stickyLockedCheckbox, stickyOpacitySlider, stickyGoalStepper] as [NSControl] {
             viewModel.desktopStickyEnabled
                 .bind(to: control.rx.isEnabled)
                 .disposed(by: disposeBag)

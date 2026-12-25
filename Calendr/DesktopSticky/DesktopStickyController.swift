@@ -66,6 +66,7 @@ final class DesktopStickyController: NSObject {
     private func bind() {
         Observable.combineLatest(
             settingsViewModel.desktopStickyEnabled.distinctUntilChanged(),
+            settingsViewModel.desktopStickyStyle.distinctUntilChanged(),
             settingsViewModel.desktopStickyLayerMode.distinctUntilChanged(),
             settingsViewModel.desktopStickySize.distinctUntilChanged(),
             settingsViewModel.desktopStickyLocked.distinctUntilChanged(),
@@ -73,9 +74,10 @@ final class DesktopStickyController: NSObject {
             settingsViewModel.appearanceMode.distinctUntilChanged()
         )
         .observe(on: MainScheduler.instance)
-        .subscribe(onNext: { [weak self] enabled, layerMode, size, locked, opacity, appearanceMode in
+        .subscribe(onNext: { [weak self] enabled, style, layerMode, size, locked, opacity, appearanceMode in
             self?.syncWindow(
                 enabled: enabled,
+                style: style,
                 layerMode: layerMode,
                 size: size,
                 locked: locked,
@@ -102,6 +104,7 @@ final class DesktopStickyController: NSObject {
 
     private func syncWindow(
         enabled: Bool,
+        style: DesktopStickyStyle,
         layerMode: DesktopStickyLayerMode,
         size: DesktopStickySize,
         locked: Bool,
@@ -121,7 +124,7 @@ final class DesktopStickyController: NSObject {
         let targetSize = size.frameSize
         let screen = targetScreen(for: stickyPanel.frame.origin)
         let currentOrigin = loadSavedOrigin(for: targetSize, on: screen)
-        // Preserve top-left anchor when toggling between compact and medium sizes.
+        // Preserve top-left anchor when toggling between card sizes.
         let adjustedOrigin: CGPoint
         if stickyPanel.isVisible && stickyPanel.frame.size != targetSize {
             let oldTop = stickyPanel.frame.maxY
@@ -133,6 +136,7 @@ final class DesktopStickyController: NSObject {
         stickyPanel.setFrame(NSRect(origin: adjustedOrigin, size: targetSize), display: true)
 
         contentView?.applySettings(
+            style: style,
             size: size,
             layerMode: layerMode,
             locked: locked,
@@ -154,10 +158,20 @@ final class DesktopStickyController: NSObject {
         content.onOpenRetroactiveLog = { [weak self] in self?.onOpenRetroactiveLog?() }
         content.onToggleTask = { [weak self] id, done in self?.viewModel.toggleTaskCompleted(id: id, isCompleted: done) }
         content.onToggleTimeBlock = { [weak self] id, done in self?.viewModel.toggleTimeBlockCompleted(id: id, isCompleted: done) }
-        content.onToggleSize = { [weak self] in
+        content.onToggleStyle = { [weak self] in
             guard let self else { return }
-            let next: DesktopStickySize = self.localStorage.desktopStickySize == DesktopStickySize.medium.rawValue ? .compact : .medium
-            self.settingsViewModel.desktopStickySizeObserver.onNext(next)
+            let next: DesktopStickyStyle = self.localStorage.desktopStickyStyle == DesktopStickyStyle.liquidGlass.rawValue
+                ? .frosted
+                : .liquidGlass
+            self.settingsViewModel.desktopStickyStyleObserver.onNext(next)
+        }
+        content.onSelectSize = { [weak self] size in
+            self?.settingsViewModel.desktopStickySizeObserver.onNext(size)
+        }
+        content.onCycleSize = { [weak self] in
+            guard let self else { return }
+            let current = DesktopStickySize(rawValue: self.localStorage.desktopStickySize) ?? .medium
+            self.settingsViewModel.desktopStickySizeObserver.onNext(current.nextSize)
         }
         content.onToggleLayerMode = { [weak self] in
             guard let self else { return }

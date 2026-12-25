@@ -212,6 +212,7 @@ class SettingsViewModel:
     let pomodoroStartShortcutObserver: AnyObserver<String>
     let pomodoroEndShortcutObserver: AnyObserver<String>
     let toggleDesktopStickyEnabled: AnyObserver<Bool>
+    let desktopStickyStyleObserver: AnyObserver<DesktopStickyStyle>
     let desktopStickyLayerModeObserver: AnyObserver<DesktopStickyLayerMode>
     let desktopStickySizeObserver: AnyObserver<DesktopStickySize>
     let toggleDesktopStickyLocked: AnyObserver<Bool>
@@ -285,6 +286,7 @@ class SettingsViewModel:
     let pomodoroStartShortcut: Observable<String>
     let pomodoroEndShortcut: Observable<String>
     let desktopStickyEnabled: Observable<Bool>
+    let desktopStickyStyle: Observable<DesktopStickyStyle>
     let desktopStickyLayerMode: Observable<DesktopStickyLayerMode>
     let desktopStickySize: Observable<DesktopStickySize>
     let desktopStickyLocked: Observable<Bool>
@@ -425,6 +427,7 @@ class SettingsViewModel:
         pomodoroStartShortcutObserver = localStorage.rx.observer(for: \.pomodoroStartShortcut)
         pomodoroEndShortcutObserver = localStorage.rx.observer(for: \.pomodoroEndShortcut)
         toggleDesktopStickyEnabled = localStorage.rx.observer(for: \.desktopStickyEnabled)
+        desktopStickyStyleObserver = localStorage.rx.observer(for: \.desktopStickyStyle).mapObserver(\.rawValue)
         desktopStickyLayerModeObserver = localStorage.rx.observer(for: \.desktopStickyLayerMode).mapObserver(\.rawValue)
         desktopStickySizeObserver = localStorage.rx.observer(for: \.desktopStickySize).mapObserver(\.rawValue)
         toggleDesktopStickyLocked = localStorage.rx.observer(for: \.desktopStickyLocked)
@@ -488,6 +491,7 @@ class SettingsViewModel:
         pomodoroStartShortcut = localStorage.rx.observe(\.pomodoroStartShortcut)
         pomodoroEndShortcut = localStorage.rx.observe(\.pomodoroEndShortcut)
         desktopStickyEnabled = localStorage.rx.observe(\.desktopStickyEnabled)
+        desktopStickyStyle = localStorage.rx.observe(\.desktopStickyStyle).map { DesktopStickyStyle(rawValue: $0) ?? .liquidGlass }
         desktopStickyLayerMode = localStorage.rx.observe(\.desktopStickyLayerMode).map { DesktopStickyLayerMode(rawValue: $0) ?? .desktop }
         desktopStickySize = localStorage.rx.observe(\.desktopStickySize).map { DesktopStickySize(rawValue: $0) ?? .medium }
         desktopStickyLocked = localStorage.rx.observe(\.desktopStickyLocked)

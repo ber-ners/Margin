@@ -2,9 +2,13 @@
 //  DesktopStickyContentView.swift
 //  Calendr
 //
-//  Liquid-glass native AppKit view for Margin's Desktop Sticky card:
-//  displays today's date, vector Focus Ring, live Pomodoro controls,
-//  and interactive Today Timeline / Tasks rows.
+//  Native AppKit view for Margin's Desktop Sticky widget supporting two visual styles:
+//  - `.liquidGlass`: macOS 26 NSGlassEffectView(.clear) (with graceful macOS 15 clear
+//    vibrancy + specular gradient rim fallback) and luminous monochrome white foreground,
+//    matching Apple's clear desktop widgets.
+//  - `.frosted`: classic Margin frosted dark/light card with semantic color accents.
+//  Supports three layouts: Horizontal 4-Ring Strip (`.rings`), Compact (`.compact`),
+//  and Medium (`.medium`).
 //  Public macOS APIs only.
 //
 
@@ -19,7 +23,9 @@ final class DesktopStickyContentView: NSView {
     var onOpenRetroactiveLog: (() -> Void)?
     var onToggleTask: ((UUID, Bool) -> Void)?
     var onToggleTimeBlock: ((UUID, Bool) -> Void)?
-    var onToggleSize: (() -> Void)?
+    var onSelectSize: ((DesktopStickySize) -> Void)?
+    var onCycleSize: (() -> Void)?
+    var onToggleStyle: (() -> Void)?
     var onToggleLayerMode: (() -> Void)?
     var onToggleLock: (() -> Void)?
     var onOpenWorkspace: (() -> Void)?
@@ -27,24 +33,34 @@ final class DesktopStickyContentView: NSView {
     var onHideSticky: (() -> Void)?
 
     private var currentSnapshot: DesktopStickySnapshot?
+    private var currentStyle: DesktopStickyStyle = .liquidGlass
     private var currentSizeMode: DesktopStickySize = .medium
     private var currentLayerMode: DesktopStickyLayerMode = .desktop
     private var isPositionLocked = false
     private var glassOpacityPercent: Int = 84
+    private var isPointerHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
 
-    private let backdropView = NSVisualEffectView()
+    // Surface layers
+    private let frostedBackdropView = NSVisualEffectView()
     private let tintOverlay = NSView()
-    private let rootStack = NSStackView(.vertical)
+    private let specularRimLayer = CAGradientLayer()
+    private let specularRimMask = CAShapeLayer()
+    private let contentHost = DesktopStickyFlippedView()
+    private var nativeGlassHost: NSView?
 
-    // Header
+    // Standard (Compact / Medium) layout
+    private let cardStack = NSStackView(.vertical)
     private let dateLabel = NSTextField(labelWithString: "")
     private let lunarLabel = NSTextField(labelWithString: "")
+    private let headerButtonsStack = NSStackView(.horizontal)
+    private let styleButton = DesktopStickyIconButton()
     private let layerButton = DesktopStickyIconButton()
     private let sizeButton = DesktopStickyIconButton()
     private let lockButton = DesktopStickyIconButton()
     private let openButton = DesktopStickyIconButton()
 
-    // Focus ring + Pomodoro
+    // Focus ring + Pomodoro (Compact / Medium)
     private let focusRingView = DesktopFocusRingView()
     private let clockLabel = NSTextField(labelWithString: "25:00")
     private let statusPill = DesktopStickyPillView()
@@ -69,6 +85,19 @@ final class DesktopStickyContentView: NSView {
     private let itemsStack = NSStackView(.vertical)
     private let emptyLabel = NSTextField(labelWithString: Strings.DesktopSticky.emptyTimeline)
 
+    // Horizontal 4-ring strip layout (`.rings`, matching Apple's clear Batteries widget)
+    private let ringsContainer = DesktopStickyFlippedView()
+    private let ringsRow = NSStackView(.horizontal)
+    private let pomodoroRingGauge = DesktopRingGaugeView()
+    private let focusGoalRingGauge = DesktopRingGaugeView()
+    private let tasksRingGauge = DesktopRingGaugeView()
+    private let nextEventRingGauge = DesktopRingGaugeView()
+    private let ringsHoverToolbar = NSStackView(.horizontal)
+    private let ringsStyleButton = DesktopStickyIconButton()
+    private let ringsSizeButton = DesktopStickyIconButton()
+    private let ringsLockButton = DesktopStickyIconButton()
+    private let ringsOpenButton = DesktopStickyIconButton()
+
     private var lastRenderedItemKeys: [String] = []
 
     override var isFlipped: Bool { true }
@@ -89,6 +118,49 @@ final class DesktopStickyContentView: NSView {
         applyAppearance()
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isPointerHovered = true
+        updateHoverChromeVisibility(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isPointerHovered = false
+        updateHoverChromeVisibility(animated: true)
+    }
+
+    override func layout() {
+        super.layout()
+        let cornerRadius: CGFloat = currentStyle == .liquidGlass ? 24 : 18
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        specularRimLayer.frame = bounds
+        let insetRect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let rimPath = CGPath(
+            roundedRect: insetRect,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+        specularRimMask.frame = bounds
+        specularRimMask.path = rimPath
+        CATransaction.commit()
+    }
+
     // MARK: - Dragging & Context Menu
 
     override func mouseDown(with event: NSEvent) {
@@ -106,16 +178,38 @@ final class DesktopStickyContentView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
 
-        let sizeItem = NSMenuItem(
-            title: currentSizeMode == .medium ? Strings.DesktopSticky.switchToCompact : Strings.DesktopSticky.switchToMedium,
-            action: #selector(handleToggleSize),
+        // Style toggle
+        let styleItem = NSMenuItem(
+            title: currentStyle == .liquidGlass
+                ? Strings.DesktopSticky.switchToFrosted
+                : Strings.DesktopSticky.switchToLiquidGlass,
+            action: #selector(handleToggleStyle),
             keyEquivalent: ""
         )
-        sizeItem.target = self
-        menu.addItem(sizeItem)
+        styleItem.target = self
+        menu.addItem(styleItem)
+
+        // Size submenu
+        let sizeMenu = NSMenu()
+        for size in DesktopStickySize.allCases {
+            let item = NSMenuItem(
+                title: size.localizedTitle,
+                action: #selector(handlePickSize(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = size.rawValue
+            item.state = size == currentSizeMode ? .on : .off
+            sizeMenu.addItem(item)
+        }
+        let sizeRoot = NSMenuItem(title: Strings.DesktopSticky.settingsSize, action: nil, keyEquivalent: "")
+        sizeRoot.submenu = sizeMenu
+        menu.addItem(sizeRoot)
 
         let layerItem = NSMenuItem(
-            title: currentLayerMode == .desktop ? Strings.DesktopSticky.switchToFloating : Strings.DesktopSticky.switchToDesktop,
+            title: currentLayerMode == .desktop
+                ? Strings.DesktopSticky.switchToFloating
+                : Strings.DesktopSticky.switchToDesktop,
             action: #selector(handleToggleLayerMode),
             keyEquivalent: ""
         )
@@ -173,24 +267,31 @@ final class DesktopStickyContentView: NSView {
     // MARK: - Public Updates
 
     func applySettings(
+        style: DesktopStickyStyle,
         size: DesktopStickySize,
         layerMode: DesktopStickyLayerMode,
         locked: Bool,
         opacityPercent: Int
     ) {
+        currentStyle = style
         currentSizeMode = size
         currentLayerMode = layerMode
         isPositionLocked = locked
         glassOpacityPercent = max(30, min(100, opacityPercent))
 
+        let isRings = size == .rings
         let isCompact = size == .compact
+        ringsContainer.isHidden = !isRings
+        cardStack.isHidden = isRings
         compactNextRow.isHidden = !isCompact
         dividerView.isHidden = isCompact
         sectionHeaderRow.isHidden = isCompact
         itemsStack.isHidden = isCompact
 
         updateHeaderIcons()
+        applySurfaceMode()
         applyAppearance()
+        updateHoverChromeVisibility(animated: false)
     }
 
     func apply(snapshot: DesktopStickySnapshot) {
@@ -204,32 +305,114 @@ final class DesktopStickyContentView: NSView {
             lunarLabel.isHidden = true
         }
 
+        let isLiquid = currentStyle == .liquidGlass
         let pomodoro = snapshot.pomodoro
-        let accent = accentColor(for: pomodoro)
+        let accent = accentColor(for: pomodoro, isLiquidGlass: isLiquid)
+
+        // Update 4-Ring Horizontal Strip (`.rings`)
+        let pomodoroSymbol: String = if pomodoro.isBreak {
+            "cup.and.saucer.fill"
+        } else if pomodoro.isRunning {
+            "pause.fill"
+        } else {
+            "play.fill"
+        }
+        let pomodoroRingProgress: Double = if pomodoro.isOverflowing {
+            1.0
+        } else if pomodoro.hasActiveActivity {
+            max(0.03, pomodoro.progress)
+        } else {
+            0
+        }
+        pomodoroRingGauge.configure(
+            progress: pomodoroRingProgress,
+            symbolName: pomodoroSymbol,
+            caption: pomodoro.formattedClockText,
+            accentColor: accent,
+            isLiquidGlass: isLiquid
+        )
+
+        let goalPercent = Int((snapshot.focusRingProgress * 100).rounded())
+        let focusCaption = snapshot.todayFocusSeconds >= 60 ? snapshot.todayFocusText : "\(goalPercent)%"
+        focusGoalRingGauge.configure(
+            progress: snapshot.focusRingProgress,
+            symbolName: "flame.fill",
+            caption: focusCaption,
+            accentColor: isLiquid ? .white.withAlphaComponent(0.94) : MarginTheme.pomodoroGreen,
+            isLiquidGlass: isLiquid
+        )
+
+        let tasksCaption = snapshot.totalTodayCount > 0
+            ? "\(snapshot.completedTodayCount)/\(snapshot.totalTodayCount)"
+            : "0%"
+        tasksRingGauge.configure(
+            progress: snapshot.taskCompletionProgress,
+            symbolName: snapshot.totalTodayCount > 0 && snapshot.completedTodayCount == snapshot.totalTodayCount
+                ? "checkmark.circle.fill"
+                : "checkmark",
+            caption: tasksCaption,
+            accentColor: isLiquid ? .white.withAlphaComponent(0.94) : .systemBlue,
+            isLiquidGlass: isLiquid
+        )
+
+        if let next = snapshot.activeOrNextItem {
+            let nextColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.94)
+                : (MarginTheme.color(fromHex: next.colorHex) ?? .systemOrange)
+            let nextProgress = next.isOngoing ? max(0.06, snapshot.activeItemProgress) : 0.0
+            nextEventRingGauge.configure(
+                progress: nextProgress,
+                symbolName: next.isOngoing ? "bolt.fill" : "calendar",
+                caption: next.shortStartText,
+                accentColor: nextColor,
+                isLiquidGlass: isLiquid
+            )
+            nextEventRingGauge.toolTip = "\(next.title) · \(next.timeText)"
+        } else {
+            nextEventRingGauge.configure(
+                progress: 0,
+                symbolName: "calendar",
+                caption: "—",
+                accentColor: isLiquid ? .white.withAlphaComponent(0.45) : .secondaryLabelColor,
+                isLiquidGlass: isLiquid
+            )
+            nextEventRingGauge.toolTip = Strings.DesktopSticky.emptyTimeline
+        }
+
+        // Update Compact / Medium card controls
         focusRingView.configure(
             progress: snapshot.focusRingProgress,
             centerText: snapshot.todayFocusText,
-            accentColor: accent
+            accentColor: accent,
+            isLiquidGlass: isLiquid
         )
 
         clockLabel.stringValue = pomodoro.formattedClockText
-        statusPill.setText(pomodoro.statusText, accentColor: (pomodoro.isRunning || pomodoro.isBreak || pomodoro.isOverflowing) ? accent : nil)
+        statusPill.setText(
+            pomodoro.statusText,
+            accentColor: (pomodoro.isRunning || pomodoro.isBreak || pomodoro.isOverflowing) ? accent : nil,
+            isLiquidGlass: isLiquid
+        )
 
         if let task = pomodoro.taskTitle, !task.isEmpty {
             focusTaskLabel.stringValue = task
-            focusTaskLabel.isHidden = false
         } else {
             focusTaskLabel.stringValue = pomodoro.phaseTitle
-            focusTaskLabel.isHidden = false
         }
         goalSubLabel.stringValue = snapshot.goalText
 
-        // Controls state
         let playSymbol = pomodoro.isRunning ? "pause.fill" : "play.fill"
         playPauseButton.setSymbol(playSymbol, pointSize: 11.5, weight: .bold)
         playPauseButton.toolTip = pomodoro.isRunning ? Strings.EdgeDock.Pomodoro.pause : Strings.EdgeDock.Pomodoro.start
-        playPauseButton.layer?.backgroundColor = accent.cgColor
-        playPauseButton.contentTintColor = .black.withAlphaComponent(0.85)
+        if isLiquid {
+            playPauseButton.layer?.backgroundColor = NSColor.white.withAlphaComponent(pomodoro.isRunning ? 0.30 : 0.22).cgColor
+            playPauseButton.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
+            playPauseButton.contentTintColor = .white
+        } else {
+            playPauseButton.layer?.backgroundColor = accent.cgColor
+            playPauseButton.layer?.borderColor = NSColor.clear.cgColor
+            playPauseButton.contentTintColor = .black.withAlphaComponent(0.85)
+        }
 
         let canStop = pomodoro.hasSession || pomodoro.isBreak
         stopButton.isEnabled = canStop
@@ -243,9 +426,10 @@ final class DesktopStickyContentView: NSView {
         breakButton.setSymbol(pomodoro.isBreak ? "forward.end" : "cup.and.saucer", pointSize: 10.5, weight: .medium)
         breakButton.toolTip = pomodoro.isBreak ? Strings.FocusEngine.skipBreak : Strings.FocusEngine.startBreak
 
-        // Compact next-up banner
         if let next = snapshot.activeOrNextItem {
-            compactNextDot.layer?.backgroundColor = (MarginTheme.color(fromHex: next.colorHex) ?? MarginTheme.pomodoroGreen).cgColor
+            compactNextDot.layer?.backgroundColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.9).cgColor
+                : (MarginTheme.color(fromHex: next.colorHex) ?? MarginTheme.pomodoroGreen).cgColor
             compactNextTitle.stringValue = next.isRoutine ? "↻ \(next.title)" : next.title
             compactNextTime.stringValue = next.timeText
             compactNextDot.isHidden = false
@@ -255,7 +439,6 @@ final class DesktopStickyContentView: NSView {
             compactNextTime.stringValue = ""
         }
 
-        // Medium timeline + tasks list
         progressCounterLabel.stringValue = snapshot.totalTodayCount > 0
             ? "\(snapshot.completedTodayCount)/\(snapshot.totalTodayCount)"
             : ""
@@ -267,32 +450,106 @@ final class DesktopStickyContentView: NSView {
 
     private func setupView() {
         wantsLayer = true
-        layer?.cornerRadius = 18
+        layer?.cornerRadius = 24
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        layer?.borderWidth = 1
+        layer?.borderWidth = 0
 
-        backdropView.material = .hudWindow
-        backdropView.blendingMode = .behindWindow
-        backdropView.state = .active
-        backdropView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(backdropView)
-        backdropView.edges(equalTo: self)
+        // Classic frosted backdrop (used in `.frosted` mode, and as macOS 15 fallback for `.liquidGlass`)
+        frostedBackdropView.material = .hudWindow
+        frostedBackdropView.blendingMode = .behindWindow
+        frostedBackdropView.state = .active
+        frostedBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(frostedBackdropView)
+        frostedBackdropView.edges(equalTo: self)
 
         tintOverlay.wantsLayer = true
         tintOverlay.translatesAutoresizingMaskIntoConstraints = false
         addSubview(tintOverlay)
         tintOverlay.edges(equalTo: self)
 
-        rootStack.alignment = .leading
-        rootStack.distribution = .fill
-        rootStack.spacing = 10
-        rootStack.edgeInsets = NSEdgeInsets(top: 13, left: 14, bottom: 13, right: 14)
-        rootStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rootStack)
-        rootStack.edges(equalTo: self)
+        // macOS 26+ native Clear Liquid Glass surface (exact Apple desktop widget material)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = 24
+            glass.tintColor = nil
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(glass)
+            glass.edges(equalTo: self)
+            nativeGlassHost = glass
+        }
+        #endif
 
-        // Header
-        dateLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        // Subtle diagonal luminous glass rim (used in `.frosted` and macOS 15 Liquid Glass fallback)
+        specularRimLayer.startPoint = CGPoint(x: 0, y: 0)
+        specularRimLayer.endPoint = CGPoint(x: 1, y: 1)
+        specularRimMask.fillColor = nil
+        specularRimMask.strokeColor = NSColor.white.cgColor
+        specularRimMask.lineWidth = 1.2
+        specularRimLayer.mask = specularRimMask
+        layer?.addSublayer(specularRimLayer)
+
+        contentHost.translatesAutoresizingMaskIntoConstraints = false
+        mountContentHost(inNativeGlass: nativeGlassHost != nil)
+
+        setupCardLayout()
+        setupRingsLayout()
+        updateHeaderIcons()
+    }
+
+    private func mountContentHost(inNativeGlass: Bool) {
+        contentHost.removeFromSuperview()
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = nativeGlassHost as? NSGlassEffectView {
+            if inNativeGlass {
+                glass.isHidden = false
+                glass.contentView = contentHost
+                return
+            } else {
+                glass.contentView = nil
+                glass.isHidden = true
+            }
+        }
+        #endif
+        addSubview(contentHost)
+        contentHost.edges(equalTo: self)
+    }
+
+    private func applySurfaceMode() {
+        let isLiquid = currentStyle == .liquidGlass
+        let cornerRadius: CGFloat = isLiquid ? 24 : 18
+        layer?.cornerRadius = cornerRadius
+
+        let useNativeGlass = isLiquid && nativeGlassHost != nil
+        mountContentHost(inNativeGlass: useNativeGlass)
+
+        frostedBackdropView.isHidden = useNativeGlass
+        tintOverlay.isHidden = useNativeGlass
+        // NSGlassEffectView renders its own physically accurate specular glass edge on macOS 26+.
+        specularRimLayer.isHidden = useNativeGlass
+
+        if !useNativeGlass {
+            if isLiquid {
+                frostedBackdropView.material = .underWindowBackground
+            } else {
+                frostedBackdropView.material = .hudWindow
+            }
+        }
+        needsLayout = true
+    }
+
+    private func setupCardLayout() {
+        cardStack.alignment = .leading
+        cardStack.distribution = .fill
+        cardStack.spacing = 10
+        cardStack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.addSubview(cardStack)
+        cardStack.edges(equalTo: contentHost)
+
+        dateLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         dateLabel.lineBreakMode = .byTruncatingTail
         lunarLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
         lunarLabel.lineBreakMode = .byTruncatingTail
@@ -302,18 +559,25 @@ final class DesktopStickyContentView: NSView {
             .with(alignment: .leading)
             .with(spacing: 1)
 
+        configureHeaderIcon(styleButton, targetAction: #selector(handleToggleStyle))
         configureHeaderIcon(layerButton, targetAction: #selector(handleToggleLayerMode))
-        configureHeaderIcon(sizeButton, targetAction: #selector(handleToggleSize))
+        configureHeaderIcon(sizeButton, targetAction: #selector(handleCycleSize))
         configureHeaderIcon(lockButton, targetAction: #selector(handleToggleLock))
         configureHeaderIcon(openButton, targetAction: #selector(handleOpenWorkspace))
         openButton.setSymbol("arrow.up.right.square", pointSize: 11, weight: .medium)
         openButton.toolTip = Strings.DesktopSticky.openWorkspace
 
-        let headerRow = NSStackView(views: [titleColumn, .spacer, layerButton, sizeButton, lockButton, openButton])
+        headerButtonsStack.alignment = .centerY
+        headerButtonsStack.spacing = 3
+        for btn in [styleButton, layerButton, sizeButton, lockButton, openButton] {
+            headerButtonsStack.addArrangedSubview(btn)
+        }
+
+        let headerRow = NSStackView(views: [titleColumn, .spacer, headerButtonsStack])
             .with(alignment: .centerY)
-            .with(spacing: 4)
-        rootStack.addArrangedSubview(headerRow)
-        headerRow.width(equalTo: rootStack, constant: -28)
+            .with(spacing: 6)
+        cardStack.addArrangedSubview(headerRow)
+        headerRow.width(equalTo: cardStack, constant: -32)
 
         // Focus ring + Pomodoro card
         focusRingView.size(equalTo: CGSize(width: 72, height: 72))
@@ -348,12 +612,12 @@ final class DesktopStickyContentView: NSView {
         let focusRow = NSStackView(views: [focusRingView, focusRight])
             .with(alignment: .centerY)
             .with(spacing: 12)
-        rootStack.addArrangedSubview(focusRow)
-        focusRow.width(equalTo: rootStack, constant: -28)
+        cardStack.addArrangedSubview(focusRow)
+        focusRow.width(equalTo: cardStack, constant: -32)
 
         // Compact next-up strip
         compactNextRow.wantsLayer = true
-        compactNextRow.layer?.cornerRadius = 9
+        compactNextRow.layer?.cornerRadius = 10
         compactNextDot.wantsLayer = true
         compactNextDot.layer?.cornerRadius = 3.5
         compactNextDot.size(equalTo: CGSize(width: 7, height: 7))
@@ -366,15 +630,15 @@ final class DesktopStickyContentView: NSView {
             .with(alignment: .centerY)
             .with(spacing: 6)
         compactNextRow.addSubview(compactInner)
-        compactInner.edges(equalTo: compactNextRow, margins: NSEdgeInsets(top: 6, left: 9, bottom: 6, right: 9))
-        rootStack.addArrangedSubview(compactNextRow)
-        compactNextRow.width(equalTo: rootStack, constant: -28)
+        compactInner.edges(equalTo: compactNextRow, margins: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
+        cardStack.addArrangedSubview(compactNextRow)
+        compactNextRow.width(equalTo: cardStack, constant: -32)
 
         // Medium timeline & tasks section
         dividerView.wantsLayer = true
         dividerView.height(equalTo: 1)
-        rootStack.addArrangedSubview(dividerView)
-        dividerView.width(equalTo: rootStack, constant: -28)
+        cardStack.addArrangedSubview(dividerView)
+        dividerView.width(equalTo: cardStack, constant: -32)
 
         sectionTitleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         progressCounterLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
@@ -382,17 +646,82 @@ final class DesktopStickyContentView: NSView {
         sectionHeaderRow.addArrangedSubview(sectionTitleLabel)
         sectionHeaderRow.addArrangedSubview(.spacer)
         sectionHeaderRow.addArrangedSubview(progressCounterLabel)
-        rootStack.addArrangedSubview(sectionHeaderRow)
-        sectionHeaderRow.width(equalTo: rootStack, constant: -28)
+        cardStack.addArrangedSubview(sectionHeaderRow)
+        sectionHeaderRow.width(equalTo: cardStack, constant: -32)
 
         itemsStack.alignment = .leading
-        itemsStack.spacing = 5
+        itemsStack.spacing = 6
         emptyLabel.font = .systemFont(ofSize: 11.5)
         emptyLabel.alignment = .center
-        rootStack.addArrangedSubview(itemsStack)
-        itemsStack.width(equalTo: rootStack, constant: -28)
+        cardStack.addArrangedSubview(itemsStack)
+        itemsStack.width(equalTo: cardStack, constant: -32)
+    }
 
-        updateHeaderIcons()
+    private func setupRingsLayout() {
+        ringsContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.addSubview(ringsContainer)
+        ringsContainer.edges(equalTo: contentHost)
+
+        pomodoroRingGauge.onClick = { [weak self] in self?.onTogglePomodoro?() }
+        pomodoroRingGauge.toolTip = Strings.EdgeDock.Pomodoro.title
+
+        focusGoalRingGauge.onClick = { [weak self] in self?.onOpenRetroactiveLog?() }
+        focusGoalRingGauge.toolTip = Strings.FocusEngine.retroactiveLogTitle
+
+        tasksRingGauge.onClick = { [weak self] in self?.onOpenWorkspace?() }
+        tasksRingGauge.toolTip = Strings.DesktopSticky.todayTimeline
+
+        nextEventRingGauge.onClick = { [weak self] in self?.onOpenWorkspace?() }
+
+        ringsRow.alignment = .centerY
+        ringsRow.distribution = .fillEqually
+        ringsRow.spacing = 12
+        for gauge in [pomodoroRingGauge, focusGoalRingGauge, tasksRingGauge, nextEventRingGauge] {
+            ringsRow.addArrangedSubview(gauge)
+        }
+        ringsRow.translatesAutoresizingMaskIntoConstraints = false
+        ringsContainer.addSubview(ringsRow)
+        NSLayoutConstraint.activate([
+            ringsRow.leadingAnchor.constraint(equalTo: ringsContainer.leadingAnchor, constant: 18),
+            ringsRow.trailingAnchor.constraint(equalTo: ringsContainer.trailingAnchor, constant: -18),
+            ringsRow.centerYAnchor.constraint(equalTo: ringsContainer.centerYAnchor, constant: 4)
+        ])
+
+        // Subtle hover-only top-right toolbar in `.rings` mode so resting view stays ultra-clean
+        configureHeaderIcon(ringsStyleButton, targetAction: #selector(handleToggleStyle))
+        configureHeaderIcon(ringsSizeButton, targetAction: #selector(handleCycleSize))
+        configureHeaderIcon(ringsLockButton, targetAction: #selector(handleToggleLock))
+        configureHeaderIcon(ringsOpenButton, targetAction: #selector(handleOpenWorkspace))
+        ringsOpenButton.setSymbol("arrow.up.right.square", pointSize: 10.5, weight: .medium)
+        ringsOpenButton.toolTip = Strings.DesktopSticky.openWorkspace
+
+        ringsHoverToolbar.alignment = .centerY
+        ringsHoverToolbar.spacing = 2
+        for btn in [ringsStyleButton, ringsSizeButton, ringsLockButton, ringsOpenButton] {
+            ringsHoverToolbar.addArrangedSubview(btn)
+        }
+        ringsHoverToolbar.translatesAutoresizingMaskIntoConstraints = false
+        ringsContainer.addSubview(ringsHoverToolbar)
+        NSLayoutConstraint.activate([
+            ringsHoverToolbar.topAnchor.constraint(equalTo: ringsContainer.topAnchor, constant: 8),
+            ringsHoverToolbar.trailingAnchor.constraint(equalTo: ringsContainer.trailingAnchor, constant: -12)
+        ])
+    }
+
+    private func updateHoverChromeVisibility(animated: Bool) {
+        let ringsAlpha: CGFloat = isPointerHovered ? 0.95 : 0.0
+        let cardHeaderAlpha: CGFloat = (currentStyle == .liquidGlass && !isPointerHovered) ? 0.42 : 0.95
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ringsHoverToolbar.animator().alphaValue = ringsAlpha
+                headerButtonsStack.animator().alphaValue = cardHeaderAlpha
+            }
+        } else {
+            ringsHoverToolbar.alphaValue = ringsAlpha
+            headerButtonsStack.alphaValue = cardHeaderAlpha
+        }
     }
 
     private func configureHeaderIcon(_ button: DesktopStickyIconButton, targetAction: Selector) {
@@ -406,25 +735,47 @@ final class DesktopStickyContentView: NSView {
     private func configureActionButton(_ button: DesktopStickyIconButton, size: CGSize, cornerRadius: CGFloat, action: Selector) {
         button.wantsLayer = true
         button.layer?.cornerRadius = cornerRadius
-        button.layer?.borderWidth = 0.5
+        button.layer?.borderWidth = 0.6
         button.size(equalTo: size)
         button.target = self
         button.action = action
     }
 
     private func updateHeaderIcons() {
+        let styleSymbol = currentStyle == .liquidGlass ? "sparkles" : "square.fill"
+        let styleTip = currentStyle == .liquidGlass
+            ? Strings.DesktopSticky.switchToFrosted
+            : Strings.DesktopSticky.switchToLiquidGlass
+        styleButton.setSymbol(styleSymbol, pointSize: 10.5, weight: .medium)
+        styleButton.toolTip = styleTip
+        ringsStyleButton.setSymbol(styleSymbol, pointSize: 10.5, weight: .medium)
+        ringsStyleButton.toolTip = styleTip
+
         layerButton.setSymbol(currentLayerMode == .floating ? "pin.fill" : "macwindow.on.rectangle", pointSize: 10.5, weight: .medium)
-        layerButton.toolTip = currentLayerMode == .desktop ? Strings.DesktopSticky.switchToFloating : Strings.DesktopSticky.switchToDesktop
+        layerButton.toolTip = currentLayerMode == .desktop
+            ? Strings.DesktopSticky.switchToFloating
+            : Strings.DesktopSticky.switchToDesktop
 
-        sizeButton.setSymbol(currentSizeMode == .medium ? "rectangle.compress.vertical" : "rectangle.expand.vertical", pointSize: 10.5, weight: .medium)
-        sizeButton.toolTip = currentSizeMode == .medium ? Strings.DesktopSticky.switchToCompact : Strings.DesktopSticky.switchToMedium
+        let sizeSymbol: String = switch currentSizeMode {
+        case .rings: "circle.grid.2x2"
+        case .compact: "rectangle.expand.vertical"
+        case .medium: "rectangle.compress.vertical"
+        }
+        sizeButton.setSymbol(sizeSymbol, pointSize: 10.5, weight: .medium)
+        sizeButton.toolTip = Strings.DesktopSticky.settingsSize
+        ringsSizeButton.setSymbol(sizeSymbol, pointSize: 10.5, weight: .medium)
+        ringsSizeButton.toolTip = Strings.DesktopSticky.settingsSize
 
-        lockButton.setSymbol(isPositionLocked ? "lock.fill" : "lock.open", pointSize: 10.5, weight: .medium)
+        let lockSymbol = isPositionLocked ? "lock.fill" : "lock.open"
+        lockButton.setSymbol(lockSymbol, pointSize: 10.5, weight: .medium)
         lockButton.toolTip = Strings.DesktopSticky.lockPosition
+        ringsLockButton.setSymbol(lockSymbol, pointSize: 10.5, weight: .medium)
+        ringsLockButton.toolTip = Strings.DesktopSticky.lockPosition
     }
 
     private func rebuildItemsIfNeeded(_ snapshot: DesktopStickySnapshot) {
         let isDark = MarginTheme.isDark(effectiveAppearance)
+        let isLiquid = currentStyle == .liquidGlass
         let maxTimeline = 4
         let shownTimeline = Array(snapshot.timelineRows.prefix(maxTimeline))
         let remainingSlots = max(0, 5 - shownTimeline.count)
@@ -432,7 +783,7 @@ final class DesktopStickyContentView: NSView {
 
         let keys = shownTimeline.map { "\($0.id)|\($0.title)|\($0.timeText)|\($0.isCompleted)|\($0.isOngoing)|\($0.isPast)" }
             + shownTasks.map { "t:\($0.id.uuidString)|\($0.title)|\($0.isCompleted)" }
-            + ["dark:\(isDark)"]
+            + ["dark:\(isDark)", "liquid:\(isLiquid)"]
         guard keys != lastRenderedItemKeys else { return }
         lastRenderedItemKeys = keys
 
@@ -442,48 +793,57 @@ final class DesktopStickyContentView: NSView {
         }
 
         if shownTimeline.isEmpty && shownTasks.isEmpty {
-            emptyLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
+            emptyLabel.textColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.68)
+                : MarginTheme.secondaryText(isDark: isDark)
             itemsStack.addArrangedSubview(emptyLabel)
             emptyLabel.width(equalTo: itemsStack)
             return
         }
 
         for row in shownTimeline {
-            let itemView = makeTimelineRowView(row, isDark: isDark)
+            let itemView = makeTimelineRowView(row, isDark: isDark, isLiquid: isLiquid)
             itemsStack.addArrangedSubview(itemView)
             itemView.width(equalTo: itemsStack)
         }
         for task in shownTasks {
-            let itemView = makeTaskRowView(task, isDark: isDark)
+            let itemView = makeTaskRowView(task, isDark: isDark, isLiquid: isLiquid)
             itemsStack.addArrangedSubview(itemView)
             itemView.width(equalTo: itemsStack)
         }
     }
 
-    private func makeTimelineRowView(_ row: DesktopStickyTimelineRow, isDark: Bool) -> NSView {
+    private func makeTimelineRowView(_ row: DesktopStickyTimelineRow, isDark: Bool, isLiquid: Bool) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        let accent = MarginTheme.color(fromHex: row.colorHex) ?? MarginTheme.pomodoroGreen
-        container.layer?.backgroundColor = row.isOngoing
-            ? accent.withAlphaComponent(isDark ? 0.20 : 0.14).cgColor
-            : MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.08 : 0.05).cgColor
+        container.layer?.cornerRadius = 10
+        let semanticAccent = MarginTheme.color(fromHex: row.colorHex) ?? MarginTheme.pomodoroGreen
+
+        if isLiquid {
+            container.layer?.backgroundColor = NSColor.white.withAlphaComponent(row.isOngoing ? 0.22 : 0.11).cgColor
+            container.layer?.borderWidth = 0.5
+            container.layer?.borderColor = NSColor.white.withAlphaComponent(row.isOngoing ? 0.34 : 0.16).cgColor
+        } else {
+            container.layer?.backgroundColor = row.isOngoing
+                ? semanticAccent.withAlphaComponent(isDark ? 0.20 : 0.14).cgColor
+                : MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.08 : 0.05).cgColor
+        }
 
         let leadingControl: NSView
         if case .timeBlock(let blockId, _, let isCompleted) = row.kind {
-            let btn = DesktopStickyCheckButton(
+            leadingControl = DesktopStickyCheckButton(
                 checked: isCompleted,
-                tint: accent,
+                tint: isLiquid ? .white.withAlphaComponent(0.9) : semanticAccent,
+                checkedTint: isLiquid ? .white : MarginTheme.pomodoroGreen,
                 onToggle: { [weak self] in
                     self?.onToggleTimeBlock?(blockId, !isCompleted)
                 }
             )
-            leadingControl = btn
         } else {
             let dot = NSView()
             dot.wantsLayer = true
             dot.layer?.cornerRadius = 3.5
-            dot.layer?.backgroundColor = accent.cgColor
+            dot.layer?.backgroundColor = (isLiquid ? NSColor.white.withAlphaComponent(0.9) : semanticAccent).cgColor
             dot.size(equalTo: CGSize(width: 7, height: 7))
             leadingControl = dot
         }
@@ -493,13 +853,25 @@ final class DesktopStickyContentView: NSView {
         titleLabel.font = .systemFont(ofSize: 11.5, weight: row.isOngoing ? .semibold : .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
-        titleLabel.textColor = row.isCompleted
-            ? MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.6)
-            : MarginTheme.primaryText(isDark: isDark)
+        if isLiquid {
+            titleLabel.textColor = row.isCompleted
+                ? NSColor.white.withAlphaComponent(0.48)
+                : NSColor.white.withAlphaComponent(0.95)
+            Self.applyLegibilityShadow(to: titleLabel, enabled: true)
+        } else {
+            titleLabel.textColor = row.isCompleted
+                ? MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.6)
+                : MarginTheme.primaryText(isDark: isDark)
+        }
 
         let timeLabel = NSTextField(labelWithString: row.timeText)
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: row.isOngoing ? .semibold : .regular)
-        timeLabel.textColor = row.isOngoing ? accent : MarginTheme.secondaryText(isDark: isDark)
+        if isLiquid {
+            timeLabel.textColor = NSColor.white.withAlphaComponent(row.isOngoing ? 0.92 : 0.70)
+            Self.applyLegibilityShadow(to: timeLabel, enabled: true)
+        } else {
+            timeLabel.textColor = row.isOngoing ? semanticAccent : MarginTheme.secondaryText(isDark: isDark)
+        }
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -507,20 +879,27 @@ final class DesktopStickyContentView: NSView {
             .with(alignment: .centerY)
             .with(spacing: 7)
         container.addSubview(stack)
-        stack.edges(equalTo: container, margins: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8))
+        stack.edges(equalTo: container, margins: NSEdgeInsets(top: 6, left: 9, bottom: 6, right: 9))
         return container
     }
 
-    private func makeTaskRowView(_ task: DesktopStickyTaskRow, isDark: Bool) -> NSView {
+    private func makeTaskRowView(_ task: DesktopStickyTaskRow, isDark: Bool, isLiquid: Bool) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        container.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.06 : 0.04).cgColor
+        container.layer?.cornerRadius = 10
+        if isLiquid {
+            container.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+            container.layer?.borderWidth = 0.5
+            container.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
+        } else {
+            container.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.06 : 0.04).cgColor
+        }
 
-        let accent = MarginTheme.color(fromHex: task.colorHex) ?? .secondaryLabelColor
+        let semanticAccent = MarginTheme.color(fromHex: task.colorHex) ?? .secondaryLabelColor
         let checkBtn = DesktopStickyCheckButton(
             checked: task.isCompleted,
-            tint: accent,
+            tint: isLiquid ? .white.withAlphaComponent(0.88) : semanticAccent,
+            checkedTint: isLiquid ? .white : MarginTheme.pomodoroGreen,
             onToggle: { [weak self] in
                 self?.onToggleTask?(task.id, !task.isCompleted)
             }
@@ -531,34 +910,74 @@ final class DesktopStickyContentView: NSView {
         titleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
-        titleLabel.textColor = task.isCompleted
-            ? MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.6)
-            : MarginTheme.primaryText(isDark: isDark)
+        if isLiquid {
+            titleLabel.textColor = task.isCompleted
+                ? NSColor.white.withAlphaComponent(0.48)
+                : NSColor.white.withAlphaComponent(0.94)
+            Self.applyLegibilityShadow(to: titleLabel, enabled: true)
+        } else {
+            titleLabel.textColor = task.isCompleted
+                ? MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.6)
+                : MarginTheme.primaryText(isDark: isDark)
+        }
 
         let stack = NSStackView(views: [checkBtn, titleLabel, .spacer])
             .with(alignment: .centerY)
             .with(spacing: 7)
         container.addSubview(stack)
-        stack.edges(equalTo: container, margins: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8))
+        stack.edges(equalTo: container, margins: NSEdgeInsets(top: 6, left: 9, bottom: 6, right: 9))
         return container
     }
 
-    private func accentColor(for pomodoro: PomodoroSnapshot) -> NSColor {
+    private func accentColor(for pomodoro: PomodoroSnapshot, isLiquidGlass: Bool) -> NSColor {
+        if isLiquidGlass {
+            return NSColor.white.withAlphaComponent(0.95)
+        }
         if pomodoro.isBreak { return .systemTeal }
         if pomodoro.isOverflowing { return .systemOrange }
         return MarginTheme.pomodoroGreen
     }
 
+    private static func applyLegibilityShadow(to view: NSView, enabled: Bool) {
+        view.wantsLayer = true
+        if enabled {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+            view.shadow = shadow
+        } else {
+            view.shadow = nil
+        }
+    }
+
     private func applyAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let isDark = MarginTheme.isDark(effectiveAppearance)
+            let isLiquid = currentStyle == .liquidGlass
             let alpha = CGFloat(glassOpacityPercent) / 100.0
-            let surfaceBase = isDark ? NSColor(white: 0.11, alpha: alpha * 0.72) : NSColor(white: 0.98, alpha: alpha * 0.78)
-            tintOverlay.layer?.backgroundColor = surfaceBase.cgColor
-            layer?.borderColor = (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor
 
-            let primary = MarginTheme.primaryText(isDark: isDark)
-            let secondary = MarginTheme.secondaryText(isDark: isDark)
+            if isLiquid {
+                // Fallback surface tint (macOS 15 only; hidden when NSGlassEffectView is active)
+                tintOverlay.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06 * alpha).cgColor
+                specularRimLayer.colors = [
+                    NSColor.white.withAlphaComponent(0.58).cgColor,
+                    NSColor.white.withAlphaComponent(0.18).cgColor,
+                    NSColor.white.withAlphaComponent(0.36).cgColor
+                ]
+            } else {
+                let surfaceBase = isDark
+                    ? NSColor(white: 0.11, alpha: alpha * 0.72)
+                    : NSColor(white: 0.98, alpha: alpha * 0.78)
+                tintOverlay.layer?.backgroundColor = surfaceBase.cgColor
+                specularRimLayer.colors = [
+                    (isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.10)).cgColor,
+                    (isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.08)).cgColor
+                ]
+            }
+
+            let primary = isLiquid ? NSColor.white.withAlphaComponent(0.95) : MarginTheme.primaryText(isDark: isDark)
+            let secondary = isLiquid ? NSColor.white.withAlphaComponent(0.72) : MarginTheme.secondaryText(isDark: isDark)
             dateLabel.textColor = primary
             lunarLabel.textColor = secondary
             clockLabel.textColor = primary
@@ -569,15 +988,31 @@ final class DesktopStickyContentView: NSView {
             compactNextTitle.textColor = primary
             compactNextTime.textColor = secondary
 
-            let subtleBg = MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.10 : 0.06).cgColor
-            let subtleBorder = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)).cgColor
+            for lbl in [dateLabel, lunarLabel, clockLabel, focusTaskLabel, goalSubLabel,
+                        sectionTitleLabel, progressCounterLabel, compactNextTitle, compactNextTime] {
+                Self.applyLegibilityShadow(to: lbl, enabled: isLiquid)
+            }
 
-            for btn in [layerButton, sizeButton, lockButton, openButton] {
-                btn.contentTintColor = secondary
+            let subtleBg: CGColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.14).cgColor
+                : MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.10 : 0.06).cgColor
+            let subtleBorder: CGColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.24).cgColor
+                : (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)).cgColor
+
+            for btn in [styleButton, layerButton, sizeButton, lockButton, openButton,
+                        ringsStyleButton, ringsSizeButton, ringsLockButton, ringsOpenButton] {
+                btn.contentTintColor = isLiquid ? NSColor.white.withAlphaComponent(0.85) : secondary
                 btn.layer?.backgroundColor = .clear
             }
-            if isPositionLocked { lockButton.contentTintColor = MarginTheme.pomodoroGreen }
-            if currentLayerMode == .floating { layerButton.contentTintColor = .systemOrange }
+            if isPositionLocked {
+                let tint = isLiquid ? NSColor.white : MarginTheme.pomodoroGreen
+                lockButton.contentTintColor = tint
+                ringsLockButton.contentTintColor = tint
+            }
+            if currentLayerMode == .floating {
+                layerButton.contentTintColor = isLiquid ? NSColor.white : .systemOrange
+            }
 
             for btn in [stopButton, breakButton, logButton] {
                 btn.contentTintColor = primary
@@ -586,9 +1021,16 @@ final class DesktopStickyContentView: NSView {
             }
 
             compactNextRow.layer?.backgroundColor = subtleBg
-            dividerView.layer?.backgroundColor = subtleBorder
+            compactNextRow.layer?.borderWidth = isLiquid ? 0.5 : 0
+            compactNextRow.layer?.borderColor = subtleBorder
+            dividerView.layer?.backgroundColor = isLiquid
+                ? NSColor.white.withAlphaComponent(0.18).cgColor
+                : subtleBorder
 
-            focusRingView.applyAppearance(isDark: isDark)
+            focusRingView.applyAppearance(isDark: isDark, isLiquidGlass: isLiquid)
+            for gauge in [pomodoroRingGauge, focusGoalRingGauge, tasksRingGauge, nextEventRingGauge] {
+                gauge.applyAppearance(isDark: isDark, isLiquidGlass: isLiquid)
+            }
             if let snapshot = currentSnapshot {
                 apply(snapshot: snapshot)
             }
@@ -601,7 +1043,13 @@ final class DesktopStickyContentView: NSView {
     @objc private func handleStopPomodoro() { onFinishOrSkipPomodoro?() }
     @objc private func handleBreak() { onStartOrSkipBreak?() }
     @objc private func handleOpenLog() { onOpenRetroactiveLog?() }
-    @objc private func handleToggleSize() { onToggleSize?() }
+    @objc private func handleToggleStyle() { onToggleStyle?() }
+    @objc private func handleCycleSize() { onCycleSize?() }
+    @objc private func handlePickSize(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let size = DesktopStickySize(rawValue: raw) else { return }
+        onSelectSize?(size)
+    }
     @objc private func handleToggleLayerMode() { onToggleLayerMode?() }
     @objc private func handleToggleLock() { onToggleLock?() }
     @objc private func handleOpenWorkspace() { onOpenWorkspace?() }
@@ -610,6 +1058,145 @@ final class DesktopStickyContentView: NSView {
 }
 
 // MARK: - Subcomponents
+
+private final class DesktopStickyFlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Large circular gauge matching Apple's macOS 26 Clear Batteries widget:
+/// 62pt thick rounded ring + centered SF Symbol + monospaced caption below.
+private final class DesktopRingGaugeView: NSView {
+
+    var onClick: (() -> Void)?
+
+    private let ringContainer = NSView()
+    private let trackLayer = CAShapeLayer()
+    private let progressLayer = CAShapeLayer()
+    private let iconView = NSImageView()
+    private let captionLabel = NSTextField(labelWithString: "")
+
+    private var currentProgress: Double = 0
+    private var currentAccent: NSColor = .white
+    private var isLiquidGlass = true
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        ringContainer.wantsLayer = true
+        ringContainer.size(equalTo: CGSize(width: 62, height: 62))
+
+        trackLayer.fillColor = nil
+        trackLayer.lineWidth = 6.0
+        trackLayer.lineCap = .round
+
+        progressLayer.fillColor = nil
+        progressLayer.lineWidth = 6.0
+        progressLayer.lineCap = .round
+        progressLayer.strokeEnd = 0
+
+        ringContainer.layer?.addSublayer(trackLayer)
+        ringContainer.layer?.addSublayer(progressLayer)
+
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        ringContainer.addSubview(iconView)
+        iconView.center(in: ringContainer)
+        iconView.size(equalTo: CGSize(width: 24, height: 24))
+
+        captionLabel.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+        captionLabel.alignment = .center
+        captionLabel.lineBreakMode = .byTruncatingTail
+        captionLabel.maximumNumberOfLines = 1
+
+        let stack = NSStackView(views: [ringContainer, captionLabel])
+            .with(orientation: .vertical)
+            .with(alignment: .centerX)
+            .with(spacing: 8)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        stack.edges(equalTo: self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let b = ringContainer.bounds
+        let radius = max(1, (min(b.width, b.height) - 7) / 2)
+        let center = CGPoint(x: b.midX, y: b.midY)
+        let path = CGMutablePath()
+        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
+        trackLayer.frame = b
+        trackLayer.path = path
+        progressLayer.frame = b
+        progressLayer.path = path
+    }
+
+    override func resetCursorRects() {
+        if onClick != nil {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if onClick != nil {
+            onClick?()
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    func configure(
+        progress: Double,
+        symbolName: String,
+        caption: String,
+        accentColor: NSColor,
+        isLiquidGlass: Bool
+    ) {
+        self.currentProgress = min(1, max(0, progress))
+        self.currentAccent = accentColor
+        self.isLiquidGlass = isLiquidGlass
+
+        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
+            .withSymbolConfiguration(.init(pointSize: 18, weight: .medium))
+        iconView.contentTintColor = isLiquidGlass
+            ? NSColor.white.withAlphaComponent(0.92)
+            : accentColor
+        captionLabel.stringValue = caption
+
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.25)
+        progressLayer.strokeColor = accentColor.cgColor
+        progressLayer.strokeEnd = CGFloat(currentProgress)
+        CATransaction.commit()
+    }
+
+    func applyAppearance(isDark: Bool, isLiquidGlass: Bool) {
+        self.isLiquidGlass = isLiquidGlass
+        if isLiquidGlass {
+            trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
+            progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
+            iconView.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+            captionLabel.textColor = NSColor.white.withAlphaComponent(0.84)
+
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+            captionLabel.shadow = shadow
+            iconView.shadow = shadow
+        } else {
+            trackLayer.strokeColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)).cgColor
+            progressLayer.strokeColor = currentAccent.cgColor
+            iconView.contentTintColor = currentAccent
+            captionLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+            captionLabel.shadow = nil
+            iconView.shadow = nil
+        }
+    }
+}
 
 private final class DesktopFocusRingView: NSView {
     private let trackLayer = CAShapeLayer()
@@ -657,21 +1244,33 @@ private final class DesktopFocusRingView: NSView {
         progressLayer.path = path
     }
 
-    func configure(progress: Double, centerText: String, accentColor: NSColor) {
+    func configure(progress: Double, centerText: String, accentColor: NSColor, isLiquidGlass: Bool) {
         currentProgress = min(1, max(0, progress))
         currentAccent = accentColor
         centerLabel.stringValue = centerText
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
-        progressLayer.strokeColor = accentColor.cgColor
+        progressLayer.strokeColor = (isLiquidGlass ? NSColor.white.withAlphaComponent(0.95) : accentColor).cgColor
         progressLayer.strokeEnd = CGFloat(currentProgress)
         CATransaction.commit()
     }
 
-    func applyAppearance(isDark: Bool) {
-        trackLayer.strokeColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)).cgColor
-        progressLayer.strokeColor = currentAccent.cgColor
-        centerLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+    func applyAppearance(isDark: Bool, isLiquidGlass: Bool) {
+        if isLiquidGlass {
+            trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
+            progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
+            centerLabel.textColor = NSColor.white.withAlphaComponent(0.95)
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.30)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+            centerLabel.shadow = shadow
+        } else {
+            trackLayer.strokeColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)).cgColor
+            progressLayer.strokeColor = currentAccent.cgColor
+            centerLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+            centerLabel.shadow = nil
+        }
     }
 }
 
@@ -681,19 +1280,27 @@ private final class DesktopStickyPillView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 7
         label.font = .systemFont(ofSize: 9.5, weight: .semibold)
         label.alignment = .center
         label.setContentHuggingPriority(.required, for: .horizontal)
         addSubview(label)
-        label.edges(equalTo: self, margins: NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6))
+        label.edges(equalTo: self, margins: NSEdgeInsets(top: 2, left: 7, bottom: 2, right: 7))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func setText(_ text: String, accentColor: NSColor?) {
+    func setText(_ text: String, accentColor: NSColor?, isLiquidGlass: Bool) {
         label.stringValue = text
+        if isLiquidGlass {
+            label.textColor = NSColor.white.withAlphaComponent(accentColor != nil ? 0.96 : 0.78)
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(accentColor != nil ? 0.22 : 0.13).cgColor
+            layer?.borderWidth = 0.5
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.26).cgColor
+            return
+        }
+        layer?.borderWidth = 0
         let isDark = MarginTheme.isDark(effectiveAppearance)
         if let accentColor {
             label.textColor = accentColor
@@ -725,7 +1332,7 @@ private final class DesktopStickyIconButton: CursorButton {
 private final class DesktopStickyCheckButton: CursorButton {
     private let onToggle: () -> Void
 
-    init(checked: Bool, tint: NSColor, onToggle: @escaping () -> Void) {
+    init(checked: Bool, tint: NSColor, checkedTint: NSColor = MarginTheme.pomodoroGreen, onToggle: @escaping () -> Void) {
         self.onToggle = onToggle
         super.init(cursor: .pointingHand)
         isBordered = false
@@ -735,7 +1342,7 @@ private final class DesktopStickyCheckButton: CursorButton {
         let symbol = checked ? "checkmark.circle.fill" : "circle"
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: Strings.workspaceCompleteAccessibility)?
             .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
-        contentTintColor = checked ? MarginTheme.pomodoroGreen : tint
+        contentTintColor = checked ? checkedTint : tint
         target = self
         action = #selector(handleClick)
     }

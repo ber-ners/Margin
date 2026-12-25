@@ -3,11 +3,27 @@
 //  Calendr
 //
 //  State models and placement geometry for Margin's native Desktop Sticky card.
-//  Uses 100% public AppKit APIs and zero signing/App Group dependencies.
+//  Uses 100% public AppKit APIs (including NSGlassEffectView on macOS 26+) and
+//  zero signing/App Group dependencies.
 //
 
 import AppKit
 import Foundation
+
+enum DesktopStickyStyle: String, CaseIterable, Equatable, Sendable {
+    /// Crystal-clear macOS 26 Liquid Glass with luminous monochrome foreground,
+    /// matching Apple's clear desktop widgets.
+    case liquidGlass
+    /// Classic Margin frosted dark/light card with semantic color accents.
+    case frosted
+
+    var localizedTitle: String {
+        switch self {
+        case .liquidGlass: return Strings.DesktopSticky.styleLiquidGlass
+        case .frosted: return Strings.DesktopSticky.styleFrosted
+        }
+    }
+}
 
 enum DesktopStickyLayerMode: String, CaseIterable, Equatable, Sendable {
     /// Sits right above desktop icons and beneath all regular app windows.
@@ -42,20 +58,34 @@ enum DesktopStickyLayerMode: String, CaseIterable, Equatable, Sendable {
 }
 
 enum DesktopStickySize: String, CaseIterable, Equatable, Sendable {
+    /// Horizontal 4-ring capsule matching Apple's desktop Batteries widget.
+    case rings
+    /// Compact card with Focus Ring, Pomodoro controls, and Next Up strip.
     case compact
+    /// Medium card with Focus Ring, Pomodoro controls, and Today's timeline & tasks.
     case medium
 
     var localizedTitle: String {
         switch self {
+        case .rings: return Strings.DesktopSticky.sizeRings
         case .compact: return Strings.DesktopSticky.sizeCompact
         case .medium: return Strings.DesktopSticky.sizeMedium
         }
     }
 
+    var nextSize: DesktopStickySize {
+        switch self {
+        case .rings: return .compact
+        case .compact: return .medium
+        case .medium: return .rings
+        }
+    }
+
     var frameSize: CGSize {
         switch self {
-        case .compact: return CGSize(width: 280, height: 204)
-        case .medium: return CGSize(width: 312, height: 392)
+        case .rings: return CGSize(width: 338, height: 156)
+        case .compact: return CGSize(width: 284, height: 204)
+        case .medium: return CGSize(width: 312, height: 372)
         }
     }
 }
@@ -70,6 +100,7 @@ struct DesktopStickyTimelineRow: Equatable, Identifiable {
     let kind: Kind
     let title: String
     let timeText: String
+    let shortStartText: String
     let colorHex: String
     let isOngoing: Bool
     let isPast: Bool
@@ -109,11 +140,17 @@ struct DesktopStickySnapshot: Equatable {
     let taskRows: [DesktopStickyTaskRow]
     let completedTodayCount: Int
     let totalTodayCount: Int
+    let activeItemProgress: Double
 
     var activeOrNextItem: DesktopStickyTimelineRow? {
         timelineRows.first(where: { $0.isOngoing && !$0.isCompleted })
             ?? timelineRows.first(where: { !$0.isPast && !$0.isCompleted })
             ?? timelineRows.first(where: { !$0.isCompleted })
+    }
+
+    var taskCompletionProgress: Double {
+        guard totalTodayCount > 0 else { return 0 }
+        return min(1, max(0, Double(completedTodayCount) / Double(totalTodayCount)))
     }
 }
 

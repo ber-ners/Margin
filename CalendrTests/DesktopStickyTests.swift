@@ -35,6 +35,15 @@ struct DesktopStickyTests {
         #expect(farOffscreen.y == screen.minY + 8)
     }
 
+    @Test func stylesAndSizes_supportClearLiquidGlassAndHorizontalRings() {
+        #expect(DesktopStickyStyle.allCases == [.liquidGlass, .frosted])
+        #expect(DesktopStickySize.allCases == [.rings, .compact, .medium])
+        #expect(DesktopStickySize.rings.nextSize == .compact)
+        #expect(DesktopStickySize.compact.nextSize == .medium)
+        #expect(DesktopStickySize.medium.nextSize == .rings)
+        #expect(DesktopStickySize.rings.frameSize.width > DesktopStickySize.rings.frameSize.height)
+    }
+
     @Test func layerModes_useDesktopWallpaperLevelBelowRegularWindows() {
         let desktopLevel = DesktopStickyLayerMode.desktop.windowLevel
         let normalLevel = NSWindow.Level.normal

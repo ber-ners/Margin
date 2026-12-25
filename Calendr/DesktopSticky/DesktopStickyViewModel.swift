@@ -108,7 +108,8 @@ final class DesktopStickyViewModel {
                     timelineRows: base.timelineRows,
                     taskRows: base.taskRows,
                     completedTodayCount: base.completedTodayCount,
-                    totalTodayCount: base.totalTodayCount
+                    totalTodayCount: base.totalTodayCount,
+                    activeItemProgress: base.activeItemProgress
                 )
             }
             .distinctUntilChanged()
@@ -195,6 +196,7 @@ final class DesktopStickyViewModel {
         let taskRows: [DesktopStickyTaskRow]
         let completedTodayCount: Int
         let totalTodayCount: Int
+        let activeItemProgress: Double
     }
 
     private static func buildBase(
@@ -237,11 +239,13 @@ final class DesktopStickyViewModel {
         let blockRows: [DesktopStickyTimelineRow] = todayBlocks.map { block in
             let isOngoing = block.startDate <= now && block.endDate > now
             let isPast = block.endDate <= now
+            let startShort = timeFormatter.string(from: block.startDate)
             return DesktopStickyTimelineRow(
                 id: "tb:\(block.id.uuidString)",
                 kind: .timeBlock(id: block.id, taskId: block.taskId, isCompleted: block.isCompleted),
                 title: block.title,
-                timeText: "\(timeFormatter.string(from: block.startDate))–\(timeFormatter.string(from: block.endDate))",
+                timeText: "\(startShort)–\(timeFormatter.string(from: block.endDate))",
+                shortStartText: startShort,
                 colorHex: colorMap[block.listId] ?? "#4A90E2",
                 isOngoing: isOngoing,
                 isPast: isPast,
@@ -256,14 +260,16 @@ final class DesktopStickyViewModel {
         let eventRows: [DesktopStickyTimelineRow] = todayEvents.map { event in
             let isOngoing = !event.isAllDay && event.startDate <= now && event.endDate > now
             let isPast = !event.isAllDay && event.endDate <= now
+            let startShort = event.isAllDay ? Strings.Event.allDay : timeFormatter.string(from: event.startDate)
             let timeText = event.isAllDay
                 ? Strings.Event.allDay
-                : "\(timeFormatter.string(from: event.startDate))–\(timeFormatter.string(from: event.endDate))"
+                : "\(startShort)–\(timeFormatter.string(from: event.endDate))"
             return DesktopStickyTimelineRow(
                 id: "ev:\(event.id.uuidString)",
                 kind: .event(id: event.id),
                 title: event.title,
                 timeText: timeText,
+                shortStartText: startShort,
                 colorHex: colorMap[event.listId] ?? "#F59E0B",
                 isOngoing: isOngoing,
                 isPast: isPast,
@@ -307,6 +313,12 @@ final class DesktopStickyViewModel {
 
         let completedCount = todayBlocks.filter(\.isCompleted).count + dueTodayTasks.filter(\.isCompleted).count
         let totalCount = todayBlocks.count + dueTodayTasks.count
+        let activeItemProgress: Double = {
+            guard let ongoing = sortedTimeline.first(where: { $0.isOngoing && !$0.isCompleted }) else { return 0 }
+            let span = ongoing.endDate.timeIntervalSince(ongoing.startDate)
+            guard span > 0 else { return 0 }
+            return min(1, max(0, now.timeIntervalSince(ongoing.startDate) / span))
+        }()
 
         return BaseSnapshot(
             dateHeading: dateHeading,
@@ -316,7 +328,8 @@ final class DesktopStickyViewModel {
             timelineRows: Array(sortedTimeline.prefix(6)),
             taskRows: taskRows,
             completedTodayCount: completedCount,
-            totalTodayCount: totalCount
+            totalTodayCount: totalCount,
+            activeItemProgress: activeItemProgress
         )
     }
 }

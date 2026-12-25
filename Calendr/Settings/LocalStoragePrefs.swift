@@ -128,6 +128,7 @@ enum Prefs {
 
     // Desktop Sticky Widget
     static let desktopStickyEnabled = "desktop_sticky_enabled"
+    static let desktopStickyStyle = "desktop_sticky_style"
     static let desktopStickyLayerMode = "desktop_sticky_layer_mode"
     static let desktopStickySize = "desktop_sticky_size"
     static let desktopStickyLocked = "desktop_sticky_locked"
@@ -262,6 +263,7 @@ func registerDefaultPrefs(
 
         // Desktop Sticky Widget
         Prefs.desktopStickyEnabled: false,
+        Prefs.desktopStickyStyle: DesktopStickyStyle.liquidGlass.rawValue,
         Prefs.desktopStickyLayerMode: DesktopStickyLayerMode.desktop.rawValue,
         Prefs.desktopStickySize: DesktopStickySize.medium.rawValue,
         Prefs.desktopStickyLocked: false,
@@ -824,6 +826,11 @@ extension LocalStorageProvider {
     @objc dynamic var desktopStickyEnabled: Bool {
         get { bool(forKey: Prefs.desktopStickyEnabled) }
         set { set(newValue, forKey: Prefs.desktopStickyEnabled) }
+    }
+
+    @objc dynamic var desktopStickyStyle: String {
+        get { string(forKey: Prefs.desktopStickyStyle) ?? DesktopStickyStyle.liquidGlass.rawValue }
+        set { set(newValue, forKey: Prefs.desktopStickyStyle) }
     }
 
     @objc dynamic var desktopStickyLayerMode: String {
