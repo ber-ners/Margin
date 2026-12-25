@@ -16,12 +16,31 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
     var onSelectDate: ((Date) -> Void)?
     var onOpenCalendarApp: (() -> Void)?
 
+    private struct DaySlot {
+        let button: CursorButton
+        let dots: [NSView]
+        var date = Date.distantPast
+        var dayNumber = 0
+        var isCurrentMonth = false
+        var isToday = false
+        var isSelected = false
+        var markerHexes: [String] = []
+    }
+
     private var state: EdgeDockDateState?
     private var calendar: Calendar = .current
-    private var dayCells: [(button: NSButton, date: Date, dayNumber: Int, isCurrentMonth: Bool, isToday: Bool, isSelected: Bool, dots: [NSView], markerHexes: [String])] = []
+    private var formatterCalendar: Calendar?
+    private var monthYearFormatter: DateFormatter?
+    private var accessibilityDateFormatter: DateFormatter?
+    private var hexColorCache: [String: NSColor] = [:]
+    private var weekRows: [NSStackView] = []
+    private var daySlots: [DaySlot] = []
+    private var activeCellCount = 0
     private var weekdayHeaderLabels: [NSTextField] = []
     private let selectionLayer = CALayer()
     private var selectedMonth = Date()
+    private var lastGridMonthStart: Date?
+    private var lastGridCalendar: Calendar?
     private var hasConfiguredDate = false
     private var isPositioningSelectionLayer = false
 
@@ -69,7 +88,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         super.layout()
         // The selected day's frame can change when the bubble is resized (chips,
         // font metrics, screen change), so keep the sliding layer attached to it.
-        guard !isPositioningSelectionLayer, !dayCells.isEmpty else { return }
+        guard !isPositioningSelectionLayer, activeCellCount > 0 else { return }
         isPositioningSelectionLayer = true
         defer { isPositioningSelectionLayer = false }
         moveSelectionToSelectedDay(animated: false)
@@ -115,14 +134,34 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             lunarLabel.stringValue = lunarParts.joined(separator: " · ")
         }
 
-        let monthYearFormatter = DateFormatter(template: "MMMMy", calendar: calendar)
-        navMonthLabel.stringValue = monthYearFormatter.string(from: state.selectedDate)
+        navMonthLabel.stringValue = resolvedMonthYearFormatter().string(from: state.selectedDate)
 
-        rebuildMonthGrid(for: state, moveSelection: moveSelection)
+        updateMonthGrid(for: state, moveSelection: moveSelection)
         if monthChanged { animateMonthSlide(direction) }
         hasConfiguredDate = true
         applyAppearance()
         invalidateIntrinsicContentSize()
+    }
+
+    private func ensureFormatters() {
+        guard formatterCalendar != calendar else { return }
+        formatterCalendar = calendar
+        monthYearFormatter = DateFormatter(template: "MMMMy", calendar: calendar)
+        let accessibility = DateFormatter()
+        accessibility.calendar = calendar
+        accessibility.dateStyle = .full
+        accessibility.timeStyle = .none
+        accessibilityDateFormatter = accessibility
+    }
+
+    private func resolvedMonthYearFormatter() -> DateFormatter {
+        ensureFormatters()
+        return monthYearFormatter ?? DateFormatter(template: "MMMMy", calendar: calendar)
+    }
+
+    private func resolvedAccessibilityDateFormatter() -> DateFormatter {
+        ensureFormatters()
+        return accessibilityDateFormatter ?? DateFormatter()
     }
 
     // MARK: - Setup
@@ -234,24 +273,17 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         separator.width(equalTo: rootStack.widthAnchor, constant: -32)
         navRow.width(equalTo: rootStack.widthAnchor, constant: -32)
         gridContainer.width(equalTo: rootStack.widthAnchor, constant: -32)
+        buildReusableMonthGrid()
     }
 
-    private func rebuildMonthGrid(for state: EdgeDockDateState, moveSelection: Bool) {
-        gridContainer.arrangedSubviews.forEach {
-            gridContainer.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-        dayCells.removeAll()
-        weekdayHeaderLabels.removeAll()
-
-        // Weekday headers aligned to calendar.firstWeekday
+    /// Builds the 7 weekday labels and 6×7 (42) reusable day cells once so day taps,
+    /// month navigation, and marker refreshes never destroy/recreate ~200 subviews.
+    private func buildReusableMonthGrid() {
         let headerRow = NSStackView(.horizontal)
             .with(distribution: .fillEqually)
             .with(spacing: 2)
-        let symbols = calendar.veryShortWeekdaySymbols
-        for offset in 0..<7 {
-            let index = (calendar.firstWeekday - 1 + offset) % 7
-            let label = NSTextField(labelWithString: symbols[index])
+        for _ in 0..<7 {
+            let label = NSTextField(labelWithString: "")
             label.font = .systemFont(ofSize: 11, weight: .medium)
             label.alignment = .center
             weekdayHeaderLabels.append(label)
@@ -260,44 +292,18 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         gridContainer.addArrangedSubview(headerRow)
         headerRow.width(equalTo: gridContainer.widthAnchor)
 
-        guard let monthInterval = calendar.dateInterval(of: .month, for: state.selectedDate) else {
-            return
-        }
-
-        let firstDayOfMonth = monthInterval.start
-        let firstWeekdayOfMonth = calendar.component(.weekday, from: firstDayOfMonth)
-        let leadingEmptyDays = (firstWeekdayOfMonth - calendar.firstWeekday + 7) % 7
-        guard let gridStart = calendar.date(byAdding: .day, value: -leadingEmptyDays, to: firstDayOfMonth) else {
-            return
-        }
-
-        let totalDaysInMonth = calendar.range(of: .day, in: .month, for: firstDayOfMonth)?.count ?? 30
-        let totalCells = leadingEmptyDays + totalDaysInMonth
-        let rowCount = Int(ceil(Double(totalCells) / 7.0))
-
-        // One formatter for the whole grid rather than a new one per cell.
-        let accessibilityDateFormatter = DateFormatter()
-        accessibilityDateFormatter.calendar = calendar
-        accessibilityDateFormatter.dateStyle = .full
-        accessibilityDateFormatter.timeStyle = .none
-
-        for week in 0..<rowCount {
+        daySlots.reserveCapacity(42)
+        weekRows.reserveCapacity(6)
+        for week in 0..<6 {
             let weekRow = NSStackView(.horizontal)
                 .with(distribution: .fillEqually)
                 .with(spacing: 2)
-
             for dayOffset in 0..<7 {
-                let offset = week * 7 + dayOffset
-                guard let cellDate = calendar.date(byAdding: .day, value: offset, to: gridStart) else { continue }
-                let isCurrentMonth = calendar.isDate(cellDate, equalTo: firstDayOfMonth, toGranularity: .month)
-                let isToday = calendar.isDate(cellDate, inSameDayAs: state.today)
-                let isSelected = calendar.isDate(cellDate, inSameDayAs: state.selectedDate)
-                let dayNumber = calendar.component(.day, from: cellDate)
-
+                let slotIndex = week * 7 + dayOffset
                 let cell = NSView()
                 cell.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
                 let button = CursorButton(cursor: .pointingHand)
-                button.title = "\(dayNumber)"
                 button.isBordered = false
                 button.bezelStyle = .regularSquare
                 button.refusesFirstResponder = false
@@ -305,7 +311,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.wantsLayer = true
                 button.layer?.cornerRadius = 11
                 button.layer?.backgroundColor = NSColor.clear.cgColor
-                button.tag = dayCells.count
+                button.tag = slotIndex
                 button.target = self
                 button.action = #selector(handleDayCellTap(_:))
                 cell.addSubview(button)
@@ -315,15 +321,8 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 button.topAnchor.constraint(equalTo: cell.topAnchor, constant: 0.5).isActive = true
                 button.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
 
-                var accessibilityParts = [accessibilityDateFormatter.string(from: cellDate)]
-                if isToday { accessibilityParts.append(Strings.Workspace.today) }
-                if isSelected { accessibilityParts.append(Strings.edgeDockDateSelected) }
-                button.setAccessibilityLabel(accessibilityParts.joined(separator: ", "))
-                button.setAccessibilitySelected(isSelected)
-                button.setAccessibilityIdentifier("edgeDock.date.day.\(dayNumber)")
-
-                let markerHexes = state.markers[calendar.startOfDay(for: cellDate)] ?? []
                 var dots: [NSView] = []
+                dots.reserveCapacity(3)
                 for _ in 0..<3 {
                     let dot = NSView()
                     dot.wantsLayer = true
@@ -338,40 +337,107 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
                 dotStack.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 1).isActive = true
                 dotStack.centerXAnchor.constraint(equalTo: cell.centerXAnchor).isActive = true
 
-                dayCells.append((
-                    button: button,
-                    date: cellDate,
-                    dayNumber: dayNumber,
-                    isCurrentMonth: isCurrentMonth,
-                    isToday: isToday,
-                    isSelected: isSelected,
-                    dots: dots,
-                    markerHexes: Array(markerHexes.prefix(3))
-                ))
+                daySlots.append(DaySlot(button: button, dots: dots))
                 weekRow.addArrangedSubview(cell)
             }
-
             gridContainer.addArrangedSubview(weekRow)
             weekRow.width(equalTo: gridContainer.widthAnchor)
+            weekRows.append(weekRow)
+        }
+    }
+
+    private func updateMonthGrid(for state: EdgeDockDateState, moveSelection: Bool) {
+        let symbols = calendar.veryShortWeekdaySymbols
+        for offset in 0..<7 where offset < weekdayHeaderLabels.count {
+            let index = (calendar.firstWeekday - 1 + offset) % 7
+            let text = symbols[index]
+            if weekdayHeaderLabels[offset].stringValue != text {
+                weekdayHeaderLabels[offset].stringValue = text
+            }
         }
 
-        if let firstDayButton = dayCells.first?.button {
-            nextDayButton.nextKeyView = firstDayButton
-            for index in 0..<(dayCells.count - 1) {
-                dayCells[index].button.nextKeyView = dayCells[index + 1].button
-            }
-            dayCells.last?.button.nextKeyView = openCalendarButton
-        } else {
-            nextDayButton.nextKeyView = openCalendarButton
+        guard let monthInterval = calendar.dateInterval(of: .month, for: state.selectedDate) else {
+            return
         }
-        layoutSubtreeIfNeeded()
+
+        let firstDayOfMonth = monthInterval.start
+        let firstWeekdayOfMonth = calendar.component(.weekday, from: firstDayOfMonth)
+        let leadingEmptyDays = (firstWeekdayOfMonth - calendar.firstWeekday + 7) % 7
+        guard let gridStart = calendar.date(byAdding: .day, value: -leadingEmptyDays, to: firstDayOfMonth) else {
+            return
+        }
+
+        let totalDaysInMonth = calendar.range(of: .day, in: .month, for: firstDayOfMonth)?.count ?? 30
+        let totalCells = leadingEmptyDays + totalDaysInMonth
+        let rowCount = min(6, Int(ceil(Double(totalCells) / 7.0)))
+        let cellCount = rowCount * 7
+        let rowCountChanged = cellCount != activeCellCount
+        let monthOrCalendarChanged = lastGridMonthStart != firstDayOfMonth || lastGridCalendar != calendar
+        lastGridMonthStart = firstDayOfMonth
+        lastGridCalendar = calendar
+        activeCellCount = cellCount
+
+        for week in 0..<weekRows.count {
+            let shouldHide = week >= rowCount
+            if weekRows[week].isHidden != shouldHide {
+                weekRows[week].isHidden = shouldHide
+            }
+        }
+
+        let accessibilityFormatter = resolvedAccessibilityDateFormatter()
+
+        for offset in 0..<cellCount {
+            guard let cellDate = calendar.date(byAdding: .day, value: offset, to: gridStart) else { continue }
+            let isCurrentMonth = calendar.isDate(cellDate, equalTo: firstDayOfMonth, toGranularity: .month)
+            let isToday = calendar.isDate(cellDate, inSameDayAs: state.today)
+            let isSelected = calendar.isDate(cellDate, inSameDayAs: state.selectedDate)
+            let dayNumber = calendar.component(.day, from: cellDate)
+            let markerHexes = Array((state.markers[calendar.startOfDay(for: cellDate)] ?? []).prefix(3))
+
+            let previous = daySlots[offset]
+            let dateChanged = monthOrCalendarChanged || previous.date != cellDate || previous.dayNumber != dayNumber
+            let selectionOrTodayChanged = previous.isToday != isToday || previous.isSelected != isSelected
+
+            daySlots[offset].date = cellDate
+            daySlots[offset].dayNumber = dayNumber
+            daySlots[offset].isCurrentMonth = isCurrentMonth
+            daySlots[offset].isToday = isToday
+            daySlots[offset].isSelected = isSelected
+            daySlots[offset].markerHexes = markerHexes
+
+            let button = daySlots[offset].button
+            if dateChanged {
+                button.title = "\(dayNumber)"
+                button.setAccessibilityIdentifier("edgeDock.date.day.\(dayNumber)")
+            }
+            if dateChanged || selectionOrTodayChanged {
+                var accessibilityParts = [accessibilityFormatter.string(from: cellDate)]
+                if isToday { accessibilityParts.append(Strings.Workspace.today) }
+                if isSelected { accessibilityParts.append(Strings.edgeDockDateSelected) }
+                button.setAccessibilityLabel(accessibilityParts.joined(separator: ", "))
+                button.setAccessibilitySelected(isSelected)
+            }
+        }
+
+        if rowCountChanged || !hasConfiguredDate {
+            if cellCount > 0 {
+                nextDayButton.nextKeyView = daySlots[0].button
+                for index in 0..<(cellCount - 1) {
+                    daySlots[index].button.nextKeyView = daySlots[index + 1].button
+                }
+                daySlots[cellCount - 1].button.nextKeyView = openCalendarButton
+            } else {
+                nextDayButton.nextKeyView = openCalendarButton
+            }
+            layoutSubtreeIfNeeded()
+        }
         moveSelectionToSelectedDay(animated: moveSelection)
     }
 
     /// Mirrors the Workspace sidebar mini calendar: one sliding circular selection
     /// layer instead of rebuilding a filled button for the selected day.
     private func moveSelectionToSelectedDay(animated: Bool) {
-        guard let selected = dayCells.first(where: \.isSelected)?.button else {
+        guard let selected = daySlots.prefix(activeCellCount).first(where: \.isSelected)?.button else {
             MarginMotion.move(selectionLayer, to: .zero, animated: false)
             return
         }
@@ -390,6 +456,20 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         layer.add(slide, forKey: "monthSlide")
     }
 
+    private func resolvedHexColor(_ hex: String, isDark: Bool) -> NSColor? {
+        let key = "\(isDark ? "D" : "L"):\(hex)"
+        if let cached = hexColorCache[key] {
+            return cached
+        }
+        guard let base = MarginTheme.color(fromHex: hex) else { return nil }
+        let readable = MarginTheme.readableAccent(base, isDark: isDark)
+        if hexColorCache.count >= 64 {
+            hexColorCache.removeAll(keepingCapacity: true)
+        }
+        hexColorCache[key] = readable
+        return readable
+    }
+
     private func applyDayCellStyles(isDark: Bool) {
         let primary = MarginTheme.primaryText(isDark: isDark)
         let secondary = MarginTheme.secondaryText(isDark: isDark)
@@ -397,7 +477,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
         let selectedText = MarginTheme.canvasBackground(isDark: isDark)
         let regular = NSFont.systemFont(ofSize: 11.5, weight: .medium)
         let emphasized = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        for cell in dayCells {
+        for cell in daySlots.prefix(activeCellCount) {
             let color: NSColor
             let font: NSFont
             if cell.isSelected {
@@ -418,12 +498,12 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
             for (slot, dot) in cell.dots.enumerated() {
                 guard slot < cell.markerHexes.count,
                       let hex = cell.markerHexes[safe: slot],
-                      let color = MarginTheme.color(fromHex: hex) else {
-                    dot.isHidden = true
+                      let resolved = resolvedHexColor(hex, isDark: isDark) else {
+                    if !dot.isHidden { dot.isHidden = true }
                     continue
                 }
-                dot.isHidden = false
-                dot.layer?.backgroundColor = MarginTheme.readableAccent(color, isDark: isDark).cgColor
+                if dot.isHidden { dot.isHidden = false }
+                dot.layer?.backgroundColor = resolved.cgColor
             }
         }
         MarginMotion.fill(selectionLayer, with: primary, timing: MarginMotion.hover)
@@ -475,7 +555,7 @@ final class DateModuleBubbleView: EdgeDockFlippedView {
 
     @objc private func handleDayCellTap(_ sender: NSButton) {
         let index = sender.tag
-        guard dayCells.indices.contains(index) else { return }
-        onSelectDate?(dayCells[index].date)
+        guard index >= 0, index < activeCellCount, index < daySlots.count else { return }
+        onSelectDate?(daySlots[index].date)
     }
 }

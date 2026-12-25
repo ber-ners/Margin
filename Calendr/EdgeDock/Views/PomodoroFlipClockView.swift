@@ -142,11 +142,36 @@ private final class FlipCardView: NSView {
         let isDark: Bool
     }
 
-    private struct CardImages {
+    private final class CardImages: NSObject {
         let full: CGImage
         let top: CGImage
         let bottom: CGImage
+
+        init(full: CGImage, top: CGImage, bottom: CGImage) {
+            self.full = full
+            self.top = top
+            self.bottom = bottom
+        }
     }
+
+    private final class RenderKeyBox: NSObject {
+        let key: RenderKey
+        init(_ key: RenderKey) { self.key = key }
+        override var hash: Int { key.hashValue }
+        override func isEqual(_ object: Any?) -> Bool {
+            (object as? RenderKeyBox)?.key == key
+        }
+    }
+
+    private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+    private static let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 40, weight: .bold)
+    /// Shared across minutes and seconds cards so `"00".."59"` rasterize at most once
+    /// per geometry/appearance instead of wiping every 6 seconds.
+    private static let sharedImageCache: NSCache<RenderKeyBox, CardImages> = {
+        let cache = NSCache<RenderKeyBox, CardImages>()
+        cache.countLimit = 64
+        return cache
+    }()
 
     private let stageLayer = CALayer()
     private let restLayer = CALayer()
@@ -164,7 +189,8 @@ private final class FlipCardView: NSView {
     private var animationGeneration: UInt64 = 0
     private var lastGeometry: GeometryKey?
     private var lastRenderedKey: RenderKey?
-    private var imageCache: [RenderKey: CardImages] = [:]
+    private var cachedTopShadePath: CGPath?
+    private var cachedBottomShadePath: CGPath?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -248,9 +274,7 @@ private final class FlipCardView: NSView {
 
         guard animated,
               !bounds.isEmpty,
-              window?.isVisible == true,
-              !isHiddenOrHasHiddenAncestor,
-              !MarginMotion.reduceMotionEnabled,
+              MarginMotion.canAnimate(in: self),
               let oldImages = renderCardImages(for: previousValue),
               let newImages = renderCardImages(for: value) else {
             settle(value)
@@ -269,8 +293,8 @@ private final class FlipCardView: NSView {
         let topH = h - halfH
         let topBounds = CGRect(x: 0, y: 0, width: w, height: topH)
         let bottomBounds = CGRect(x: 0, y: 0, width: w, height: halfH)
-        let topShadePath = Self.halfRoundedPath(rect: topBounds, radius: cornerRadius, roundTop: true)
-        let bottomShadePath = Self.halfRoundedPath(rect: bottomBounds, radius: cornerRadius, roundTop: false)
+        let topShadePath = cachedTopShadePath ?? Self.halfRoundedPath(rect: topBounds, radius: cornerRadius, roundTop: true)
+        let bottomShadePath = cachedBottomShadePath ?? Self.halfRoundedPath(rect: bottomBounds, radius: cornerRadius, roundTop: false)
         let scale = resolvedScale()
         let isDark = EdgeDockTheme.isDark(effectiveAppearance)
 
@@ -437,7 +461,10 @@ private final class FlipCardView: NSView {
 
         if lastGeometry != currentGeo {
             lastGeometry = currentGeo
-            imageCache.removeAll()
+            let topBounds = CGRect(x: 0, y: 0, width: w, height: h - halfH)
+            let bottomBounds = CGRect(x: 0, y: 0, width: w, height: halfH)
+            cachedTopShadePath = Self.halfRoundedPath(rect: topBounds, radius: cornerRadius, roundTop: true)
+            cachedBottomShadePath = Self.halfRoundedPath(rect: bottomBounds, radius: cornerRadius, roundTop: false)
             settle(targetValue)
         } else if !isAnimating && (restLayer.contents == nil || lastRenderedKey?.value != targetValue) {
             settle(targetValue)
@@ -510,11 +537,12 @@ private final class FlipCardView: NSView {
         guard pw > 0, ph > 1 else { return nil }
 
         let key = RenderKey(value: value, pixelWidth: pw, pixelHeight: ph, scale: scale, isDark: isDark)
-        if let cached = imageCache[key] {
+        let keyBox = RenderKeyBox(key)
+        if let cached = Self.sharedImageCache.object(forKey: keyBox) {
             return cached
         }
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = Self.rgbColorSpace
         guard let ctx = CGContext(
             data: nil,
             width: pw,
@@ -565,10 +593,9 @@ private final class FlipCardView: NSView {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = nsCtx
 
-            let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 40, weight: .bold)
             let textColor = EdgeDockTheme.primaryTextColor(isDark: isDark)
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: digitFont,
+                .font: Self.digitFont,
                 .foregroundColor: textColor,
                 .kern: -0.8
             ]
@@ -603,10 +630,7 @@ private final class FlipCardView: NSView {
         }
 
         let images = CardImages(full: full, top: top, bottom: bottom)
-        if imageCache.count >= 6 {
-            imageCache.removeAll()
-        }
-        imageCache[key] = images
+        Self.sharedImageCache.setObject(images, forKey: keyBox)
         return images
     }
 

@@ -54,11 +54,17 @@ final class EdgeDockController: NSObject {
         let revealProgress: CGFloat
     }
 
-    private struct PeekShapeKey: Equatable {
+    private struct PeekShapeKey: Hashable {
         let size: CGSize
         let handleRect: CGRect
         let side: EdgeDockSide
         let backingScale: CGFloat
+    }
+
+    private struct CachedPeekShape {
+        let fillPath: CGPath
+        let strokePath: CGPath
+        let maskImage: NSImage
     }
 
     private struct BubbleShapeKey: Equatable {
@@ -127,8 +133,11 @@ final class EdgeDockController: NSObject {
     private var railAppearance: RailAppearance?
     private var railPath = CGMutablePath() as CGPath
     private var peekShape: (key: PeekShapeKey, path: CGPath)?
+    private var peekShapeCache: [PeekShapeKey: CachedPeekShape] = [:]
     private var bubbleShape: (key: BubbleShapeKey, path: CGPath)?
+    private var lastBubbleWindowFrame: CGRect?
     private var bubble: PointerTracker.Bubble?
+    private var railNeedsDashboardSync = false
     private var bubbleInset: NSLayoutConstraint!
     private var bubbleWidth: NSLayoutConstraint!
     private var bubbleHeight: NSLayoutConstraint!
@@ -552,7 +561,12 @@ final class EdgeDockController: NSObject {
         let modulesChanged = modules != enabled
         modules = enabled
         dashboard = snapshot
-        railPanel.railView.apply(snapshot: snapshot, enabledModules: enabled, calendar: dateProvider.calendar)
+        if intent.snapshot.revealed || modulesChanged {
+            railNeedsDashboardSync = false
+            railPanel.railView.apply(snapshot: snapshot, enabledModules: enabled, calendar: dateProvider.calendar)
+        } else {
+            railNeedsDashboardSync = true
+        }
 
         // Real Pomodoro focus session started (edge-triggered).
         if snapshot.pomodoro.isRunning, !lastPomodoroRunning {
@@ -695,6 +709,7 @@ final class EdgeDockController: NSObject {
         animator.finishUnfurl(railPanel)
         layoutDock(on: screen, placement: placementStore.placement(for: displayID(screen)))
         if intent.snapshot.revealed, let layout {
+            syncRailDashboardIfNeeded()
             animator.show(railPanel, at: globalFrame(layout.rail.frame, on: screen), animated: false)
             configureRailView()
         } else {
@@ -732,7 +747,9 @@ final class EdgeDockController: NSObject {
             relayoutForWorkAreaChange(on: screen)
             return
         }
-        setAlways(!isFullScreen)
+        let targetAlways = !isFullScreen
+        guard intent.snapshot.always != targetAlways else { return }
+        setAlways(targetAlways)
         refreshHitTesting()
     }
 
@@ -745,7 +762,7 @@ final class EdgeDockController: NSObject {
     }
 
     private func layoutDock(
-        on screen: NSScreen, placement: EdgeDockPlacementStore.Placement, previewX: CGFloat? = nil, floatingProgress: CGFloat? = nil
+        on screen: NSScreen, placement: EdgeDockPlacementStore.Placement, previewX: CGFloat? = nil, floatingProgress: CGFloat? = nil, transient: Bool = false
     ) {
         activeScreen = screen
         self.placement = placement
@@ -775,7 +792,7 @@ final class EdgeDockController: NSObject {
             rail: rail, railPath: railPath, peek: peek, peekPath: CGMutablePath(), wake: zones.wake, approach: zones.approach,
             trigger: trigger, overshoot: EdgeDockGeometry.overshootBounds(side: side, triggerBounds: trigger, metrics: metrics)
         )
-        renderRail(floatingProgress: floatingProgress ?? (placement.floatingX == nil ? 0 : 1))
+        renderRail(floatingProgress: floatingProgress ?? (placement.floatingX == nil ? 0 : 1), transient: transient)
     }
 
     private var cellKinds: [EdgeDockCellKind] {
@@ -787,11 +804,20 @@ final class EdgeDockController: NSObject {
         return EdgeDockMetrics().scaled(by: scale)
     }
 
-    private func renderRail(floatingProgress: CGFloat, revealProgress: CGFloat = 1) {
+    private func syncRailDashboardIfNeeded() {
+        guard railNeedsDashboardSync, let dashboard else { return }
+        railNeedsDashboardSync = false
+        railPanel.railView.apply(snapshot: dashboard, enabledModules: modules, calendar: dateProvider.calendar)
+    }
+
+    private func renderRail(floatingProgress: CGFloat, revealProgress: CGFloat = 1, transient: Bool = false) {
         guard let screen = activeScreen, let layout else { return }
         let size = layout.rail.frame.size
+        // During active morph/drag frames rasterize the mask at 1x (4x less bandwidth),
+        // then sharpen to full Retina backingScale upon settling.
+        let maskScale: CGFloat = transient ? 1 : screen.backingScaleFactor
         let appearance = RailAppearance(
-            size: size, side: placement.side, metrics: metrics, backingScale: screen.backingScaleFactor,
+            size: size, side: placement.side, metrics: metrics, backingScale: maskScale,
             floatingProgress: floatingProgress, revealProgress: revealProgress
         )
         if railAppearance != appearance {
@@ -874,28 +900,51 @@ final class EdgeDockController: NSObject {
     private func renderPeek(progress: CGFloat) {
         guard let screen = activeScreen, let layout else { return }
         let peek = layout.peek
+        let scale = max(1, screen.backingScaleFactor)
+        // Quantize handle dimensions to backing-pixel steps so hover reuses cached masks.
+        let rawWidth = metrics.handleWidth + (metrics.handleNearWidth - metrics.handleWidth) * progress
+        let rawHeight = metrics.handleLength + (metrics.handleNearLength - metrics.handleLength) * progress
         let handleSize = CGSize(
-            width: metrics.handleWidth + (metrics.handleNearWidth - metrics.handleWidth) * progress,
-            height: metrics.handleLength + (metrics.handleNearLength - metrics.handleLength) * progress
+            width: (rawWidth * scale).rounded() / scale,
+            height: (rawHeight * scale).rounded() / scale
         )
         let handle = EdgeDockGeometry.handleBounds(side: placement.side, peekBounds: peek, handleSize: handleSize, metrics: metrics)
+        let handleRect = CGRect(
+            x: ((handle.minX - peek.minX) * scale).rounded() / scale,
+            y: ((handle.minY - peek.minY) * scale).rounded() / scale,
+            width: handle.width,
+            height: handle.height
+        )
         let key = PeekShapeKey(
-            size: peek.size, handleRect: handle.offsetBy(dx: -peek.minX, dy: -peek.minY),
-            side: placement.side, backingScale: screen.backingScaleFactor
+            size: peek.size, handleRect: handleRect,
+            side: placement.side, backingScale: scale
         )
         if peekShape?.key != key {
-            func path(open: Bool) -> CGPath {
-                EdgeDockShapes.peekPath(
-                    width: key.size.width, height: key.size.height, side: key.side, open: open,
-                    handleWidth: key.handleRect.width, handleLength: key.handleRect.height
-                )
+            let cached: CachedPeekShape
+            if let hit = peekShapeCache[key] {
+                cached = hit
+            } else {
+                func makePath(open: Bool) -> CGPath {
+                    EdgeDockShapes.peekPath(
+                        width: key.size.width, height: key.size.height, side: key.side, open: open,
+                        handleWidth: key.handleRect.width, handleLength: key.handleRect.height
+                    )
+                }
+                let fillPath = makePath(open: false)
+                let strokePath = makePath(open: true)
+                let maskImage = peekPanel.flippedMaskImage(from: fillPath, size: key.size, scale: key.backingScale)
+                let entry = CachedPeekShape(fillPath: fillPath, strokePath: strokePath, maskImage: maskImage)
+                if peekShapeCache.count >= 32 {
+                    peekShapeCache.removeAll(keepingCapacity: true)
+                }
+                peekShapeCache[key] = entry
+                cached = entry
             }
-            let fillPath = path(open: false)
             peekPanel.updateHandleShape(
-                path: fillPath, strokePath: path(open: true), handleRectInWindow: key.handleRect,
-                size: key.size, scale: key.backingScale
+                path: cached.fillPath, strokePath: cached.strokePath, handleRectInWindow: key.handleRect,
+                size: key.size, scale: key.backingScale, maskImage: cached.maskImage
             )
-            peekShape = (key, fillPath)
+            peekShape = (key, cached.fillPath)
         }
         if let peekShape { self.layout?.peekPath = peekShape.path }
         refreshHitTesting()
@@ -926,8 +975,9 @@ final class EdgeDockController: NSObject {
 
         let effects = intent.update(input, now: ProcessInfo.processInfo.systemUptime)
         if !effects.isEmpty {
-            apply(effects)
-            if effects.contains(.reveal) || effects.contains(.retract) {
+            let willRecurse = effects.contains(.reveal) || effects.contains(.retract)
+            apply(effects, refreshHitTest: !willRecurse)
+            if willRecurse {
                 // A position that woke the dock can already be over a rail cell.
                 pointerDidMove(sample)
                 return
@@ -942,7 +992,7 @@ final class EdgeDockController: NSObject {
         pointerTracker.scheduleSample(at: intent.nextDeadline(for: input))
     }
 
-    private func apply(_ effects: [EdgeDockState.Effect]) {
+    private func apply(_ effects: [EdgeDockState.Effect], refreshHitTest: Bool = true) {
         guard let screen = activeScreen, let layout else { return }
         for effect in effects {
             switch effect {
@@ -951,6 +1001,7 @@ final class EdgeDockController: NSObject {
                     isCollapsedByShortcut = false
                     syncMode()
                 }
+                syncRailDashboardIfNeeded()
                 pointerTracker.scheduleSample(at: nil)
                 let frame = globalFrame(layout.rail.frame, on: screen)
                 let floatingProgress: CGFloat = placement.floatingX == nil ? 0 : 1
@@ -958,7 +1009,7 @@ final class EdgeDockController: NSObject {
                     animator.reset(peekPanel)
                     animator.unfurl(railPanel, at: frame) { [weak self] progress in
                         guard let self else { return }
-                        self.renderRail(floatingProgress: floatingProgress, revealProgress: progress)
+                        self.renderRail(floatingProgress: floatingProgress, revealProgress: progress, transient: progress < 1)
                         self.refreshHitTesting()
                         if progress == 1 {
                             self.pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
@@ -984,7 +1035,9 @@ final class EdgeDockController: NSObject {
                 if let index { showBubble(for: index) } else { closeBubble(restorePreviousApp: true) }
             }
         }
-        refreshHitTesting()
+        if refreshHitTest {
+            refreshHitTesting()
+        }
     }
 
     private func refreshHitTesting() {
@@ -1070,7 +1123,7 @@ final class EdgeDockController: NSObject {
             let maxX = max(area.minX, area.maxX - metrics.railWidth)
             let x = min(maxX, max(area.minX, local.x - grabX))
             let distanceFromEdge = min(x - area.minX, maxX - x)
-            layoutDock(on: destination, placement: placement, previewX: x, floatingProgress: min(1, distanceFromEdge / 24))
+            layoutDock(on: destination, placement: placement, previewX: x, floatingProgress: min(1, distanceFromEdge / 24), transient: true)
         }
         if let layout = self.layout {
             animator.show(railPanel, at: globalFrame(layout.rail.frame, on: destination), animated: false)
@@ -1128,8 +1181,21 @@ final class EdgeDockController: NSObject {
         guard let key = bubbleConfigurationKey(for: index, snapshot: dashboard) else { return }
         railPanel.railView.selectedIndex = modules.indices.contains(index) ? index : nil
         guard key != lastBubbleConfiguration else { return }
-        if key.kind != bubbleView.currentKind {
+        let switchingModules = key.kind != bubbleView.currentKind
+        let wasShowingBubble = bubble != nil
+        if switchingModules {
+            let hadKeyFocus = bubblePanel.isKeyWindow
             focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: true)
+            // Keep the bubble panel ordered in across a key-resign when switching modules so
+            // the spring morph continues smoothly instead of fading out and back in.
+            if hadKeyFocus, wasShowingBubble {
+                bubblePanel.orderFrontRegardless()
+            }
+        }
+        if key.kind != .pomodoro {
+            // Non-Pomodoro bubbles only enter here on actual data changes (not 1 Hz ticks);
+            // re-measure height so added tasks, 5/6-week months, or Up Next changes never clip.
+            lastBubbleHeightKey = nil
         }
         bubbleView.configure(kind: key.kind, snapshot: dashboard, calendar: dateProvider.calendar)
         if key.kind == .pomodoro {
@@ -1199,7 +1265,7 @@ final class EdgeDockController: NSObject {
         let wasVisible = bubble != nil && bubblePanel.isVisible
         animator.animateBubble(bubblePanel, to: .init(y: frame.minY, height: frame.height, tailY: tailY)) { [weak self] sample in
             guard let self else { return }
-            self.renderBubble(sample.frame, x: frame.minX, width: frame.width, side: side, scale: backingScale)
+            self.renderBubble(sample.frame, x: frame.minX, width: frame.width, side: side, scale: backingScale, settled: sample.settled)
             if sample.settled {
                 self.pointerTracker.scheduleSample(at: ProcessInfo.processInfo.systemUptime)
             }
@@ -1210,26 +1276,36 @@ final class EdgeDockController: NSObject {
         }
     }
 
-    private func renderBubble(_ sample: EdgeDockSpring.Frame, x: CGFloat, width: CGFloat, side: EdgeDockSide, scale: CGFloat) {
+    private func renderBubble(_ sample: EdgeDockSpring.Frame, x: CGFloat, width: CGFloat, side: EdgeDockSide, scale: CGFloat, settled: Bool) {
         guard let screen = activeScreen, let layout else { return }
-        // Quantize mask dimensions to backing pixels while keeping the spring state continuous.
+        // Quantize origin and mask dimensions to backing pixels so converged tail frames are no-ops.
+        let y = (sample.y * scale).rounded() / scale
         let height = max(40, (sample.height * scale).rounded() / scale)
         let tailY = (sample.tailY * scale).rounded() / scale
-        let frame = CGRect(x: x, y: sample.y, width: width, height: height)
+        let frame = CGRect(x: x, y: y, width: width, height: height)
         let windowFrame = globalFrame(frame, on: screen)
-        if bubblePanel.frame != windowFrame {
+        // Use 1x transient mask during active spring frames (4x less pixel work & upload),
+        // then sharpen to full Retina backingScale on settle.
+        let maskScale: CGFloat = settled ? scale : 1
+        let key = BubbleShapeKey(size: frame.size, tailY: tailY, side: side, backingScale: maskScale, metrics: metrics)
+
+        let frameChanged = lastBubbleWindowFrame != windowFrame || bubblePanel.frame != windowFrame
+        let shapeChanged = bubbleShape?.key != key
+        guard frameChanged || shapeChanged || bubble == nil else { return }
+
+        if frameChanged {
+            lastBubbleWindowFrame = windowFrame
             bubblePanel.setFrame(windowFrame, display: false)
         }
-        let key = BubbleShapeKey(size: frame.size, tailY: tailY, side: side, backingScale: scale, metrics: metrics)
         let path: CGPath
-        if let bubbleShape, bubbleShape.key == key {
+        if let bubbleShape, !shapeChanged {
             path = bubbleShape.path
         } else {
             path = EdgeDockShapes.bubblePath(
                 width: width, height: height, side: side,
                 tail: metrics.bubbleTail, tailY: tailY, neck: metrics.bubbleNeck, radius: metrics.bubbleRadius
             )
-            bubblePanel.applyShape(path: path, size: frame.size, scale: scale)
+            bubblePanel.applyShape(path: path, size: frame.size, scale: maskScale)
             bubbleShape = (key, path)
         }
         bubble = PointerTracker.Bubble(
@@ -1249,6 +1325,7 @@ final class EdgeDockController: NSObject {
         guidePomodoroStarted = nil
         bubbleView.endTasksQuickAdd()
         bubble = nil
+        lastBubbleWindowFrame = nil
         onOnboardingPomodoroShown?(nil)
         invalidateBubbleConfiguration()
         railPanel.railView.selectedIndex = nil

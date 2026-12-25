@@ -168,4 +168,23 @@ struct FullScreenMonitorTests {
         monitor.refresh()
         #expect(screenReads == 1)
     }
+
+    @Test func visibleFrameEligibilityPrecheckSkipsWideInsets() {
+        #expect(FullScreenMonitor.isVisibleFrameEligible(
+            screenFrame: fullScreenTestFrame,
+            visibleFrame: fullScreenTestFrame
+        ))
+        #expect(FullScreenMonitor.isVisibleFrameEligible(
+            screenFrame: fullScreenTestFrame,
+            visibleFrame: fullScreenTestFrame.insetBy(dx: 0, dy: 24)
+        ))
+        #expect(!FullScreenMonitor.isVisibleFrameEligible(
+            screenFrame: fullScreenTestFrame,
+            visibleFrame: fullScreenTestFrame.insetBy(dx: 0, dy: 140)
+        ))
+        #expect(!FullScreenMonitor.isVisibleFrameEligible(
+            screenFrame: .zero,
+            visibleFrame: .zero
+        ))
+    }
 }

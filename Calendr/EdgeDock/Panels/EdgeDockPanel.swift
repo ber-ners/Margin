@@ -126,7 +126,9 @@ class EdgeDockPanel: NSPanel {
     let visualEffectView: NSVisualEffectView
     let contentContainerView: NSView
 
+    private static let grayColorSpace = CGColorSpaceCreateDeviceGray()
     private var _glassBlur: Int = 100
+    private var pendingMaskShape: (path: CGPath, size: CGSize, scale: CGFloat)?
     private let rootContainerView = EdgeDockAppearanceRootView()
     private let surfaceFillView = EdgeDockShapeDrawView(role: .fill)
     private let surfaceStrokeView = EdgeDockShapeDrawView(role: .stroke)
@@ -195,9 +197,17 @@ class EdgeDockPanel: NSPanel {
     }
 
     /// Applies a Top-Left coordinate `CGPath` mask and optional open/closed outline stroke at the given scale.
-    func applyShape(path: CGPath, strokePath: CGPath? = nil, size: CGSize, scale: CGFloat) {
+    func applyShape(path: CGPath, strokePath: CGPath? = nil, size: CGSize, scale: CGFloat, maskImage: NSImage? = nil) {
         let resolvedScale = scale > 0 ? scale : (screen?.backingScaleFactor ?? backingScaleFactor)
-        visualEffectView.maskImage = flippedMaskImage(from: path, size: size, scale: resolvedScale)
+        if let maskImage {
+            pendingMaskShape = nil
+            visualEffectView.maskImage = maskImage
+        } else if visualEffectView.isHidden {
+            pendingMaskShape = (path, size, resolvedScale)
+        } else {
+            pendingMaskShape = nil
+            visualEffectView.maskImage = flippedMaskImage(from: path, size: size, scale: resolvedScale)
+        }
         surfaceFillView.path = path
         surfaceStrokeView.path = strokePath ?? path
         if hasShadow {
@@ -247,19 +257,19 @@ class EdgeDockPanel: NSPanel {
 
         // The mask only carries coverage. A device-gray alpha-only surface uses
         // one byte per pixel instead of four, cutting allocation churn on Retina panels.
+        // Passing `data: nil` allocates a zero-initialized buffer, so no extra clear pass is needed.
         guard let context = CGContext(
             data: nil,
             width: pixelWidth,
             height: pixelHeight,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceGray(),
+            space: Self.grayColorSpace,
             bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
         ) else {
             return NSImage(size: size)
         }
 
-        context.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
         context.translateBy(x: 0, y: CGFloat(pixelHeight))
         context.scaleBy(x: effectiveScale, y: -effectiveScale)
         context.addPath(path)
@@ -284,6 +294,10 @@ class EdgeDockPanel: NSPanel {
         let showBlur = blurAlpha > 0 && glassOpacity < 100
         visualEffectView.isHidden = !showBlur
         visualEffectView.alphaValue = showBlur ? blurAlpha : 0
+        if showBlur, let pending = pendingMaskShape {
+            pendingMaskShape = nil
+            visualEffectView.maskImage = flippedMaskImage(from: pending.path, size: pending.size, scale: pending.scale)
+        }
         surfaceFillView.needsDisplay = true
         surfaceStrokeView.needsDisplay = true
     }
@@ -313,18 +327,35 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
         case fill, stroke
     }
 
+    private struct GradientKey: Hashable {
+        let isDark: Bool
+        let boostStep: Int
+    }
+
+    private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+    private static var gradientCache: [GradientKey: CGGradient] = [:]
+
     private let role: Role
 
     var path: CGPath? {
-        didSet { needsDisplay = true }
+        didSet {
+            guard path != oldValue else { return }
+            needsDisplay = true
+        }
     }
 
     var isFloatingAppearance = false {
-        didSet { needsDisplay = true }
+        didSet {
+            guard isFloatingAppearance != oldValue else { return }
+            needsDisplay = true
+        }
     }
 
     var floatingProgress: CGFloat = 0 {
-        didSet { needsDisplay = true }
+        didSet {
+            guard abs(floatingProgress - oldValue) > 0.001 else { return }
+            needsDisplay = true
+        }
     }
 
     var glassOpacity: Int = 78 {
@@ -354,6 +385,30 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
         needsDisplay = true
     }
 
+    private static func strokeGradient(isDark: Bool, floatBoost: CGFloat) -> CGGradient? {
+        let step = Int((max(0, min(1, floatBoost)) * 40).rounded())
+        let key = GradientKey(isDark: isDark, boostStep: step)
+        if let cached = gradientCache[key] {
+            return cached
+        }
+        let quantizedBoost = CGFloat(step) / 40.0
+        let rim = EdgeDockTheme.rimGradientColors(isDark: isDark, floatBoost: quantizedBoost)
+        let colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor] as CFArray
+        let locations: [CGFloat] = [0.0, 0.35, 1.0]
+        guard let gradient = CGGradient(
+            colorsSpace: rgbColorSpace,
+            colors: colors,
+            locations: locations
+        ) else {
+            return nil
+        }
+        if gradientCache.count > 64 {
+            gradientCache.removeAll(keepingCapacity: true)
+        }
+        gradientCache[key] = gradient
+        return gradient
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let path, let context = NSGraphicsContext.current?.cgContext else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -365,9 +420,6 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
                 context.fillPath()
             case .stroke:
                 let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress
-                let rim = EdgeDockTheme.rimGradientColors(isDark: isDark, floatBoost: floatBoost)
-                let colors = [rim.top.cgColor, rim.mid.cgColor, rim.bottom.cgColor] as CFArray
-                let locations: [CGFloat] = [0.0, 0.35, 1.0]
                 context.saveGState()
                 context.addPath(path)
                 context.setLineWidth(1.0)
@@ -375,11 +427,7 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
                 context.setLineJoin(.round)
                 context.replacePathWithStrokedPath()
                 context.clip()
-                if let gradient = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: colors,
-                    locations: locations
-                ) {
+                if let gradient = Self.strokeGradient(isDark: isDark, floatBoost: floatBoost) {
                     let pathBounds = path.boundingBoxOfPath
                     context.drawLinearGradient(
                         gradient,

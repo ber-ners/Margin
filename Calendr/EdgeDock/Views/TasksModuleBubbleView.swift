@@ -36,6 +36,8 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
     private var state: EdgeDockTasksState?
     private var referenceDate: Date = Date()
     private var calendar: Calendar = .current
+    private var timeBadgeFormatterCalendar: Calendar?
+    private var timeBadgeFormatter: DateFormatter?
     private var rowItems: [EventModel] = []
     private var rowTitleFields: [(field: EdgeDockBubbleTextField, isCompleted: Bool)] = []
     private var rowTimeBadges: [NSTextField] = []
@@ -588,7 +590,11 @@ final class TasksModuleBubbleView: EdgeDockFlippedView, NSTextFieldDelegate {
 
     private func timeBadgeText(for item: EventModel) -> String? {
         guard !item.isAllDay else { return nil }
-        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+        if timeBadgeFormatterCalendar != calendar {
+            timeBadgeFormatterCalendar = calendar
+            timeBadgeFormatter = DateFormatter(format: "HH:mm", calendar: calendar)
+        }
+        let formatter = timeBadgeFormatter ?? DateFormatter(format: "HH:mm", calendar: calendar)
         let start = formatter.string(from: item.start)
         guard item.end > item.start, calendar.isDate(item.start, inSameDayAs: item.end) else { return start }
         return "\(start)-\(formatter.string(from: item.end))"

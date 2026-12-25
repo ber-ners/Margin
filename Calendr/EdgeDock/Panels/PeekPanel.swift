@@ -31,14 +31,15 @@ final class PeekPanel: EdgeDockPanel {
         strokePath: CGPath? = nil,
         handleRectInWindow: CGRect,
         size: CGSize,
-        scale: CGFloat
+        scale: CGFloat,
+        maskImage: NSImage? = nil
     ) {
         let panelBounds = CGRect(origin: .zero, size: size)
         let clampedHandleRect = panelBounds.isEmpty
             ? handleRectInWindow
             : panelBounds.intersection(handleRectInWindow)
         self.handleRectInWindow = clampedHandleRect.isNull ? .zero : clampedHandleRect
-        applyShape(path: path, strokePath: strokePath, size: size, scale: scale)
+        applyShape(path: path, strokePath: strokePath, size: size, scale: scale, maskImage: maskImage)
     }
 
     /// Dynamically updates the handle dimensions (e.g. `6x72 <-> 8x80`) within the panel bounds (e.g. `10x88`)

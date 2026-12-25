@@ -95,7 +95,7 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         weekFocusText: String = "0s",
         monthFocusText: String = "0s"
     ) {
-        let shouldAnimate = window?.isVisible == true && !isHiddenOrHasHiddenAncestor
+        let shouldAnimate = MarginMotion.canAnimate(in: self)
         let appearanceStateChanged = !hasConfigured || self.isFocusing != isFocusing
             || self.hasSession != hasSession || self.hasPendingSave != hasPendingSave
         let oldHasTask = !(self.taskTitle?.isEmpty ?? true)
@@ -337,8 +337,10 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
         } else {
             badgeTitle = readyLabel
         }
-        statusBadge.stringValue = badgeTitle
-        statusBadge.setAccessibilityValue(badgeTitle)
+        if statusBadge.stringValue != badgeTitle {
+            statusBadge.stringValue = badgeTitle
+            statusBadge.setAccessibilityValue(badgeTitle)
+        }
 
         let showsTargetPicker = !hasSession && targets.count >= 2
         if showsTargetPicker {
@@ -346,39 +348,43 @@ final class PomodoroModuleBubbleView: EdgeDockFlippedView {
             let displayTitle = selected?.title ?? taskTitle ?? ""
             targetPickerButton.setTitle(displayTitle)
             targetPickerButton.setAccessibilityValue(displayTitle)
-            targetPickerButton.isHidden = false
-            taskLabel.stringValue = ""
-            taskLabel.isHidden = true
+            if targetPickerButton.isHidden { targetPickerButton.isHidden = false }
+            if !taskLabel.stringValue.isEmpty { taskLabel.stringValue = "" }
+            if !taskLabel.isHidden { taskLabel.isHidden = true }
         } else {
-            targetPickerButton.isHidden = true
+            if !targetPickerButton.isHidden { targetPickerButton.isHidden = true }
             if let taskTitle, !taskTitle.isEmpty {
-                taskLabel.stringValue = taskTitle
-                taskLabel.isHidden = false
+                if taskLabel.stringValue != taskTitle { taskLabel.stringValue = taskTitle }
+                if taskLabel.isHidden { taskLabel.isHidden = false }
             } else {
-                taskLabel.stringValue = ""
-                taskLabel.isHidden = true
+                if !taskLabel.stringValue.isEmpty { taskLabel.stringValue = "" }
+                if !taskLabel.isHidden { taskLabel.isHidden = true }
             }
         }
 
         let minutes = remainingSeconds / 60
         let seconds = remainingSeconds % 60
-        flipClock.isAdjustable = !hasSession
+        if flipClock.isAdjustable != !hasSession { flipClock.isAdjustable = !hasSession }
         flipClock.display(minutes: minutes, seconds: seconds, animated: animated)
 
         let canMinus = !hasSession && durationMinutes > PomodoroTimer.minDurationMinutes
         let canPlus = !hasSession && durationMinutes < PomodoroTimer.maxDurationMinutes
-        minusButton.isEnabled = canMinus
-        minusButton.alphaValue = canMinus ? 1 : 0.28
-        plusButton.isEnabled = canPlus
-        plusButton.alphaValue = canPlus ? 1 : 0.28
+        if minusButton.isEnabled != canMinus { minusButton.isEnabled = canMinus }
+        let minusAlpha: CGFloat = canMinus ? 1 : 0.28
+        if minusButton.alphaValue != minusAlpha { minusButton.alphaValue = minusAlpha }
+        if plusButton.isEnabled != canPlus { plusButton.isEnabled = canPlus }
+        let plusAlpha: CGFloat = canPlus ? 1 : 0.28
+        if plusButton.alphaValue != plusAlpha { plusButton.alphaValue = plusAlpha }
 
-        resetButton.isEnabled = hasSession || durationMinutes != PomodoroTimer.defaultDurationMinutes
-        resetButton.alphaValue = resetButton.isEnabled ? 1 : 0.45
+        let canReset = hasSession || durationMinutes != PomodoroTimer.defaultDurationMinutes
+        if resetButton.isEnabled != canReset { resetButton.isEnabled = canReset }
+        let resetAlpha: CGFloat = canReset ? 1 : 0.45
+        if resetButton.alphaValue != resetAlpha { resetButton.alphaValue = resetAlpha }
 
-        phaseLabel.stringValue = phaseTitle
-        todayValue.stringValue = todayFocusText
-        weekValue.stringValue = weekFocusText
-        monthValue.stringValue = monthFocusText
+        if phaseLabel.stringValue != phaseTitle { phaseLabel.stringValue = phaseTitle }
+        if todayValue.stringValue != todayFocusText { todayValue.stringValue = todayFocusText }
+        if weekValue.stringValue != weekFocusText { weekValue.stringValue = weekFocusText }
+        if monthValue.stringValue != monthFocusText { monthValue.stringValue = monthFocusText }
         progressTrack.setProgress(progress, animated: animated)
     }
 

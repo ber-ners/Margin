@@ -288,12 +288,30 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     }
 
     private func updateActiveSubview() {
-        dateView.isHidden = currentKind != .date
-        tasksView.isHidden = currentKind != .tasks
-        eventsView.isHidden = currentKind != .events
-        pomodoroView.isHidden = currentKind != .pomodoro
+        let viewsByKind: [(EdgeDockModuleKind, NSView)] = [
+            (.date, dateView),
+            (.tasks, tasksView),
+            (.events, eventsView),
+            (.pomodoro, pomodoroView)
+        ]
+        var activeView: NSView?
+        for (kind, view) in viewsByKind {
+            let isCurrent = kind == currentKind
+            if isCurrent && view.isHidden {
+                activeView = view
+            }
+            view.isHidden = !isCurrent
+        }
         for (kind, constraint) in childBottomConstraints {
             constraint.isActive = (kind == currentKind)
+        }
+        if let activeView, MarginMotion.canAnimate(in: self), let layer = activeView.layer {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0.35)
+            fade.toValue = Float(1.0)
+            fade.duration = MarginMotion.hover.duration
+            fade.timingFunction = MarginMotion.hover.mediaTiming
+            layer.add(fade, forKey: "moduleSwitchFade")
         }
     }
 }

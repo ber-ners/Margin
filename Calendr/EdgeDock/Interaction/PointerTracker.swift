@@ -43,6 +43,7 @@ final class PointerTracker {
     private var intentTimer: Timer?
     private var intentDeadline: TimeInterval?
     private var railPress: RailPress?
+    private var pendingMoveSample = false
 
     init(peekPanel: PeekPanel, railPanel: RailPanel, bubblePanel: BubblePanel) {
         self.peekPanel = peekPanel
@@ -66,6 +67,7 @@ final class PointerTracker {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        pendingMoveSample = false
         scheduleSample(at: nil)
         cancelRailPress()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
@@ -83,10 +85,23 @@ final class PointerTracker {
 
     func sample() {
         guard isRunning else { return }
-        let point = NSEvent.mouseLocation
-        let isPrimaryMouseDown = NSEvent.pressedMouseButtons & 1 != 0
+        sample(point: NSEvent.mouseLocation, isPrimaryMouseDown: NSEvent.pressedMouseButtons & 1 != 0)
+    }
+
+    private func sample(point: CGPoint, isPrimaryMouseDown: Bool) {
+        guard isRunning else { return }
         guard let frame = screenFrame?(point, isPrimaryMouseDown) else { return }
         onSample?((point, ScreenPlacement.convertToTopLeft(point, relativeTo: frame), isPrimaryMouseDown))
+    }
+
+    private func scheduleCoalescedMoveSample() {
+        guard !pendingMoveSample else { return }
+        pendingMoveSample = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingMoveSample else { return }
+            self.pendingMoveSample = false
+            self.sample()
+        }
     }
 
     func scheduleSample(at deadline: TimeInterval?) {
@@ -152,6 +167,7 @@ final class PointerTracker {
     private func handle(_ event: NSEvent, local: Bool) -> Bool {
         guard isRunning else { return false }
         let point = NSEvent.mouseLocation
+        let isPrimaryMouseDown = NSEvent.pressedMouseButtons & 1 != 0
         var handled = false
         switch event.type {
         case .leftMouseDown where local:
@@ -172,7 +188,7 @@ final class PointerTracker {
                 handled = true
             }
         case .leftMouseUp, .mouseMoved:
-            if let press = railPress, event.type == .leftMouseUp || NSEvent.pressedMouseButtons & 1 == 0 {
+            if let press = railPress, event.type == .leftMouseUp || !isPrimaryMouseDown {
                 railPress = nil
                 if press.dragged {
                     onRailDrag?(press.point, point, true)
@@ -184,7 +200,12 @@ final class PointerTracker {
         default:
             break
         }
-        sample()
+        if event.type == .mouseMoved && !handled && railPress == nil {
+            scheduleCoalescedMoveSample()
+        } else {
+            pendingMoveSample = false
+            sample(point: point, isPrimaryMouseDown: isPrimaryMouseDown)
+        }
         return handled
     }
 }

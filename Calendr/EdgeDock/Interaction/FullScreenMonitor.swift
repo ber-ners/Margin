@@ -1,6 +1,9 @@
 import AppKit
 
 /// Samples the window list only while the display mode needs the full-screen heuristic.
+/// Runs `CGWindowListCopyWindowInfo` off the main thread after a cheap `visibleFrame`
+/// pre-check and listens to workspace activation/space notifications so fallback
+/// polling stays low-power.
 final class FullScreenMonitor {
     struct Window {
         let bounds: CGRect
@@ -11,11 +14,16 @@ final class FullScreenMonitor {
     var screen: (() -> NSScreen?)?
     var onSample: ((Bool) -> Void)?
 
+    private static let probeQueue = DispatchQueue(label: "margin.edgedock.fullscreen.probe", qos: .utility)
+
     private var timer: Timer?
     private var mode: EdgeDockMode = .autoHide
-    private var interval: TimeInterval = 1
+    private var interval: TimeInterval = 2.0
     private var isActive = true
     private var detectedFullScreen = false
+    private var isProbeInFlight = false
+    private var probeGeneration: UInt64 = 0
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     /// Menu bar, notch and an auto-hide Dock can all subtract from `visibleFrame`
     /// even while a full-screen app covers the whole display.
@@ -23,7 +31,9 @@ final class FullScreenMonitor {
 
     var isPolling: Bool { timer?.isValid == true }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        stop()
+    }
 
     func setMode(_ mode: EdgeDockMode) {
         self.mode = mode
@@ -31,6 +41,7 @@ final class FullScreenMonitor {
             stop()
             return
         }
+        installWorkspaceObserversIfNeeded()
         scheduleTimer()
     }
 
@@ -41,27 +52,89 @@ final class FullScreenMonitor {
         setMode(mode)
     }
 
+    private func installWorkspaceObserversIfNeeded() {
+        guard workspaceObservers.isEmpty else { return }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification
+        ]
+        workspaceObservers = names.map { name in
+            wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh()
+            }
+        }
+    }
+
+    private func removeWorkspaceObservers() {
+        guard !workspaceObservers.isEmpty else { return }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        workspaceObservers.forEach { wsCenter.removeObserver($0) }
+        workspaceObservers.removeAll()
+    }
+
     private func scheduleTimer() {
-        let desired: TimeInterval = detectedFullScreen ? 0.5 : 1
+        // Workspace notifications deliver immediate transitions; keep fallback polling light.
+        let desired: TimeInterval = detectedFullScreen ? 1.5 : 2.5
         if timer?.isValid == true, abs(interval - desired) < 0.01 { return }
         timer?.invalidate()
         let timer = Timer(timeInterval: desired, repeats: true) { [weak self] _ in
             self?.refresh()
         }
-        timer.tolerance = 0.05
+        timer.tolerance = 0.35
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         interval = desired
     }
 
     func stop() {
+        probeGeneration &+= 1
+        isProbeInFlight = false
         timer?.invalidate()
         timer = nil
+        removeWorkspaceObservers()
     }
 
     func refresh() {
         guard isPolling else { return }
-        let isFullScreen = screen?().map(probe) ?? false
+        guard let targetScreen = screen?() else {
+            deliverSample(false)
+            return
+        }
+        let frame = targetScreen.frame
+        let visibleFrame = targetScreen.visibleFrame
+        guard !frame.isEmpty, let primary = NSScreen.screens.first else {
+            deliverSample(false)
+            return
+        }
+        let topLeftScreen = ScreenPlacement.convertToTopLeft(frame, relativeTo: primary.frame)
+        let topLeftVisible = ScreenPlacement.convertToTopLeft(visibleFrame, relativeTo: primary.frame)
+        // Cheap geometry pre-check avoids WindowServer IPC when a visible side Dock
+        // or inset already rules out full-screen mode.
+        guard Self.isVisibleFrameEligible(screenFrame: topLeftScreen, visibleFrame: topLeftVisible) else {
+            deliverSample(false)
+            return
+        }
+        guard !isProbeInFlight else { return }
+        isProbeInFlight = true
+        let generation = probeGeneration
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        Self.probeQueue.async { [weak self] in
+            let isFullScreen = probeWindowsOnBackground(
+                screenFrame: topLeftScreen,
+                visibleFrame: topLeftVisible,
+                ownPID: ownPID
+            )
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.probeGeneration == generation else { return }
+                self.isProbeInFlight = false
+                guard self.isPolling else { return }
+                self.deliverSample(isFullScreen)
+            }
+        }
+    }
+
+    private func deliverSample(_ isFullScreen: Bool) {
         if isFullScreen != detectedFullScreen {
             detectedFullScreen = isFullScreen
             scheduleTimer()
@@ -69,11 +142,9 @@ final class FullScreenMonitor {
         onSample?(isFullScreen)
     }
 
-    /// Frames and window bounds must share the same coordinate space.
-    static func isDisplayFullScreen(screenFrame: CGRect, visibleFrame: CGRect, windows: [Window], ownPID: pid_t) -> Bool {
+    static func isVisibleFrameEligible(screenFrame: CGRect, visibleFrame: CGRect) -> Bool {
         guard !screenFrame.isEmpty else { return false }
         let tolerance: CGFloat = 2
-        let windowTolerance: CGFloat = 1
         // `visibleFrame` must still live inside the display; only its insets are tolerant.
         guard visibleFrame.minX >= screenFrame.minX - tolerance,
               visibleFrame.maxX <= screenFrame.maxX + tolerance,
@@ -81,7 +152,13 @@ final class FullScreenMonitor {
               visibleFrame.maxY <= screenFrame.maxY + tolerance else { return false }
         let horizontalInset = max(0, screenFrame.width - visibleFrame.width)
         let verticalInset = max(0, screenFrame.height - visibleFrame.height)
-        guard horizontalInset <= tolerance, verticalInset <= systemUIAllowance else { return false }
+        return horizontalInset <= tolerance && verticalInset <= systemUIAllowance
+    }
+
+    /// Frames and window bounds must share the same coordinate space.
+    static func isDisplayFullScreen(screenFrame: CGRect, visibleFrame: CGRect, windows: [Window], ownPID: pid_t) -> Bool {
+        guard isVisibleFrameEligible(screenFrame: screenFrame, visibleFrame: visibleFrame) else { return false }
+        let windowTolerance: CGFloat = 1
         return windows.contains { window in
             window.ownerPID != ownPID && window.layer == 0
                 && abs(window.bounds.minX - screenFrame.minX) <= windowTolerance
@@ -92,24 +169,22 @@ final class FullScreenMonitor {
     }
 }
 
-private func probe(_ screen: NSScreen) -> Bool {
-    let frame = screen.frame
-    let visibleFrame = screen.visibleFrame
-    guard !frame.isEmpty, let primary = NSScreen.screens.first else { return false }
+private func probeWindowsOnBackground(screenFrame: CGRect, visibleFrame: CGRect, ownPID: pid_t) -> Bool {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]] ?? []
     let candidates = windows.compactMap { window -> FullScreenMonitor.Window? in
         guard let owner = window[kCGWindowOwnerPID as String] as? pid_t,
               let layer = window[kCGWindowLayer as String] as? Int,
+              layer == 0,
+              owner != ownPID,
               let dictionary = window[kCGWindowBounds as String] as? [String: Any],
               let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary) else { return nil }
         return FullScreenMonitor.Window(bounds: bounds, layer: layer, ownerPID: owner)
     }
-    // Window-list bounds are in global top-left coordinates, including displays above or left of the primary.
     return FullScreenMonitor.isDisplayFullScreen(
-        screenFrame: ScreenPlacement.convertToTopLeft(frame, relativeTo: primary.frame),
-        visibleFrame: ScreenPlacement.convertToTopLeft(visibleFrame, relativeTo: primary.frame),
+        screenFrame: screenFrame,
+        visibleFrame: visibleFrame,
         windows: candidates,
-        ownPID: ProcessInfo.processInfo.processIdentifier
+        ownPID: ownPID
     )
 }

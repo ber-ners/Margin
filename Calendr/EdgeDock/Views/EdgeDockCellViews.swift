@@ -40,10 +40,10 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
 
     private var ringView: EdgeDockRingIndicatorView?
     private var dateStackView: EdgeDockDateStackView?
-    private var trackingArea: NSTrackingArea?
     private var heightConstraint: NSLayoutConstraint?
     private var indicatorWidthConstraint: NSLayoutConstraint?
     private var indicatorHeightConstraint: NSLayoutConstraint?
+    private var lastShadowBounds: CGRect = .zero
 
     init(module: EdgeDockMockModule, isCompact: Bool = false) {
         self.module = module
@@ -58,29 +58,14 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
+    override func layout() {
+        super.layout()
+        let ringBounds = indicatorContainer.bounds
+        if ringBounds != lastShadowBounds, !ringBounds.isEmpty {
+            lastShadowBounds = ringBounds
+            // Explicit circular shadowPath eliminates per-frame offscreen alpha-mask shadow passes.
+            indicatorContainer.layer?.shadowPath = CGPath(ellipseIn: ringBounds, transform: nil)
         }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        onHoverChanged?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        onHoverChanged?(false)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -119,26 +104,38 @@ final class EdgeDockModuleCellView: EdgeDockFlippedView {
         let moduleChanged = self.module != module
         let densityChanged = self.isCompact != isCompact
         let stateChanged = self.isHovered != isHovered || self.isSelected != isSelected
+        let kindChanged = renderedKind != module.kind
+        guard moduleChanged || densityChanged || stateChanged || kindChanged else { return }
+
         self.module = module
         self.isHovered = isHovered
         self.isSelected = isSelected
         self.isCompact = isCompact
 
-        heightConstraint?.constant = isCompact
-            ? EdgeDockCellMetrics.compactHeight
-            : EdgeDockCellMetrics.standardHeight
+        if densityChanged || renderedKind == nil {
+            heightConstraint?.constant = isCompact
+                ? EdgeDockCellMetrics.compactHeight
+                : EdgeDockCellMetrics.standardHeight
+            applyDensityLayout(isCompact: isCompact)
+        }
 
-        applyDensityLayout(isCompact: isCompact)
-        valueLabel.stringValue = displayReadout(for: module)
+        let readout = displayReadout(for: module)
+        if valueLabel.stringValue != readout {
+            valueLabel.stringValue = readout
+        }
 
-        if renderedKind != module.kind || densityChanged || renderedKind == nil {
+        if kindChanged || densityChanged {
             rebuildIndicator(for: module)
         } else if moduleChanged {
             updateIndicator(for: module)
         }
 
-        updateHighlightAppearance(animated: stateChanged)
-        updateAccessibility(for: module, isSelected: isSelected)
+        if stateChanged || moduleChanged || kindChanged {
+            updateHighlightAppearance(animated: stateChanged)
+        }
+        if moduleChanged || stateChanged || kindChanged {
+            updateAccessibility(for: module, isSelected: isSelected)
+        }
     }
 
     private func displayReadout(for module: EdgeDockMockModule) -> String {
@@ -671,7 +668,7 @@ private final class EdgeDockRingIndicatorView: EdgeDockFlippedView {
         trackLayer.lineWidth = lineWidth
         progressLayer.lineWidth = lineWidth
 
-        EdgeDockProgressMotion.setProgress(progressLayer, value: clamped, previous: &previousProgress)
+        EdgeDockProgressMotion.setProgress(progressLayer, value: clamped, previous: &previousProgress, in: self)
 
         refreshAppearance()
     }

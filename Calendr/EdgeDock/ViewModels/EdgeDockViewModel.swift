@@ -300,16 +300,20 @@ final class EdgeDockViewModel {
                 )
             }
 
-        let workspaceBlocks = workspaceDataProvider?.timeBlocks.catch { _ in .just([]) } ?? .just([])
-        let workspaceEvents = workspaceDataProvider?.events.catch { _ in .just([]) } ?? .just([])
+        let sharedWorkspaceBlocks = workspaceDataProvider?.timeBlocks
+            .catch { _ in .just([]) }
+            .share(replay: 1) ?? .just([])
+        let sharedWorkspaceEvents = workspaceDataProvider?.events
+            .catch { _ in .just([]) }
+            .share(replay: 1) ?? .just([])
         let selectedTargetStream = selectedPomodoroTargetId.asObservable().distinctUntilChanged().observe(on: scheduler)
 
         let pomodoroState: Observable<EdgeDockPomodoroState> = pomodoroTimer.map { timer in
             Observable.combineLatest(
                 timer.state,
                 clock,
-                workspaceBlocks,
-                workspaceEvents,
+                sharedWorkspaceBlocks,
+                sharedWorkspaceEvents,
                 selectedTargetStream
             )
             .map { state, time, blocks, events, preferredTargetId in
@@ -374,19 +378,33 @@ final class EdgeDockViewModel {
                 .share(replay: 1)
         } ?? .just(.empty)
 
-        let dashboard = Observable.combineLatest(clock, dates, queries, data, inbox, pomodoroState, focusStatsState)
-            .compactMap { time, date, query, response, inbox, pomodoro, focusStats -> EdgeDockDashboardSnapshot? in
+        // Compute events/tasks/date slice upstream of 1 Hz Pomodoro ticks so counting
+        // down never re-runs eventsState or allocates formatters every second.
+        let baseDashboard = Observable.combineLatest(clock, dates, queries, data, inbox, focusStatsState)
+            .compactMap { time, date, query, response, inbox, focusStats -> (EdgeDockDateState, EdgeDockTasksState, EdgeDockEventsState, EdgeDockAuthorizationState, EdgeDockInboxState, EdgeDockFocusStatsState)? in
                 guard time.day == date.0, time.day == query.day else { return nil }
-                let data = response.flatMap { $0.0 == query ? $0.1 : nil }
+                let resolved = response.flatMap { $0.0 == query ? $0.1 : nil }
                     ?? DashboardData.empty(showUndated: query.canShowUndated)
-                return EdgeDockDashboardSnapshot(
-                    date: date.1,
-                    tasks: data.tasks,
-                    events: eventsState(for: data.events, now: time.now, calendar: time.day.calendar),
-                    authorization: query.authorization,
-                    inbox: inbox,
+                return (
+                    date.1,
+                    resolved.tasks,
+                    eventsState(for: resolved.events, now: time.now, calendar: time.day.calendar),
+                    query.authorization,
+                    inbox,
+                    focusStats
+                )
+            }
+
+        let dashboard = Observable.combineLatest(baseDashboard, pomodoroState)
+            .map { base, pomodoro -> EdgeDockDashboardSnapshot in
+                EdgeDockDashboardSnapshot(
+                    date: base.0,
+                    tasks: base.1,
+                    events: base.2,
+                    authorization: base.3,
+                    inbox: base.4,
                     pomodoro: pomodoro,
-                    focusStats: focusStats
+                    focusStats: base.5
                 )
             }
             .distinctUntilChanged()
@@ -396,11 +414,10 @@ final class EdgeDockViewModel {
             .flatMapLatest { $0 ? dashboard : .empty() }
 
         // Pomodoro controls only need live workspace blocks/events while the dock
-        // is enabled; do not keep these feeds alive in the background otherwise.
+        // is enabled; reuse the shared streams instead of opening duplicate subscriptions.
         isEnabled
-            .flatMapLatest { [weak self] enabled -> Observable<[WorkspaceTimeBlockItem]> in
-                guard enabled, let provider = self?.workspaceDataProvider else { return .empty() }
-                return provider.timeBlocks.catch { _ in .empty() }
+            .flatMapLatest { enabled -> Observable<[WorkspaceTimeBlockItem]> in
+                enabled ? sharedWorkspaceBlocks : .empty()
             }
             .observe(on: scheduler)
             .subscribe(onNext: { [weak self] blocks in
@@ -409,9 +426,8 @@ final class EdgeDockViewModel {
             .disposed(by: disposeBag)
 
         isEnabled
-            .flatMapLatest { [weak self] enabled -> Observable<[WorkspaceCalendarEventItem]> in
-                guard enabled, let provider = self?.workspaceDataProvider else { return .empty() }
-                return provider.events.catch { _ in .empty() }
+            .flatMapLatest { enabled -> Observable<[WorkspaceCalendarEventItem]> in
+                enabled ? sharedWorkspaceEvents : .empty()
             }
             .observe(on: scheduler)
             .subscribe(onNext: { [weak self] events in
@@ -653,9 +669,10 @@ final class EdgeDockViewModel {
         events: [WorkspaceCalendarEventItem],
         calendar: Calendar
     ) -> [EdgeDockPomodoroTarget] {
-        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
         func timeRange(start: Date, end: Date) -> String {
-            "\(formatter.string(from: start))–\(formatter.string(from: end))"
+            let startText = EdgeDockFormatterCache.shared.formatHourMinute(start, calendar: calendar)
+            let endText = EdgeDockFormatterCache.shared.formatHourMinute(end, calendar: calendar)
+            return "\(startText)–\(endText)"
         }
 
         enum Bucket: Int, Comparable {
@@ -865,6 +882,60 @@ private func solarTerm(on day: DockDay) -> ChineseSolarTerm? {
     return shanghaiCalendar.date(from: localDate).flatMap(ChineseSolarTerm.init(from:))
 }
 
+private final class EdgeDockFormatterCache {
+    static let shared = EdgeDockFormatterCache()
+
+    private struct Key: Hashable {
+        let identifier: Calendar.Identifier
+        let timeZoneID: String
+        let localeID: String
+    }
+
+    private let lock = NSLock()
+    private var hmFormatters: [Key: DateFormatter] = [:]
+    private var countdownFormatters: [Key: DateComponentsFormatter] = [:]
+
+    private func key(for calendar: Calendar) -> Key {
+        Key(
+            identifier: calendar.identifier,
+            timeZoneID: calendar.timeZone.identifier,
+            localeID: (calendar.locale ?? .autoupdatingCurrent).identifier
+        )
+    }
+
+    func formatHourMinute(_ date: Date, calendar: Calendar) -> String {
+        let k = key(for: calendar)
+        return lock.withLock {
+            if let cached = hmFormatters[k] {
+                return cached.string(from: date)
+            }
+            if hmFormatters.count >= 8 { hmFormatters.removeAll(keepingCapacity: true) }
+            let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+            hmFormatters[k] = formatter
+            return formatter.string(from: date)
+        }
+    }
+
+    func formatCountdown(_ interval: TimeInterval, calendar: Calendar) -> String? {
+        let k = key(for: calendar)
+        return lock.withLock {
+            let formatter: DateComponentsFormatter
+            if let cached = countdownFormatters[k] {
+                formatter = cached
+            } else {
+                if countdownFormatters.count >= 8 { countdownFormatters.removeAll(keepingCapacity: true) }
+                let created = DateComponentsFormatter()
+                created.calendar = calendar
+                created.unitsStyle = .abbreviated
+                created.allowedUnits = [.hour, .minute]
+                countdownFormatters[k] = created
+                formatter = created
+            }
+            return formatter.string(from: interval)
+        }
+    }
+}
+
 private func eventsState(for events: [EventModel], now: Date, calendar: Calendar) -> EdgeDockEventsState {
     let nextEvent = events.first { !$0.isAllDay && $0.start > now }
     let currentEvent = events.first { !$0.isAllDay && $0.start <= now && $0.end > now }
@@ -873,12 +944,8 @@ private func eventsState(for events: [EventModel], now: Date, calendar: Calendar
         remainingTodayCount: events.count { $0.end > now || $0.start > now },
         nextEvent: nextEvent,
         nextEventCountdownText: nextEvent.flatMap { event in
-            let formatter = DateComponentsFormatter()
-            formatter.calendar = calendar
-            formatter.unitsStyle = .abbreviated
-            formatter.allowedUnits = [.hour, .minute]
             let roundedMinutes = ceil(event.start.timeIntervalSince(now) / 60)
-            return formatter.string(from: roundedMinutes * 60)
+            return EdgeDockFormatterCache.shared.formatCountdown(roundedMinutes * 60, calendar: calendar)
         },
         currentEvent: currentEvent,
         currentEventRemainingText: currentEvent.map { remainingEventText(until: $0.end, now: now, locale: calendar.locale) },
@@ -886,7 +953,7 @@ private func eventsState(for events: [EventModel], now: Date, calendar: Calendar
             let duration = max(1, event.end.timeIntervalSince(event.start))
             return min(max(now.timeIntervalSince(event.start) / duration, 0), 1)
         },
-        nextEventStartTimeText: nextEvent.map { DateFormatter(format: "HH:mm", calendar: calendar).string(from: $0.start) }
+        nextEventStartTimeText: nextEvent.map { EdgeDockFormatterCache.shared.formatHourMinute($0.start, calendar: calendar) }
     )
 }
 

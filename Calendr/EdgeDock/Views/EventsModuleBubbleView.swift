@@ -19,7 +19,11 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
 
     private var hasCalendarAccess = true
     private var calendar: Calendar = .current
+    private var formatterCalendar: Calendar?
+    private var startLabelFormatter: DateFormatter?
+    private var timeRangeFormatter: DateIntervalFormatter?
     private var lastState: EdgeDockEventsState?
+    private var hasBuiltList = false
     private var highlightedEvent: EventModel?
     private var highlightedAccent: NSColor = .systemOrange
     private var listEvents: [EventModel] = []
@@ -88,9 +92,11 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
             applyAppearance()
             return
         }
+        let calendarChanged = self.calendar != calendar
         self.lastState = state
         self.hasCalendarAccess = hasCalendarAccess
         self.calendar = calendar
+        let previousUpNextHidden = upNextCard.isHidden
 
         countBadge.stringValue = state.remainingTodayCount > 0
             ? Strings.Events.remainingCount(state.remainingTodayCount)
@@ -141,7 +147,10 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
                 upNextCard.isHidden = true
                 progressTrack.isHidden = true
             }
-            rebuildEventList(state.todayEvents)
+            let listNeedsRebuild = !hasBuiltList || calendarChanged || listEvents != state.todayEvents || previousUpNextHidden != upNextCard.isHidden
+            if listNeedsRebuild {
+                rebuildEventList(state.todayEvents)
+            }
         } else {
             upNextCard.isHidden = true
             progressTrack.isHidden = true
@@ -265,6 +274,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
             $0.removeFromSuperview()
         }
         listEvents = events
+        hasBuiltList = true
         emptyLabel = nil
         eventRowTimeLabels.removeAll()
         eventRowTitleLabels.removeAll()
@@ -306,7 +316,8 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         dot.layer?.backgroundColor = event.calendar.color.cgColor
         dot.size(equalTo: CGSize(width: 8, height: 8))
 
-        let timeLabel = NSTextField(labelWithString: formattedStartLabel(for: event))
+        let startText = formattedStartLabel(for: event)
+        let timeLabel = NSTextField(labelWithString: startText)
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -321,7 +332,7 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         row.accentColor = event.calendar.color
         row.onReveal = { [weak self] in self?.onRevealEvent?(event) }
         row.setAccessibilityRole(.button)
-        row.setAccessibilityLabel("\(event.title), \(formattedStartLabel(for: event))")
+        row.setAccessibilityLabel("\(event.title), \(startText)")
         row.setAccessibilityHelp(Strings.edgeDockEventsRevealHelp)
         row.setAccessibilityIdentifier("edgeDock.events.item.\(index)")
 
@@ -331,17 +342,32 @@ final class EventsModuleBubbleView: EdgeDockFlippedView {
         return (row, [row])
     }
 
+    private func ensureFormatters() {
+        guard formatterCalendar != calendar else { return }
+        formatterCalendar = calendar
+        startLabelFormatter = DateFormatter(template: "Hm", calendar: calendar)
+        let interval = DateIntervalFormatter()
+        interval.calendar = calendar
+        interval.dateStyle = .none
+        interval.timeStyle = .short
+        timeRangeFormatter = interval
+    }
+
     private func formattedStartLabel(for event: EventModel) -> String {
         if event.isAllDay {
             return Strings.Event.allDay
         }
-        let formatter = DateFormatter(template: "Hm", calendar: calendar)
-        return formatter.string(from: event.start)
+        ensureFormatters()
+        return (startLabelFormatter ?? DateFormatter(template: "Hm", calendar: calendar)).string(from: event.start)
     }
 
     private func formattedTimeRange(for event: EventModel) -> String {
         if event.isAllDay {
             return Strings.Event.allDay
+        }
+        ensureFormatters()
+        if let timeRangeFormatter {
+            return timeRangeFormatter.string(from: event.start, to: event.end)
         }
         let formatter = DateIntervalFormatter()
         formatter.calendar = calendar

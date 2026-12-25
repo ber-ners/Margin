@@ -47,12 +47,13 @@ enum EdgeDockProgressMotion {
     static let duration = MarginMotion.progress.duration
     static let timing = MarginMotion.progress.mediaTiming
 
-    static func setProgress(_ layer: CAShapeLayer, value: Double, previous: inout Double?) {
+    static func setProgress(_ layer: CAShapeLayer, value: Double, previous: inout Double?, in view: NSView? = nil) {
         let clamped = min(max(value, 0), 1)
         let reduceMotion = MarginMotion.reduceMotionEnabled
+        let canAnimateView = view.map { MarginMotion.canAnimate(in: $0) } ?? !reduceMotion
         let shouldAnimate = previous != nil
             && previous != clamped
-            && !reduceMotion
+            && canAnimateView
         let animation: CABasicAnimation? = shouldAnimate ? CABasicAnimation(keyPath: "strokeEnd") : nil
         if let animation {
             animation.fromValue = layer.presentation()?.strokeEnd ?? layer.strokeEnd
@@ -66,7 +67,7 @@ enum EdgeDockProgressMotion {
         CATransaction.setDisableActions(true)
         layer.strokeEnd = CGFloat(clamped)
         layer.opacity = clamped > 0 ? 1 : 0
-        if reduceMotion { layer.removeAnimation(forKey: "strokeEnd") }
+        if !canAnimateView { layer.removeAnimation(forKey: "strokeEnd") }
         if let animation {
             layer.add(animation, forKey: "strokeEnd")
         }
@@ -110,7 +111,7 @@ final class EdgeDockProgressLineView: EdgeDockFlippedView {
     func update(progress: Double, color: NSColor) {
         fillLayer.lineWidth = max(1, bounds.height)
         fillLayer.strokeColor = color.cgColor
-        EdgeDockProgressMotion.setProgress(fillLayer, value: progress, previous: &previousProgress)
+        EdgeDockProgressMotion.setProgress(fillLayer, value: progress, previous: &previousProgress, in: self)
     }
 
     func refreshColor(_ color: NSColor) {
