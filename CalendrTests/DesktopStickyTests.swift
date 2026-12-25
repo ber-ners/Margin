@@ -44,6 +44,23 @@ struct DesktopStickyTests {
         #expect(DesktopStickySize.rings.frameSize.width > DesktopStickySize.rings.frameSize.height)
     }
 
+    @Test @MainActor func contentView_keepsSubviewsMountedAcrossRepeatedLiquidGlassAndFrostedSwitches() {
+        let view = DesktopStickyContentView(frame: NSRect(origin: .zero, size: DesktopStickySize.medium.frameSize))
+        view.applySettings(style: .liquidGlass, size: .medium, layerMode: .desktop, locked: false, opacityPercent: 84)
+        view.applySettings(style: .liquidGlass, size: .rings, layerMode: .desktop, locked: false, opacityPercent: 84)
+        view.applySettings(style: .frosted, size: .compact, layerMode: .floating, locked: true, opacityPercent: 75)
+        view.applySettings(style: .liquidGlass, size: .medium, layerMode: .desktop, locked: false, opacityPercent: 84)
+        view.layoutSubtreeIfNeeded()
+
+        func allDescendants(of root: NSView) -> [NSView] {
+            root.subviews + root.subviews.flatMap(allDescendants(of:))
+        }
+        let descendants = allDescendants(of: view)
+        // Verify labels/controls remain mounted inside the view hierarchy after repeated style flips.
+        #expect(descendants.contains { $0 is NSTextField })
+        #expect(descendants.contains { $0 is NSButton })
+    }
+
     @Test func layerModes_useDesktopWallpaperLevelBelowRegularWindows() {
         let desktopLevel = DesktopStickyLayerMode.desktop.windowLevel
         let normalLevel = NSWindow.Level.normal

@@ -500,34 +500,48 @@ final class DesktopStickyContentView: NSView {
     }
 
     private func mountContentHost(inNativeGlass: Bool) {
-        contentHost.removeFromSuperview()
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = nativeGlassHost as? NSGlassEffectView {
             if inNativeGlass {
                 glass.isHidden = false
-                glass.contentView = contentHost
+                if glass.contentView !== contentHost || contentHost.superview == nil {
+                    glass.contentView = nil
+                    contentHost.removeFromSuperview()
+                    contentHost.translatesAutoresizingMaskIntoConstraints = true
+                    contentHost.autoresizingMask = [.width, .height]
+                    contentHost.frame = glass.bounds
+                    glass.contentView = contentHost
+                }
                 return
             } else {
-                glass.contentView = nil
+                if glass.contentView === contentHost {
+                    glass.contentView = nil
+                }
                 glass.isHidden = true
             }
         }
         #endif
-        addSubview(contentHost)
-        contentHost.edges(equalTo: self)
+        if contentHost.superview !== self {
+            contentHost.removeFromSuperview()
+            contentHost.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(contentHost)
+            contentHost.edges(equalTo: self)
+        }
     }
 
     private func applySurfaceMode() {
         let isLiquid = currentStyle == .liquidGlass
         let cornerRadius: CGFloat = isLiquid ? 24 : 18
-        layer?.cornerRadius = cornerRadius
-
         let useNativeGlass = isLiquid && nativeGlassHost != nil
+
+        layer?.cornerRadius = cornerRadius
+        // Let NSGlassEffectView own its luminous curved rim without dark mask-edge clipping.
+        layer?.masksToBounds = !useNativeGlass
+
         mountContentHost(inNativeGlass: useNativeGlass)
 
         frostedBackdropView.isHidden = useNativeGlass
         tintOverlay.isHidden = useNativeGlass
-        // NSGlassEffectView renders its own physically accurate specular glass edge on macOS 26+.
         specularRimLayer.isHidden = useNativeGlass
 
         if !useNativeGlass {

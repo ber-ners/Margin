@@ -119,6 +119,7 @@ final class DesktopStickyController: NSObject {
         let stickyPanel = ensurePanel(size: size)
         stickyPanel.isPositionLocked = locked
         stickyPanel.applyLayerMode(layerMode)
+        stickyPanel.hasShadow = (style != .liquidGlass)
         stickyPanel.appearance = appearanceMode.appearance
 
         let targetSize = size.frameSize
