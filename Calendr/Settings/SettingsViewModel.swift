@@ -65,6 +65,7 @@ protocol EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { get }
     var edgeDockShowLunar: Observable<Bool> { get }
     var edgeDockShowUndatedReminders: Observable<Bool> { get }
+    var edgeDockStyle: Observable<EdgeDockStyle> { get }
     var edgeDockGlassBlur: Observable<Int> { get }
     var edgeDockGlassOpacity: Observable<Int> { get }
 }
@@ -197,6 +198,7 @@ class SettingsViewModel:
     let toggleEdgeDockShowLunar: AnyObserver<Bool>
     let toggleEdgeDockShowUndatedReminders: AnyObserver<Bool>
     let edgeDockEnabledModulesObserver: AnyObserver<[String]>
+    let edgeDockStyleObserver: AnyObserver<EdgeDockStyle>
     let edgeDockGlassBlurObserver: AnyObserver<Int>
     let edgeDockGlassOpacityObserver: AnyObserver<Int>
     let toggleAgentIntegrationEnabled: AnyObserver<Bool>
@@ -271,6 +273,7 @@ class SettingsViewModel:
     let edgeDockShowLunar: Observable<Bool>
     let edgeDockShowUndatedReminders: Observable<Bool>
     let edgeDockEnabledModules: Observable<[String]>
+    let edgeDockStyle: Observable<EdgeDockStyle>
     let edgeDockGlassBlur: Observable<Int>
     let edgeDockGlassOpacity: Observable<Int>
     let agentIntegrationEnabled: Observable<Bool>
@@ -412,6 +415,7 @@ class SettingsViewModel:
         toggleEdgeDockShowLunar = localStorage.rx.observer(for: \.edgeDockShowLunar)
         toggleEdgeDockShowUndatedReminders = localStorage.rx.observer(for: \.edgeDockShowUndatedReminders)
         edgeDockEnabledModulesObserver = localStorage.rx.observer(for: \.edgeDockEnabledModules)
+        edgeDockStyleObserver = localStorage.rx.observer(for: \.edgeDockStyle).mapObserver(\.rawValue)
         edgeDockGlassBlurObserver = localStorage.rx.observer(for: \.edgeDockGlassBlur)
         edgeDockGlassOpacityObserver = localStorage.rx.observer(for: \.edgeDockGlassOpacity)
         toggleAgentIntegrationEnabled = localStorage.rx.observer(for: \.agentIntegrationEnabled)
@@ -476,6 +480,7 @@ class SettingsViewModel:
         edgeDockShowLunar = localStorage.rx.observe(\.edgeDockShowLunar)
         edgeDockShowUndatedReminders = localStorage.rx.observe(\.edgeDockShowUndatedReminders)
         edgeDockEnabledModules = localStorage.rx.observe(\.edgeDockEnabledModules)
+        edgeDockStyle = localStorage.rx.observe(\.edgeDockStyle).map { EdgeDockStyle(rawValue: $0) ?? .liquidGlass }
         edgeDockGlassBlur = localStorage.rx.observe(\.edgeDockGlassBlur).map { max(0, min(100, $0)) }
         edgeDockGlassOpacity = localStorage.rx.observe(\.edgeDockGlassOpacity).map { max(0, min(100, $0)) }
         agentIntegrationEnabled = localStorage.rx.observe(\.agentIntegrationEnabled)

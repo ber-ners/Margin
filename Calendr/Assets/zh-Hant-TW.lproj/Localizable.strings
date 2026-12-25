@@ -117,6 +117,9 @@
 //"settings.edge_dock.behavior" = "Behavior";
 //"settings.edge_dock.screen_edge" = "Screen Edge";
 //"settings.edge_dock.dock_size" = "Dock Size";
+"settings.edge_dock.style" = "外觀風格";
+"settings.edge_dock.style_liquid_glass" = "液態玻璃";
+"settings.edge_dock.style_frosted" = "經典磨砂";
 //"settings.edge_dock.show_undated_reminders" = "Show Undated Reminders";
 //"settings.edge_dock.modules" = "Modules";
 //"settings.edge_dock.toggle_shortcut" = "Toggle Edge Dock";
@@ -305,10 +308,12 @@
 //"settings.appearance.dark_mode" = "Dark";
 "settings.appearance.transparency" = "透明度";
 //"settings.appearance.window_background" = "Window Background";
+"settings.appearance.window_liquid_glass" = "液態玻璃";
 //"settings.appearance.window_glass" = "Translucent";
 //"settings.appearance.window_opaque" = "Solid";
 //"settings.appearance.background_blur" = "Background Blur";
 //"settings.appearance.background_opacity" = "Background Opacity";
+"settings.appearance.edge_dock_style" = "邊緣停靠欄風格";
 //"settings.appearance.edge_dock_blur" = "Edge Dock Blur";
 //"settings.appearance.edge_dock_opacity" = "Edge Dock Opacity";
 "settings.appearance.accessibility" = "輔助功能";

@@ -9,6 +9,15 @@
 import AppKit
 import QuartzCore
 
+extension EdgeDockStyle {
+    var localizedTitle: String {
+        switch self {
+        case .liquidGlass: return Strings.Settings.EdgeDock.styleLiquidGlass
+        case .frosted: return Strings.Settings.EdgeDock.styleFrosted
+        }
+    }
+}
+
 /// Shared Token Monitor-aligned surface, border, and text palette for Edge Dock panels.
 enum EdgeDockTheme {
 
@@ -82,6 +91,18 @@ enum EdgeDockTheme {
     static func panelMaterial(isDark: Bool) -> NSVisualEffectView.Material {
         isDark ? .hudWindow : .popover
     }
+
+    /// Adaptive tint glaze passed to `NSGlassEffectView.tintColor` in Liquid Glass mode.
+    /// Returns `nil` at `0%` for pure optical refraction and scales smoothly so the default
+    /// `78%` stays crystal-clear (~20% glaze) while keeping bubble/capture text legible.
+    static func liquidGlassTintColor(isDark: Bool, opacity: Int = 78) -> NSColor? {
+        let t = CGFloat(max(0, min(100, opacity))) / 100.0
+        guard t > 0.005 else { return nil }
+        let alpha = pow(t, 2.4) * (isDark ? 0.36 : 0.40)
+        return isDark
+            ? NSColor(srgbRed: 26 / 255, green: 30 / 255, blue: 36 / 255, alpha: alpha)
+            : NSColor(srgbRed: 248 / 255, green: 250 / 255, blue: 254 / 255, alpha: alpha)
+    }
 }
 
 /// Base `NSPanel` subclass for Margin's three-layer Edge Dock windows (`Peek`, `Rail`, `Bubble`).
@@ -123,6 +144,47 @@ class EdgeDockPanel: NSPanel {
         }
     }
 
+    /// Visual surface style: `.liquidGlass` uses macOS 26 `NSGlassEffectView` (with a
+    /// clear vibrancy fallback on macOS 15); `.frosted` uses the classic `NSVisualEffectView`
+    /// + `CGPath` mask + specular gradient rim.
+    var surfaceStyle: EdgeDockStyle = .frosted {
+        didSet {
+            guard oldValue != surfaceStyle else { return }
+            syncSurfaceAppearance()
+        }
+    }
+
+    /// Corner radius applied to `NSGlassEffectView` when `surfaceStyle == .liquidGlass`.
+    var liquidGlassCornerRadius: CGFloat = 22 {
+        didSet {
+            guard abs(oldValue - liquidGlassCornerRadius) > 0.01 else { return }
+            syncSurfaceAppearance()
+        }
+    }
+
+    /// Optional edge insets for `NSGlassEffectView` inside the panel (e.g. inset by
+    /// `metrics.shoulder` on `RailPanel` so the stadium capsule frames cells tightly).
+    var liquidGlassInsets: NSEdgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) {
+        didSet {
+            guard abs(oldValue.top - liquidGlassInsets.top) > 0.01
+                    || abs(oldValue.left - liquidGlassInsets.left) > 0.01
+                    || abs(oldValue.bottom - liquidGlassInsets.bottom) > 0.01
+                    || abs(oldValue.right - liquidGlassInsets.right) > 0.01 else { return }
+            updateNativeGlassInsets()
+        }
+    }
+
+    /// Subclasses with flush bezel-edge geometry (such as `PeekPanel`) opt out of full-panel Liquid Glass.
+    var supportsLiquidGlassSurface: Bool { true }
+
+    /// Whether the panel is currently displaying a live macOS 26 `NSGlassEffectView`.
+    var isUsingNativeLiquidGlass: Bool {
+        guard surfaceStyle == .liquidGlass, supportsLiquidGlassSurface, let glass = nativeGlassView else {
+            return false
+        }
+        return !glass.isHidden
+    }
+
     let visualEffectView: NSVisualEffectView
     let contentContainerView: NSView
 
@@ -132,6 +194,11 @@ class EdgeDockPanel: NSPanel {
     private let rootContainerView = EdgeDockAppearanceRootView()
     private let surfaceFillView = EdgeDockShapeDrawView(role: .fill)
     private let surfaceStrokeView = EdgeDockShapeDrawView(role: .stroke)
+    private var nativeGlassView: NSView?
+    private var nativeGlassTopConstraint: NSLayoutConstraint?
+    private var nativeGlassBottomConstraint: NSLayoutConstraint?
+    private var nativeGlassLeadingConstraint: NSLayoutConstraint?
+    private var nativeGlassTrailingConstraint: NSLayoutConstraint?
 
     override var canBecomeKey: Bool {
         allowsKeyFocus
@@ -283,9 +350,87 @@ class EdgeDockPanel: NSPanel {
         return NSImage(cgImage: cgImage, size: size)
     }
 
+    private func ensureNativeGlassViewIfNeeded() -> NSView? {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if let existing = nativeGlassView {
+                return existing
+            }
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = liquidGlassCornerRadius
+            glass.tintColor = nil
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            // Place as a sibling beneath contentContainerView so existing Auto Layout
+            // hierarchies (RailView, BubbleHostView, CaptureView) never reparent or detach.
+            rootContainerView.addSubview(glass, positioned: .below, relativeTo: contentContainerView)
+            let top = glass.topAnchor.constraint(equalTo: rootContainerView.topAnchor, constant: liquidGlassInsets.top)
+            let bottom = glass.bottomAnchor.constraint(equalTo: rootContainerView.bottomAnchor, constant: -liquidGlassInsets.bottom)
+            let leading = glass.leadingAnchor.constraint(equalTo: rootContainerView.leadingAnchor, constant: liquidGlassInsets.left)
+            let trailing = glass.trailingAnchor.constraint(equalTo: rootContainerView.trailingAnchor, constant: -liquidGlassInsets.right)
+            NSLayoutConstraint.activate([top, bottom, leading, trailing])
+            nativeGlassTopConstraint = top
+            nativeGlassBottomConstraint = bottom
+            nativeGlassLeadingConstraint = leading
+            nativeGlassTrailingConstraint = trailing
+            nativeGlassView = glass
+            return glass
+        }
+        #endif
+        return nil
+    }
+
+    private func updateNativeGlassInsets() {
+        nativeGlassTopConstraint?.constant = liquidGlassInsets.top
+        nativeGlassBottomConstraint?.constant = -liquidGlassInsets.bottom
+        nativeGlassLeadingConstraint?.constant = liquidGlassInsets.left
+        nativeGlassTrailingConstraint?.constant = -liquidGlassInsets.right
+    }
+
     private func syncSurfaceAppearance() {
         let appearance = rootContainerView.effectiveAppearance
         let isDark = EdgeDockTheme.isDark(appearance)
+
+        if surfaceStyle == .liquidGlass, supportsLiquidGlassSurface {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), let glass = ensureNativeGlassViewIfNeeded() as? NSGlassEffectView {
+                glass.isHidden = false
+                glass.style = .clear
+                glass.cornerRadius = liquidGlassCornerRadius
+                glass.tintColor = EdgeDockTheme.liquidGlassTintColor(isDark: isDark, opacity: glassOpacity)
+                updateNativeGlassInsets()
+                visualEffectView.isHidden = true
+                visualEffectView.alphaValue = 0
+                surfaceFillView.isHidden = true
+                surfaceStrokeView.isHidden = true
+                return
+            }
+            #endif
+
+            // macOS 15 fallback: clear behind-window vibrancy + subtle glaze + crisp rim.
+            nativeGlassView?.isHidden = true
+            if visualEffectView.material != .underWindowBackground {
+                visualEffectView.material = .underWindowBackground
+            }
+            visualEffectView.isHidden = false
+            visualEffectView.alphaValue = 0.85
+            if let pending = pendingMaskShape {
+                pendingMaskShape = nil
+                visualEffectView.maskImage = flippedMaskImage(from: pending.path, size: pending.size, scale: pending.scale)
+            }
+            surfaceFillView.isHidden = false
+            surfaceFillView.isLiquidGlassFallback = true
+            surfaceStrokeView.isHidden = false
+            surfaceFillView.needsDisplay = true
+            surfaceStrokeView.needsDisplay = true
+            return
+        }
+
+        nativeGlassView?.isHidden = true
+        surfaceFillView.isHidden = false
+        surfaceFillView.isLiquidGlassFallback = false
+        surfaceStrokeView.isHidden = false
+
         let targetMaterial = EdgeDockTheme.panelMaterial(isDark: isDark)
         if visualEffectView.material != targetMaterial {
             visualEffectView.material = targetMaterial
@@ -366,6 +511,14 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
         }
     }
 
+    var isLiquidGlassFallback: Bool = false {
+        didSet {
+            if oldValue != isLiquidGlassFallback {
+                needsDisplay = true
+            }
+        }
+    }
+
     init(role: Role) {
         self.role = role
         super.init(frame: .zero)
@@ -416,7 +569,13 @@ private final class EdgeDockShapeDrawView: EdgeDockFlippedView {
             switch role {
             case .fill:
                 context.addPath(path)
-                context.setFillColor(EdgeDockTheme.glassFillColor(isDark: isDark, opacity: glassOpacity).cgColor)
+                let fillColor: NSColor
+                if isLiquidGlassFallback {
+                    fillColor = EdgeDockTheme.liquidGlassTintColor(isDark: isDark, opacity: glassOpacity) ?? .clear
+                } else {
+                    fillColor = EdgeDockTheme.glassFillColor(isDark: isDark, opacity: glassOpacity)
+                }
+                context.setFillColor(fillColor.cgColor)
                 context.fillPath()
             case .stroke:
                 let floatBoost = isFloatingAppearance ? max(0.25, floatingProgress) : floatingProgress

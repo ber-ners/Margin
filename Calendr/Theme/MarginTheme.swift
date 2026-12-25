@@ -97,6 +97,18 @@ enum MarginTheme {
             : NSColor(srgbRed: 252 / 255, green: 252 / 255, blue: 253 / 255, alpha: alpha)
     }
 
+    /// Adaptive tint glaze passed to `NSGlassEffectView.tintColor` in Liquid Glass mode.
+    /// Returns `nil` at `0%` for pure optical refraction and scales gently with the opacity
+    /// slider so calendar grids and task text stay crisp over bright wallpapers.
+    static func workspaceLiquidGlassTint(isDark: Bool, opacity: Int = 35) -> NSColor? {
+        let t = clampedGlassAlpha(opacity)
+        guard t > 0.005 else { return nil }
+        let alpha = t * (isDark ? 0.42 : 0.46)
+        return isDark
+            ? NSColor(srgbRed: 26 / 255, green: 30 / 255, blue: 36 / 255, alpha: alpha)
+            : NSColor(srgbRed: 248 / 255, green: 250 / 255, blue: 254 / 255, alpha: alpha)
+    }
+
     static func popoverBackground(isDark: Bool) -> NSColor {
         isDark
             ? NSColor(srgbRed: 48 / 255, green: 52 / 255, blue: 56 / 255, alpha: 0.96)

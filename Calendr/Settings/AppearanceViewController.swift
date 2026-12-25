@@ -23,6 +23,8 @@ class AppearanceViewController: NSViewController, SettingsUI {
     private let workspaceBlurLabel = Label(text: "80%")
     private let workspaceOpacitySlider = Slider.makeContinuous()
     private let workspaceOpacityLabel = Label(text: "35%")
+    private let edgeDockStyleLabel = Label(text: Strings.Settings.Appearance.edgeDockStyle)
+    private let edgeDockStyleDropdown = Dropdown()
     private let edgeDockBlurSlider = Slider.makeContinuous()
     private let edgeDockBlurLabel = Label(text: "100%")
     private let edgeDockOpacitySlider = Slider.makeContinuous()
@@ -116,6 +118,9 @@ class AppearanceViewController: NSViewController, SettingsUI {
             slider: workspaceOpacitySlider,
             valueLabel: workspaceOpacityLabel
         )
+        edgeDockStyleDropdown.isBordered = false
+        edgeDockStyleDropdown.setContentHuggingPriority(.required, for: .horizontal)
+        let edgeDockStyleRow = makeSettingRow([edgeDockStyleLabel, .spacer, edgeDockStyleDropdown])
         let edgeDockBlurRow = makeOpacitySliderRow(
             title: Strings.Settings.Appearance.edgeDockBlur,
             slider: edgeDockBlurSlider,
@@ -127,7 +132,7 @@ class AppearanceViewController: NSViewController, SettingsUI {
             valueLabel: edgeDockOpacityLabel
         )
         let stack = makeFullWidthStack(
-            [buttons, workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow],
+            [buttons, workspaceBlurRow, workspaceOpacityRow, edgeDockStyleRow, edgeDockBlurRow, edgeDockOpacityRow],
             spacing: 12
         )
         alignSliderTitles([workspaceBlurRow, workspaceOpacityRow, edgeDockBlurRow, edgeDockOpacityRow])
@@ -250,13 +255,30 @@ class AppearanceViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         viewModel.workspaceAppearance
-            .map { $0 == .glass }
-            .bind { [weak self] isGlass in
-                self?.workspaceBlurSlider.isEnabled = isGlass
-                self?.workspaceBlurLabel.textColor = isGlass ? .secondaryLabelColor : .tertiaryLabelColor
-                self?.workspaceOpacitySlider.isEnabled = isGlass
-                self?.workspaceOpacityLabel.textColor = isGlass ? .secondaryLabelColor : .tertiaryLabelColor
+            .bind { [weak self] mode in
+                let supportsBlur = mode == .glass
+                let supportsOpacity = mode.isTranslucent
+                self?.workspaceBlurSlider.isEnabled = supportsBlur
+                self?.workspaceBlurLabel.textColor = supportsBlur ? .secondaryLabelColor : .tertiaryLabelColor
+                self?.workspaceOpacitySlider.isEnabled = supportsOpacity
+                self?.workspaceOpacityLabel.textColor = supportsOpacity ? .secondaryLabelColor : .tertiaryLabelColor
             }
+            .disposed(by: disposeBag)
+
+        let edgeDockStyleOptions = EdgeDockStyle.allCases
+        edgeDockStyleDropdown.addItems(withTitles: edgeDockStyleOptions.map { "\($0.localizedTitle) " })
+        let edgeDockStyleControl = edgeDockStyleDropdown.rx.controlProperty(
+            getter: \.indexOfSelectedItem,
+            setter: { $0.selectItem(at: $1) }
+        )
+        edgeDockStyleControl
+            .skip(1)
+            .compactMap { edgeDockStyleOptions[safe: $0] }
+            .bind(to: viewModel.edgeDockStyleObserver)
+            .disposed(by: disposeBag)
+        viewModel.edgeDockStyle
+            .compactMap { style in edgeDockStyleOptions.firstIndex(of: style) }
+            .bind(to: edgeDockStyleControl)
             .disposed(by: disposeBag)
 
         bindPercent(
@@ -277,10 +299,17 @@ class AppearanceViewController: NSViewController, SettingsUI {
 
         viewModel.edgeDockEnabled
             .bind { [weak self] enabled in
-                self?.edgeDockBlurSlider.isEnabled = enabled
-                self?.edgeDockBlurLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
+                self?.edgeDockStyleDropdown.isEnabled = enabled
+                self?.edgeDockStyleLabel.textColor = enabled ? .labelColor : .tertiaryLabelColor
                 self?.edgeDockOpacitySlider.isEnabled = enabled
                 self?.edgeDockOpacityLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
+            }
+            .disposed(by: disposeBag)
+
+        Observable.combineLatest(viewModel.edgeDockEnabled, viewModel.edgeDockStyle) { $0 && $1 == .frosted }
+            .bind { [weak self] supportsBlur in
+                self?.edgeDockBlurSlider.isEnabled = supportsBlur
+                self?.edgeDockBlurLabel.textColor = supportsBlur ? .secondaryLabelColor : .tertiaryLabelColor
             }
             .disposed(by: disposeBag)
 
@@ -352,6 +381,7 @@ private extension WorkspaceAppearance {
 
     var displayName: String {
         switch self {
+        case .liquidGlass: Strings.Settings.Appearance.windowLiquidGlass
         case .glass: Strings.Settings.Appearance.windowGlass
         case .opaque: Strings.Settings.Appearance.windowOpaque
         }

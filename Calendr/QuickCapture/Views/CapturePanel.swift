@@ -42,6 +42,7 @@ final class CapturePanel: EdgeDockPanel {
             allowsKeyFocus: true
         )
 
+        liquidGlassCornerRadius = 20
         setupContent()
     }
 

@@ -17,6 +17,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
     // General
     private let enabledCheckbox = Checkbox(title: Strings.Settings.EdgeDock.enable)
+    private let styleLabel = Label(text: Strings.Settings.EdgeDock.style)
+    private let styleDropdown = Dropdown()
     private let modeLabel = Label(text: Strings.Settings.EdgeDock.behavior)
     private let modeDropdown = Dropdown()
     private let sideLabel = Label(text: Strings.Settings.EdgeDock.screenEdge)
@@ -98,6 +100,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         enabledCheckbox.setAccessibilityIdentifier("settings.edgeDock.enabled")
         enabledCheckbox.setAccessibilityHelp(Strings.Settings.EdgeDock.enable)
 
+        styleDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.style)
+        styleDropdown.setAccessibilityIdentifier("settings.edgeDock.style")
+
         modeDropdown.setAccessibilityLabel(Strings.Settings.EdgeDock.behavior)
         modeDropdown.setAccessibilityIdentifier("settings.edgeDock.mode")
 
@@ -124,7 +129,8 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         pomodoroModuleCheckbox.setAccessibilityLabel(Strings.EdgeDock.Pomodoro.title)
         pomodoroModuleCheckbox.setAccessibilityIdentifier("settings.edgeDock.module.pomodoro")
 
-        enabledCheckbox.nextKeyView = modeDropdown
+        enabledCheckbox.nextKeyView = styleDropdown
+        styleDropdown.nextKeyView = modeDropdown
         modeDropdown.nextKeyView = sideDropdown
         sideDropdown.nextKeyView = sizeDropdown
         sizeDropdown.nextKeyView = blurSlider
@@ -137,6 +143,9 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
     }
 
     private lazy var generalContent: NSView = {
+        styleDropdown.isBordered = false
+        styleDropdown.setContentHuggingPriority(.required, for: .horizontal)
+
         modeDropdown.isBordered = false
         modeDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -146,6 +155,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         sizeDropdown.isBordered = false
         sizeDropdown.setContentHuggingPriority(.required, for: .horizontal)
 
+        let styleRow = makeSettingRow([styleLabel, .spacer, styleDropdown])
         let modeRow = makeSettingRow([modeLabel, .spacer, modeDropdown])
         let sideRow = makeSettingRow([sideLabel, .spacer, sideDropdown])
         let sizeRow = makeSettingRow([sizeLabel, .spacer, sizeDropdown])
@@ -162,6 +172,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
 
         let stack = NSStackView(views: [
             enabledCheckbox,
+            styleRow,
             modeRow,
             sideRow,
             sizeRow,
@@ -173,7 +184,7 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .with(alignment: .leading)
         .with(spacing: 12)
 
-        stretchArrangedSubviews(in: stack, matching: [modeRow, sideRow, sizeRow, blurRow, opacityRow])
+        stretchArrangedSubviews(in: stack, matching: [styleRow, modeRow, sideRow, sizeRow, blurRow, opacityRow])
         alignSliderTitles([blurRow, opacityRow])
         return stack
     }()
@@ -317,6 +328,13 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         setUpDropdown(
+            styleDropdown,
+            options: EdgeDockStyle.allCases.map { ($0.rawValue, $0.localizedTitle) },
+            observable: viewModel.edgeDockStyle.map(\.rawValue),
+            observer: viewModel.edgeDockStyleObserver.mapObserver { EdgeDockStyle(rawValue: $0) ?? .liquidGlass }
+        )
+
+        setUpDropdown(
             modeDropdown,
             options: [
                 (EdgeDockMode.autoHide.rawValue, Strings.Settings.EdgeDock.autoHide),
@@ -368,10 +386,10 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         .disposed(by: disposeBag)
 
         let dependentControls: [NSControl] = [
+            styleDropdown,
             modeDropdown,
             sideDropdown,
             sizeDropdown,
-            blurSlider,
             opacitySlider,
             showLunarCheckbox,
             dateModuleCheckbox,
@@ -386,8 +404,14 @@ final class EdgeDockSettingsViewController: NSViewController, SettingsUI {
         }
         viewModel.edgeDockEnabled
             .bind { [weak self] enabled in
-                self?.blurValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
                 self?.opacityValueLabel.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
+            }
+            .disposed(by: disposeBag)
+
+        Observable.combineLatest(viewModel.edgeDockEnabled, viewModel.edgeDockStyle) { $0 && $1 == .frosted }
+            .bind { [weak self] supportsBlur in
+                self?.blurSlider.isEnabled = supportsBlur
+                self?.blurValueLabel.textColor = supportsBlur ? .secondaryLabelColor : .tertiaryLabelColor
             }
             .disposed(by: disposeBag)
 

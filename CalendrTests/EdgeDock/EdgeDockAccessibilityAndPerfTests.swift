@@ -292,6 +292,49 @@ struct EdgeDockAccessibilityAndPerfTests {
         host.refreshAppearance()
     }
 
+    @MainActor @Test func liquidGlassSurfaceSwitchesCleanlyAcrossPanelsAndWorkspaceTheme() throws {
+        _ = NSApplication.shared
+
+        #expect(WorkspaceAppearance.liquidGlass.isTranslucent)
+        #expect(WorkspaceAppearance.glass.isTranslucent)
+        #expect(!WorkspaceAppearance.opaque.isTranslucent)
+
+        #expect(MarginTheme.workspaceLiquidGlassTint(isDark: true, opacity: 0) == nil)
+        #expect(MarginTheme.workspaceLiquidGlassTint(isDark: false, opacity: 0) == nil)
+        let workspaceDefaultTint = try #require(MarginTheme.workspaceLiquidGlassTint(isDark: true, opacity: 35))
+        #expect(workspaceDefaultTint.alphaComponent > 0.1 && workspaceDefaultTint.alphaComponent < 0.25)
+
+        #expect(EdgeDockTheme.liquidGlassTintColor(isDark: true, opacity: 0) == nil)
+        let dockDefaultTint = try #require(EdgeDockTheme.liquidGlassTintColor(isDark: true, opacity: 78))
+        #expect(dockDefaultTint.alphaComponent > 0.12 && dockDefaultTint.alphaComponent < 0.30)
+
+        let rail = RailPanel(railView: RailView(modules: []))
+        let bubble = BubblePanel(allowsKeyFocus: false)
+        let capture = CapturePanel()
+        let peek = PeekPanel()
+
+        for panel in [rail, bubble, capture] as [EdgeDockPanel] {
+            for style in [EdgeDockStyle.liquidGlass, .frosted, .liquidGlass] {
+                panel.surfaceStyle = style
+                panel.refreshAppearance()
+                // Sibling glass backdrop must never detach contentContainerView.
+                #expect(panel.contentContainerView.superview === panel.contentView)
+            }
+            if #available(macOS 26.0, *) {
+                #expect(panel.isUsingNativeLiquidGlass)
+                #expect(panel.visualEffectView.isHidden)
+            }
+            panel.surfaceStyle = .frosted
+            #expect(!panel.isUsingNativeLiquidGlass)
+        }
+
+        // Peek stays flush against the bezel with its narrow half-pill handle.
+        peek.surfaceStyle = .liquidGlass
+        peek.refreshAppearance()
+        #expect(!peek.isUsingNativeLiquidGlass)
+        #expect(peek.contentContainerView.superview === peek.contentView)
+    }
+
     @MainActor @Test func eventsBubbleHoverAndClickWorkWithoutActiveApp() throws {
         _ = NSApplication.shared
 
@@ -693,6 +736,7 @@ private struct PerformanceSettings: EdgeDockSettings {
     var edgeDockEnabled: Observable<Bool> { enabled.asObservable() }
     let edgeDockShowLunar = Observable.just(false)
     let edgeDockShowUndatedReminders = Observable.just(true)
+    let edgeDockStyle = Observable.just(EdgeDockStyle.liquidGlass)
     let edgeDockGlassBlur = Observable.just(100)
     let edgeDockGlassOpacity = Observable.just(78)
 }

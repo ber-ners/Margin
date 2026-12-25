@@ -208,6 +208,25 @@ struct SettingsViewModelEdgeDockTests {
         viewModel.toggleEdgeDockEnabled.onNext(false)
         #expect(LocalStorageProvider(storage: suite).edgeDockEnabled == false)
     }
+
+    @Test func edgeDockStyleDefaultsToLiquidGlassAndPersistsAcrossSwitches() {
+        let harness = Harness()
+        let bag = DisposeBag()
+
+        var observed: EdgeDockStyle?
+        harness.viewModel.edgeDockStyle.bind { observed = $0 }.disposed(by: bag)
+
+        #expect(observed == .liquidGlass)
+        #expect(harness.storage.edgeDockStyle == EdgeDockStyle.liquidGlass.rawValue)
+
+        harness.viewModel.edgeDockStyleObserver.onNext(.frosted)
+        #expect(observed == .frosted)
+        #expect(harness.storage.edgeDockStyle == EdgeDockStyle.frosted.rawValue)
+
+        harness.viewModel.edgeDockStyleObserver.onNext(.liquidGlass)
+        #expect(observed == .liquidGlass)
+        #expect(harness.storage.edgeDockStyle == EdgeDockStyle.liquidGlass.rawValue)
+    }
 }
 
 private final class Harness {

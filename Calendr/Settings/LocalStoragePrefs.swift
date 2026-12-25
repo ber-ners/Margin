@@ -65,6 +65,7 @@ enum Prefs {
     static let edgeDockShowLunar = "edge_dock_show_lunar"
     static let edgeDockShowUndatedReminders = "edge_dock_show_undated_reminders"
     static let edgeDockEnabledModules = "edge_dock_enabled_modules"
+    static let edgeDockStyle = "edge_dock_style"
     static let edgeDockGlassBlur = "edge_dock_glass_blur"
     static let edgeDockGlassOpacity = "edge_dock_glass_opacity"
 
@@ -208,6 +209,7 @@ func registerDefaultPrefs(
         Prefs.edgeDockShowLunar: ChineseCalendarSupport.isSupported(preferredLocalizations),
         Prefs.edgeDockShowUndatedReminders: false,
         Prefs.edgeDockEnabledModules: EdgeDockModuleKind.activeDockCases.map(\.rawValue),
+        Prefs.edgeDockStyle: EdgeDockStyle.liquidGlass.rawValue,
         Prefs.edgeDockGlassBlur: 100,
         Prefs.edgeDockGlassOpacity: 78,
 
@@ -563,6 +565,11 @@ extension LocalStorageProvider {
     @objc dynamic var edgeDockEnabledModules: [String] {
         get { stringArray(forKey: Prefs.edgeDockEnabledModules) ?? [] }
         set { set(newValue, forKey: Prefs.edgeDockEnabledModules) }
+    }
+
+    @objc dynamic var edgeDockStyle: String {
+        get { string(forKey: Prefs.edgeDockStyle) ?? EdgeDockStyle.liquidGlass.rawValue }
+        set { set(newValue, forKey: Prefs.edgeDockStyle) }
     }
 
     @objc dynamic var edgeDockGlassBlur: Int {

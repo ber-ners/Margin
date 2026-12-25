@@ -53,6 +53,7 @@ final class EdgeDockController: NSObject {
         let backingScale: CGFloat
         let floatingProgress: CGFloat
         let revealProgress: CGFloat
+        let style: EdgeDockStyle
     }
 
     private struct PeekShapeKey: Hashable {
@@ -74,6 +75,7 @@ final class EdgeDockController: NSObject {
         let side: EdgeDockSide
         let backingScale: CGFloat
         let metrics: EdgeDockMetrics
+        let style: EdgeDockStyle
     }
 
     /// The slice of the dashboard that a visible bubble actually renders. A
@@ -125,6 +127,7 @@ final class EdgeDockController: NSObject {
     private var metrics = EdgeDockMetrics()
     private var isRunning = false
     private var isCollapsedByShortcut = false
+    private var currentEdgeDockStyle: EdgeDockStyle = .frosted
     private var currentGlassBlur = 100
     private var currentGlassOpacity = 78
     private var screens: [NSScreen] = []
@@ -412,6 +415,14 @@ final class EdgeDockController: NSObject {
             })
             .disposed(by: disposeBag)
 
+        settingsViewModel.edgeDockStyle
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.asyncInstance)
+            .subscribe(onNext: { [weak self] style in
+                self?.applyEdgeDockStyle(style)
+            })
+            .disposed(by: disposeBag)
+
         settingsViewModel.edgeDockGlassBlur
             .distinctUntilChanged()
             .observe(on: MainScheduler.asyncInstance)
@@ -547,6 +558,7 @@ final class EdgeDockController: NSObject {
             panel = capturePanel
         } else {
             panel = CapturePanel()
+            panel.surfaceStyle = currentEdgeDockStyle
             panel.glassBlur = currentGlassBlur
             panel.glassOpacity = currentGlassOpacity
             panel.onSubmit = { [weak self] text in
@@ -786,13 +798,22 @@ final class EdgeDockController: NSObject {
         workArea = display.localWorkArea
         metrics = metrics(for: workArea)
         let side = placement.side
-        railPanel.railView.isFloating = placement.floatingX != nil
+        let isFloatingIsland = currentEdgeDockStyle == .liquidGlass
+        railPanel.railView.isFloating = placement.floatingX != nil || isFloatingIsland
         let placedRail = EdgeDockGeometry.railBounds(
             workArea: workArea, side: side, offset: placement.offset, floatingX: placement.floatingX,
             cellKinds: cellKinds, metrics: metrics
         )
+        let defaultRailX: CGFloat
+        if isFloatingIsland, placement.floatingX == nil {
+            defaultRailX = side == .left
+                ? workArea.minX + metrics.screenMargin
+                : workArea.maxX - metrics.railWidth - metrics.screenMargin
+        } else {
+            defaultRailX = placedRail.frame.minX
+        }
         let rail = EdgeDockRailBounds(
-            frame: CGRect(x: previewX ?? placedRail.frame.minX, y: placedRail.frame.minY,
+            frame: CGRect(x: previewX ?? defaultRailX, y: placedRail.frame.minY,
                           width: placedRail.frame.width, height: placedRail.frame.height),
             cells: placedRail.cells
         )
@@ -801,14 +822,23 @@ final class EdgeDockController: NSObject {
         let trigger = EdgeDockGeometry.triggerBounds(
             workArea: workArea, displayBounds: display.localBounds, side: side, railBounds: rail, metrics: metrics
         )
+        var overshoot = EdgeDockGeometry.overshootBounds(side: side, triggerBounds: trigger, metrics: metrics)
+        if isFloatingIsland, placement.floatingX == nil {
+            // Bridge the 8pt breathing gap between the screen bezel and floating Liquid Glass rail.
+            let minX = min(overshoot.minX, rail.frame.minX)
+            let maxX = max(overshoot.maxX, rail.frame.maxX)
+            overshoot = CGRect(x: minX, y: overshoot.minY, width: maxX - minX, height: overshoot.height)
+        }
 
-        bubbleInset.constant = side == .left ? metrics.bubbleTail : 0
+        let effectiveTail: CGFloat = isFloatingIsland ? 0 : metrics.bubbleTail
+        bubbleInset.constant = side == .left ? effectiveTail : 0
         bubbleWidth.constant = metrics.bubbleWidth
         layout = PointerTracker.Layout(
             rail: rail, railPath: railPath, peek: peek, peekPath: CGMutablePath(), wake: zones.wake, approach: zones.approach,
-            trigger: trigger, overshoot: EdgeDockGeometry.overshootBounds(side: side, triggerBounds: trigger, metrics: metrics)
+            trigger: trigger, overshoot: overshoot
         )
-        renderRail(floatingProgress: floatingProgress ?? (placement.floatingX == nil ? 0 : 1), transient: transient)
+        let resolvedFloatingProgress = floatingProgress ?? ((placement.floatingX != nil || isFloatingIsland) ? 1 : 0)
+        renderRail(floatingProgress: resolvedFloatingProgress, transient: transient)
     }
 
     private var cellKinds: [EdgeDockCellKind] {
@@ -832,9 +862,11 @@ final class EdgeDockController: NSObject {
         // During active morph/drag frames rasterize the mask at 1x (4x less bandwidth),
         // then sharpen to full Retina backingScale upon settling.
         let maskScale: CGFloat = transient ? 1 : screen.backingScaleFactor
+        let isLiquid = currentEdgeDockStyle == .liquidGlass
+        let effectiveFloating: CGFloat = isLiquid ? 1 : floatingProgress
         let appearance = RailAppearance(
             size: size, side: placement.side, metrics: metrics, backingScale: maskScale,
-            floatingProgress: floatingProgress, revealProgress: revealProgress
+            floatingProgress: effectiveFloating, revealProgress: revealProgress, style: currentEdgeDockStyle
         )
         if railAppearance != appearance {
             railAppearance = appearance
@@ -846,18 +878,29 @@ final class EdgeDockController: NSObject {
                 let path = EdgeDockShapes.railPath(
                     width: size.width, height: length, side: placement.side,
                     shoulder: metrics.shoulder, radius: metrics.railRadius,
-                    open: open, floatingProgress: floatingProgress
+                    open: open, floatingProgress: effectiveFloating
                 )
                 return path.copy(using: &transform) ?? path
             }
 
             railPath = path(open: false)
+            if isLiquid {
+                let verticalMargin = (size.height - length) / 2
+                let shoulderInset = min(metrics.shoulder, length / 2)
+                let topInset = max(0, verticalMargin + shoulderInset)
+                let bodyHeight = max(0, length - 2 * shoulderInset)
+                railPanel.liquidGlassCornerRadius = min(size.width / 2, bodyHeight / 2)
+                railPanel.liquidGlassInsets = NSEdgeInsets(top: topInset, left: 0, bottom: topInset, right: 0)
+            } else {
+                railPanel.liquidGlassInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+            }
             railPanel.applyShape(path: railPath, strokePath: path(open: true), size: size, scale: appearance.backingScale)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             railContentMask.frame = CGRect(origin: .zero, size: size)
             railContentMask.path = railPath
-            railPanel.contentContainerView.layer?.mask = revealProgress < 1 || floatingProgress > 0 ? railContentMask : nil
+            let shouldMaskContent = isLiquid ? (revealProgress < 1) : (revealProgress < 1 || effectiveFloating > 0)
+            railPanel.contentContainerView.layer?.mask = shouldMaskContent ? railContentMask : nil
             CATransaction.commit()
         }
         self.layout?.railPath = railPath
@@ -895,6 +938,21 @@ final class EdgeDockController: NSObject {
         capturePanel?.refreshAppearance()
         railPanel.railView.refreshAppearance()
         bubbleView.refreshAppearance()
+    }
+
+    private func applyEdgeDockStyle(_ style: EdgeDockStyle) {
+        let changed = currentEdgeDockStyle != style
+        currentEdgeDockStyle = style
+        for panel in [peekPanel, railPanel, bubblePanel] as [EdgeDockPanel] {
+            panel.surfaceStyle = style
+        }
+        capturePanel?.surfaceStyle = style
+        guard changed else { return }
+        railAppearance = nil
+        bubbleShape = nil
+        if isRunning {
+            relayoutDock()
+        }
     }
 
     private func applyGlassBlur(_ blur: Int) {
@@ -1020,7 +1078,7 @@ final class EdgeDockController: NSObject {
                 syncRailDashboardIfNeeded()
                 pointerTracker.scheduleSample(at: nil)
                 let frame = globalFrame(layout.rail.frame, on: screen)
-                let floatingProgress: CGFloat = placement.floatingX == nil ? 0 : 1
+                let floatingProgress: CGFloat = (placement.floatingX != nil || currentEdgeDockStyle == .liquidGlass) ? 1 : 0
                 if intent.snapshot.always {
                     animator.reset(peekPanel)
                     animator.unfurl(railPanel, at: frame) { [weak self] progress in
@@ -1223,15 +1281,18 @@ final class EdgeDockController: NSObject {
 
     private func refreshBubble() {
         guard let screen = activeScreen, let layout, let index = intent.snapshot.cell else { return }
-        let preferredWidth = metrics.bubbleWidth + metrics.bubbleTail + metrics.bubbleGap
+        let isLiquid = currentEdgeDockStyle == .liquidGlass
+        let effectiveTail: CGFloat = isLiquid ? 0 : metrics.bubbleTail
+        let effectiveGap: CGFloat = isLiquid ? max(metrics.bubbleGap, 10) : metrics.bubbleGap
+        let preferredWidth = metrics.bubbleWidth + effectiveTail + effectiveGap
         let rightSpace = workArea.maxX - layout.rail.frame.maxX
         let leftSpace = layout.rail.frame.minX - workArea.minX
         let side = placement.side == .left
             ? (rightSpace >= preferredWidth || rightSpace >= leftSpace ? EdgeDockSide.left : .right)
             : (leftSpace >= preferredWidth || leftSpace >= rightSpace ? EdgeDockSide.right : .left)
         let cardSpace = side == .left ? rightSpace : leftSpace
-        let clampedBubbleWidth = max(180, min(metrics.bubbleWidth, cardSpace - metrics.bubbleGap - metrics.bubbleTail - metrics.screenMargin))
-        let inset = side == .left ? metrics.bubbleTail : 0
+        let clampedBubbleWidth = max(180, min(metrics.bubbleWidth, cardSpace - effectiveGap - effectiveTail - metrics.screenMargin))
+        let inset = side == .left ? effectiveTail : 0
         if bubbleInset.constant != inset || bubbleWidth.constant != clampedBubbleWidth {
             bubbleInset.constant = inset
             bubbleWidth.constant = clampedBubbleWidth
@@ -1269,11 +1330,14 @@ final class EdgeDockController: NSObject {
             railBounds: layout.rail, cellIndex: index == modules.count ? 0 : index,
             height: height, workArea: workArea, side: side, metrics: metrics
         )
-        let widthDelta = clampedBubbleWidth - metrics.bubbleWidth
+        let cardTotalWidth = clampedBubbleWidth + effectiveTail
+        let frameX = side == .left
+            ? layout.rail.frame.maxX + effectiveGap
+            : layout.rail.frame.minX - effectiveGap - cardTotalWidth
         let frame = CGRect(
-            x: side == .right ? rawFrame.frame.minX - widthDelta : rawFrame.frame.minX,
+            x: (frameX + 0.5).rounded(.down),
             y: rawFrame.frame.minY,
-            width: clampedBubbleWidth + metrics.bubbleTail,
+            width: cardTotalWidth,
             height: rawFrame.frame.height
         )
         let tailY = rawFrame.tailY
@@ -1303,7 +1367,11 @@ final class EdgeDockController: NSObject {
         // Use 1x transient mask during active spring frames (4x less pixel work & upload),
         // then sharpen to full Retina backingScale on settle.
         let maskScale: CGFloat = settled ? scale : 1
-        let key = BubbleShapeKey(size: frame.size, tailY: tailY, side: side, backingScale: maskScale, metrics: metrics)
+        let isLiquid = currentEdgeDockStyle == .liquidGlass
+        let key = BubbleShapeKey(
+            size: frame.size, tailY: isLiquid ? 0 : tailY, side: side,
+            backingScale: maskScale, metrics: metrics, style: currentEdgeDockStyle
+        )
 
         let frameChanged = lastBubbleWindowFrame != windowFrame || bubblePanel.frame != windowFrame
         let shapeChanged = bubbleShape?.key != key
@@ -1317,10 +1385,16 @@ final class EdgeDockController: NSObject {
         if let bubbleShape, !shapeChanged {
             path = bubbleShape.path
         } else {
-            path = EdgeDockShapes.bubblePath(
-                width: width, height: height, side: side,
-                tail: metrics.bubbleTail, tailY: tailY, neck: metrics.bubbleNeck, radius: metrics.bubbleRadius
-            )
+            if isLiquid {
+                let radius = max(18, metrics.bubbleRadius + 4)
+                bubblePanel.liquidGlassCornerRadius = radius
+                path = EdgeDockShapes.cardPath(width: width, height: height, radius: radius)
+            } else {
+                path = EdgeDockShapes.bubblePath(
+                    width: width, height: height, side: side,
+                    tail: metrics.bubbleTail, tailY: tailY, neck: metrics.bubbleNeck, radius: metrics.bubbleRadius
+                )
+            }
             bubblePanel.applyShape(path: path, size: frame.size, scale: maskScale)
             bubbleShape = (key, path)
         }

@@ -19,6 +19,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 - Add long-term product roadmap and TODO tracker in `docs/roadmap-todo.md`.
 - Upgrade Pomodoro into a Flow Focus Engine (`PomodoroTimer`, `FocusAutomationBridge`, `FocusStatusItemController`, `RetroactiveFocusSheetController`): short/long breaks strictly isolated from `FocusStore`, Overflow mode (counts up past `00:00` while preserving real pause-split segments), retroactive manual focus logging sheet, menu bar live countdown capsule, and optional Apple Shortcuts focus triggers.
 - Add a native AppKit Desktop Sticky card (`Calendr/DesktopSticky`) with both Clear Liquid Glass (`NSGlassEffectView` on macOS 26+ with macOS 15 clear-vibrancy fallback) and Classic Frosted styles, plus Horizontal 4-Ring Strip, Compact, and Medium layouts pinned to the desktop wallpaper layer or floating above windows.
+- Roll out native macOS 26 Liquid Glass (`NSGlassEffectView`) across the main Workspace window (`WorkspaceAppearance.liquidGlass`), Edge Dock Floating Island (capsule Rail + tail-free rounded Liquid Glass Bubbles), and Quick Capture (`EdgeDockStyle.liquidGlass` / `.frosted`), with adaptive opacity glaze and one-click switching in Settings -> Appearance and Settings -> Edge Dock.
 
 ### Fixed
 

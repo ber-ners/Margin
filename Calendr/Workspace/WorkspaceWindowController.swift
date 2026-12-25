@@ -12,6 +12,7 @@ import RxSwift
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     private let unifiedBackgroundView = NSVisualEffectView()
+    private var unifiedLiquidGlassView: NSView?
     private let unifiedTintView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var workspaceGlassBlur: Int = 80
@@ -116,6 +117,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     var isVisible: Bool {
         window?.isVisible == true || window?.isMiniaturized == true
+    }
+
+    var isUsingNativeLiquidGlass: Bool {
+        guard workspaceAppearance == .liquidGlass, let glass = unifiedLiquidGlassView else {
+            return false
+        }
+        return !glass.isHidden
     }
 
     /// Real onboarding targets exposed by the Workspace window.
@@ -270,10 +278,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         unifiedBackgroundView.frame = contentView.bounds
         contentView.addSubview(unifiedBackgroundView, positioned: .above, relativeTo: host)
 
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: contentView.bounds)
+            glass.style = .clear
+            // Fill the titled window edge-to-edge so the system window chrome owns the corner mask.
+            glass.cornerRadius = 0
+            glass.tintColor = nil
+            glass.autoresizingMask = [.width, .height]
+            glass.isHidden = true
+            contentView.addSubview(glass, positioned: .above, relativeTo: unifiedBackgroundView)
+            unifiedLiquidGlassView = glass
+        }
+        #endif
+
         unifiedTintView.wantsLayer = true
         unifiedTintView.autoresizingMask = [.width, .height]
         unifiedTintView.frame = contentView.bounds
-        contentView.addSubview(unifiedTintView, positioned: .above, relativeTo: unifiedBackgroundView)
+        let tintAnchor = unifiedLiquidGlassView ?? unifiedBackgroundView
+        contentView.addSubview(unifiedTintView, positioned: .above, relativeTo: tintAnchor)
 
         viewModel.workspaceAppearance
             .distinctUntilChanged()
@@ -302,18 +325,50 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private func applyUnifiedBackground() {
         guard let window else { return }
         let isDark = MarginTheme.isDark(window.effectiveAppearance)
-        let glass = workspaceAppearance == .glass
         let blur = workspaceGlassBlur
         let opacity = workspaceGlassOpacity
         let blurAlpha = MarginTheme.glassBlurAlpha(blur)
 
-        unifiedBackgroundView.isHidden = !glass || blurAlpha <= 0 || opacity >= 100
-        unifiedBackgroundView.alphaValue = glass ? blurAlpha : 0
-        unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
+        let tint: NSColor
+        switch workspaceAppearance {
+        case .liquidGlass:
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), let glass = unifiedLiquidGlassView as? NSGlassEffectView {
+                glass.isHidden = false
+                glass.style = .clear
+                glass.tintColor = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: opacity)
+                unifiedBackgroundView.isHidden = true
+                unifiedBackgroundView.alphaValue = 0
+                tint = .clear
+            } else {
+                unifiedLiquidGlassView?.isHidden = true
+                unifiedBackgroundView.isHidden = false
+                unifiedBackgroundView.alphaValue = 0.85
+                unifiedBackgroundView.material = .underWindowBackground
+                tint = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: opacity) ?? .clear
+            }
+            #else
+            unifiedLiquidGlassView?.isHidden = true
+            unifiedBackgroundView.isHidden = false
+            unifiedBackgroundView.alphaValue = 0.85
+            unifiedBackgroundView.material = .underWindowBackground
+            tint = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: opacity) ?? .clear
+            #endif
 
-        let tint = glass
-            ? MarginTheme.canvasGlassTint(isDark: isDark, opacity: opacity)
-            : MarginTheme.canvasBackground(isDark: isDark)
+        case .glass:
+            unifiedLiquidGlassView?.isHidden = true
+            unifiedBackgroundView.isHidden = blurAlpha <= 0 || opacity >= 100
+            unifiedBackgroundView.alphaValue = blurAlpha
+            unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
+            tint = MarginTheme.canvasGlassTint(isDark: isDark, opacity: opacity)
+
+        case .opaque:
+            unifiedLiquidGlassView?.isHidden = true
+            unifiedBackgroundView.isHidden = true
+            unifiedBackgroundView.alphaValue = 0
+            tint = MarginTheme.canvasBackground(isDark: isDark)
+        }
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         unifiedTintView.layer?.backgroundColor = tint.cgColor

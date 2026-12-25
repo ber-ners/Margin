@@ -118,6 +118,9 @@
 "settings.edge_dock.behavior" = "Behavior";
 "settings.edge_dock.screen_edge" = "Screen Edge";
 "settings.edge_dock.dock_size" = "Dock Size";
+"settings.edge_dock.style" = "Surface Style";
+"settings.edge_dock.style_liquid_glass" = "Liquid Glass";
+"settings.edge_dock.style_frosted" = "Classic Frosted";
 "settings.edge_dock.show_undated_reminders" = "Show Undated Reminders";
 "settings.edge_dock.modules" = "Modules";
 "settings.edge_dock.toggle_shortcut" = "Toggle Edge Dock";
@@ -307,10 +310,12 @@
 "settings.appearance.dark_mode" = "Dark";
 "settings.appearance.transparency" = "Transparency";
 "settings.appearance.window_background" = "Window Background";
+"settings.appearance.window_liquid_glass" = "Liquid Glass";
 "settings.appearance.window_glass" = "Translucent";
 "settings.appearance.window_opaque" = "Solid";
 "settings.appearance.background_blur" = "Background Blur";
 "settings.appearance.background_opacity" = "Background Opacity";
+"settings.appearance.edge_dock_style" = "Edge Dock Style";
 "settings.appearance.edge_dock_blur" = "Edge Dock Blur";
 "settings.appearance.edge_dock_opacity" = "Edge Dock Opacity";
 "settings.appearance.accessibility" = "Accessibility";

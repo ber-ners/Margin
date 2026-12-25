@@ -16,6 +16,9 @@ final class PeekPanel: EdgeDockPanel {
     /// used to keep transparent margins from visually leaking or intercepting events.
     private(set) var handleRectInWindow: CGRect = .zero
 
+    /// Peek stays flush against the monitor bezel with a narrow half-pill handle.
+    override var supportsLiquidGlassSurface: Bool { false }
+
     init(contentRect: CGRect = .zero, hasShadow: Bool = false) {
         super.init(
             contentRect: contentRect,

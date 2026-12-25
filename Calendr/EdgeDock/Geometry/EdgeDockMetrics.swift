@@ -33,6 +33,11 @@ public enum EdgeDockSize: String {
     case small, medium, large, custom
 }
 
+public enum EdgeDockStyle: String, CaseIterable, Equatable, Sendable {
+    case liquidGlass
+    case frosted
+}
+
 public enum EdgeDockBubbleSize: String {
     case inherit, small, medium, large, custom
 }

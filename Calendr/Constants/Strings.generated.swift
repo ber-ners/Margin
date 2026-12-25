@@ -732,6 +732,8 @@ internal enum Strings {
       internal static let transparency = Strings.tr("Localizable", "settings.appearance.transparency", fallback: "Transparency")
       /// Window Background
       internal static let windowBackground = Strings.tr("Localizable", "settings.appearance.window_background", fallback: "Window Background")
+      /// Liquid Glass
+      internal static let windowLiquidGlass = Strings.tr("Localizable", "settings.appearance.window_liquid_glass", fallback: "Liquid Glass")
       /// Translucent
       internal static let windowGlass = Strings.tr("Localizable", "settings.appearance.window_glass", fallback: "Translucent")
       /// Solid
@@ -740,6 +742,8 @@ internal enum Strings {
       internal static let backgroundBlur = Strings.tr("Localizable", "settings.appearance.background_blur", fallback: "Background Blur")
       /// Background Opacity
       internal static let backgroundOpacity = Strings.tr("Localizable", "settings.appearance.background_opacity", fallback: "Background Opacity")
+      /// Edge Dock Style
+      internal static let edgeDockStyle = Strings.tr("Localizable", "settings.appearance.edge_dock_style", fallback: "Edge Dock Style")
       /// Edge Dock Blur
       internal static let edgeDockBlur = Strings.tr("Localizable", "settings.appearance.edge_dock_blur", fallback: "Edge Dock Blur")
       /// Edge Dock Opacity
@@ -824,6 +828,12 @@ internal enum Strings {
       internal static let screenEdge = Strings.tr("Localizable", "settings.edge_dock.screen_edge", fallback: "Screen Edge")
       /// Dock Size
       internal static let dockSize = Strings.tr("Localizable", "settings.edge_dock.dock_size", fallback: "Dock Size")
+      /// Surface Style
+      internal static let style = Strings.tr("Localizable", "settings.edge_dock.style", fallback: "Surface Style")
+      /// Liquid Glass
+      internal static let styleLiquidGlass = Strings.tr("Localizable", "settings.edge_dock.style_liquid_glass", fallback: "Liquid Glass")
+      /// Classic Frosted
+      internal static let styleFrosted = Strings.tr("Localizable", "settings.edge_dock.style_frosted", fallback: "Classic Frosted")
       /// Show Undated Reminders
       internal static let showUndatedReminders = Strings.tr("Localizable", "settings.edge_dock.show_undated_reminders", fallback: "Show Undated Reminders")
       /// Modules
