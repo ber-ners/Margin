@@ -34,9 +34,9 @@ struct CaptureItem: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.id = id
         self.text = text
-        let links = detectLinks(in: text)
-        detectedURLs = uniqueURLs(in: links)
-        self.tags = uniqueTags(in: tags + inlineTags(in: text, links: links))
+        let extracted = Self.extractMetadata(from: text)
+        detectedURLs = extracted.urls
+        self.tags = uniqueTags(in: tags + extracted.tags)
         explicitTags = tags.isEmpty ? nil : uniqueTags(in: tags)
         self.status = status
         self.convertedKind = convertedKind
@@ -48,10 +48,17 @@ struct CaptureItem: Codable, Equatable, Identifiable, Sendable {
         let parsedTags = Set(Self.extractTags(from: self.text).map { $0.lowercased() })
         let explicit = explicitTags ?? tags.filter { !parsedTags.contains($0.lowercased()) }
         self.text = text
-        let links = detectLinks(in: text)
-        detectedURLs = uniqueURLs(in: links)
-        tags = uniqueTags(in: explicit + inlineTags(in: text, links: links))
+        let extracted = Self.extractMetadata(from: text)
+        detectedURLs = extracted.urls
+        tags = uniqueTags(in: explicit + extracted.tags)
         updatedAt = date
+    }
+
+    static func extractMetadata(from text: String) -> (urls: [URL], tags: [String]) {
+        let links = detectLinks(in: text)
+        let urls = uniqueURLs(in: links)
+        let tags = uniqueTags(in: inlineTags(in: text, links: links))
+        return (urls, tags)
     }
 
     static func extractURLs(from text: String) -> [URL] {
@@ -59,7 +66,8 @@ struct CaptureItem: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func extractTags(from text: String) -> [String] {
-        uniqueTags(in: inlineTags(in: text, links: detectLinks(in: text)))
+        guard text.contains("#") else { return [] }
+        return uniqueTags(in: inlineTags(in: text, links: detectLinks(in: text)))
     }
 
     func matches(query: String) -> Bool {
@@ -88,18 +96,21 @@ private let tagPattern = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{M}\p{N
 private let detectorLock = NSLock()
 
 private func detectLinks(in text: String) -> [NSTextCheckingResult] {
-    detectorLock.withLock {
+    guard text.contains(".") || text.contains(":") else { return [] }
+    return detectorLock.withLock {
         linkDetector.matches(in: text, range: NSRange(text.startIndex..., in: text))
     }
 }
 
 private func uniqueURLs(in links: [NSTextCheckingResult]) -> [URL] {
+    guard !links.isEmpty else { return [] }
     var seen = Set<URL>()
     return links.compactMap(\.url).filter { CaptureLink.isSafe($0) && seen.insert($0).inserted }
 }
 
 private func inlineTags(in text: String, links: [NSTextCheckingResult]) -> [String] {
-    tagPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+    guard text.contains("#") else { return [] }
+    return tagPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
         guard !links.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }),
               let range = Range(match.range(at: 1), in: text) else { return nil }
         return String(text[range])

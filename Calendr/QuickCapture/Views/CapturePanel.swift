@@ -24,6 +24,7 @@ final class CapturePanel: EdgeDockPanel {
 
     private var previousApplication: NSRunningApplication?
     private let cornerRadius: CGFloat
+    private var lastAppliedShapeKey: (width: Int, height: Int, scale: Int)?
 
     override var acceptsFirstResponder: Bool {
         allowsKeyFocus
@@ -74,6 +75,7 @@ final class CapturePanel: EdgeDockPanel {
         )
         let targetFrame = CGRect(origin: origin, size: CGSize(width: width, height: height))
 
+        setVibrancyActive(true)
         setFrame(targetFrame, display: false)
         applyCardShape(size: targetFrame.size, scale: screen.backingScaleFactor)
         activateForTextInput(responder: captureView.textInputResponder)
@@ -101,6 +103,7 @@ final class CapturePanel: EdgeDockPanel {
 
         resignKeyFocus()
         orderOut(nil)
+        setVibrancyActive(false)
 
         if restorePreviousApp, wasKey,
            let previous, !previous.isTerminated,
@@ -148,11 +151,19 @@ final class CapturePanel: EdgeDockPanel {
         // Keep top edge anchored so the input field does not jump while chips appear below.
         let newOriginY = current.maxY - clampedHeight
         let updatedFrame = CGRect(x: current.origin.x, y: newOriginY, width: current.width, height: clampedHeight)
-        setFrame(updatedFrame, display: true)
+        setFrame(updatedFrame, display: false)
         applyCardShape(size: updatedFrame.size, scale: screen?.backingScaleFactor ?? backingScaleFactor)
+        displayIfNeeded()
     }
 
     private func applyCardShape(size: CGSize, scale: CGFloat) {
+        let key = (
+            width: Int((size.width * 2).rounded()),
+            height: Int((size.height * 2).rounded()),
+            scale: Int((max(1, scale) * 100).rounded())
+        )
+        if let last = lastAppliedShapeKey, last == key { return }
+        lastAppliedShapeKey = key
         let path = EdgeDockShapes.cardPath(
             width: size.width,
             height: size.height,

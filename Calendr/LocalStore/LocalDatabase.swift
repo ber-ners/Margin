@@ -33,7 +33,12 @@ enum LocalSQLValue {
 
 final class LocalDatabase {
     private let handle: OpaquePointer
+    private let dbPath: String
+    private var readHandle: OpaquePointer?
     private let lock = NSRecursiveLock()
+    private let readLock = NSRecursiveLock()
+    private let writeDepthKey: String
+    private let readDepthKey: String
     private var inTransactionScope = false
     private var nestedWriteFailure: Error?
     private var pendingReloads: Set<ObjectIdentifier> = []
@@ -51,6 +56,11 @@ final class LocalDatabase {
     }
 
     init(path: String) throws {
+        let instanceID = UUID().uuidString
+        writeDepthKey = "Margin.LocalDatabase.writeDepth.\(instanceID)"
+        readDepthKey = "Margin.LocalDatabase.readDepth.\(instanceID)"
+        dbPath = path
+
         var connection: OpaquePointer?
         guard sqlite3_open(path, &connection) == SQLITE_OK, let connection else {
             let reason = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "Could not open database"
@@ -60,11 +70,41 @@ final class LocalDatabase {
         handle = connection
         sqlite3_busy_timeout(handle, 5000)
         try execute("PRAGMA journal_mode = WAL")
+        try execute("PRAGMA synchronous = NORMAL")
+        try execute("PRAGMA temp_store = MEMORY")
         try execute("PRAGMA foreign_keys = ON")
-        try inTransaction { db in try db.migrateToCurrentVersion() }
+        try inTransaction { db in
+            try db.migrateToCurrentVersion()
+            try db.ensurePerformanceIndexes()
+        }
+        openReadHandleIfFileBacked()
     }
 
-    deinit { sqlite3_close_v2(handle) }
+    deinit {
+        if let readHandle { sqlite3_close_v2(readHandle) }
+        sqlite3_close_v2(handle)
+    }
+
+    private func openReadHandleIfFileBacked() {
+        guard !dbPath.isEmpty, dbPath != ":memory:" else { return }
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(dbPath, &connection, flags, nil) == SQLITE_OK, let connection else {
+            sqlite3_close(connection)
+            return
+        }
+        sqlite3_busy_timeout(connection, 5000)
+        _ = try? query(on: connection, "PRAGMA temp_store = MEMORY", []) { _ in nil as Void? }
+        readHandle = connection
+    }
+
+    private var isInCurrentThreadWriteTransaction: Bool {
+        (Thread.current.threadDictionary[writeDepthKey] as? Int ?? 0) > 0
+    }
+
+    private var isInCurrentThreadReadHandle: Bool {
+        (Thread.current.threadDictionary[readDepthKey] as? Int ?? 0) > 0
+    }
 
     /// Re-entrant under NSRecursiveLock: a nested write joins the outer
     /// transaction, while a read nested in a write never issues its own BEGIN.
@@ -84,7 +124,14 @@ final class LocalDatabase {
 
             try execute(readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
             inTransactionScope = true
+            let previousDepth = Thread.current.threadDictionary[writeDepthKey] as? Int ?? 0
+            Thread.current.threadDictionary[writeDepthKey] = previousDepth + 1
             defer {
+                if previousDepth == 0 {
+                    Thread.current.threadDictionary.removeObject(forKey: writeDepthKey)
+                } else {
+                    Thread.current.threadDictionary[writeDepthKey] = previousDepth
+                }
                 inTransactionScope = false
                 nestedWriteFailure = nil
                 pendingActions.removeAll()
@@ -136,7 +183,48 @@ final class LocalDatabase {
     }
 
     func readTransaction<T>(_ work: (LocalDatabase) throws -> T) throws -> T {
-        try inTransaction(readOnly: true, work)
+        // Nested reads inside an active write transaction stay on the write handle for read-your-own-writes.
+        guard !isInCurrentThreadWriteTransaction else {
+            return try inTransaction(readOnly: true, work)
+        }
+        return try readLock.withLock {
+            guard let rh = readHandle else {
+                return try inTransaction(readOnly: true, work)
+            }
+            if isInCurrentThreadReadHandle {
+                return try work(self)
+            }
+            try query(on: rh, "BEGIN DEFERRED", []) { _ in nil as Void? }
+            Thread.current.threadDictionary[readDepthKey] = 1
+            defer { Thread.current.threadDictionary.removeObject(forKey: readDepthKey) }
+            do {
+                let value = try work(self)
+                try query(on: rh, "COMMIT", []) { _ in nil as Void? }
+                return value
+            } catch {
+                if sqlite3_get_autocommit(rh) == 0 {
+                    _ = try? query(on: rh, "ROLLBACK", []) { _ in nil as Void? }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Additive, idempotent indexes applied without bumping `user_version` so v5 compatibility stays intact.
+    private func ensurePerformanceIndexes() throws {
+        try execute("CREATE INDEX IF NOT EXISTS tasks_collection ON tasks(collection_id)")
+        try execute("CREATE INDEX IF NOT EXISTS events_collection ON events(collection_id)")
+        try execute("CREATE INDEX IF NOT EXISTS captures_created ON captures(created_at DESC)")
+        try execute("""
+            CREATE INDEX IF NOT EXISTS events_alert_time
+            ON events(start + json_extract(payload,'$.alertOffset'))
+            WHERE json_extract(payload,'$.alertOffset') IS NOT NULL
+            """)
+        try execute("""
+            CREATE INDEX IF NOT EXISTS blocks_alert_time
+            ON blocks(start + json_extract(payload,'$.alertOffset'))
+            WHERE json_extract(payload,'$.alertOffset') IS NOT NULL
+            """)
     }
 
     // MARK: - Schema migrations
@@ -286,7 +374,17 @@ final class LocalDatabase {
             throw LocalStoreError.database(reason)
         }
         do {
-            try lock.withLock { try copyDatabase(from: handle, to: destination) }
+            if !isInCurrentThreadWriteTransaction {
+                try readLock.withLock {
+                    if let rh = readHandle {
+                        try copyDatabase(from: rh, to: destination)
+                    } else {
+                        try lock.withLock { try copyDatabase(from: handle, to: destination) }
+                    }
+                }
+            } else {
+                try lock.withLock { try copyDatabase(from: handle, to: destination) }
+            }
             let mode = try query(on: destination, "PRAGMA journal_mode = DELETE", []) {
                 sqlite3_column_text($0, 0).map { String(cString: $0) }
             }
@@ -343,9 +441,21 @@ final class LocalDatabase {
         let staged = try LocalDatabase(path: "") // SQLite owns and removes the temporary file.
         try copyDatabase(from: source, to: staged.handle)
         guard try staged.schemaVersion() > 0 else { throw LocalStoreError.unsupportedSchema }
-        try staged.inTransaction { db in try db.migrateToCurrentVersion() }
+        try staged.inTransaction { db in
+            try db.migrateToCurrentVersion()
+            try db.ensurePerformanceIndexes()
+        }
         try staged.validateSnapshot()
-        try lock.withLock { try copyDatabase(from: staged.handle, to: handle) }
+        try lock.withLock {
+            try readLock.withLock {
+                if let rh = readHandle {
+                    sqlite3_close_v2(rh)
+                    readHandle = nil
+                }
+                defer { openReadHandleIfFileBacked() }
+                try copyDatabase(from: staged.handle, to: handle)
+            }
+        }
     }
 
     private func validateSnapshot() throws {
@@ -442,7 +552,15 @@ final class LocalDatabase {
 
     private func query<T>(_ sql: String, _ values: [LocalSQLValue],
                           read: (OpaquePointer) throws -> T?) throws -> [T] {
-        try lock.withLock { try query(on: handle, sql, values, read: read) }
+        if isInCurrentThreadReadHandle {
+            return try readLock.withLock {
+                guard let rh = readHandle else {
+                    return try lock.withLock { try query(on: handle, sql, values, read: read) }
+                }
+                return try query(on: rh, sql, values, read: read)
+            }
+        }
+        return try lock.withLock { try query(on: handle, sql, values, read: read) }
     }
 
     private func query<T>(on handle: OpaquePointer, _ sql: String, _ values: [LocalSQLValue],

@@ -91,7 +91,10 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     private let listRows = SidebarListTable()
 
     private var filterRows: [UUID: ListFilterRow] = [:]
-    var currentLists: [WorkspaceListItem] = []
+    var currentLists: [WorkspaceListItem] = [] {
+        didSet { listColorsById = Dictionary(uniqueKeysWithValues: currentLists.map { ($0.id, $0.color) }) }
+    }
+    var listColorsById: [UUID: NSColor] = [:]
     private var pendingRevealID: UUID?
     var onRevealSession: ((WorkspaceTimeBlockItem) -> Void)?
     var schedules: [WorkspaceTaskSchedule] = [] {
@@ -172,17 +175,20 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
             activeHint = nil
             instructions = ""
         }
-        activeHint?.update(instructions: instructions, canContinue: canContinue)
-        guard workspaceStarterStep != step else { return }
+        let stepChanged = workspaceStarterStep != step
         let previousTaskID = workspaceStarterTaskID
-        workspaceStarterStep = step
-        updateCapturePlaceholder(isDark: MarginTheme.isDark(view.effectiveAppearance))
-        captureStarterHint.isHidden = step != .capture
-        scheduleStarterHint.isHidden = workspaceStarterTaskID == nil
-        if case .adjust = step { adjustStarterHint.isHidden = false }
-        else { adjustStarterHint.isHidden = true }
-        focusStarterHint.isHidden = step != .focus
-        statisticsStarterHint.isHidden = step != .statistics
+        if stepChanged {
+            workspaceStarterStep = step
+            updateCapturePlaceholder(isDark: MarginTheme.isDark(view.effectiveAppearance))
+            captureStarterHint.isHidden = step != .capture
+            scheduleStarterHint.isHidden = workspaceStarterTaskID == nil
+            if case .adjust = step { adjustStarterHint.isHidden = false }
+            else { adjustStarterHint.isHidden = true }
+            focusStarterHint.isHidden = step != .focus
+            statisticsStarterHint.isHidden = step != .statistics
+        }
+        activeHint?.update(instructions: instructions, canContinue: canContinue)
+        guard stepChanged else { return }
         if case .schedule(let id, _) = step { revealWorkspaceStarterTask(id) }
 
         let highlighted = [previousTaskID, workspaceStarterTaskID].compactMap { $0 }
@@ -380,7 +386,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
             }
             .disposed(by: disposeBag)
 
-        Observable.combineLatest(viewModel.dataProvider.tasks, viewModel.selectedBucket)
+        let listCountsObs = Observable.combineLatest(viewModel.dataProvider.tasks, viewModel.selectedBucket)
             .map { tasks, bucket in
                 tasks.reduce(into: [UUID: Int]()) { counts, task in
                     if task.isCompleted == (bucket == .completed) { counts[task.listId, default: 0] += 1 }
@@ -388,11 +394,29 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
             }
             .distinctUntilChanged()
             .observe(on: MainScheduler.instance)
-            .bind { [weak self] counts in
-                self?.listCounts = counts
-                self?.rebuildListRows()
+
+        Observable.combineLatest(
+            viewModel.lists,
+            listCountsObs,
+            viewModel.selectedListFilterId.distinctUntilChanged()
+        )
+        .observe(on: MainScheduler.instance)
+        .bind { [weak self] lists, counts, filterId in
+            guard let self else { return }
+            let listsChanged = lists != self.currentLists
+            self.currentLists = lists
+            self.listCounts = counts
+            self.currentListFilterId = filterId
+            self.rebuildListRows()
+            if listsChanged {
+                if let id = self.pendingRevealID, let row = lists.firstIndex(where: { $0.id == id }) {
+                    self.pendingRevealID = nil
+                    self.listRows.scrollRowToVisible(row)
+                }
+                self.refreshVisibleTasks()
             }
-            .disposed(by: disposeBag)
+        }
+        .disposed(by: disposeBag)
 
         viewModel.bucketCounts
             .bind { [weak self] counts in
@@ -421,26 +445,6 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
             }
             .disposed(by: disposeBag)
 
-        viewModel.lists
-            .bind { [weak self] lists in
-                guard let self else { return }
-                currentLists = lists
-                rebuildListRows()
-                if let id = pendingRevealID, let row = lists.firstIndex(where: { $0.id == id }) {
-                    pendingRevealID = nil
-                    listRows.scrollRowToVisible(row)
-                }
-                refreshVisibleTasks()
-            }
-            .disposed(by: disposeBag)
-
-        viewModel.selectedListFilterId
-            .bind { [weak self] filterId in
-                self?.currentListFilterId = filterId
-                self?.rebuildListRows()
-            }
-            .disposed(by: disposeBag)
-
         viewModel.sidebarSchedules
             .bind { [weak self] rows in self?.applySchedules(rows) }
             .disposed(by: disposeBag)
@@ -460,40 +464,70 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         let selected = Set(tableView.selectedRowIndexes.compactMap { oldIndex in
             currentTasks.indices.contains(oldIndex) ? currentTasks[oldIndex].id : nil
         })
-        let changes = ids.difference(from: currentTasks.map(\.id))
+        let changes = ids.difference(from: currentTasks.map(\.id)).inferringMoves()
         var removed = IndexSet()
         var inserted = IndexSet()
+        var removedWithMoves = IndexSet()
+        var insertedWithMoves = IndexSet()
+        var moves: [(from: Int, to: Int)] = []
         for change in changes {
             switch change {
-            case .remove(let index, _, _): removed.insert(index)
-            case .insert(let index, _, _): inserted.insert(index)
+            case .remove(let index, _, let associated):
+                removedWithMoves.insert(index)
+                if let to = associated {
+                    moves.append((index, to))
+                } else {
+                    removed.insert(index)
+                }
+            case .insert(let index, _, let associated):
+                insertedWithMoves.insert(index)
+                if associated == nil {
+                    inserted.insert(index)
+                }
             }
         }
         let animated = MarginMotion.canAnimate(in: view)
-        let changed = IndexSet(rows.indices.filter { old[ids[$0]] != rows[$0] && !inserted.contains($0) })
+        let changed = IndexSet(rows.indices.filter { old[ids[$0]] != rows[$0] && !insertedWithMoves.contains($0) })
+        let resized = IndexSet(changed.filter { index in
+            guard let prev = old[ids[index]] else { return false }
+            return prev.sessions.count != rows[index].sessions.count
+        })
         emptyHintLabel.isHidden = !rows.isEmpty
         if changes.isEmpty {
-            let resized = IndexSet(changed.filter { schedules[$0].sessions.count != rows[$0].sessions.count })
             schedules = rows
             if !resized.isEmpty { tableView.noteHeightOfRows(withIndexesChanged: resized) }
             refreshVisibleTasks(changed)
             return
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = animated ? MarginMotion.selection.duration : 0
-            context.timingFunction = MarginMotion.selection.mediaTiming
-            tableView.beginUpdates()
+        if removedWithMoves.count + insertedWithMoves.count > 40 {
             schedules = rows
-            if !removed.isEmpty { tableView.removeRows(at: removed, withAnimation: animated ? .effectFade : []) }
-            if !inserted.isEmpty { tableView.insertRows(at: inserted, withAnimation: animated ? .effectFade : []) }
-            tableView.endUpdates()
-            if !changed.isEmpty { tableView.noteHeightOfRows(withIndexesChanged: changed) }
-        }
-        if !changes.isEmpty {
-            let selection = IndexSet(ids.indices.filter { selected.contains(ids[$0]) })
-            if selection != tableView.selectedRowIndexes {
-                tableView.selectRowIndexes(selection, byExtendingSelection: false)
+            tableView.reloadData()
+        } else if moves.count == 1 && removed.isEmpty && inserted.isEmpty {
+            let move = moves[0]
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? MarginMotion.selection.duration : 0
+                context.timingFunction = MarginMotion.selection.mediaTiming
+                tableView.beginUpdates()
+                schedules = rows
+                tableView.moveRow(at: move.from, to: move.to)
+                tableView.endUpdates()
+                if !resized.isEmpty { tableView.noteHeightOfRows(withIndexesChanged: resized) }
             }
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? MarginMotion.selection.duration : 0
+                context.timingFunction = MarginMotion.selection.mediaTiming
+                tableView.beginUpdates()
+                schedules = rows
+                if !removedWithMoves.isEmpty { tableView.removeRows(at: removedWithMoves, withAnimation: animated ? .effectFade : []) }
+                if !insertedWithMoves.isEmpty { tableView.insertRows(at: insertedWithMoves, withAnimation: animated ? .effectFade : []) }
+                tableView.endUpdates()
+                if !resized.isEmpty { tableView.noteHeightOfRows(withIndexesChanged: resized) }
+            }
+        }
+        let selection = IndexSet(ids.indices.filter { selected.contains(ids[$0]) })
+        if selection != tableView.selectedRowIndexes {
+            tableView.selectRowIndexes(selection, byExtendingSelection: false)
         }
         refreshVisibleTasks(changed)
     }

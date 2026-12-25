@@ -32,9 +32,11 @@ final class SQLiteCaptureStore: CaptureStoring {
             ?? BuildConfig.dataRootURL
         storageURL = directory.appending(path: "captures.sqlite")
         do {
-            try database.inTransaction { db in
-                try db.execute(Self.capturesDDL)
-                try db.execute(Self.capturesIndexDDL)
+            if !(try Self.tableExists(database, "captures")) {
+                try database.inTransaction { db in
+                    try db.execute(Self.capturesDDL)
+                    try db.execute(Self.capturesIndexDDL)
+                }
             }
             try importLegacyInboxIfNeeded(legacyInboxURL)
         } catch {
@@ -233,8 +235,9 @@ final class SQLiteCaptureStore: CaptureStoring {
     }
 
     private static func load(_ database: LocalDatabase) throws -> [CaptureItem] {
-        try database.rows("SELECT payload FROM captures ORDER BY created_at DESC, rowid DESC")
-            .map { try decode($0) }
+        let decoder = JSONDecoder()
+        return try database.rows("SELECT payload FROM captures ORDER BY created_at DESC, rowid DESC")
+            .map { try decoder.decode(CaptureItem.self, from: Data($0.utf8)) }
     }
 
     private static func find(_ database: LocalDatabase, _ id: UUID) throws -> CaptureItem? {

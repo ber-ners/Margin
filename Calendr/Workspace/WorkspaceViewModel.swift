@@ -75,6 +75,7 @@ final class WorkspaceViewModel {
     /// and silently reads `nil`.
     private var cachedTasks: [WorkspaceTaskItem] = []
     private var cachedTimeBlocks: [WorkspaceTimeBlockItem] = []
+    private var cachedEvents: [WorkspaceCalendarEventItem] = []
 
     /// Workspace-only callback for creating a scheduled block, emitted after
     /// persistence succeeds. Moving, resizing or restoring never emits it.
@@ -84,6 +85,18 @@ final class WorkspaceViewModel {
 
     func hasWorkspaceGuideTask(_ id: UUID) -> Bool { cachedTasks.contains { $0.id == id } }
     func hasWorkspaceGuideBlock(_ id: UUID) -> Bool { cachedTimeBlocks.contains { $0.id == id } }
+
+    func cachedCalendarItem(id: String) -> WorkspaceCalendarItem? {
+        if id.hasPrefix("tb:"), let uuid = UUID(uuidString: String(id.dropFirst(3))),
+           let block = cachedTimeBlocks.first(where: { $0.id == uuid }) {
+            return .timeBlock(block)
+        }
+        if id.hasPrefix("ev:"), let uuid = UUID(uuidString: String(id.dropFirst(3))),
+           let event = cachedEvents.first(where: { $0.id == uuid }) {
+            return .event(event)
+        }
+        return nil
+    }
 
     init(
         dataProvider: WorkspaceDataProviding,
@@ -202,9 +215,7 @@ final class WorkspaceViewModel {
 
         calendarHeaderTitle = Observable.combineLatest(focusDate, calendarObs)
             .map { focus, cal in
-                let formatter = DateFormatter(format: "MMMM yyyy", calendar: cal)
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                return formatter.string(from: focus)
+                Self.formattedHeaderTitle(for: focus, calendar: cal)
             }
             .distinctUntilChanged()
             .observe(on: scheduler)
@@ -338,12 +349,12 @@ final class WorkspaceViewModel {
             lists
         )
         .map { query, tasks, blocks, events, lists in
-            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
             var results: [SearchResult] = []
             func appendMatches<Item>(_ items: [Item], title: (Item) -> String, result: (Item) -> SearchResult) {
                 for item in items {
                     guard results.count < 30 else { return }
-                    if needle.isEmpty || title(item).lowercased().contains(needle) {
+                    if needle.isEmpty || title(item).localizedCaseInsensitiveContains(needle) {
                         results.append(result(item))
                     }
                 }
@@ -368,6 +379,11 @@ final class WorkspaceViewModel {
             .subscribe(onNext: { [weak self] blocks in
                 self?.cachedTimeBlocks = blocks
                 self?.onWorkspaceGuideTargetsChanged?()
+            })
+            .disposed(by: disposeBag)
+        dataProvider.events
+            .subscribe(onNext: { [weak self] events in
+                self?.cachedEvents = events
             })
             .disposed(by: disposeBag)
     }
@@ -831,7 +847,7 @@ final class WorkspaceViewModel {
         if let item = dataProvider.calendarItem(id: id) { return item }
         guard id.hasPrefix("fs:"),
               let uuid = UUID(uuidString: String(id.dropFirst(3))),
-              let session = try? focusStore?.allSessions().first(where: { $0.id == uuid })
+              let session = try? focusStore?.session(id: uuid)
         else { return nil }
         return .focusSession(WorkspaceFocusBlockItem(
             id: session.id,
@@ -867,7 +883,7 @@ final class WorkspaceViewModel {
         case .focusSession(let focus):
             guard !focus.isActive else { return false }
             let existing: FocusSession?
-            do { existing = try focusStore?.allSessions().first(where: { $0.id == focus.id }) }
+            do { existing = try focusStore?.session(id: focus.id) }
             catch {
                 reportWriteFailure(error)
                 return false
@@ -944,7 +960,7 @@ final class WorkspaceViewModel {
             try dataProvider.saveDetails(edit, for: item)
         case .focusSession(let focus):
             guard !focus.isActive else { return }
-            guard let previous = try focusStore?.allSessions().first(where: { $0.id == focus.id })
+            guard let previous = try focusStore?.session(id: focus.id)
             else { return }
             guard pomodoroTimer?.contains(groupId: previous.groupId) != true else {
                 throw FocusRecordingError.activeSession
@@ -1088,9 +1104,35 @@ final class WorkspaceViewModel {
         return max(0, min(24 * 60 - step, snapped))
     }
 
+    private static let formatterLock = NSLock()
+    private static var cachedHeaderFormatter: (calendar: Calendar, formatter: DateFormatter)?
+    private static var cachedTimeRangeFormatter: (calendar: Calendar, formatter: DateFormatter)?
+
+    private static func formattedHeaderTitle(for date: Date, calendar: Calendar) -> String {
+        formatterLock.withLock {
+            let formatter: DateFormatter
+            if let cached = cachedHeaderFormatter, cached.calendar == calendar {
+                formatter = cached.formatter
+            } else {
+                formatter = DateFormatter(format: "MMMM yyyy", calendar: calendar)
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                cachedHeaderFormatter = (calendar, formatter)
+            }
+            return formatter.string(from: date)
+        }
+    }
+
     static func formattedTimeRange(start: Date, end: Date, calendar: Calendar) -> String {
-        let formatter = DateFormatter(format: "HH:mm", calendar: calendar)
-        return "\(formatter.string(from: start)) - \(formatter.string(from: end))"
+        formatterLock.withLock {
+            let formatter: DateFormatter
+            if let cached = cachedTimeRangeFormatter, cached.calendar == calendar {
+                formatter = cached.formatter
+            } else {
+                formatter = DateFormatter(format: "HH:mm", calendar: calendar)
+                cachedTimeRangeFormatter = (calendar, formatter)
+            }
+            return "\(formatter.string(from: start)) - \(formatter.string(from: end))"
+        }
     }
 
     static func formattedRecordedFocusDuration(_ duration: TimeInterval) -> String {

@@ -174,6 +174,18 @@ struct CaptureTests {
         #expect(CaptureItem.extractURLs(from: text) == [URL(string: "https://example.com/path")!])
         #expect(item.detectedURLs == [URL(string: "https://example.com/path")!])
     }
+
+    @Test func extractMetadataMatchesSinglePassAndFastPathsPlainText() {
+        let plain = CaptureItem.extractMetadata(from: "Buy milk and eggs tomorrow")
+        #expect(plain.urls.isEmpty)
+        #expect(plain.tags.isEmpty)
+
+        let rich = "Check https://example.com/a#frag #Focus #focus"
+        let extracted = CaptureItem.extractMetadata(from: rich)
+        #expect(extracted.urls == CaptureItem.extractURLs(from: rich))
+        #expect(extracted.tags == CaptureItem.extractTags(from: rich))
+        #expect(extracted.tags == ["Focus"])
+    }
 }
 
 private final class CaptureFixture {

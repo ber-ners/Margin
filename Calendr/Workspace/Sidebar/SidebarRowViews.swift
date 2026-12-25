@@ -226,8 +226,56 @@ final class SidebarListTable: NSTableView, NSTableViewDataSource, NSTableViewDel
 
     func display(_ updated: [ListFilterRow]) {
         guard !rows.elementsEqual(updated, by: { $0 === $1 }) else { return }
-        rows = updated
-        reloadData()
+        let oldIDs = rows.map { ObjectIdentifier($0) }
+        let newIDs = updated.map { ObjectIdentifier($0) }
+        if oldIDs.isEmpty || newIDs.isEmpty {
+            rows = updated
+            reloadData()
+            return
+        }
+        let diff = newIDs.difference(from: oldIDs).inferringMoves()
+        var removed = IndexSet()
+        var inserted = IndexSet()
+        var moves: [(from: Int, to: Int)] = []
+        for change in diff {
+            switch change {
+            case .remove(let offset, _, let associated):
+                if let to = associated {
+                    moves.append((offset, to))
+                } else {
+                    removed.insert(offset)
+                }
+            case .insert(let offset, _, let associated):
+                if associated == nil {
+                    inserted.insert(offset)
+                }
+            }
+        }
+        let animated = MarginMotion.canAnimate(in: self)
+        if moves.count == 1 && removed.isEmpty && inserted.isEmpty {
+            let move = moves[0]
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? MarginMotion.selection.duration : 0
+                context.timingFunction = MarginMotion.selection.mediaTiming
+                beginUpdates()
+                rows = updated
+                moveRow(at: move.from, to: move.to)
+                endUpdates()
+            }
+        } else if moves.isEmpty {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? MarginMotion.selection.duration : 0
+                context.timingFunction = MarginMotion.selection.mediaTiming
+                beginUpdates()
+                rows = updated
+                if !removed.isEmpty { removeRows(at: removed, withAnimation: animated ? .effectFade : []) }
+                if !inserted.isEmpty { insertRows(at: inserted, withAnimation: animated ? .effectFade : []) }
+                endUpdates()
+            }
+        } else {
+            rows = updated
+            reloadData()
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -278,7 +326,22 @@ final class SidebarListTable: NSTableView, NSTableViewDataSource, NSTableViewDel
     }
 }
 
-final class ListFilterRow: NSView {
+final class ListFilterRow: NSView, NSMenuDelegate {
+
+    private static let pinImage: NSImage? = NSImage(
+        systemSymbolName: "pin.fill",
+        accessibilityDescription: Strings.Workspace.pinList
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .medium))
+
+    private static let presetColorSwatches: [(name: String, hex: String, image: NSImage)] =
+        MarginTheme.presetPaletteHexes.map { preset in
+            let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                (MarginTheme.color(fromHex: preset.hex) ?? .systemBlue).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+                return true
+            }
+            return (preset.name, preset.hex, image)
+        }
 
     var onTap: (() -> Void)?
     var onRename: ((String) -> Void)?
@@ -288,12 +351,26 @@ final class ListFilterRow: NSView {
     var onTogglePin: (() -> Void)?
     private let pinItem = NSMenuItem()
     private let pinIcon = NSImageView()
+    private let colorMenu = NSMenu()
+    private var didBuildColorMenu = false
     fileprivate private(set) var list: WorkspaceListItem
     private let countLabel = NSTextField(labelWithString: "")
     private let dot = NSView()
     private let label = NSTextField(labelWithString: "")
 
+    private struct RenderState: Equatable {
+        let count: Int
+        let list: WorkspaceListItem
+        let isSelected: Bool
+        let isDark: Bool
+    }
+    private var lastRenderState: RenderState?
+
     func update(count: Int, list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {
+        let nextState = RenderState(count: count, list: list, isSelected: isSelected, isDark: isDark)
+        guard nextState != lastRenderState else { return }
+        lastRenderState = nextState
+
         self.list = list
         updatePin()
         let accent = MarginTheme.readableAccent(list.color, isDark: isDark)
@@ -310,6 +387,7 @@ final class ListFilterRow: NSView {
 
     init(count: Int, list: WorkspaceListItem, isSelected: Bool, isDark: Bool) {
         self.list = list
+        self.lastRenderState = RenderState(count: count, list: list, isSelected: isSelected, isDark: isDark)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -333,8 +411,7 @@ final class ListFilterRow: NSView {
         layer?.backgroundColor = isSelected
             ? MarginTheme.blockFill(accent: accent, isDark: isDark, isHovered: true).cgColor
             : NSColor.clear.cgColor
-        pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: Strings.Workspace.pinList)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))
+        pinIcon.image = Self.pinImage
         pinIcon.contentTintColor = .secondaryLabelColor
         updatePin()
         let stack = NSStackView(views: [dot, label, .spacer, pinIcon, countLabel]).with(spacing: 10).with(alignment: .centerY)
@@ -349,18 +426,7 @@ final class ListFilterRow: NSView {
         renameItem.target = self
         menu.addItem(renameItem)
 
-        let colorMenu = NSMenu()
-        for preset in MarginTheme.presetPaletteHexes {
-            let item = NSMenuItem(title: preset.name, action: #selector(handleColor(_:)), keyEquivalent: "")
-            item.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
-                (MarginTheme.color(fromHex: preset.hex) ?? .systemBlue).setFill()
-                NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-                return true
-            }
-            item.representedObject = preset.hex
-            item.target = self
-            colorMenu.addItem(item)
-        }
+        colorMenu.delegate = self
         let colorParent = NSMenuItem(title: Strings.Workspace.changeColor, action: nil, keyEquivalent: "")
         colorParent.submenu = colorMenu
         menu.addItem(colorParent)
@@ -370,6 +436,18 @@ final class ListFilterRow: NSView {
         delItem.target = self
         menu.addItem(delItem)
         self.menu = menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === colorMenu, !didBuildColorMenu else { return }
+        didBuildColorMenu = true
+        for preset in Self.presetColorSwatches {
+            let item = NSMenuItem(title: preset.name, action: #selector(handleColor(_:)), keyEquivalent: "")
+            item.image = preset.image
+            item.representedObject = preset.hex
+            item.target = self
+            colorMenu.addItem(item)
+        }
     }
 
     @available(*, unavailable)

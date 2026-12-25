@@ -100,7 +100,7 @@ extension WorkspaceLeftSidebarViewController: NSTableViewDataSource, NSTableView
 
     func configure(_ cell: WorkspaceTaskRowView, row: Int) {
         let task = currentTasks[row]
-        let listColor = currentLists.first(where: { $0.id == task.listId })?.color ?? NSColor.systemBlue
+        let listColor = listColorsById[task.listId] ?? NSColor.systemBlue
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
         cell.configure(task: task, accentColor: listColor, isDark: isDark)

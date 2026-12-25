@@ -197,8 +197,9 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     }
 
     func all<T: WorkspaceRecord>(_ type: T.Type, _ clause: String = "", _ args: [LocalSQLValue] = []) throws -> [T] {
-        try database.rows("SELECT payload FROM \(T.table) \(clause)", args).map {
-            try JSONDecoder().decode(type, from: Data($0.utf8))
+        let decoder = JSONDecoder()
+        return try database.rows("SELECT payload FROM \(T.table) \(clause)", args).map {
+            try decoder.decode(type, from: Data($0.utf8))
         }
     }
 
@@ -386,10 +387,13 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         try mutate(changes: .collections) {
             let values = try collectionSnapshot()
             try validateOrder(orderedIds, values)
+            let byID = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) })
+            let date = now()
             for (index, id) in orderedIds.enumerated() {
-                var value = try record(LocalCollection.self, id)
+                guard var value = byID[id] else { throw LocalStoreError.missingRecord }
+                guard value.sortOrder != index else { continue }
                 value.sortOrder = index
-                value.updatedAt = now()
+                value.updatedAt = date
                 try save(value)
             }
         }
@@ -459,11 +463,15 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     func reorderTasks(orderedIds: [UUID], inCollection id: UUID) throws {
         try mutate(changes: .tasks) {
-            try validateOrder(orderedIds, all(LocalTask.self, "WHERE collection_id=?", [.text(id.uuidString)]))
-            for (index, id) in orderedIds.enumerated() {
-                var task = try record(LocalTask.self, id)
+            let existing = try all(LocalTask.self, "WHERE collection_id=?", [.text(id.uuidString)])
+            try validateOrder(orderedIds, existing)
+            let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+            let date = now()
+            for (index, taskId) in orderedIds.enumerated() {
+                guard var task = byID[taskId] else { throw LocalStoreError.missingRecord }
+                guard task.sortOrder != index else { continue }
                 task.sortOrder = index
-                task.updatedAt = now()
+                task.updatedAt = date
                 try save(task)
             }
         }

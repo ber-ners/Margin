@@ -94,9 +94,20 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
             .disposed(by: disposeBag)
     }
 
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        searchField.stringValue = ""
+        viewModel.searchQuery.onNext("")
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
         view.window?.makeFirstResponder(searchField)
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        viewModel.searchQuery.onNext("")
     }
 
     private func show(results: [ResultRow]) {
@@ -180,20 +191,41 @@ final class WorkspaceQuickCommandController: NSViewController, NSTextFieldDelega
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let entry = results[safe: row] else { return nil }
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
-
-        let cell = NSTableCellView()
-        let title = subtitle(for: entry).0
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
-
-        let subLabel = NSTextField(labelWithString: subtitle(for: entry).1)
-        subLabel.font = .systemFont(ofSize: 11)
-        subLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
-
-        let stack = NSStackView(views: [titleLabel, .spacer, subLabel]).with(alignment: .centerY)
-        cell.addSubview(stack)
-        stack.edges(equalTo: cell, margins: .init(horizontal: 10, vertical: 6))
+        let id = QuickCommandRowView.reuseIdentifier
+        let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? QuickCommandRowView)
+            ?? QuickCommandRowView(identifier: id)
+        let (title, sub) = subtitle(for: entry)
+        cell.configure(title: title, subtitle: sub, isDark: isDark)
         return cell
+    }
+}
+
+private final class QuickCommandRowView: NSTableCellView {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("QuickCommandRowView")
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subLabel = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subLabel.font = .systemFont(ofSize: 11)
+        subLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let stack = NSStackView(views: [titleLabel, .spacer, subLabel]).with(alignment: .centerY)
+        addSubview(stack)
+        stack.edges(equalTo: self, margins: .init(horizontal: 10, vertical: 6))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(title: String, subtitle: String, isDark: Bool) {
+        titleLabel.stringValue = title
+        titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+        subLabel.stringValue = subtitle
+        subLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
     }
 }

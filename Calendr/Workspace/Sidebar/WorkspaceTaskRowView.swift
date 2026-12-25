@@ -29,10 +29,48 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
     private let durationBadge = NSTextField(labelWithString: "")
     private let listDot = NSView()
 
+    private static let chevronRightImage: NSImage? = NSImage(
+        systemSymbolName: "chevron.right",
+        accessibilityDescription: Strings.Workspace.toggleSessions
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+
+    private static let checkboxCheckedImage: NSImage? = NSImage(
+        systemSymbolName: "checkmark.circle.fill",
+        accessibilityDescription: Strings.workspaceCompleteAccessibility
+    )?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+
+    private static let checkboxUncheckedImage: NSImage? = NSImage(
+        systemSymbolName: "circle",
+        accessibilityDescription: Strings.workspaceCompleteAccessibility
+    )?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+
+    private static let sessionCheckedImage: NSImage? = NSImage(
+        systemSymbolName: "checkmark.circle.fill",
+        accessibilityDescription: Strings.workspaceCompleteAccessibility
+    )?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+
+    private static let sessionUncheckedImage: NSImage? = NSImage(
+        systemSymbolName: "circle",
+        accessibilityDescription: Strings.workspaceCompleteAccessibility
+    )?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+
+    private static var cachedSessionFormatters: (calendar: Calendar, date: DateFormatter, time: DateFormatter)?
+
+    private static func sessionFormatters(for calendar: Calendar) -> (date: DateFormatter, time: DateFormatter) {
+        if let cached = cachedSessionFormatters, cached.calendar == calendar {
+            return (cached.date, cached.time)
+        }
+        let date = DateFormatter(format: "MM.dd", calendar: calendar)
+        let time = DateFormatter(format: "HH:mm", calendar: calendar)
+        cachedSessionFormatters = (calendar, date, time)
+        return (date, time)
+    }
+
     private var task: WorkspaceTaskItem?
     private var accentColor: NSColor = .systemBlue
     private var isDark = true
     private var isHovered = false
+    private var lastAnimatedToggle: (id: UUID, completed: Bool)?
     var isWorkspaceStarterTarget = false {
         didSet { if oldValue != isWorkspaceStarterTarget { applyVisuals() } }
     }
@@ -72,6 +110,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
         disclosure.isBordered = false
         disclosure.wantsLayer = true
+        disclosure.image = Self.chevronRightImage
         disclosure.target = self
         disclosure.action = #selector(handleDisclosure)
         disclosure.toolTip = Strings.Workspace.toggleSessions
@@ -118,18 +157,29 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
     func configure(task: WorkspaceTaskItem, accentColor: NSColor, isDark: Bool) {
         if self.task?.id == task.id, self.task?.isCompleted != task.isCompleted {
-            animateCompletion()
+            if lastAnimatedToggle?.id == task.id && lastAnimatedToggle?.completed == task.isCompleted {
+                lastAnimatedToggle = nil
+            } else {
+                animateCompletion()
+            }
+        } else {
+            lastAnimatedToggle = nil
         }
         self.task = task
         self.accentColor = MarginTheme.readableAccent(accentColor, isDark: isDark)
         self.isDark = isDark
 
-        titleField.stringValue = task.title
+        if titleField.stringValue != task.title {
+            titleField.stringValue = task.title
+        }
         if task.scheduledBlockCount > 0 {
             durationBadge.isHidden = false
             let duration = WorkspaceViewModel.formattedDuration(task.scheduledDuration)
-            durationBadge.stringValue = task.scheduledBlockCount > 1 ? "\(task.scheduledBlockCount) · \(duration)" : duration
-        } else {
+            let badgeText = task.scheduledBlockCount > 1 ? "\(task.scheduledBlockCount) · \(duration)" : duration
+            if durationBadge.stringValue != badgeText {
+                durationBadge.stringValue = badgeText
+            }
+        } else if !durationBadge.isHidden {
             durationBadge.isHidden = true
             durationBadge.stringValue = ""
         }
@@ -142,18 +192,15 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         guard let layer = disclosure.layer else { return }
         let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
         let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
-        var transform = CATransform3DMakeTranslation(x, y, 0)
-        transform = CATransform3DRotate(transform, disclosure.isFlipped ? angle : -angle, 0, 0, 1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DTranslate(transform, -x, -y, 0)
-        CATransaction.commit()
+        var chevronTransform = CATransform3DMakeTranslation(x, y, 0)
+        chevronTransform = CATransform3DRotate(chevronTransform, disclosure.isFlipped ? angle : -angle, 0, 0, 1)
         let reduceMotion = MarginMotion.reduceMotionEnabled
-        let count = sessionButtons.count
+        let count = sessions.count
         let directionY: CGFloat = cardView.isFlipped ? -1 : 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (index, button) in sessionButtons.enumerated() {
+        layer.transform = CATransform3DTranslate(chevronTransform, -x, -y, 0)
+        for index in 0..<count {
             let fraction = MarginMotion.staggeredFraction(
                 progress: progress,
                 index: index,
@@ -165,6 +212,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
             let transform = offsetY > 0.001
                 ? CATransform3DMakeTranslation(0, offsetY * directionY, 0)
                 : CATransform3DIdentity
+            let button = sessionButtons[index]
             let check = sessionChecks[index]
             button.alphaValue = fraction
             check.alphaValue = fraction
@@ -183,71 +231,81 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         sessionCalendar = calendar
         sessions = blocks
         disclosure.isHidden = !expandable
-        disclosure.image = NSImage(systemSymbolName: "chevron.right",
-                                   accessibilityDescription: Strings.Workspace.toggleSessions)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-        disclosure.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+        let secondaryColor = MarginTheme.secondaryText(isDark: isDark)
+        disclosure.contentTintColor = secondaryColor
         titleField.isSelectable = !expandable
         titleField.isEditable = !expandable
         if reuse {
             for (index, block) in blocks.enumerated() {
-                sessionButtons[index].contentTintColor = MarginTheme.secondaryText(isDark: isDark)
+                sessionButtons[index].contentTintColor = secondaryColor
                 configureCheck(sessionChecks[index], completed: block.isCompleted)
             }
             return
         }
-        sessionButtons.forEach { $0.removeFromSuperview() }
-        sessionButtons.removeAll()
-        sessionChecks.forEach { $0.removeFromSuperview() }
-        sessionChecks.removeAll()
+
+        // Hide excess pooled controls instead of destroying & recreating AutoLayout constraints.
+        if blocks.count < sessionButtons.count {
+            for index in blocks.count..<sessionButtons.count {
+                sessionButtons[index].isHidden = true
+                sessionChecks[index].isHidden = true
+            }
+        }
         guard !blocks.isEmpty else { return }
 
-        let date = DateFormatter(format: "MM.dd", calendar: calendar)
-        let time = DateFormatter(format: "HH:mm", calendar: calendar)
+        let (date, time) = Self.sessionFormatters(for: calendar)
         for (index, block) in blocks.enumerated() {
-            let button = CursorButton(cursor: .pointingHand)
-            button.wantsLayer = true
+            let button: NSButton
+            let check: NSButton
+            if index < sessionButtons.count {
+                button = sessionButtons[index]
+                check = sessionChecks[index]
+            } else {
+                let newButton = CursorButton(cursor: .pointingHand)
+                newButton.wantsLayer = true
+                newButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+                newButton.isBordered = false
+                newButton.alignment = .left
+                newButton.lineBreakMode = .byTruncatingTail
+                newButton.tag = index
+                newButton.target = self
+                newButton.action = #selector(revealSession(_:))
+                newButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                cardView.addSubview(newButton)
+                newButton.leading(equalTo: cardView, constant: 52)
+                newButton.trailing(equalTo: cardView, constant: -6)
+                newButton.top(equalTo: cardView, constant: Self.headerHeight - 2 + CGFloat(index) * Self.sessionHeight)
+                newButton.height(equalTo: Self.sessionHeight - 2)
+                sessionButtons.append(newButton)
+                button = newButton
+
+                let newCheck = CursorButton(cursor: .pointingHand)
+                newCheck.wantsLayer = true
+                newCheck.isBordered = false
+                newCheck.tag = index
+                newCheck.target = self
+                newCheck.action = #selector(toggleSession(_:))
+                cardView.addSubview(newCheck)
+                newCheck.leading(equalTo: cardView, constant: 32)
+                newCheck.size(equalTo: 18)
+                newCheck.centerYAnchor.constraint(equalTo: newButton.centerYAnchor).isActive = true
+                sessionChecks.append(newCheck)
+                check = newCheck
+            }
+
             let start = date.string(from: block.startDate) + "   " + time.string(from: block.startDate)
             let endDay = calendar.isDate(block.startDate, inSameDayAs: block.endDate) ? "" : date.string(from: block.endDate) + " "
-            button.title = start + "–" + endDay + time.string(from: block.endDate)
-            button.toolTip = button.title + "  ·  " + WorkspaceViewModel.formattedDuration(block.endDate.timeIntervalSince(block.startDate))
-            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            button.isBordered = false
-            button.alignment = .left
-            button.lineBreakMode = .byTruncatingTail
-            button.contentTintColor = MarginTheme.secondaryText(isDark: isDark)
-            button.tag = index
-            button.target = self
-            button.action = #selector(revealSession(_:))
-            button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            cardView.addSubview(button)
-            button.leading(equalTo: cardView, constant: 52)
-            button.trailing(equalTo: cardView, constant: -6)
-            button.top(equalTo: cardView, constant: Self.headerHeight - 2 + CGFloat(index) * Self.sessionHeight)
-            button.height(equalTo: Self.sessionHeight - 2)
-            sessionButtons.append(button)
-
-            let check = CursorButton(cursor: .pointingHand)
-            check.wantsLayer = true
-            check.isBordered = false
+            let title = start + "–" + endDay + time.string(from: block.endDate)
+            button.title = title
+            button.toolTip = title + "  ·  " + WorkspaceViewModel.formattedDuration(block.endDate.timeIntervalSince(block.startDate))
+            button.contentTintColor = secondaryColor
             configureCheck(check, completed: block.isCompleted)
-            check.tag = index
-            check.target = self
-            check.action = #selector(toggleSession(_:))
-            cardView.addSubview(check)
-            check.leading(equalTo: cardView, constant: 32)
-            check.size(equalTo: 18)
-            check.centerYAnchor.constraint(equalTo: button.centerYAnchor).isActive = true
-            sessionChecks.append(check)
         }
     }
 
     @objc private func handleDisclosure() { onDisclosure?() }
 
     private func configureCheck(_ check: NSButton, completed: Bool) {
-        check.image = NSImage(systemSymbolName: completed ? "checkmark.circle.fill" : "circle",
-                              accessibilityDescription: Strings.workspaceCompleteAccessibility)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        check.image = completed ? Self.sessionCheckedImage : Self.sessionUncheckedImage
         let color = MarginTheme.secondaryText(isDark: isDark)
         check.contentTintColor = completed ? color : color.withAlphaComponent(0.75)
     }
@@ -275,9 +333,7 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
         guard let task else { return }
         let completed = task.isCompleted
 
-        let symbolName = completed ? "checkmark.circle.fill" : "circle"
-        checkboxButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: Strings.workspaceCompleteAccessibility)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        checkboxButton.image = completed ? Self.checkboxCheckedImage : Self.checkboxUncheckedImage
         checkboxButton.contentTintColor = completed
             ? accentColor
             : MarginTheme.secondaryText(isDark: isDark).withAlphaComponent(0.75)
@@ -327,8 +383,10 @@ final class WorkspaceTaskRowView: NSTableCellView, NSTextFieldDelegate {
 
     @objc private func handleToggle() {
         guard let task else { return }
+        let nextCompleted = !task.isCompleted
+        lastAnimatedToggle = (task.id, nextCompleted)
         animateCompletion()
-        onToggleCompleted?(!task.isCompleted)
+        onToggleCompleted?(nextCompleted)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

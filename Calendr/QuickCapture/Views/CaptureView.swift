@@ -44,9 +44,20 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     private let hintsLabel = NSTextField(labelWithString: Strings.Inbox.captureHint)
     private let saveButton = EdgeDockBubbleUI.makePillButton(title: Strings.Editor.save, fontSize: 11.5, weight: .semibold)
 
+    private static let linkChipIcon: NSImage? = NSImage(
+        systemSymbolName: "link",
+        accessibilityDescription: nil
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+
+    private static let tagChipIcon: NSImage? = NSImage(
+        systemSymbolName: "number",
+        accessibilityDescription: nil
+    )?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+
     private var currentMetadata: CapturePreviewMetadata = .empty
     private var lastReportedHeight: CGFloat = 0
     private var isSaveErrorVisible = false
+    private var pendingChipWorkItem: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -68,6 +79,8 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     }
 
     func resetInput() {
+        pendingChipWorkItem?.cancel()
+        pendingChipWorkItem = nil
         inputField.stringValue = ""
         setSaveErrorVisible(false)
         updatePreviewChips(for: "")
@@ -81,9 +94,32 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
     // MARK: - NSTextFieldDelegate
 
     func controlTextDidChange(_ obj: Notification) {
-        setSaveErrorVisible(false)
-        updatePreviewChips(for: inputField.stringValue)
+        if isSaveErrorVisible {
+            setSaveErrorVisible(false)
+        }
         updateSaveButtonState()
+
+        // Skip expensive link/tag parsing while an IME composition session is active.
+        if let editor = inputField.currentEditor() as? NSTextView, editor.hasMarkedText() {
+            return
+        }
+        schedulePreviewChipUpdate(for: inputField.stringValue)
+    }
+
+    private func schedulePreviewChipUpdate(for text: String) {
+        pendingChipWorkItem?.cancel()
+        pendingChipWorkItem = nil
+        if text.isEmpty {
+            updatePreviewChips(for: "")
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingChipWorkItem = nil
+            self.updatePreviewChips(for: self.inputField.stringValue)
+        }
+        pendingChipWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(75), execute: work)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -245,7 +281,7 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
         for url in parsed.urls {
             chipsStack.addArrangedSubview(makeChipView(
-                symbolName: "link",
+                iconImage: Self.linkChipIcon,
                 text: url.host ?? url.absoluteString,
                 tintColor: .systemBlue
             ))
@@ -253,14 +289,15 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
         for tag in parsed.tags {
             chipsStack.addArrangedSubview(makeChipView(
-                symbolName: "number",
+                iconImage: Self.tagChipIcon,
                 text: tag,
                 tintColor: .systemPurple
             ))
         }
 
+        let wasHidden = chipsScrollView.isHidden
         chipsScrollView.isHidden = parsed.isEmpty
-        applyAppearance()
+        guard wasHidden != chipsScrollView.isHidden else { return }
         invalidateIntrinsicContentSize()
 
         let updatedHeight = preferredContentHeight()
@@ -270,16 +307,14 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
         }
     }
 
-    private func makeChipView(symbolName: String, text: String, tintColor: NSColor) -> NSView {
+    private func makeChipView(iconImage: NSImage?, text: String, tintColor: NSColor) -> NSView {
         let pill = EdgeDockFlippedView()
         pill.wantsLayer = true
         pill.layer?.cornerRadius = 6
         pill.layer?.backgroundColor = tintColor.withAlphaComponent(0.14).cgColor
 
         let icon = NSImageView()
-        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-        icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: text)?
-            .withSymbolConfiguration(config)
+        icon.image = iconImage
         icon.contentTintColor = tintColor
 
         let label = NSTextField(labelWithString: text)
@@ -322,5 +357,6 @@ final class CaptureView: EdgeDockFlippedView, NSTextFieldDelegate {
 
 /// Chips use exactly the same parsing (and safe-scheme filtering) as stored captures.
 private func parseCaptureMetadata(from text: String) -> CapturePreviewMetadata {
-    CapturePreviewMetadata(urls: CaptureItem.extractURLs(from: text), tags: CaptureItem.extractTags(from: text))
+    let extracted = CaptureItem.extractMetadata(from: text)
+    return CapturePreviewMetadata(urls: extracted.urls, tags: extracted.tags)
 }

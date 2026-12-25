@@ -42,9 +42,10 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         self.store = store
         self.scheduler = scheduler
         self.persistenceErrors = persistenceErrorSubject.asObservable()
-        self.lists = Self.makeLists(store: store, kind: .taskList, scheduler: scheduler)
-        self.eventCalendars = Self.makeLists(store: store, kind: .calendar, scheduler: scheduler)
-        self.allCollectionColors = Self.makeCollectionColors(store: store, scheduler: scheduler)
+        let sharedCollections = store.collections.share(replay: 1)
+        self.lists = Self.makeLists(collections: sharedCollections, kind: .taskList, scheduler: scheduler)
+        self.eventCalendars = Self.makeLists(collections: sharedCollections, kind: .calendar, scheduler: scheduler)
+        self.allCollectionColors = Self.makeCollectionColors(collections: sharedCollections, scheduler: scheduler)
         self.tasks = Self.durableStream(
             errorSubject: persistenceErrorSubject, store: store, scheduler: scheduler,
             changes: [.tasks, .timeBlocks], empty: { [] }, refreshScheduler: CurrentThreadScheduler.instance,
@@ -92,9 +93,9 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     private static func makeLists(
-        store: LocalWorkspaceStore, kind: LocalCollectionKind, scheduler: SchedulerType
+        collections: Observable<[LocalCollection]>, kind: LocalCollectionKind, scheduler: SchedulerType
     ) -> Observable<[WorkspaceListItem]> {
-        return store.collections
+        return collections
             .map { collections in
                 collections
                     .filter { $0.kind == kind }
@@ -117,13 +118,15 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     private static func makeCollectionColors(
-        store: LocalWorkspaceStore, scheduler: SchedulerType
+        collections: Observable<[LocalCollection]>, scheduler: SchedulerType
     ) -> Observable<[UUID: NSColor]> {
-        return store.collections
+        return collections
             .map { collections in
-                Dictionary(uniqueKeysWithValues: collections.map {
-                    ($0.id, MarginTheme.color(fromHex: $0.colorHex) ?? NSColor.systemBlue)
-                })
+                Dictionary(uniqueKeysWithValues: collections.map { ($0.id, $0.colorHex) })
+            }
+            .distinctUntilChanged()
+            .map { hexByID in
+                hexByID.mapValues { MarginTheme.color(fromHex: $0) ?? NSColor.systemBlue }
             }
             .observe(on: scheduler)
             .share(replay: 1)
@@ -131,9 +134,14 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     private static let taskQuery = { (store: LocalWorkspaceStore) throws -> [WorkspaceTaskItem] in
-        let summaries = try store.scheduleSummaries()
+        var aggregates: [UUID: (count: Int, duration: Double)] = [:]
+        for (rawID, count, duration) in try store.database.scheduleAggregates() {
+            if let id = UUID(uuidString: rawID) {
+                aggregates[id] = (count, duration)
+            }
+        }
         return try store.taskSnapshot().map { task in
-            let summary = summaries[task.id]
+            let summary = aggregates[task.id]
             return WorkspaceTaskItem(
                 id: task.id,
                 listId: task.collectionId,
@@ -142,16 +150,18 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                 isCompleted: task.isCompleted,
                 dueDate: task.dueDate,
                 sortOrder: task.sortOrder,
-                scheduledBlockCount: summary?.blockCount ?? 0,
-                scheduledDuration: summary?.totalDuration ?? 0,
+                scheduledBlockCount: summary?.count ?? 0,
+                scheduledDuration: summary?.duration ?? 0,
                 createdAt: task.createdAt
             )
         }
     }
 
     private static func timeBlockQuery(_ store: LocalWorkspaceStore) throws -> [WorkspaceTimeBlockItem] {
-        let taskMap = Dictionary(uniqueKeysWithValues: try store.taskSnapshot().map { ($0.id, $0) })
-        return try store.all(LocalTimeBlock.self).compactMap { block in
+        let blocks = try store.all(LocalTimeBlock.self)
+        guard !blocks.isEmpty else { return [] }
+        let taskMap = try store.tasks(with: Set(blocks.map(\.taskId)))
+        return blocks.compactMap { block in
             guard let task = taskMap[block.taskId] else { return nil }
             return Self.project(block: block, task: task)
         }

@@ -338,4 +338,42 @@ struct LocalDatabaseReliabilityTests {
         #expect(blocks.first?.alertOffset == 30)
         #expect(try store.all(LocalTimeBlock.self) == blocks)
     }
+
+    @Test func performanceIndexesExistWithoutBumpingSchemaVersionAndReorderUpdatesChangedRowsOnly() throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("perf-index.sqlite")
+        let db = try LocalDatabase(url: url)
+        #expect(try db.rows("PRAGMA user_version") == ["5"])
+
+        let expectedIndexes = [
+            "tasks_collection",
+            "events_collection",
+            "captures_created",
+            "events_alert_time",
+            "blocks_alert_time"
+        ]
+        for name in expectedIndexes {
+            let found = try db.rows("SELECT name FROM sqlite_master WHERE type='index' AND name=?", [.text(name)])
+            #expect(found == [name])
+        }
+
+        // Verify file-backed readTransaction sees committed writes on the read connection.
+        var current = date
+        let store = try LocalWorkspaceStore(database: db, now: { current })
+        let a = try store.createTask(title: "A")
+        let b = try store.createTask(title: "B")
+        let c = try store.createTask(title: "C")
+        let readCount = try db.readTransaction { try $0.rows("SELECT count(*) FROM tasks") }
+        #expect(readCount == ["3"])
+
+        // Reorder swaps only B and C; A stays at sortOrder 0 with unchanged updatedAt.
+        current = date.addingTimeInterval(60)
+        try store.reorderTasks(orderedIds: [a.id, c.id, b.id], inCollection: a.collectionId)
+        let after = try store.taskSnapshot()
+        #expect(after.map(\.id) == [a.id, c.id, b.id])
+        #expect(after[0].updatedAt == date)
+        #expect(after[1].updatedAt == current)
+        #expect(after[2].updatedAt == current)
+    }
 }

@@ -121,7 +121,11 @@ final class LocalNotificationScheduler {
 
     private func reconcile() async throws {
         let now = dates.now
-        let alerts = try store.upcomingAlerts(after: now, through: now.addingTimeInterval(48 * 3600))
+        let through = now.addingTimeInterval(48 * 3600)
+        let store = self.store
+        let alerts = try await Task.detached(priority: .utility) {
+            try store.upcomingAlerts(after: now, through: through)
+        }.value
         let pending = await center.pendingNotificationRequests()
         let wanted = Set(alerts.map(\.id))
         let stale = pending.map(\.identifier).filter { $0.hasPrefix(LocalWorkspaceAlert.prefix) && !wanted.contains($0) }

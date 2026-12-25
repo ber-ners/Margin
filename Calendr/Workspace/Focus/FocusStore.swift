@@ -70,6 +70,14 @@ final class FocusStore: FocusStoring, FocusRecording {
         try store.focusSessions(from: start, to: end).map(\.asFocusSession)
     }
 
+    func session(id: UUID) throws -> FocusSession? {
+        do {
+            return try store.record(LocalFocusSession.self, id).asFocusSession
+        } catch LocalStoreError.missingRecord {
+            return nil
+        }
+    }
+
     @discardableResult
     func create(_ session: FocusSession) throws -> FocusSession {
         let local = LocalFocusSession(
