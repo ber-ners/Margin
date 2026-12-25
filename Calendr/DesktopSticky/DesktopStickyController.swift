@@ -122,6 +122,14 @@ final class DesktopStickyController: NSObject {
         stickyPanel.hasShadow = (style != .liquidGlass)
         stickyPanel.appearance = appearanceMode.appearance
 
+        contentView?.applySettings(
+            style: style,
+            size: size,
+            layerMode: layerMode,
+            locked: locked,
+            opacityPercent: opacity
+        )
+
         let targetSize = size.frameSize
         let screen = targetScreen(for: stickyPanel.frame.origin)
         let currentOrigin = loadSavedOrigin(for: targetSize, on: screen)
@@ -135,14 +143,6 @@ final class DesktopStickyController: NSObject {
             adjustedOrigin = DesktopStickyPlacement.clampedOrigin(currentOrigin, size: targetSize, in: screen.visibleFrame)
         }
         stickyPanel.setFrame(NSRect(origin: adjustedOrigin, size: targetSize), display: true)
-
-        contentView?.applySettings(
-            style: style,
-            size: size,
-            layerMode: layerMode,
-            locked: locked,
-            opacityPercent: opacity
-        )
 
         if !stickyPanel.isVisible {
             stickyPanel.orderFrontRegardless()

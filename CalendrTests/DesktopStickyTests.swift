@@ -61,6 +61,25 @@ struct DesktopStickyTests {
         #expect(descendants.contains { $0 is NSButton })
     }
 
+    @Test @MainActor func panel_shrinksToExactHorizontalRingsProportionAfterMediumCard() {
+        let panel = DesktopStickyPanel(size: DesktopStickySize.medium.frameSize)
+        let content = DesktopStickyContentView(frame: NSRect(origin: .zero, size: DesktopStickySize.medium.frameSize))
+        panel.contentView = content
+
+        content.applySettings(style: .liquidGlass, size: .medium, layerMode: .desktop, locked: false, opacityPercent: 84)
+        panel.layoutIfNeeded()
+
+        content.applySettings(style: .liquidGlass, size: .rings, layerMode: .desktop, locked: false, opacityPercent: 84)
+        let ringsSize = DesktopStickySize.rings.frameSize
+        panel.setFrame(NSRect(origin: .zero, size: ringsSize), display: false)
+        panel.layoutIfNeeded()
+
+        // Hidden cardStack must never lock the horizontal rings strip taller than 338 × 158.
+        #expect(abs(panel.frame.size.width - ringsSize.width) < 0.5)
+        #expect(abs(panel.frame.size.height - ringsSize.height) < 0.5)
+        #expect(panel.frame.size.width / panel.frame.size.height > 2.0)
+    }
+
     @Test func layerModes_useDesktopWallpaperLevelBelowRegularWindows() {
         let desktopLevel = DesktopStickyLayerMode.desktop.windowLevel
         let normalLevel = NSWindow.Level.normal

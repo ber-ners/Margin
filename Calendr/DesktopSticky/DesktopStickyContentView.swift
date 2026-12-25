@@ -44,10 +44,10 @@ final class DesktopStickyContentView: NSView {
     // Surface layers
     private let frostedBackdropView = NSVisualEffectView()
     private let tintOverlay = NSView()
-    private let specularRimLayer = CAGradientLayer()
-    private let specularRimMask = CAShapeLayer()
+    private let specularRimView = DesktopStickyRimView()
     private let contentHost = DesktopStickyFlippedView()
     private var nativeGlassHost: NSView?
+    private var activeLayoutConstraints: [NSLayoutConstraint] = []
 
     // Standard (Compact / Medium) layout
     private let cardStack = NSStackView(.vertical)
@@ -145,20 +145,7 @@ final class DesktopStickyContentView: NSView {
 
     override func layout() {
         super.layout()
-        let cornerRadius: CGFloat = currentStyle == .liquidGlass ? 24 : 18
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        specularRimLayer.frame = bounds
-        let insetRect = bounds.insetBy(dx: 0.75, dy: 0.75)
-        let rimPath = CGPath(
-            roundedRect: insetRect,
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
-        specularRimMask.frame = bounds
-        specularRimMask.path = rimPath
-        CATransaction.commit()
+        specularRimView.cornerRadius = currentStyle == .liquidGlass ? 26 : 18
     }
 
     // MARK: - Dragging & Context Menu
@@ -281,8 +268,7 @@ final class DesktopStickyContentView: NSView {
 
         let isRings = size == .rings
         let isCompact = size == .compact
-        ringsContainer.isHidden = !isRings
-        cardStack.isHidden = isRings
+        mountActiveLayout(isRings: isRings)
         compactNextRow.isHidden = !isCompact
         dividerView.isHidden = isCompact
         sectionHeaderRow.isHidden = isCompact
@@ -450,7 +436,7 @@ final class DesktopStickyContentView: NSView {
 
     private func setupView() {
         wantsLayer = true
-        layer?.cornerRadius = 24
+        layer?.cornerRadius = 26
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 0
@@ -473,7 +459,7 @@ final class DesktopStickyContentView: NSView {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .clear
-            glass.cornerRadius = 24
+            glass.cornerRadius = 26
             glass.tintColor = nil
             glass.translatesAutoresizingMaskIntoConstraints = false
             addSubview(glass)
@@ -482,20 +468,17 @@ final class DesktopStickyContentView: NSView {
         }
         #endif
 
-        // Subtle diagonal luminous glass rim (used in `.frosted` and macOS 15 Liquid Glass fallback)
-        specularRimLayer.startPoint = CGPoint(x: 0, y: 0)
-        specularRimLayer.endPoint = CGPoint(x: 1, y: 1)
-        specularRimMask.fillColor = nil
-        specularRimMask.strokeColor = NSColor.white.cgColor
-        specularRimMask.lineWidth = 1.2
-        specularRimLayer.mask = specularRimMask
-        layer?.addSublayer(specularRimLayer)
-
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         mountContentHost(inNativeGlass: nativeGlassHost != nil)
 
+        // Delicate 1pt luminous glass edge highlight rendered above the surface (matching Apple widgets)
+        specularRimView.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.addSubview(specularRimView)
+        specularRimView.edges(equalTo: contentHost)
+
         setupCardLayout()
         setupRingsLayout()
+        mountActiveLayout(isRings: currentSizeMode == .rings)
         updateHeaderIcons()
     }
 
@@ -531,18 +514,24 @@ final class DesktopStickyContentView: NSView {
 
     private func applySurfaceMode() {
         let isLiquid = currentStyle == .liquidGlass
-        let cornerRadius: CGFloat = isLiquid ? 24 : 18
+        let cornerRadius: CGFloat = isLiquid ? 26 : 18
         let useNativeGlass = isLiquid && nativeGlassHost != nil
 
         layer?.cornerRadius = cornerRadius
-        // Let NSGlassEffectView own its luminous curved rim without dark mask-edge clipping.
+        // Let NSGlassEffectView own its curved mask without dark layer clipping.
         layer?.masksToBounds = !useNativeGlass
+        specularRimView.cornerRadius = cornerRadius
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = nativeGlassHost as? NSGlassEffectView {
+            glass.cornerRadius = cornerRadius
+        }
+        #endif
 
         mountContentHost(inNativeGlass: useNativeGlass)
 
         frostedBackdropView.isHidden = useNativeGlass
         tintOverlay.isHidden = useNativeGlass
-        specularRimLayer.isHidden = useNativeGlass
 
         if !useNativeGlass {
             if isLiquid {
@@ -554,14 +543,51 @@ final class DesktopStickyContentView: NSView {
         needsLayout = true
     }
 
+    /// Mounts only the active layout subtree (`ringsContainer` OR `cardStack`) inside
+    /// `contentHost` so hidden card constraints never force `.rings` (`338 × 158`) taller.
+    private func mountActiveLayout(isRings: Bool) {
+        NSLayoutConstraint.deactivate(activeLayoutConstraints)
+        activeLayoutConstraints.removeAll()
+
+        if isRings {
+            if cardStack.superview != nil {
+                cardStack.removeFromSuperview()
+            }
+            if ringsContainer.superview !== contentHost {
+                contentHost.addSubview(ringsContainer, positioned: .below, relativeTo: specularRimView)
+            }
+            ringsContainer.isHidden = false
+            activeLayoutConstraints = [
+                ringsContainer.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+                ringsContainer.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+                ringsContainer.topAnchor.constraint(equalTo: contentHost.topAnchor),
+                ringsContainer.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor)
+            ]
+        } else {
+            if ringsContainer.superview != nil {
+                ringsContainer.removeFromSuperview()
+            }
+            if cardStack.superview !== contentHost {
+                contentHost.addSubview(cardStack, positioned: .below, relativeTo: specularRimView)
+            }
+            cardStack.isHidden = false
+            activeLayoutConstraints = [
+                cardStack.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+                cardStack.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+                cardStack.topAnchor.constraint(equalTo: contentHost.topAnchor),
+                cardStack.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor)
+            ]
+        }
+        NSLayoutConstraint.activate(activeLayoutConstraints)
+    }
+
     private func setupCardLayout() {
         cardStack.alignment = .leading
         cardStack.distribution = .fill
+        cardStack.detachesHiddenViews = true
         cardStack.spacing = 10
         cardStack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         cardStack.translatesAutoresizingMaskIntoConstraints = false
-        contentHost.addSubview(cardStack)
-        cardStack.edges(equalTo: contentHost)
 
         dateLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         dateLabel.lineBreakMode = .byTruncatingTail
@@ -673,8 +699,6 @@ final class DesktopStickyContentView: NSView {
 
     private func setupRingsLayout() {
         ringsContainer.translatesAutoresizingMaskIntoConstraints = false
-        contentHost.addSubview(ringsContainer)
-        ringsContainer.edges(equalTo: contentHost)
 
         pomodoroRingGauge.onClick = { [weak self] in self?.onTogglePomodoro?() }
         pomodoroRingGauge.toolTip = Strings.EdgeDock.Pomodoro.title
@@ -696,9 +720,9 @@ final class DesktopStickyContentView: NSView {
         ringsRow.translatesAutoresizingMaskIntoConstraints = false
         ringsContainer.addSubview(ringsRow)
         NSLayoutConstraint.activate([
-            ringsRow.leadingAnchor.constraint(equalTo: ringsContainer.leadingAnchor, constant: 18),
-            ringsRow.trailingAnchor.constraint(equalTo: ringsContainer.trailingAnchor, constant: -18),
-            ringsRow.centerYAnchor.constraint(equalTo: ringsContainer.centerYAnchor, constant: 4)
+            ringsRow.leadingAnchor.constraint(equalTo: ringsContainer.leadingAnchor, constant: 16),
+            ringsRow.trailingAnchor.constraint(equalTo: ringsContainer.trailingAnchor, constant: -16),
+            ringsRow.centerYAnchor.constraint(equalTo: ringsContainer.centerYAnchor, constant: 2)
         ])
 
         // Subtle hover-only top-right toolbar in `.rings` mode so resting view stays ultra-clean
@@ -974,17 +998,17 @@ final class DesktopStickyContentView: NSView {
             if isLiquid {
                 // Fallback surface tint (macOS 15 only; hidden when NSGlassEffectView is active)
                 tintOverlay.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06 * alpha).cgColor
-                specularRimLayer.colors = [
-                    NSColor.white.withAlphaComponent(0.58).cgColor,
-                    NSColor.white.withAlphaComponent(0.18).cgColor,
-                    NSColor.white.withAlphaComponent(0.36).cgColor
+                specularRimView.rimColors = [
+                    NSColor.white.withAlphaComponent(0.46).cgColor,
+                    NSColor.white.withAlphaComponent(0.15).cgColor,
+                    NSColor.white.withAlphaComponent(0.32).cgColor
                 ]
             } else {
                 let surfaceBase = isDark
                     ? NSColor(white: 0.11, alpha: alpha * 0.72)
                     : NSColor(white: 0.98, alpha: alpha * 0.78)
                 tintOverlay.layer?.backgroundColor = surfaceBase.cgColor
-                specularRimLayer.colors = [
+                specularRimView.rimColors = [
                     (isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.10)).cgColor,
                     (isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.08)).cgColor
                 ]
@@ -1077,8 +1101,59 @@ private final class DesktopStickyFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// Click-through 1pt luminous diagonal glass bevel rendered cleanly over the card perimeter.
+private final class DesktopStickyRimView: NSView {
+    private let gradientLayer = CAGradientLayer()
+    private let maskLayer = CAShapeLayer()
+
+    var cornerRadius: CGFloat = 26 {
+        didSet {
+            guard abs(oldValue - cornerRadius) > 0.01 else { return }
+            needsLayout = true
+        }
+    }
+
+    var rimColors: [CGColor] = [] {
+        didSet {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradientLayer.colors = rimColors
+            CATransaction.commit()
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        gradientLayer.startPoint = CGPoint(x: 0, y: 1)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+        maskLayer.fillColor = nil
+        maskLayer.strokeColor = NSColor.white.cgColor
+        maskLayer.lineWidth = 1.0
+        gradientLayer.mask = maskLayer
+        layer?.addSublayer(gradientLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = bounds
+        let inset = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let r = min(cornerRadius, inset.width / 2, inset.height / 2)
+        maskLayer.frame = bounds
+        maskLayer.path = CGPath(roundedRect: inset, cornerWidth: r, cornerHeight: r, transform: nil)
+        CATransaction.commit()
+    }
+}
+
 /// Large circular gauge matching Apple's macOS 26 Clear Batteries widget:
-/// 62pt thick rounded ring + centered SF Symbol + monospaced caption below.
+/// 64pt sleek rounded ring + centered SF Symbol + monospaced caption below.
 private final class DesktopRingGaugeView: NSView {
 
     var onClick: (() -> Void)?
@@ -1098,14 +1173,14 @@ private final class DesktopRingGaugeView: NSView {
         wantsLayer = true
 
         ringContainer.wantsLayer = true
-        ringContainer.size(equalTo: CGSize(width: 62, height: 62))
+        ringContainer.size(equalTo: CGSize(width: 64, height: 64))
 
         trackLayer.fillColor = nil
-        trackLayer.lineWidth = 6.0
+        trackLayer.lineWidth = 5.5
         trackLayer.lineCap = .round
 
         progressLayer.fillColor = nil
-        progressLayer.lineWidth = 6.0
+        progressLayer.lineWidth = 5.5
         progressLayer.lineCap = .round
         progressLayer.strokeEnd = 0
 
@@ -1116,9 +1191,9 @@ private final class DesktopRingGaugeView: NSView {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         ringContainer.addSubview(iconView)
         iconView.center(in: ringContainer)
-        iconView.size(equalTo: CGSize(width: 24, height: 24))
+        iconView.size(equalTo: CGSize(width: 26, height: 26))
 
-        captionLabel.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+        captionLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         captionLabel.alignment = .center
         captionLabel.lineBreakMode = .byTruncatingTail
         captionLabel.maximumNumberOfLines = 1
@@ -1126,7 +1201,7 @@ private final class DesktopRingGaugeView: NSView {
         let stack = NSStackView(views: [ringContainer, captionLabel])
             .with(orientation: .vertical)
             .with(alignment: .centerX)
-            .with(spacing: 8)
+            .with(spacing: 9)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         stack.edges(equalTo: self)
@@ -1174,7 +1249,7 @@ private final class DesktopRingGaugeView: NSView {
         self.isLiquidGlass = isLiquidGlass
 
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
-            .withSymbolConfiguration(.init(pointSize: 18, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
         iconView.contentTintColor = isLiquidGlass
             ? NSColor.white.withAlphaComponent(0.92)
             : accentColor

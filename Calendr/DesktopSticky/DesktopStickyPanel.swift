@@ -29,6 +29,8 @@ final class DesktopStickyPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
+        minSize = NSSize(width: 120, height: 120)
+        maxSize = NSSize(width: 600, height: 800)
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovable = false

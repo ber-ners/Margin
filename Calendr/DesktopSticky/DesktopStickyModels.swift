@@ -83,7 +83,7 @@ enum DesktopStickySize: String, CaseIterable, Equatable, Sendable {
 
     var frameSize: CGSize {
         switch self {
-        case .rings: return CGSize(width: 338, height: 156)
+        case .rings: return CGSize(width: 338, height: 158)
         case .compact: return CGSize(width: 284, height: 204)
         case .medium: return CGSize(width: 312, height: 372)
         }
