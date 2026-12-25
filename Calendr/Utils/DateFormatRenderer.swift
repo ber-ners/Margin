@@ -14,8 +14,45 @@ enum DateFormatRenderer {
         options: []
     )
 
+    private struct FormatterKey: Hashable {
+        let format: String
+        let calendarIdentifier: Calendar.Identifier
+        let localeIdentifier: String
+        let timeZoneIdentifier: String
+    }
+
+    private static let cacheLock = NSLock()
+    private static var formatterCache: [FormatterKey: DateFormatter] = [:]
+
+    private static func cachedFormatter(format: String, calendar: Calendar, timeZone: TimeZone? = nil) -> DateFormatter {
+        let tz = timeZone ?? calendar.timeZone
+        let key = FormatterKey(
+            format: format,
+            calendarIdentifier: calendar.identifier,
+            localeIdentifier: calendar.locale?.identifier ?? "",
+            timeZoneIdentifier: tz.identifier
+        )
+        return cacheLock.withLock {
+            if let existing = formatterCache[key] {
+                return existing
+            }
+            if formatterCache.count >= 64 {
+                formatterCache.removeAll(keepingCapacity: true)
+            }
+            let formatter = DateFormatter(calendar: calendar)
+            formatter.timeZone = tz
+            formatter.dateFormat = format
+            formatterCache[key] = formatter
+            return formatter
+        }
+    }
+
     static func render(format: String, date: Date, calendar: Calendar) -> String {
         let processedFormat = replaceTimeZoneTokens(in: format, date: date, calendar: calendar)
+        if processedFormat == format {
+            return cachedFormatter(format: processedFormat, calendar: calendar).string(from: date)
+        }
+        // Dynamic literal-injected format string varies with date/time, so format directly without polluting cache.
         let formatter = DateFormatter(format: processedFormat, calendar: calendar)
         return formatter.string(from: date)
     }
@@ -51,9 +88,7 @@ enum DateFormatRenderer {
 
             guard let timeZone = timeZone(fromGMTToken: timeZoneToken) else { continue }
 
-            let formatter = DateFormatter(calendar: calendar)
-            formatter.timeZone = timeZone
-            formatter.dateFormat = formatToken
+            let formatter = cachedFormatter(format: formatToken, calendar: calendar, timeZone: timeZone)
             let formattedValue = formatter.string(from: date)
 
             var replacementRange = fullRange

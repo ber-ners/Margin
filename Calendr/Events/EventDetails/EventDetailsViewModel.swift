@@ -51,12 +51,18 @@ class EventDetailsViewModel {
     let openMaps: AnyObserver<Coordinates>
     let isShowingObserver: AnyObserver<Bool>
 
-    let browserPickerViewModel: BrowserPickerViewModel
+    lazy var browserPickerViewModel: BrowserPickerViewModel = BrowserPickerViewModel(
+        calendarId: event.calendar.id,
+        workspace: workspace,
+        localStorage: localStorage,
+        source: .event
+    )
 
     private let event: EventModel
     private let dateProvider: DateProviding
     private let calendarService: CalendarServiceProviding
     private let workspace: WorkspaceServiceProviding
+    private let localStorage: LocalStorageProvider
     private let thumbnailProviders: [any ThumbnailProviding]
 
     private let callback: AnyObserver<ContextCallbackAction>
@@ -85,18 +91,12 @@ class EventDetailsViewModel {
         self.settings = settings
         self.isShowingObserver = isShowingObserver
         self.workspace = workspace
+        self.localStorage = localStorage
 
         let thumbnailProviders: [any ThumbnailProviding] = [
             YouTubeThumbnailProvider(networkProvider: networkProvider)
         ]
         self.thumbnailProviders = thumbnailProviders
-
-        browserPickerViewModel = BrowserPickerViewModel(
-            calendarId: event.calendar.id,
-            workspace: workspace,
-            localStorage: localStorage,
-            source: .event
-        )
 
         type = event.type
         status = event.status

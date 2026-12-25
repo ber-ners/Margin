@@ -15,7 +15,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     private let disposeBag = DisposeBag()
 
     private let scrollView = NSScrollView()
-    private let browserPicker: BrowserPicker
+    private lazy var browserPicker = BrowserPicker(viewModel: viewModel.browserPickerViewModel)
     private let contentStackView = NSStackView(.vertical)
     private let participantsStackView = NSStackView(.vertical)
     private let detailsStackView = NSStackView(.vertical)
@@ -40,11 +40,11 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     private lazy var meetingInfoHeightConstraint = meetingInfoTextView.height(equalTo: 0)
     private lazy var meetingInfoScrollViewHeightConstraint = meetingInfoScrollView.contentView.height(lessThanOrEqualTo: 150)
 
+    private var hasAppliedInitialScroll = false
+
     init(viewModel: EventDetailsViewModel) {
 
         self.viewModel = viewModel
-
-        browserPicker = BrowserPicker(viewModel: viewModel.browserPickerViewModel)
 
         super.init(nibName: nil, bundle: nil)
 
@@ -110,7 +110,6 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
         guard let link = viewModel.link else {
             linkBtn.isHidden = true
-            browserPicker.isHidden = true
             copyLinkBtn.isHidden = true
             return
         }
@@ -475,7 +474,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
     private var isMapVisible = false
 
-    func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
+    private func revealMapIfNeeded(_ mapView: MKMapView) {
         guard !isMapVisible else { return }
         isMapVisible = true
 
@@ -486,9 +485,19 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
         }
         mapView.isScrollEnabled = true
 
-        let annotation = MKPointAnnotation()
-        annotation.coordinate = mapView.region.center
-        mapView.addAnnotation(annotation)
+        if mapView.annotations.isEmpty {
+            let annotation = MKPointAnnotation()
+            annotation.coordinate = mapView.region.center
+            mapView.addAnnotation(annotation)
+        }
+    }
+
+    func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
+        revealMapIfNeeded(mapView)
+    }
+
+    func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
+        revealMapIfNeeded(mapView)
     }
 
     private func addLocationMap(at index: Int) {
@@ -499,9 +508,11 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
                 guard let self else { return }
 
                 let mapView = MKMapView()
+                mapView.wantsLayer = true
                 mapView.delegate = self
                 mapView.height(equalTo: Map.height)
                 mapView.layer?.cornerRadius = Map.corner
+                mapView.layer?.masksToBounds = true
                 mapView.region = Map.region(for: coordinates)
                 mapView.alphaValue = 0.01
                 mapView.isScrollEnabled = false
@@ -509,6 +520,12 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
                 detailsStackView.insertArrangedSubview(mapView, at: index)
 
                 addMapButton(in: mapView, for: coordinates)
+
+                // Reveal the map even if tile rendering stalls (e.g. offline mode).
+                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2)) { [weak self, weak mapView] in
+                    guard let self, let mapView else { return }
+                    self.revealMapIfNeeded(mapView)
+                }
             })
             .disposed(by: disposeBag)
     }
@@ -593,9 +610,12 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
         notesHeightConstraint.constant = notesTextView.contentSize.height
         meetingInfoHeightConstraint.constant = meetingInfoTextView.contentSize.height
 
-        notesTextView.scrollTop()
-        meetingInfoTextView.scrollTop()
-        participantsStackView.scrollTop()
+        if !hasAppliedInitialScroll {
+            hasAppliedInitialScroll = true
+            notesTextView.scrollTop()
+            meetingInfoTextView.scrollTop()
+            participantsStackView.scrollTop()
+        }
     }
 
     override func viewWillAppear() {

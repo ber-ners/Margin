@@ -24,16 +24,16 @@ extension Calendar {
             return false
         }
 
-        // date >= start
-        let gte = isDate(date, greaterThanOrEqualTo: start, granularity: .day)
+        // date >= start (short-circuit before computing fixedEnd)
+        guard isDate(date, greaterThanOrEqualTo: start, granularity: .day) else {
+            return false
+        }
 
         // fix range ending at 00:00 of the next day
         let fixedEnd = !midnightFix || start == end ? end : self.date(byAdding: .second, value: -1, to: end)!
 
         // date <= end
-        let lte = isDate(date, lessThanOrEqualTo: fixedEnd, granularity: .day)
-
-        return gte && lte
+        return isDate(date, lessThanOrEqualTo: fixedEnd, granularity: .day)
     }
 
     func isDate(_ date: Date, in range: (start: Date, end: Date), granularity: Component) -> Bool {

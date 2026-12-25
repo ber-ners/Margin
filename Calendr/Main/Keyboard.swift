@@ -40,7 +40,7 @@ class Keyboard {
     func listen(in vc: NSViewController, handler: @escaping (NSEvent, Key?) -> NSEvent?) {
         removeMonitor()
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak vc] event in
-            if let window = vc?.view.window, window == event.window {
+            if let window = vc?.viewIfLoaded?.window, window == event.window {
                 return handler(event, Key.from(event))
             }
             return event

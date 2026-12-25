@@ -6,6 +6,10 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     private let dateProvider: DateProviding
     private let scheduler: SchedulerType
     private let queryScheduler: SchedulerType
+    private let cacheLock = NSLock()
+    private var cachedCollections: [LocalCollection]?
+    private let disposeBag = DisposeBag()
+    let changeObservable: Observable<Void>
 
     init(store: LocalWorkspaceStore, dateProvider: DateProviding, scheduler: SchedulerType = MainScheduler.instance,
          queryScheduler: SchedulerType = SerialDispatchQueueScheduler(qos: .userInitiated,
@@ -14,14 +18,31 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
         self.dateProvider = dateProvider
         self.scheduler = scheduler
         self.queryScheduler = queryScheduler
-    }
-
-    var changeObservable: Observable<Void> {
-        store.typedChanges
+        self.changeObservable = store.typedChanges
             .filter { !$0.isDisjoint(with: [.collections, .tasks, .timeBlocks, .events]) }
             .observe(on: MainScheduler.asyncInstance)
             .void()
+            .share()
+
+        // Invalidate the collection cache synchronously when collection mutations commit.
+        store.typedChanges
+            .filter { $0.contains(.collections) }
+            .subscribe(onNext: { [weak self] _ in
+                guard let self else { return }
+                self.cacheLock.withLock { self.cachedCollections = nil }
+            })
+            .disposed(by: disposeBag)
     }
+
+    private func collectionsSnapshot() throws -> [LocalCollection] {
+        if let cached = cacheLock.withLock({ cachedCollections }) {
+            return cached
+        }
+        let fresh = try store.collectionSnapshot()
+        cacheLock.withLock { cachedCollections = fresh }
+        return fresh
+    }
+
     func hasAccess(to entityType: CalendarEntityType) -> Bool { true }
     @MainActor func requestAccess() {}
 
@@ -40,20 +61,20 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     private func kind(_ type: CalendarEntityType) -> LocalCollectionKind { type == .event ? .calendar : .taskList }
 
     func calendars() -> Single<[CalendarModel]> {
-        read { try self.store.collectionSnapshot().map(calendarModel) }
+        read { try self.collectionsSnapshot().map(calendarModel) }
     }
 
     func calendars(forNew type: CalendarEntityType, includeAccountEmail: Bool) -> Single<[CalendarModel]> {
-        read { try self.store.collectionSnapshot().filter { $0.kind == self.kind(type) }.map(calendarModel) }
+        read { try self.collectionsSnapshot().filter { $0.kind == self.kind(type) }.map(calendarModel) }
     }
 
     func defaultCalendar(forNew type: CalendarEntityType, includeAccountEmail: Bool) -> CalendarModel? {
-        (try? store.collectionSnapshot())?.first { $0.kind == kind(type) && $0.isDefault }.map(calendarModel)
+        (try? collectionsSnapshot())?.first { $0.kind == kind(type) && $0.isDefault }.map(calendarModel)
     }
 
     private func selected(_ ids: [String]) throws -> [UUID: CalendarModel] {
         let ids = Set(ids.compactMap(UUID.init(uuidString:)))
-        return Dictionary(uniqueKeysWithValues: try store.collectionSnapshot().filter { ids.contains($0.id) }.map { ($0.id, calendarModel($0)) })
+        return Dictionary(uniqueKeysWithValues: try collectionsSnapshot().filter { ids.contains($0.id) }.map { ($0.id, calendarModel($0)) })
     }
 
     func calendarEvents(from start: Date, to end: Date, calendars: [String]) -> Single<[EventModel]> {

@@ -65,14 +65,24 @@ class CalendarListViewModel {
 
         calendars
             .filter(\.isNotEmpty)
-            .map { $0.map(\.id) }
-            .bind { [localStorage] calendars in
-                // clean up removed calendars
-                localStorage.disabledCalendars = localStorage.disabledCalendars.filter(calendars.contains)
-                localStorage.silencedCalendars = localStorage.silencedCalendars.filter(calendars.contains)
-                localStorage.holidayCalendars = localStorage.holidayCalendars.filter(calendars.contains)
-                localStorage.hiddenEventStatusItemTitleCalendars = localStorage.hiddenEventStatusItemTitleCalendars.filter(calendars.contains)
-                localStorage.defaultBrowserPerCalendar = localStorage.defaultBrowserPerCalendar.filter { calendars.contains($0.key) }
+            .map { Set($0.map(\.id)) }
+            .distinctUntilChanged()
+            .bind { [localStorage] calendarSet in
+                // clean up removed calendars only when the stored list actually shrinks
+                let disabled = localStorage.disabledCalendars.filter(calendarSet.contains)
+                if disabled != localStorage.disabledCalendars { localStorage.disabledCalendars = disabled }
+                let silenced = localStorage.silencedCalendars.filter(calendarSet.contains)
+                if silenced != localStorage.silencedCalendars { localStorage.silencedCalendars = silenced }
+                let holidays = localStorage.holidayCalendars.filter(calendarSet.contains)
+                if holidays != localStorage.holidayCalendars { localStorage.holidayCalendars = holidays }
+                let hiddenTitles = localStorage.hiddenEventStatusItemTitleCalendars.filter(calendarSet.contains)
+                if hiddenTitles != localStorage.hiddenEventStatusItemTitleCalendars {
+                    localStorage.hiddenEventStatusItemTitleCalendars = hiddenTitles
+                }
+                let browsers = localStorage.defaultBrowserPerCalendar.filter { calendarSet.contains($0.key) }
+                if browsers != localStorage.defaultBrowserPerCalendar {
+                    localStorage.defaultBrowserPerCalendar = browsers
+                }
             }
             .disposed(by: disposeBag)
     }
@@ -102,6 +112,7 @@ class CalendarListViewModel {
         .map { unselected, calendars in
             calendars.filter { !unselected.contains($0) }
         }
+        .distinctUntilChanged()
         .share(replay: 1)
     }
 

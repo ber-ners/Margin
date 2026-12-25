@@ -15,6 +15,16 @@ enum BrowserPickerSource {
 
 class BrowserPickerViewModel {
 
+    private struct CachedDiscovery {
+        let defaultURL: URL?
+        let options: [BrowserOption]
+        let timestamp: TimeInterval
+    }
+
+    private static let cacheTTL: TimeInterval = 60
+    private static let cacheLock = NSLock()
+    private static var cachedDiscovery: CachedDiscovery?
+
     let options: [BrowserOption]
     let selectedIndex: Observable<Int>
     let selectedIndexObserver: AnyObserver<Int>
@@ -29,9 +39,45 @@ class BrowserPickerViewModel {
     ) {
         controlShowImageOnly = source == .event
 
-        let defaultBrowserURL = workspace.urlForDefaultBrowserApplication()
+        let (defaultBrowserURL, discoveredOptions) = Self.discoverBrowsers(using: workspace)
+        options = discoveredOptions
 
-        options = workspace.urlsForBrowsersApplications()
+        selectedIndex = localStorage.rx.observe(\.defaultBrowserPerCalendar)
+            .map { [options] in
+                let url = if let path = $0[calendarId], let pathUrl = URL(string: path) {
+                    pathUrl
+                } else {
+                    defaultBrowserURL
+                }
+                return options.firstIndex { $0.url == url } ?? 0
+            }
+
+        selectedIndexObserver = localStorage.rx.observer(for: \.defaultBrowserPerCalendar)
+            .mapObserver { [options] index in
+                var mapping = localStorage.defaultBrowserPerCalendar
+                if let option = options[safe: index], index > 0 {
+                    mapping[calendarId] = option.url.absoluteString
+                } else {
+                    mapping.removeValue(forKey: calendarId)
+                }
+                return mapping
+            }
+
+        controlShowIcon = selectedIndex.map { source != .event || $0 > 0 }.take(until: \.isTrue, behavior: .inclusive)
+    }
+
+    private static func discoverBrowsers(using workspace: WorkspaceServiceProviding) -> (URL?, [BrowserOption]) {
+        let shouldCache = workspace is Workspace
+        if shouldCache {
+            let now = CACurrentMediaTime()
+            if let cached = cacheLock.withLock({ cachedDiscovery }),
+               now - cached.timestamp < cacheTTL {
+                return (cached.defaultURL, cached.options)
+            }
+        }
+
+        let defaultBrowserURL = workspace.urlForDefaultBrowserApplication()
+        let options = workspace.urlsForBrowsersApplications()
             .compactMap { url -> BrowserOption? in
                 guard
                     url.lastPathComponent.hasSuffix(".app"),
@@ -59,27 +105,16 @@ class BrowserPickerViewModel {
                 return $0.name < $1.name // Otherwise, sort by name
             }
 
-        selectedIndex = localStorage.rx.observe(\.defaultBrowserPerCalendar)
-            .map { [options] in
-                let url = if let path = $0[calendarId], let pathUrl = URL(string: path) {
-                    pathUrl
-                } else {
-                    defaultBrowserURL
-                }
-                return options.firstIndex { $0.url == url } ?? 0
+        if shouldCache {
+            let now = CACurrentMediaTime()
+            cacheLock.withLock {
+                cachedDiscovery = CachedDiscovery(
+                    defaultURL: defaultBrowserURL,
+                    options: options,
+                    timestamp: now
+                )
             }
-
-        selectedIndexObserver = localStorage.rx.observer(for: \.defaultBrowserPerCalendar)
-            .mapObserver { [options] index in
-                var mapping = localStorage.defaultBrowserPerCalendar
-                if let option = options[safe: index], index > 0 {
-                    mapping[calendarId] = option.url.absoluteString
-                } else {
-                    mapping.removeValue(forKey: calendarId)
-                }
-                return mapping
-            }
-
-        controlShowIcon = selectedIndex.map { source != .event || $0 > 0 }.take(until: \.isTrue, behavior: .inclusive)
+        }
+        return (defaultBrowserURL, options)
     }
 }

@@ -24,6 +24,8 @@ class CalendarCellView: NSView {
     private let eventsStackView = NSStackView()
     private let borderLayer = CALayer()
     private var contentStackView: NSStackView!
+    private var currentDots: [NSColor] = []
+    private var isShowingGradient = false
 
     init(
         viewModel: Observable<CalendarCellViewModel>,
@@ -163,14 +165,16 @@ class CalendarCellView: NSView {
             viewModel.map(\.dots).distinctUntilChanged(),
             textScaling
         )
-        .repeat(when: rx.updateLayer)
-        .map { dots, scaling in
+        .map { [weak self] dots, scaling -> [NSView] in
+            self?.currentDots = dots
             if dots.count <= CalendarCellViewModel.maximumDotsCount {
-                dots.map {
+                self?.isShowingGradient = false
+                return dots.map {
                     makeEventDot(color: $0, scaling: scaling)
                 }
             } else {
-                [
+                self?.isShowingGradient = true
+                return [
                     makeEventsGradient(colors: dots, scaling: scaling)
                 ]
             }
@@ -213,7 +217,27 @@ class CalendarCellView: NSView {
     }
 
     private func updateBorderLayer() {
+        guard borderLayer.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         borderLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func refreshDotColors() {
+        guard !currentDots.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if isShowingGradient {
+            if let gradient = eventsStackView.arrangedSubviews.first?.layer as? CAGradientLayer {
+                gradient.colors = currentDots.map(\.effectiveCGColor)
+            }
+        } else {
+            for (view, color) in zip(eventsStackView.arrangedSubviews, currentDots) {
+                view.layer?.backgroundColor = color.effectiveCGColor
+            }
+        }
+        CATransaction.commit()
     }
 
     override func layout() {
@@ -224,6 +248,7 @@ class CalendarCellView: NSView {
     override func updateLayer() {
         super.updateLayer()
         updateBorderLayer()
+        refreshDotColors()
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {

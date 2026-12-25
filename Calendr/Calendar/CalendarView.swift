@@ -21,6 +21,7 @@ class CalendarView: NSView {
     private var gridView: NSGridView?
 
     private let outlineLayer = CAShapeLayer()
+    private var weekendLayers: [CALayer] = []
 
     init(
         viewModel: CalendarViewModel,
@@ -53,7 +54,14 @@ class CalendarView: NSView {
 
     override func updateLayer() {
         super.updateLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         outlineLayer.strokeColor = Colors.outlineBackground
+        let weekendColor = Colors.weekendBackground
+        for layer in weekendLayers {
+            layer.backgroundColor = weekendColor
+        }
+        CATransaction.commit()
     }
 
     private func setUpOutline() {
@@ -128,7 +136,6 @@ class CalendarView: NSView {
             viewModel.weekDays,
             viewModel.cellSize
         )
-        .repeat(when: rx.updateLayer)
         .map { offset, weekDays, cellSize -> [CALayer] in
 
             let weekends = weekDays
@@ -149,10 +156,10 @@ class CalendarView: NSView {
                 return layer
             }
         }
-        .scan(([], [])) { ($0.1, $1) }
         .observe(on: MainScheduler.instance)
-        .bind { [gridView] oldLayers, newLayers in
-            oldLayers.forEach { $0.removeFromSuperlayer() }
+        .bind { [weak self, gridView] newLayers in
+            self?.weekendLayers.forEach { $0.removeFromSuperlayer() }
+            self?.weekendLayers = newLayers
             newLayers.forEach(gridView.layer!.addSublayer)
         }
         .disposed(by: gridDisposeBag)
@@ -203,17 +210,21 @@ class CalendarView: NSView {
             .compactMap(\.?.backingScaleFactor)
             .distinctUntilChanged()
 
+        let inMonthFlags = viewModel.cellViewModelsObservable
+            .map { $0.map(\.inMonth) }
+            .distinctUntilChanged()
+
         Observable.combineLatest(
-            viewModel.cellViewModelsObservable,
+            inMonthFlags,
             backingScaleObservable,
             resizeObservable
         )
         .observe(on: MainScheduler.instance)
-        .compactMap { cellViewModels, backingScale, _ in
+        .compactMap { inMonthMask, backingScale, _ in
             let inset = Constants.outlineInset
 
-            let frames = cellViewModels.enumerated().compactMap { day, viewModel -> NSRect? in
-                guard viewModel.inMonth, let view = dateViews[safe: day] else { return nil }
+            let frames = inMonthMask.enumerated().compactMap { day, inMonth -> NSRect? in
+                guard inMonth, let view = dateViews[safe: day] else { return nil }
                 view.layoutSubtreeIfNeeded()
                 return view.frame
                     .insetBy(dx: -inset, dy: -inset)

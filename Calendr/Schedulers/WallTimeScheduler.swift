@@ -26,8 +26,8 @@ class WallTimeScheduler: SchedulerType {
 
         let compositeDisposable = CompositeDisposable()
 
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
-        timer.schedule(wallDeadline: deadline, leeway: .nanoseconds(0))
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: deadline, leeway: .milliseconds(50))
 
         let cancelTimer = Disposables.create {
             timer.cancel()

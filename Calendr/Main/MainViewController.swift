@@ -82,6 +82,7 @@ class MainViewController: NSViewController {
     private let timeAnalyticsService: TimeAnalyticsProviding
     private let pomodoroTimer: PomodoroTimer
     private let dockPolicyManager = DockPolicyManager()
+    private var isWorkspaceWindowLoaded = false
     private lazy var workspaceViewModel = WorkspaceViewModel(
         dataProvider: workspaceDataProvider,
         dateProvider: dateProvider,
@@ -92,6 +93,7 @@ class MainViewController: NSViewController {
         pomodoroTimer: pomodoroTimer
     )
     private lazy var workspaceWindowController: WorkspaceWindowController = {
+        isWorkspaceWindowLoaded = true
         let controller = WorkspaceWindowController(
             viewModel: workspaceViewModel,
             analyticsProvider: timeAnalyticsService
@@ -104,6 +106,9 @@ class MainViewController: NSViewController {
         }
         controller.onOpenSettings = { [weak self] in
             self?.openSettings()
+        }
+        if let wiring = onboarding {
+            attachOnboarding(wiring, to: controller)
         }
         return controller
     }()
@@ -237,9 +242,12 @@ class MainViewController: NSViewController {
 
         titleLabel = HeaderTitleButton(scaling: calendarViewModel.textScaling)
 
-        let eventListEventsObservable = calendarViewModel.eventListObservable
-            .debounce(.milliseconds(50), scheduler: MainScheduler.instance)
-            .share(replay: 1)
+        let rawEventList = calendarViewModel.eventListObservable.share(replay: 1)
+        let eventListEventsObservable = Observable.concat(
+            rawEventList.take(1),
+            rawEventList.skip(1).debounce(.milliseconds(35), scheduler: MainScheduler.instance)
+        )
+        .share(replay: 1)
 
         let viewDidAppear = PublishSubject<Void>()
 
@@ -342,8 +350,10 @@ class MainViewController: NSViewController {
 
         // Analytics date selection drives the calendar focus so the two
         // workspaces stay in sync without either owning the other's state.
+        // Skip the initial seed so launch stays lazy until the user selects a date.
         timeAnalyticsService.selectedDate
             .distinctUntilChanged()
+            .skip(1)
             .subscribe(onNext: { [weak self] date in
                 self?.workspaceViewModel.navigate(date: date)
             })
@@ -729,7 +739,8 @@ class MainViewController: NSViewController {
             agentIntegration: agentIntegration,
             onboarding: onboardingWiring,
             additionalRevealWindows: { [weak self] in
-                guard let window = self?.workspaceWindowController.window, window.isVisible else { return [] }
+                guard let self, self.isWorkspaceWindowLoaded,
+                      let window = self.workspaceWindowController.window, window.isVisible else { return [] }
                 return [window]
             },
             onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() }
@@ -907,12 +918,19 @@ class MainViewController: NSViewController {
             let statusBarButton = item.button
         else { return }
 
-        view.viewUpdated
+        let visibleViewUpdated = viewModel.isVisible
+            .distinctUntilChanged()
+            .flatMapLatest { visible -> Observable<Void> in
+                visible ? view.viewUpdated : .empty()
+            }
+            .share()
+
+        visibleViewUpdated
             .map(true)
             .bind(to: statusBarButton.rx.needsDisplay)
             .disposed(by: disposeBag)
 
-        view.viewUpdated
+        visibleViewUpdated
             .flatMapLatest {
                 // this will produce a value for each screen
                 statusBarButton.rx.observe(\.effectiveAppearance)
@@ -1023,7 +1041,7 @@ class MainViewController: NSViewController {
     }
 
     func openWorkspaceWindowIfNeeded() {
-        guard !workspaceWindowController.isVisible else { return }
+        guard !isWorkspaceWindowLoaded || !workspaceWindowController.isVisible else { return }
         openWorkspaceWindow()
     }
 
@@ -1100,7 +1118,7 @@ class MainViewController: NSViewController {
         mainViewModel.showMainPopover
             .filter { [weak self] in
                 guard let self else { return false }
-                return viewIfLoaded?.window == nil && !workspaceWindowController.isVisible
+                return viewIfLoaded?.window == nil && (!isWorkspaceWindowLoaded || !workspaceWindowController.isVisible)
             }
             .bind(to: mainStatusItemClickHandler.leftClick)
             .disposed(by: disposeBag)
@@ -1213,15 +1231,19 @@ class MainViewController: NSViewController {
 
             guard let rect = eventListView.childRect(at: index) else { return }
 
-            eventListView.showVerticalScroller()
-
-            let newOriginY = rect.midY - eventListView.bounds.height + scrollView.bounds.height / 2
-            let newOrigin = NSPoint(x: 0, y: newOriginY)
+            let desiredY = rect.midY - eventListView.bounds.height + scrollView.bounds.height / 2
+            let constrainedOrigin = scrollView.contentView.constrainBoundsRect(
+                NSRect(origin: NSPoint(x: 0, y: desiredY), size: scrollView.contentView.bounds.size)
+            ).origin
 
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = MarginMotion.canAnimate(in: scrollView) ? MarginMotion.reflow.duration : 0
                 context.timingFunction = MarginMotion.reflow.mediaTiming
-                scrollView.contentView.animator().setBoundsOrigin(newOrigin)
+                scrollView.contentView.animator().setBoundsOrigin(constrainedOrigin)
+            }, completionHandler: { [weak scrollView, weak eventListView] in
+                guard let scrollView else { return }
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                eventListView?.showVerticalScroller()
             })
         }
         .disposed(by: disposeBag)
@@ -1344,14 +1366,43 @@ extension MainViewController {
 
     /// Wires the real controls and real business events to the onboarding coordinator.
     /// Called once `onboardingWiring` is set by `AppDelegate`; also safe to call
-    /// during `init` (it is a no-op until the wiring exists).
+    /// during `init` (it is a no-op until the wiring exists). Keeps the Workspace
+    /// window lazy at launch and attaches hooks when it first materializes.
     func setUpOnboarding() {
         guard let wiring = onboardingWiring, !isOnboardingWired else { return }
         isOnboardingWired = true
         onboarding = wiring
 
-        // Workspace window + its real controls.
-        let workspace = workspaceWindowController
+        wiring.renderWorkspaceStarter = { [weak self, weak wiring] step in
+            guard let self else { return }
+            if step == nil && !self.isWorkspaceWindowLoaded { return }
+            let workspace = self.workspaceWindowController
+            workspace.onboardingSidebarViewController.showWorkspaceStarterStep(
+                step, canContinue: wiring?.workspaceStarterCanContinue ?? false,
+                focusHasSession: wiring?.pomodoroGuideHasSession?() ?? false
+            )
+            workspace.showWorkspaceStarterTarget(step, reviewing: wiring?.workspaceStarterCanContinue ?? false)
+        }
+        wiring.showWorkspaceStarter = { [weak self, weak wiring] step in
+            self?.workspaceWindowController.showWorkspaceStarter(
+                step, reviewing: wiring?.workspaceStarterCanContinue ?? false
+            )
+        }
+        wiring.workspaceStarterTaskExists = { [weak self] id in
+            guard let self, self.isWorkspaceWindowLoaded else { return true }
+            return self.workspaceWindowController.viewModel.hasWorkspaceGuideTask(id)
+        }
+        wiring.workspaceStarterBlockExists = { [weak self] id in
+            guard let self, self.isWorkspaceWindowLoaded else { return true }
+            return self.workspaceWindowController.viewModel.hasWorkspaceGuideBlock(id)
+        }
+
+        if isWorkspaceWindowLoaded {
+            attachOnboarding(wiring, to: workspaceWindowController)
+        }
+    }
+
+    private func attachOnboarding(_ wiring: OnboardingWiring, to workspace: WorkspaceWindowController) {
         workspace.onWorkspaceStarterHidden = { [weak wiring] in wiring?.workspaceDidHide() }
         workspace.onAnalyticsVisibilityChanged = { [weak wiring] visible in
             if visible { wiring?.timeAnalyticsDidOpen() }
@@ -1373,22 +1424,6 @@ extension MainViewController {
         sidebar.onContinueWorkspaceStarter = { [weak wiring] in wiring?.continueWorkspaceStarterReview() }
         sidebar.onExitWorkspaceStarter = { [weak wiring] in wiring?.skipWorkspaceStarter() }
         sidebar.onOpenWorkspaceStarterFocus = { [weak wiring] in wiring?.openFocusForWorkspaceGuide() ?? false }
-        wiring.renderWorkspaceStarter = { [weak sidebar, weak workspace, weak wiring] step in
-            sidebar?.showWorkspaceStarterStep(
-                step, canContinue: wiring?.workspaceStarterCanContinue ?? false,
-                focusHasSession: wiring?.pomodoroGuideHasSession?() ?? false
-            )
-            workspace?.showWorkspaceStarterTarget(step, reviewing: wiring?.workspaceStarterCanContinue ?? false)
-        }
-        wiring.showWorkspaceStarter = { [weak workspace, weak wiring] step in
-            workspace?.showWorkspaceStarter(step, reviewing: wiring?.workspaceStarterCanContinue ?? false)
-        }
-        wiring.workspaceStarterTaskExists = { [weak workspace] id in
-            workspace?.viewModel.hasWorkspaceGuideTask(id) ?? true
-        }
-        wiring.workspaceStarterBlockExists = { [weak workspace] id in
-            workspace?.viewModel.hasWorkspaceGuideBlock(id) ?? true
-        }
     }
 }
 

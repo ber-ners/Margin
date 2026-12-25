@@ -43,9 +43,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let distributedNotificationCenter = DistributedNotificationCenter.default()
         let fileProvider = FileProvider()
 
-        // ensure prefs are loaded after an update
-        localStorage.synchronize()
-
         registerDefaultPrefs(in: localStorage)
 
         setInitialStatusItemPositions(in: localStorage)

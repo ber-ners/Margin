@@ -78,7 +78,11 @@ class CalendarViewModel {
             .distinctUntilChanged()
             .share(replay: 1)
 
-        let debouncedWeekCount = settings.weekCount.debounce(.milliseconds(300), scheduler: scheduler)
+        let sharedWeekCount = settings.weekCount.distinctUntilChanged().share(replay: 1)
+        let debouncedWeekCount = Observable.concat(
+            sharedWeekCount.take(1),
+            sharedWeekCount.skip(1).debounce(.milliseconds(300), scheduler: scheduler)
+        )
 
         // Create cells for current month
         let dateCellsObservable = Observable
@@ -229,11 +233,12 @@ class CalendarViewModel {
         .map { cellViewModels, holidays -> [CalendarCellViewModel] in
 
             guard let holidays else { return cellViewModels }
+            let calendar = dateProvider.calendar
 
             return cellViewModels.map { vm in
                 vm.with(
                     isHoliday: holidays.contains { event in
-                        dateProvider.calendar.isDay(vm.date, inDays: (event.start, event.end))
+                        calendar.isDay(vm.date, inDays: (event.start, event.end))
                     }
                 )
             }
@@ -252,26 +257,22 @@ class CalendarViewModel {
             holidays,
             showLunarCalendar -> [CalendarCellViewModel] in
 
-            cellViewModels.map { vm in
+            guard showLunarCalendar else {
+                return cellViewModels
+            }
+            let calendar = dateProvider.calendar
+
+            return cellViewModels.map { vm in
 
                 let dateHolidays = holidays?.filter {
-                    dateProvider.calendar.isDay(vm.date, inDays: ($0.start, $0.end))
+                    calendar.isDay(vm.date, inDays: ($0.start, $0.end))
                 } ?? []
 
-                let plugin: (any CalendarCellPlugin)? = {
-                    if showLunarCalendar {
-                        return ChineseCalendarCellPlugin(
-                            for: vm.date,
-                            holidays: dateHolidays.map(\.title),
-                            timeZone: dateProvider.calendar.timeZone
-                        )
-                    }
-                    return nil
-                }()
-
-                guard let plugin else {
-                    return vm
-                }
+                let plugin = ChineseCalendarCellPlugin(
+                    for: vm.date,
+                    holidays: dateHolidays.map(\.title),
+                    timeZone: calendar.timeZone
+                )
                 return vm.with(
                     plugin: plugin.eraseToAnyPlugin(),
                 )
@@ -316,33 +317,28 @@ class CalendarViewModel {
         .map { cellViewModels, events, futureEventsDays -> [CalendarCellViewModel] in
 
             guard let events else { return cellViewModels }
+            let calendar = dateProvider.calendar
 
             return cellViewModels.map { vm in
+                let futureRange: (start: Date, end: Date)?
+                if vm.isToday, futureEventsDays > 0,
+                   let futureStart = calendar.date(byAdding: DateComponents(day: 1), to: vm.date),
+                   let futureEnd = calendar.date(byAdding: DateComponents(day: futureEventsDays), to: futureStart) {
+                    futureRange = (futureStart, futureEnd)
+                } else {
+                    futureRange = nil
+                }
 
                 let eventsWithFuture = events.filter { event in
-
-                    let calendar = dateProvider.calendar
-
                     // check if cell date intersects event
                     if calendar.isDay(vm.date, inDays: (event.start, event.end)) {
                         return true
                     }
-
                     // check if event starts in the future
-                    guard
-                        vm.isToday, futureEventsDays > 0,
-                        let futureStart = calendar.date(
-                            byAdding: DateComponents(day: 1),
-                            to: vm.date
-                        ),
-                        let futureEnd = calendar.date(
-                            byAdding: DateComponents(day: futureEventsDays),
-                            to: futureStart
-                        )
-                    else {
+                    guard let futureRange else {
                         return false
                     }
-                    return calendar.isDay(event.start, inDays: (futureStart, futureEnd))
+                    return calendar.isDay(event.start, inDays: futureRange)
                 }
 
                 return vm.with(events: eventsWithFuture)

@@ -8,6 +8,7 @@
 import AppKit
 
 private var popovers: [Popover] = []
+private var pendingPopovers: [Popover] = []
 
 extension NSApplication {
     var popovers: [Popover] {
@@ -29,35 +30,65 @@ class Popover: NSObject, PopoverWindowDelegate {
         case permanent
     }
 
+    private static let cornerMask12 = NSImage.mask(withCornerRadius: 12)
+
     private var window: PopoverWindow?
     private var isClosing = false
+    private var isRepositioning = false
     private var frameObserver: Any?
+    private var pendingShowWorkItem: DispatchWorkItem?
 
     var contentViewController: NSViewController?
     weak var delegate: PopoverDelegate?
     var behavior: Behavior = .transient
 
     func show(from view: NSView, spacing: CGFloat = 0) {
+        cancelPendingShow()
         present(from: view, edge: .maxY, spacing: spacing, single: true)
     }
 
     func show(from view: NSView, spacing: CGFloat = 0, delay: DispatchTimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        schedulePresent(after: delay) { [weak self, weak view] in
+            guard let self, let view else { return }
             self.show(from: view, spacing: spacing)
         }
     }
 
     func push(from view: NSView, spacing: CGFloat = 0) {
+        cancelPendingShow()
         present(from: view, edge: .minX, spacing: spacing, single: false)
     }
 
     func push(from view: NSView, spacing: CGFloat = 0, delay: DispatchTimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        schedulePresent(after: delay) { [weak self, weak view] in
+            guard let self, let view else { return }
             self.push(from: view, spacing: spacing)
         }
     }
 
+    private func schedulePresent(after delay: DispatchTimeInterval, _ action: @escaping () -> Void) {
+        cancelPendingShow()
+        let work = DispatchWorkItem { [weak self] in
+            if let self {
+                self.pendingShowWorkItem = nil
+                pendingPopovers.removeAll { $0 == self }
+            }
+            action()
+        }
+        pendingShowWorkItem = work
+        pendingPopovers.append(self)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelPendingShow() {
+        pendingShowWorkItem?.cancel()
+        pendingShowWorkItem = nil
+        pendingPopovers.removeAll { $0 == self }
+    }
+
     func present(from view: NSView, edge: NSRectEdge, spacing: CGFloat, single: Bool) {
+
+        guard view.window != nil else { return }
 
         if let window {
             return window.move(to: view, edge: edge, spacing: spacing)
@@ -75,7 +106,7 @@ class Popover: NSObject, PopoverWindowDelegate {
 
         let container = NSVisualEffectView()
         container.state = .active
-        container.maskImage = .mask(withCornerRadius: 12)
+        container.maskImage = Self.cornerMask12
         container.addSubview(contentView)
         container.edges(equalTo: contentView)
 
@@ -95,11 +126,29 @@ class Popover: NSObject, PopoverWindowDelegate {
         window.animationBehavior = .none
         window._delegate = self
 
-        frameObserver = window.observe(\.frame) { [weak view] window, _ in
-            guard let view else { return }
+        // Layout and anchor before revealing so the panel never flashes at (0, 0).
+        window.layoutIfNeeded()
+        window.move(to: view, edge: edge, spacing: spacing)
+
+        frameObserver = window.observe(\.frame) { [weak self, weak view] window, _ in
+            guard let self, !self.isRepositioning, let view, view.window != nil else { return }
+            self.isRepositioning = true
+            defer { self.isRepositioning = false }
             window.move(to: view, edge: edge, spacing: spacing)
         }
+
+        let animate = !MarginMotion.reduceMotionEnabled
+        if animate {
+            window.alphaValue = 0
+        }
         window.activate()
+        if animate {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = MarginMotion.hover.duration
+                context.timingFunction = MarginMotion.hover.mediaTiming
+                window.animator().alphaValue = 1
+            }
+        }
 
         delegate?.popoverDidShow?()
 
@@ -120,6 +169,11 @@ class Popover: NSObject, PopoverWindowDelegate {
         guard Thread.isMainThread else {
             DispatchQueue.main.sync { closeAll() }
             return
+        }
+        let pending = pendingPopovers
+        pendingPopovers.removeAll()
+        for popover in pending {
+            popover.cancelPendingShow()
         }
         for popover in popovers {
             popover.window?.performClose(nil)

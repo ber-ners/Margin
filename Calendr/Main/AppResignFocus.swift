@@ -21,6 +21,7 @@ extension AppDelegate {
 
     private func resignFocus(event: NSEvent) {
         guard
+            event.windowNumber > 0,
             NSApp.keyWindow != nil,
             isDesktop(event.windowNumber)
         else { return }
@@ -32,7 +33,7 @@ extension AppDelegate {
 
     private func isDesktop(_ windowNumber: Int) -> Bool {
         guard
-            let infoList = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as NSArray?
+            let infoList = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as NSArray?
         else { return false }
 
         return infoList.contains(where: {

@@ -422,19 +422,19 @@ class EventView: NSView {
         }
         .subscribe()
         .disposed(by: disposeBag)
-
-        rx.observe(\.frame)
-            .bind { [weak self] _ in self?.updateLayer() }
-            .disposed(by: disposeBag)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         return true
     }
 
-    override func updateLayer() {
-        super.updateLayer()
+    override func layout() {
+        super.layout()
+        guard hoverLayer.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         hoverLayer.frame = bounds
+        CATransaction.commit()
     }
 
     override func updateTrackingAreas() {

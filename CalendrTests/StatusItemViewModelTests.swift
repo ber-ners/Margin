@@ -312,6 +312,11 @@ class StatusItemViewModelTests {
 
         settings.statusItemDateFormatObserver.onNext("hh:mm a")
         #expect(lastText == "01:15 PM")
+
+        // Minute-only formats advance on the minute boundary without requiring a 1s tick.
+        dateProvider.add(59, .second)
+        scheduler.advance(.seconds(59))
+        #expect(lastText == "01:16 PM")
     }
 
     @Test func testDateFormatWithTimeZones() {

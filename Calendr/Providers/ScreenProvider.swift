@@ -43,17 +43,21 @@ class ScreenProvider: ScreenProviding {
 
         // keep the observable updated
         isLockedObservable.bind {
+            #if DEBUG
             if !BuildConfig.isTesting {
                 print("Screen is", $0 ? "locked" : "unlocked")
             }
+            #endif
         }.disposed(by: disposeBag)
 
-        screenObservable = notificationCenter.rx.notification(NSWindow.didChangeScreenNotification)
-            .debounce(.milliseconds(1), scheduler: scheduler)
-            .void()
-            .startWith(())
-            .compactMap { NSScreen.main }
-            .share(replay: 1)
+        screenObservable = Observable.merge(
+            notificationCenter.rx.notification(NSWindow.didChangeScreenNotification).void(),
+            notificationCenter.rx.notification(NSApplication.didChangeScreenParametersNotification).void()
+        )
+        .debounce(.milliseconds(1), scheduler: scheduler)
+        .startWith(())
+        .compactMap { NSScreen.main }
+        .share(replay: 1)
     }
 }
 

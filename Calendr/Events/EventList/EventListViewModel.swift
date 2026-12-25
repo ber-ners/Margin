@@ -412,21 +412,40 @@ class EventListViewModel {
                     .merge(viewModel.isFaded, viewModel.isInProgress)
                     .take(until: \.isTrue, behavior: .inclusive)
 
-                let ticker = Observable<Int>.interval(.seconds(1), scheduler: scheduler).void().startWith(())
-
-                let interval = ticker.compactMap { [dateProvider] in
-
-                    let isUpcoming = dateProvider.calendar.isDate(
-                        dateProvider.now, in: (prev.end, curr.start),
-                        granularity: .second
+                let interval: Observable<String>
+                let now = dateProvider.now
+                if !props.isTodaySelected || now >= curr.start {
+                    interval = Observable.just(dateComponentsFormatter.string(from: prev.end, to: curr.start))
+                        .compactMap { $0 }
+                } else {
+                    let waitUntilGap = max(0, Int(now.distance(to: prev.end).rounded(.up)))
+                    let futureTicks = Observable<Int>.timer(
+                        .seconds(waitUntilGap),
+                        scheduler: scheduler
                     )
+                    .flatMapLatest { [dateProvider, scheduler] _ -> Observable<Void> in
+                        let second = dateProvider.calendar.component(.second, from: dateProvider.now)
+                        let align = max(1, 60 - second)
+                        return Observable<Int>.timer(.seconds(align), period: .seconds(60), scheduler: scheduler)
+                            .void()
+                            .startWith(())
+                    }
+                    .take(until: fade.matching(true))
+                    let minuteTick = Observable.concat(Observable.just(()), futureTicks)
 
-                    let truncatedNow = Date(timeIntervalSince1970: floor(dateProvider.now.timeIntervalSince1970 / 60) * 60)
-
-                    return dateComponentsFormatter.string(
-                        from: isUpcoming ? truncatedNow : prev.end,
-                        to: curr.start
-                    )
+                    interval = minuteTick.compactMap { [dateProvider] in
+                        let currentNow = dateProvider.now
+                        let isUpcoming = dateProvider.calendar.isDate(
+                            currentNow, in: (prev.end, curr.start),
+                            granularity: .second
+                        )
+                        let truncatedNow = Date(timeIntervalSince1970: floor(currentNow.timeIntervalSince1970 / 60) * 60)
+                        return dateComponentsFormatter.string(
+                            from: isUpcoming ? truncatedNow : prev.end,
+                            to: curr.start
+                        )
+                    }
+                    .distinctUntilChanged()
                 }
 
                 let intervalViewModel = EventIntervalViewModel(text: interval, fade: fade)

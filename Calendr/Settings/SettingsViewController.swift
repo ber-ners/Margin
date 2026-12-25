@@ -83,13 +83,14 @@ private final class SidebarTabButton: CursorButton {
         iconView.contentTintColor = color
         titleLabel.textColor = color
         titleLabel.font = .systemFont(ofSize: 13, weight: active ? .semibold : .medium)
-        layer?.backgroundColor = if active {
-            MarginTheme.selectedBackground(isDark: isDark).cgColor
+        let background: NSColor = if active {
+            MarginTheme.selectedBackground(isDark: isDark)
         } else if isHovered {
-            MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05).cgColor
+            MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.05)
         } else {
-            NSColor.clear.cgColor
+            .clear
         }
+        MarginMotion.fill(layer, with: background, timing: MarginMotion.hover, animated: MarginMotion.canAnimate(in: self))
         setAccessibilitySelected(active)
     }
 
@@ -100,13 +101,19 @@ private final class SidebarTabButton: CursorButton {
 
 final class SettingsViewController: NSViewController {
     private let settingsViewModel: SettingsViewModel
+    private let calendarsViewModel: CalendarListViewModel
     private let notificationCenter: NotificationCenter
+    private let autoUpdater: AutoUpdating
+    private let agentIntegration: AgentIntegrationControlling?
+    private let onboarding: OnboardingWiring?
+    private let additionalRevealWindows: () -> [NSWindow]
+    private let onOpenWorkspaceGuide: () -> Void
     private let keyboard = Keyboard()
     private let sidebar = NSStackView(.vertical)
     private let heading = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
     private let document = SettingsDocumentView()
-    private let pages: [SettingsTab: NSViewController]
+    private var pages: [SettingsTab: NSViewController] = [:]
     private var buttons: [SettingsTab: SidebarTabButton] = [:]
     private var selection: SettingsTab = .general
     private var displayed: NSViewController?
@@ -125,28 +132,48 @@ final class SettingsViewController: NSViewController {
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
-        pages = [
-            .general: GeneralSettingsViewController(viewModel: settingsViewModel),
-            .appearance: AppearanceViewController(
-                viewModel: settingsViewModel,
-                additionalRevealWindows: additionalRevealWindows
-            ),
-            .calendars: CalendarListViewController(viewModel: calendarsViewModel, source: .settings),
-            .keyboard: KeyboardViewController(),
-            .edgeDock: EdgeDockSettingsViewController(viewModel: settingsViewModel),
-            .agentIntegration: AgentIntegrationSettingsViewController(
-                viewModel: settingsViewModel,
-                controller: agentIntegration
-            ),
-            .guide: OnboardingSettingsViewController(
-                onOpenWorkspaceGuide: onOpenWorkspaceGuide,
-                isWorkspaceStarterRunning: onboarding?.isWorkspaceStarterRunning ?? .just(false)
-            ),
-            .about: AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
-        ]
+        self.calendarsViewModel = calendarsViewModel
+        self.autoUpdater = autoUpdater
+        self.agentIntegration = agentIntegration
+        self.onboarding = onboarding
+        self.additionalRevealWindows = additionalRevealWindows
+        self.onOpenWorkspaceGuide = onOpenWorkspaceGuide
         super.init(nibName: nil, bundle: nil)
         title = Strings.Settings.title
         preferredContentSize = NSSize(width: 780, height: 560)
+    }
+
+    private func page(for tab: SettingsTab) -> NSViewController {
+        if let existing = pages[tab] { return existing }
+        let created: NSViewController = switch tab {
+        case .general:
+            GeneralSettingsViewController(viewModel: settingsViewModel)
+        case .appearance:
+            AppearanceViewController(
+                viewModel: settingsViewModel,
+                additionalRevealWindows: additionalRevealWindows
+            )
+        case .calendars:
+            CalendarListViewController(viewModel: calendarsViewModel, source: .settings)
+        case .keyboard:
+            KeyboardViewController()
+        case .edgeDock:
+            EdgeDockSettingsViewController(viewModel: settingsViewModel)
+        case .agentIntegration:
+            AgentIntegrationSettingsViewController(
+                viewModel: settingsViewModel,
+                controller: agentIntegration
+            )
+        case .guide:
+            OnboardingSettingsViewController(
+                onOpenWorkspaceGuide: onOpenWorkspaceGuide,
+                isWorkspaceStarterRunning: onboarding?.isWorkspaceStarterRunning ?? .just(false)
+            )
+        case .about:
+            AboutViewController(autoUpdater: autoUpdater, settingsViewModel: settingsViewModel)
+        }
+        pages[tab] = created
+        return created
     }
 
     @available(*, unavailable)
@@ -208,6 +235,7 @@ final class SettingsViewController: NSViewController {
         scrollView.hasHorizontalScroller = false
         scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
+        scrollView.wantsLayer = true
         view.addSubview(scrollView)
         scrollView.leading(equalTo: heading.leadingAnchor)
         scrollView.top(equalTo: heading.bottomAnchor, constant: 16)
@@ -247,7 +275,10 @@ final class SettingsViewController: NSViewController {
 
     func select(_ tab: SettingsTab) {
         selection = tab
-        guard isViewLoaded, let page = pages[tab], displayed !== page else { return }
+        guard isViewLoaded else { return }
+        let page = self.page(for: tab)
+        guard displayed !== page else { return }
+        let hadDisplayed = displayed != nil
         view.window?.makeFirstResponder(nil)
         displayed?.view.removeFromSuperview()
         displayed?.removeFromParent()
@@ -256,6 +287,13 @@ final class SettingsViewController: NSViewController {
         heading.stringValue = tab.label
         document.addSubview(page.view)
         page.view.edges(equalTo: document, margins: .init(bottom: 16, right: 12))
+        if hadDisplayed, MarginMotion.canAnimate(in: scrollView) {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = MarginMotion.hover.duration
+            fade.timingFunction = MarginMotion.hover.mediaTiming
+            scrollView.layer?.add(fade, forKey: "tabSwitch")
+        }
         updateColors()
         view.layoutSubtreeIfNeeded()
         scrollView.contentView.scroll(to: .zero)

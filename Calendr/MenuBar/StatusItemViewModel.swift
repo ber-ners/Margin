@@ -80,7 +80,24 @@ class StatusItemViewModel {
                 let formatter = DateFormatter(calendar: dateProvider.calendar)
                 formatter.dateStyle = style
 
-                let ticker = Observable<Int>.interval(.seconds(1), scheduler: scheduler).void().startWith(())
+                let ticker: Observable<Void>
+                if style.isCustom && dateFormatContainsSeconds(format) {
+                    ticker = Observable.merge(
+                        dateChanged,
+                        Observable<Int>.interval(.seconds(1), scheduler: scheduler).void()
+                    )
+                    .startWith(())
+                } else if style.isCustom && dateFormatContainsTime(format) {
+                    let second = dateProvider.calendar.component(.second, from: dateProvider.now)
+                    let initialDelay = max(1, 60 - second)
+                    ticker = Observable.merge(
+                        dateChanged,
+                        Observable<Int>.timer(.seconds(initialDelay), period: .seconds(60), scheduler: scheduler).void()
+                    )
+                    .startWith(())
+                } else {
+                    ticker = dateChanged.startWith(())
+                }
 
                 return ticker.map {
                     var text = if style.isCustom {
@@ -272,6 +289,25 @@ class StatusItemViewModel {
     }
 }
 
+private func unquotedDateFormat(_ format: String) -> String {
+    var result = ""
+    var inQuotes = false
+    for ch in format {
+        if ch == "'" {
+            inQuotes.toggle()
+        } else if !inQuotes {
+            result.append(ch)
+        }
+    }
+    return result
+}
+
+private func dateFormatContainsSeconds(_ format: String) -> Bool {
+    let specifiers = unquotedDateFormat(format)
+    return ["s", "S", "A"].contains(where: { specifiers.contains($0) })
+}
+
 private func dateFormatContainsTime(_ format: String) -> Bool {
-    ["H", "h", "m", "s"].contains(where: { format.contains($0) })
+    let specifiers = unquotedDateFormat(format)
+    return ["H", "h", "K", "k", "m", "s", "S", "A"].contains(where: { specifiers.contains($0) })
 }
