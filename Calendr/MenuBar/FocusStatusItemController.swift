@@ -20,16 +20,19 @@ final class FocusStatusItemController: NSObject {
 
     private let statusItem: NSStatusItem
     private let pomodoroTimer: PomodoroTimer
+    private let localStorage: LocalStorageProvider
     private let isEnabled: Observable<Bool>
     private let disposeBag = DisposeBag()
     private var latestSnapshot: PomodoroSnapshot?
 
     init(
         pomodoroTimer: PomodoroTimer,
+        localStorage: LocalStorageProvider,
         isEnabled: Observable<Bool>,
         scheduler: SchedulerType = MainScheduler.instance
     ) {
         self.pomodoroTimer = pomodoroTimer
+        self.localStorage = localStorage
         self.isEnabled = isEnabled
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.statusItem.autosaveName = StatusItemName.focus
@@ -75,6 +78,9 @@ final class FocusStatusItemController: NSObject {
         latestSnapshot = snapshot
         let visible = Self.shouldShowCapsule(enabled: enabled, snapshot: snapshot)
         if statusItem.isVisible != visible {
+            if visible {
+                preparePreferredPosition()
+            }
             statusItem.isVisible = visible
         }
         guard visible, let button = statusItem.button else { return }
@@ -98,6 +104,20 @@ final class FocusStatusItemController: NSObject {
         }
         button.image = Self.makeIndicatorDot(color: dotColor, isPulsing: snapshot.isRunning)
         button.toolTip = "\(snapshot.statusText) · \(snapshot.formattedClockText)"
+    }
+
+    private func preparePreferredPosition() {
+        let savedKey = statusItemPreferredPositionKey(StatusItemName.focus, .saved)
+        let visibleKey = statusItemPreferredPositionKey(StatusItemName.focus, .visible)
+        let savedPos = localStorage.integer(forKey: savedKey)
+        let mainPos = localStorage.integer(forKey: statusItemPreferredPositionKey(StatusItemName.main, .visible))
+        if (savedPos == 0 || savedPos == 100), mainPos > 1 {
+            let adjacent = max(1, mainPos - 1)
+            localStorage.set(adjacent, forKey: visibleKey)
+            localStorage.set(adjacent, forKey: savedKey)
+        } else {
+            restoreStatusItemPreferredPosition(StatusItemName.focus, in: localStorage)
+        }
     }
 
     private static func makeIndicatorDot(color: NSColor, isPulsing: Bool) -> NSImage {

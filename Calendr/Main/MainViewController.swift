@@ -608,6 +608,7 @@ class MainViewController: NSViewController {
 
         let focusCapsule = FocusStatusItemController(
             pomodoroTimer: pomodoroTimer,
+            localStorage: localStorage,
             isEnabled: settingsViewModel.pomodoroShowMenuBarCapsule
         )
         focusCapsule.onOpenWorkspace = { [weak self] in self?.openWorkspaceWindow() }

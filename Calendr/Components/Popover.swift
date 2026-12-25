@@ -69,10 +69,10 @@ class Popover: NSObject, PopoverWindowDelegate {
     private func schedulePresent(after delay: DispatchTimeInterval, _ action: @escaping () -> Void) {
         cancelPendingShow()
         let work = DispatchWorkItem { [weak self] in
-            if let self {
-                self.pendingShowWorkItem = nil
-                pendingPopovers.removeAll { $0 == self }
-            }
+            // Keep `self` strongly retained until `action()` hands ownership to `popovers`.
+            guard let self else { return }
+            self.pendingShowWorkItem = nil
+            pendingPopovers.removeAll { $0 == self }
             action()
         }
         pendingShowWorkItem = work
