@@ -155,6 +155,9 @@ final class AgentChatCoordinator {
         self.limitOrchestrator.onResumeDue = { [weak self] convID in
             self?.handleLimitResumeDue(conversationID: convID)
         }
+        self.toolBridge.onActionIntercepted = { [weak self] card in
+            self?.appendMarginActionCard(card)
+        }
         self.limitOrchestrator.restorePendingTimers()
         activeLimitWaitDueAt = self.limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
         refreshInstalledCLIs(forceRefresh: false)
@@ -361,6 +364,58 @@ final class AgentChatCoordinator {
         let prompt = userItem.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         sendMessage(prompt)
+    }
+
+    // MARK: - Margin Native Action Cards
+
+    private func appendMarginActionCard(_ card: MarginActionCardData) {
+        guard !activeConversationID.isEmpty else { return }
+        flushBufferedDelta()
+        let item = ChatMessageItem.marginAction(card, provider: selectedProvider)
+        items.append(item)
+        persistItem(item)
+    }
+
+    func applyMarginPreviewCard(itemID: String) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }),
+              var card = items[idx].marginActionCard,
+              card.kind == .planPreview,
+              card.state == .pending,
+              let rawJSON = card.rawPlanParamsJSON else { return }
+        do {
+            let applied = try toolBridge.applyPreviewPlan(rawParamsJSON: rawJSON)
+            card.state = .applied
+            card.operationID = applied.operationID
+            items[idx].marginActionCard = card
+            items[idx].operationID = applied.operationID
+            persistItem(items[idx])
+        } catch {
+            appendNote(error.localizedDescription)
+        }
+    }
+
+    func dismissMarginPreviewCard(itemID: String) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }),
+              var card = items[idx].marginActionCard,
+              card.state == .pending else { return }
+        card.state = .dismissed
+        items[idx].marginActionCard = card
+        persistItem(items[idx])
+    }
+
+    func undoMarginActionCard(itemID: String) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }),
+              var card = items[idx].marginActionCard,
+              card.state == .applied,
+              let opID = card.operationID else { return }
+        do {
+            try toolBridge.undoOperation(operationID: opID)
+            card.state = .undone
+            items[idx].marginActionCard = card
+            persistItem(items[idx])
+        } catch {
+            appendNote(error.localizedDescription)
+        }
     }
 
     // MARK: - Conversations

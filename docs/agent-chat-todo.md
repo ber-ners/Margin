@@ -28,7 +28,7 @@
 | 阶段三｜Agent 基本功 | T10. `/` 斜杠命令、Skills 与 `@` 上下文引用 | `[x]` | `/clear` `/plan` `/today` `/undo` + `@日程/清单` |
 | 阶段三｜Agent 基本功 | T11. 实时额度监控与限流编排器 | `[x]` | 5h/周额度拉取、速率配色、自动等待或切备用模型 |
 | 阶段三｜Agent 基本功 | T12. 会话管理升级（搜索 / 重命名 / 置顶） | `[x]` | 会话列表面板、实时搜索、时间分组、置顶归档 |
-| 阶段四｜业务融合与收口 | T13. Margin 原生日程预览 / 变更卡片与联动 | `[ ]` | 一键确认落块、一键撤销 `operationId`、跳转定位 |
+| 阶段四｜业务融合与收口 | T13. Margin 原生日程预览 / 变更卡片与联动 | `[x]` | 一键确认落块、一键撤销 `operationId`、跳转定位 |
 | 阶段四｜业务融合与收口 | T14. Settings 集成、本地化与全套验收 | `[ ]` | 设置页体检与策略配置、全量单测、`ci-lint` 绿灯 |
 
 ---
@@ -163,15 +163,15 @@
 
 ## 阶段四｜Margin 深度业务融合与设置闭环
 
-### - [ ] T13. Margin 原生日程预览 / 变更卡片与工作台联动
+### - [x] T13. Margin 原生日程预览 / 变更卡片与工作台联动
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、`Calendr/AgentChat/MarginToolBridge.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`、`Calendr/Workspace/WorkspaceSplitViewController.swift`
 
-- [ ] 让 `MarginToolBridge` 旁路捕获内置 AI 调用 `marginctl` 产生的结构化 `plan preview`、新建/修改日程与任务结果及 `operationId`，回传给 `AgentChatCoordinator`。
-- [ ] 在对话流内渲染原生 Margin 业务卡片：
+- [x] 让 `MarginToolBridge` 旁路捕获内置 AI 调用 `marginctl` 产生的结构化 `plan preview`、新建/修改日程与任务结果及 `operationId`，回传给 `AgentChatCoordinator`。
+- [x] 在对话流内渲染原生 Margin 业务卡片：
   - 规划预览卡：清晰列出建议新增/调整的时间块、起止时间、冲突警告，提供一键「确认应用」与「取消」按钮；
   - 写入结果卡：展示已落块的日程/任务摘要，提供一键「撤销此操作（Undo）」按钮（直调 `MarginAgentService` 撤销并实时更新卡片为已撤销状态）；
   - 点击卡片中的任务或时间块，直接在 Margin 主工作台日历时间轴或左侧清单中高亮定位。
-- [ ] **验收标准**：说“帮我规划今天剩下的日程”，先出现原生预览卡，点“确认应用”后右侧日历实时落块并显示可一键撤销的结果卡。
+- [x] **验收标准**：说“帮我规划今天剩下的日程”，先出现原生预览卡，点“确认应用”后右侧日历实时落块并显示可一键撤销的结果卡。
 
 ### - [ ] T14. `Settings > Agent` 融合内置 AI 助手管理与全套发布级验收
 > 涉及文件：`Calendr/Settings/AgentIntegrationSettingsViewController.swift`、`Calendr/Assets/en.lproj/Localizable.strings`、`Calendr/Assets/zh-Hans.lproj/Localizable.strings`、`Calendr/Constants/Strings.generated.swift`、`CalendrTests/AgentChatTests.swift`

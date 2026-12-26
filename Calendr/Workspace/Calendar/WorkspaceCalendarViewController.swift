@@ -933,6 +933,19 @@ final class WorkspaceCalendarViewController: NSViewController {
         scrollSmoothly(to: (hour - 1) * TimelineLayout.defaultHourHeight, highlight: false)
     }
 
+    func revealAgentTarget(id: String?, date: Date?) {
+        let targetDate = date ?? viewModel.dateProvider.now
+        viewModel.navigate(
+            date: targetDate,
+            mode: currentMode == .month ? .day : nil,
+            itemId: id
+        )
+        let calendar = viewModel.dateProvider.calendar
+        let start = calendar.startOfDay(for: targetDate)
+        let hour = TimelineLayout.yOffset(for: targetDate, dayStart: start, calendar: calendar) / TimelineLayout.defaultHourHeight
+        scrollSmoothly(to: max(0, (hour - 1) * TimelineLayout.defaultHourHeight), highlight: false)
+    }
+
     @objc private func cancelScroll(_ notification: Notification) {
         motionRunner.cancel("scroll")
         timelineCanvas.clearHoverOnScroll()

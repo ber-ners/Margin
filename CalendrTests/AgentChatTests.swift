@@ -676,6 +676,75 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(searched[0].conversations.map(\.id), ["2"])
     }
 
+    // MARK: - Margin Native Action Cards
+
+    func testMarginActionCardBuilderBuildsPlanPreviewAndWriteResultCards() throws {
+        let start = Date(timeIntervalSince1970: 1_798_268_400)
+        let end = start.addingTimeInterval(7200)
+        let iso = ISO8601DateFormatter()
+
+        let previewParams: [String: JSONValue] = [
+            "summary": .string("Afternoon Focus Plan"),
+            "operations": .array([
+                .object([
+                    "type": .string("createTimeBlock"),
+                    "ref": .string("b1"),
+                    "title": .string("Deep Work"),
+                    "startDate": .string(iso.string(from: start)),
+                    "endDate": .string(iso.string(from: end))
+                ])
+            ])
+        ]
+        let conflict = AgentConflictWarning(
+            itemId: UUID(),
+            kind: "event",
+            title: "Standup",
+            startDate: start,
+            endDate: start.addingTimeInterval(1800),
+            overlapSeconds: 1800
+        )
+        let previewRes = AgentDispatchResult(
+            AgentServiceResponse(data: .object(["valid": .bool(false)])),
+            conflicts: [conflict]
+        )
+
+        let previewCard = try XCTUnwrap(MarginActionCardBuilder.build(
+            method: "plan.preview",
+            params: previewParams,
+            result: previewRes
+        ))
+        XCTAssertEqual(previewCard.kind, .planPreview)
+        XCTAssertEqual(previewCard.state, .pending)
+        XCTAssertEqual(previewCard.entries.count, 1)
+        XCTAssertEqual(previewCard.entries.first?.title, "Deep Work")
+        XCTAssertEqual(previewCard.conflictSummaries.count, 1)
+        XCTAssertNotNil(previewCard.rawPlanParamsJSON)
+
+        let opID = UUID()
+        let writeRes = AgentDispatchResult(
+            AgentServiceResponse(
+                operationId: opID,
+                data: .object([
+                    "block": .object([
+                        "id": .string(UUID().uuidString),
+                        "title": .string("Deep Work"),
+                        "startDate": .string(iso.string(from: start)),
+                        "endDate": .string(iso.string(from: end))
+                    ])
+                ])
+            )
+        )
+        let writeCard = try XCTUnwrap(MarginActionCardBuilder.build(
+            method: "blocks.create",
+            params: ["title": .string("Deep Work")],
+            result: writeRes
+        ))
+        XCTAssertEqual(writeCard.kind, .writeResult)
+        XCTAssertEqual(writeCard.state, .applied)
+        XCTAssertEqual(writeCard.operationID, opID.uuidString)
+        XCTAssertEqual(writeCard.entries.first?.targetKind, "block")
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

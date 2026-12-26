@@ -21,6 +21,7 @@ final class MarginToolBridge {
     private var server: AgentIPCServer?
     private var sessionToken: String?
     private let lock = NSLock()
+    var onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)?
 
     init(
         serviceProvider: @escaping () -> MarginAgentService?,
@@ -117,7 +118,16 @@ final class MarginToolBridge {
                     guard let self, let service = self.serviceProvider() else {
                         throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
                     }
-                    return try service.handle(method: method, params: params, actor: actor)
+                    let result = try service.handle(method: method, params: params, actor: actor)
+                    if let card = MarginActionCardBuilder.build(method: method, params: params, result: result) {
+                        let callback = self.lock.withLock { self.onActionIntercepted }
+                        if let callback {
+                            Task { @MainActor in
+                                callback(card)
+                            }
+                        }
+                    }
+                    return result
                 }
                 try ipc.start()
                 self.server = ipc
@@ -212,6 +222,43 @@ final class MarginToolBridge {
         } catch {
             return (false, error.localizedDescription)
         }
+    }
+
+    @MainActor
+    func applyPreviewPlan(rawParamsJSON: String) throws -> MarginActionCardData {
+        guard let service = serviceProvider() else {
+            throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
+        }
+        guard let data = rawParamsJSON.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
+              var params = decoded.objectValue else {
+            throw AgentServiceError(code: .invalidParams, message: "Invalid preview plan payload")
+        }
+        params["requestId"] = .string(UUID().uuidString)
+        let result = try service.handle(method: "plan.apply", params: params, actor: "builtin-chat")
+        if let card = MarginActionCardBuilder.build(method: "plan.apply", params: params, result: result) {
+            return card
+        }
+        return MarginActionCardData(
+            kind: .writeResult,
+            state: .applied,
+            title: Strings.AgentChat.cardPlanApplied,
+            method: "plan.apply",
+            entries: [],
+            operationID: result.response.operationId?.uuidString
+        )
+    }
+
+    @MainActor
+    func undoOperation(operationID: String) throws {
+        guard let service = serviceProvider() else {
+            throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
+        }
+        _ = try service.handle(
+            method: "undo.apply",
+            params: ["operationId": .string(operationID)],
+            actor: "builtin-chat"
+        )
     }
 
     /// Generates a lightweight local-time anchor prepended to turns when time advances

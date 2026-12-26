@@ -109,6 +109,22 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             agentChatViewController.onClose = { [weak self] in
                 self?.setAgentChatVisible(false)
             }
+            agentChatViewController.onRevealMarginEntry = { [weak self] entry in
+                guard let self else { return }
+                if entry.targetKind == "task",
+                   let rawID = entry.targetUUID,
+                   let uuid = UUID(uuidString: rawID) {
+                    self.sidebarViewController.revealWorkspaceStarterTask(uuid)
+                } else {
+                    self.showCalendar()
+                    let itemId: String? = entry.targetUUID.flatMap { raw in
+                        if entry.targetKind == "block" { return "block:\(raw)" }
+                        if entry.targetKind == "event" { return "event:\(raw)" }
+                        return raw
+                    }
+                    self.calendarViewController.revealAgentTarget(id: itemId, date: entry.targetDate)
+                }
+            }
         }
         calendarViewController.sidebarDropTarget = sidebarViewController.view
 

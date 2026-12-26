@@ -19,6 +19,7 @@ final class AgentChatPanelViewController: NSViewController {
     private let disposeBag = DisposeBag()
     private let divider = NSView()
     var onClose: (() -> Void)?
+    var onRevealMarginEntry: ((MarginActionEntry) -> Void)?
 
     init(
         coordinator: AgentChatCoordinator,
@@ -40,7 +41,8 @@ final class AgentChatPanelViewController: NSViewController {
         let rootView = AgentChatPanelView(
             coordinator: coordinator,
             theme: themeState,
-            onClose: { [weak self] in self?.onClose?() }
+            onClose: { [weak self] in self?.onClose?() },
+            onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) }
         )
         let hosting = NSHostingView(rootView: rootView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
@@ -116,6 +118,7 @@ private struct AgentChatPanelView: View {
     @Bindable var coordinator: AgentChatCoordinator
     let theme: AgentChatThemeState
     let onClose: () -> Void
+    let onRevealMarginEntry: (MarginActionEntry) -> Void
 
     @State private var isPinnedToBottom = true
     @State private var forceScrollToken = 0
@@ -296,7 +299,17 @@ private struct AgentChatPanelView: View {
                                 },
                                 onEditResend: { text in
                                     coordinator.requestEditAndResend(text)
-                                }
+                                },
+                                onApplyMarginPreview: {
+                                    coordinator.applyMarginPreviewCard(itemID: item.id)
+                                },
+                                onDismissMarginPreview: {
+                                    coordinator.dismissMarginPreviewCard(itemID: item.id)
+                                },
+                                onUndoMarginAction: {
+                                    coordinator.undoMarginActionCard(itemID: item.id)
+                                },
+                                onRevealMarginEntry: onRevealMarginEntry
                             )
                             .id(item.id)
                         }
@@ -643,6 +656,10 @@ private struct MessageRowView: View {
     let onAnswer: (String, AskReply) -> Void
     let onRegenerate: () -> Void
     let onEditResend: (String) -> Void
+    let onApplyMarginPreview: () -> Void
+    let onDismissMarginPreview: () -> Void
+    let onUndoMarginAction: () -> Void
+    let onRevealMarginEntry: (MarginActionEntry) -> Void
 
     @State private var isHovered = false
     @State private var copied = false
@@ -775,6 +792,18 @@ private struct MessageRowView: View {
                 AskCardView(card: card, theme: theme) { reply in
                     onAnswer(card.id, reply)
                 }
+            }
+
+        case .marginAction:
+            if let card = item.marginActionCard {
+                MarginActionCardView(
+                    card: card,
+                    theme: theme,
+                    onApplyPreview: onApplyMarginPreview,
+                    onDismissPreview: onDismissMarginPreview,
+                    onUndoOperation: onUndoMarginAction,
+                    onRevealEntry: onRevealMarginEntry
+                )
             }
         }
     }

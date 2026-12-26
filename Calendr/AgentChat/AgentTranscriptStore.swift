@@ -18,6 +18,7 @@ enum ChatItemKind: String, Codable, Equatable, Sendable {
     case tools
     case ask
     case note
+    case marginAction
 }
 
 struct ChatToolStep: Codable, Equatable, Identifiable, Sendable {
@@ -81,6 +82,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     var attachments: [ChatAttachmentMeta]
     var operationID: String?
     var thinkingDurationSeconds: Double?
+    var marginActionCard: MarginActionCardData?
 
     init(
         id: String,
@@ -95,7 +97,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         provider: AgentProviderKind? = nil,
         attachments: [ChatAttachmentMeta] = [],
         operationID: String? = nil,
-        thinkingDurationSeconds: Double? = nil
+        thinkingDurationSeconds: Double? = nil,
+        marginActionCard: MarginActionCardData? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -110,10 +113,11 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         self.attachments = attachments
         self.operationID = operationID
         self.thinkingDurationSeconds = thinkingDurationSeconds
+        self.marginActionCard = marginActionCard
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID, thinkingDurationSeconds
+        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID, thinkingDurationSeconds, marginActionCard
     }
 
     init(from decoder: Decoder) throws {
@@ -131,6 +135,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         attachments = try c.decodeIfPresent([ChatAttachmentMeta].self, forKey: .attachments) ?? []
         operationID = try c.decodeIfPresent(String.self, forKey: .operationID)
         thinkingDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingDurationSeconds)
+        marginActionCard = try c.decodeIfPresent(MarginActionCardData.self, forKey: .marginActionCard)
     }
 
     static func user(_ text: String, attachments: [ChatAttachmentMeta] = [], at date: Date = Date()) -> ChatMessageItem {
@@ -209,6 +214,18 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
             kind: .note,
             text: text,
             timestamp: date
+        )
+    }
+
+    static func marginAction(_ card: MarginActionCardData, provider: AgentProviderKind?, at date: Date = Date()) -> ChatMessageItem {
+        ChatMessageItem(
+            id: "margin-action-\(card.id)",
+            kind: .marginAction,
+            text: card.title,
+            timestamp: date,
+            provider: provider,
+            operationID: card.operationID,
+            marginActionCard: card
         )
     }
 }
