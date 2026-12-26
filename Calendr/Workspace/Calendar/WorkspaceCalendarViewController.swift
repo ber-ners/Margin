@@ -15,6 +15,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     var onOpenSettings: (() -> Void)?
     var onToggleAnalytics: (() -> Void)?
+    var onToggleAgentChat: (() -> Void)?
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
@@ -32,6 +33,8 @@ final class WorkspaceCalendarViewController: NSViewController {
     private let nextButton = ToolbarCircleButton(cursor: .pointingHand)
     private let todayButton = ToolbarCircleButton(cursor: .pointingHand)
     private let schedulingButton = ToolbarCircleButton(cursor: .pointingHand)
+    private let agentChatButton = ToolbarCircleButton(cursor: .pointingHand)
+    private var isAgentChatActive = false
     private let weekendToggleButton = ToolbarCircleButton(cursor: .pointingHand)
     private let modeSegmentContainer = NSView()
     private var modeButtons: [CursorButton] = []
@@ -184,6 +187,15 @@ final class WorkspaceCalendarViewController: NSViewController {
             accessibilityLabel: Strings.workspaceTimeAnalytics,
             action: #selector(handleToggleAnalytics)
         )
+        configureCircleIconButton(
+            agentChatButton,
+            image: NSImage(systemSymbolName: "sparkles", accessibilityDescription: Strings.AgentChat.panelTitle)?
+                .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)),
+            tooltip: "\(Strings.AgentChat.panelTitle) (⌘⇧A)",
+            accessibilityLabel: Strings.AgentChat.panelTitle,
+            action: #selector(handleToggleAgentChat)
+        )
+        agentChatButton.isHidden = true
         let defaults = UserDefaults.standard
         let minutes = defaults.integer(forKey: "workspace.dropMinutes")
         timelineCanvas.dropOptions = TaskDropOptions(
@@ -263,7 +275,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         periodLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let heading = NSStackView(views: [monthTitle, periodLabel])
             .with(orientation: .vertical).with(alignment: .leading).with(spacing: 2)
-        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, settingsButton, searchCapsule])
+        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, agentChatButton, settingsButton, searchCapsule])
             .with(spacing: 8).with(alignment: .centerY)
 
         dayHeaderView.height(equalTo: 42)
@@ -562,6 +574,7 @@ final class WorkspaceCalendarViewController: NSViewController {
 
         stylePillButton(weekendToggleButton, isDark: isDark)
         styleCircleIconButton(schedulingButton, isDark: isDark, active: isAnalyticsActive)
+        styleCircleIconButton(agentChatButton, isDark: isDark, active: isAgentChatActive)
         styleCircleIconButton(settingsButton, isDark: isDark)
         styleSettingsUpdateBadge(isDark: isDark)
         searchCapsule.applyTheme(isDark: isDark)
@@ -920,6 +933,19 @@ final class WorkspaceCalendarViewController: NSViewController {
         scrollSmoothly(to: (hour - 1) * TimelineLayout.defaultHourHeight, highlight: false)
     }
 
+    func revealAgentTarget(id: String?, date: Date?) {
+        let targetDate = date ?? viewModel.dateProvider.now
+        viewModel.navigate(
+            date: targetDate,
+            mode: currentMode == .month ? .day : nil,
+            itemId: id
+        )
+        let calendar = viewModel.dateProvider.calendar
+        let start = calendar.startOfDay(for: targetDate)
+        let hour = TimelineLayout.yOffset(for: targetDate, dayStart: start, calendar: calendar) / TimelineLayout.defaultHourHeight
+        scrollSmoothly(to: max(0, (hour - 1) * TimelineLayout.defaultHourHeight), highlight: false)
+    }
+
     @objc private func cancelScroll(_ notification: Notification) {
         motionRunner.cancel("scroll")
         timelineCanvas.clearHoverOnScroll()
@@ -1001,7 +1027,19 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     @objc private func handleToggleWeekend() { viewModel.toggleWeekend() }
     @objc private func handleToggleAnalytics() { onToggleAnalytics?() }
+    @objc private func handleToggleAgentChat() { onToggleAgentChat?() }
     @objc private func handleOpenSettings() { onOpenSettings?() }
+
+    func setAgentChatAvailable(_ available: Bool) {
+        agentChatButton.isHidden = !available
+    }
+
+    func setAgentChatActive(_ active: Bool, animated: Bool = true) {
+        guard active != isAgentChatActive else { return }
+        isAgentChatActive = active
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        styleCircleIconButton(agentChatButton, isDark: isDark, active: active, animated: animated)
+    }
 
     @objc private func handleSelectMode(_ sender: NSButton) {
         if let mode = WorkspaceCalendarMode(rawValue: sender.tag) {

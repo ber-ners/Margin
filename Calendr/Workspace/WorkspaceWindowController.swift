@@ -43,11 +43,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private weak var commandPopover: NSPopover?
 
     init(viewModel: WorkspaceViewModel, analyticsProvider: TimeAnalyticsProviding,
+         agentChatCoordinator: AgentChatCoordinator? = nil,
          frameAutosaveName: NSWindow.FrameAutosaveName? = "MarginWorkspaceWindow") {
         self.viewModel = viewModel
         self.splitViewController = WorkspaceSplitViewController(
             viewModel: viewModel,
-            analyticsProvider: analyticsProvider
+            analyticsProvider: analyticsProvider,
+            agentChatCoordinator: agentChatCoordinator
         )
 
         let window = WorkspaceWindow(
@@ -413,6 +415,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             }
             if flags == .command, chars == "n" {
                 splitViewController.sidebarViewController.focusQuickCapture()
+                return nil
+            }
+            if flags == [.command, .shift], chars == "a" {
+                splitViewController.toggleAgentChat()
                 return nil
             }
             let isEditingText = window.firstResponder is NSTextView

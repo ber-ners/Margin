@@ -111,6 +111,7 @@ final class SettingsViewController: NSViewController {
     private let notificationCenter: NotificationCenter
     private let autoUpdater: AutoUpdating
     private let agentIntegration: AgentIntegrationControlling?
+    private let agentChatCoordinator: AgentChatCoordinator?
     private let calendarMirror: CalendarMirrorControlling?
     private let onboarding: OnboardingWiring?
     private let isFocusSessionActive: Observable<Bool>
@@ -138,6 +139,7 @@ final class SettingsViewController: NSViewController {
         notificationCenter: NotificationCenter,
         autoUpdater: AutoUpdating,
         agentIntegration: AgentIntegrationControlling? = nil,
+        agentChatCoordinator: AgentChatCoordinator? = nil,
         calendarMirror: CalendarMirrorControlling? = nil,
         onboarding: OnboardingWiring? = nil,
         isFocusSessionActive: Observable<Bool> = .just(false),
@@ -151,6 +153,7 @@ final class SettingsViewController: NSViewController {
         self.calendarsViewModel = calendarsViewModel
         self.autoUpdater = autoUpdater
         self.agentIntegration = agentIntegration
+        self.agentChatCoordinator = agentChatCoordinator
         self.calendarMirror = calendarMirror
         self.onboarding = onboarding
         self.isFocusSessionActive = isFocusSessionActive
@@ -185,7 +188,8 @@ final class SettingsViewController: NSViewController {
         case .agentIntegration:
             AgentIntegrationSettingsViewController(
                 viewModel: settingsViewModel,
-                controller: agentIntegration
+                controller: agentIntegration,
+                agentChatCoordinator: agentChatCoordinator
             )
         case .guide:
             OnboardingSettingsViewController(

@@ -48,8 +48,6 @@ if [[ -n "$identity" ]]; then
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>com.apple.security.app-sandbox</key>
-    <true/>
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
     <key>com.apple.security.files.user-selected.executable</key>
@@ -83,12 +81,14 @@ PLIST
         signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
         [[ "$signature" == *"Authority=$identity"* ]] || die "$bundle is not signed by the fixed identity"
     done
-    for bundle in "$launcher" "$app"; do
-        check="$sign_tmp/$(basename "$bundle").check.entitlements"
-        codesign -d --entitlements "$check" "$bundle" >/dev/null 2>&1 || true
-        grep -Fq 'com.apple.security.app-sandbox' "$check" ||
-            die "$bundle is missing app-sandbox entitlement"
-    done
+    check="$sign_tmp/$(basename "$launcher").check.entitlements"
+    codesign -d --entitlements "$check" "$launcher" >/dev/null 2>&1 || true
+    grep -Fq 'com.apple.security.app-sandbox' "$check" ||
+        die "$launcher is missing app-sandbox entitlement"
+    app_check="$sign_tmp/$(basename "$app").check.entitlements"
+    codesign -d --entitlements "$app_check" "$app" >/dev/null 2>&1 || true
+    grep -Fq 'com.apple.security.personal-information.calendars' "$app_check" ||
+        die "$app is missing calendars entitlement"
     codesign --verify --deep --strict "$app"
     echo "nested launcher and app signed by fixed identity: $identity"
 fi

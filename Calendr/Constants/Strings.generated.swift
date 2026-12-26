@@ -1564,4 +1564,190 @@ extension Strings {
       internal static let agentSummary = Strings.tr("Localizable", "whats_new.v0_5_0.agent.summary", fallback: "Opt-in loopback JSON-RPC endpoint and bundled marginctl CLI with full undo journal and granular write/delete controls.")
     }
   }
+  internal enum AgentChat {
+    internal static let panelTitle = Strings.tr("Localizable", "agent_chat.panel_title", fallback: "AI Assistant")
+    internal static let newConversation = Strings.tr("Localizable", "agent_chat.new_conversation", fallback: "New Chat")
+    internal static let deleteConversation = Strings.tr("Localizable", "agent_chat.delete_conversation", fallback: "Delete Chat")
+    internal static let rescanCLIs = Strings.tr("Localizable", "agent_chat.rescan_clis", fallback: "Rescan Local CLIs")
+    internal static let closePanel = Strings.tr("Localizable", "agent_chat.close_panel", fallback: "Close AI Assistant")
+    internal static let noCLITitle = Strings.tr("Localizable", "agent_chat.no_cli_title", fallback: "No Local AI CLI Detected")
+    internal static let noCLISubtitle = Strings.tr("Localizable", "agent_chat.no_cli_subtitle", fallback: "Install and sign in to Claude Code (claude), Codex (codex), or Antigravity (agy) on your Mac to chat directly with your existing subscription.")
+    internal static let emptyTitle = Strings.tr("Localizable", "agent_chat.empty_title", fallback: "Margin AI Assistant")
+    internal static let emptySubtitle = Strings.tr("Localizable", "agent_chat.empty_subtitle", fallback: "Uses your local logged-in CLI directly. Ask to plan your day, organize tasks, or review focus time.")
+    internal static let starterPlanDay = Strings.tr("Localizable", "agent_chat.starter_plan_day", fallback: "Plan my remaining day with a 2-hour deep work block and preview before applying.")
+    internal static let starterOrganizeInbox = Strings.tr("Localizable", "agent_chat.starter_organize_inbox", fallback: "Review my inbox tasks and suggest how to prioritize them today.")
+    internal static let starterWeeklyFocus = Strings.tr("Localizable", "agent_chat.starter_weekly_focus", fallback: "Summarize my focus time and schedule trends this week.")
+    internal static let inputPlaceholder = Strings.tr("Localizable", "agent_chat.input_placeholder", fallback: "Ask AI to plan, organize, or inspect your schedule…")
+    internal static let modelDefault = Strings.tr("Localizable", "agent_chat.model_default", fallback: "Default")
+    internal static let effortAuto = Strings.tr("Localizable", "agent_chat.effort_auto", fallback: "Auto")
+    internal static let effortMinimal = Strings.tr("Localizable", "agent_chat.effort_minimal", fallback: "Minimal")
+    internal static let effortLow = Strings.tr("Localizable", "agent_chat.effort_low", fallback: "Low")
+    internal static let effortMedium = Strings.tr("Localizable", "agent_chat.effort_medium", fallback: "Medium")
+    internal static let effortHigh = Strings.tr("Localizable", "agent_chat.effort_high", fallback: "High")
+    internal static let effortXHigh = Strings.tr("Localizable", "agent_chat.effort_xhigh", fallback: "XHigh")
+    internal static let effortMax = Strings.tr("Localizable", "agent_chat.effort_max", fallback: "Max")
+    internal static let effortUltra = Strings.tr("Localizable", "agent_chat.effort_ultra", fallback: "Ultra")
+    internal static let effortPersistent = Strings.tr("Localizable", "agent_chat.effort_persistent", fallback: "Persistent")
+    internal static let pickerAgent = Strings.tr("Localizable", "agent_chat.picker_agent", fallback: "Agent")
+    internal static let pickerModel = Strings.tr("Localizable", "agent_chat.picker_model", fallback: "Model")
+    internal static let pickerEffort = Strings.tr("Localizable", "agent_chat.picker_effort", fallback: "Reasoning")
+    internal static let pickerLoadingModels = Strings.tr("Localizable", "agent_chat.picker_loading_models", fallback: "Refreshing models…")
+    internal static let pickerNotSignedIn = Strings.tr("Localizable", "agent_chat.picker_not_signed_in", fallback: "Not signed in")
+    internal static let pickerQuotaLoading = Strings.tr("Localizable", "agent_chat.picker_quota_loading", fallback: "Checking usage…")
+    internal static let pickerQuotaUnavailable = Strings.tr("Localizable", "agent_chat.picker_quota_unavailable", fallback: "Usage unavailable")
+    internal static let quotaFiveHour = Strings.tr("Localizable", "agent_chat.quota_five_hour", fallback: "5h")
+    internal static let quotaWeekly = Strings.tr("Localizable", "agent_chat.quota_weekly", fallback: "Weekly")
+    internal static func quotaRemaining(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.quota_remaining", p1, fallback: "%d%% left")
+    }
+    internal static func quotaResetsAt(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.quota_resets_at", String(describing: p1), fallback: "resets %@")
+    }
+    internal static let quotaRefresh = Strings.tr("Localizable", "agent_chat.quota_refresh", fallback: "Refresh usage")
+    internal static let permissionAsk = Strings.tr("Localizable", "agent_chat.permission_ask", fallback: "Ask before act")
+    internal static let permissionAuto = Strings.tr("Localizable", "agent_chat.permission_auto", fallback: "Auto-approve")
+    internal static let permissionAskHelp = Strings.tr("Localizable", "agent_chat.permission_ask_help", fallback: "Ask for your approval before running commands or modifying data")
+    internal static let permissionAutoHelp = Strings.tr("Localizable", "agent_chat.permission_auto_help", fallback: "Run Margin actions automatically without confirmation prompts")
+    internal static func queuedCount(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.queued_count", p1, fallback: "%d queued")
+    }
+    internal static let queueCancel = Strings.tr("Localizable", "agent_chat.queue_cancel", fallback: "Remove queued message")
+    internal static let queueSendAction = Strings.tr("Localizable", "agent_chat.queue_send_action", fallback: "Queue message")
+    internal static let composerHint = Strings.tr("Localizable", "agent_chat.composer_hint", fallback: "Enter to send · Shift+Enter newline · Esc to stop")
+    internal static let thinkingHeader = Strings.tr("Localizable", "agent_chat.thinking_header", fallback: "Thought process")
+    internal static let planHeader = Strings.tr("Localizable", "agent_chat.plan_header", fallback: "Plan")
+    internal static let loadOlderMessages = Strings.tr("Localizable", "agent_chat.load_older_messages", fallback: "Load earlier messages")
+    internal static let sendAction = Strings.tr("Localizable", "agent_chat.send_action", fallback: "Send")
+    internal static let stopAction = Strings.tr("Localizable", "agent_chat.stop_action", fallback: "Stop")
+    internal static let thinking = Strings.tr("Localizable", "agent_chat.thinking", fallback: "Thinking…")
+    internal static func startingAgent(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.starting_agent", String(describing: p1), fallback: "Starting %@…")
+    }
+    internal static let retryingNote = Strings.tr("Localizable", "agent_chat.retrying_note", fallback: "Temporary error, retrying…")
+    internal static func toolsSummary(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.tools_summary", p1, fallback: "Ran %d step(s)")
+    }
+    internal static let permissionTitle = Strings.tr("Localizable", "agent_chat.permission_title", fallback: "Permission Required")
+    internal static let runCommandTitle = Strings.tr("Localizable", "agent_chat.run_command_title", fallback: "Run Command")
+    internal static let editFilesTitle = Strings.tr("Localizable", "agent_chat.edit_files_title", fallback: "Edit Files")
+    internal static let questionTitle = Strings.tr("Localizable", "agent_chat.question_title", fallback: "Question")
+    internal static let planApprovalTitle = Strings.tr("Localizable", "agent_chat.plan_approval_title", fallback: "Approve Plan")
+    internal static let allow = Strings.tr("Localizable", "agent_chat.allow", fallback: "Allow")
+    internal static let allowAlways = Strings.tr("Localizable", "agent_chat.allow_always", fallback: "Always Allow")
+    internal static let approve = Strings.tr("Localizable", "agent_chat.approve", fallback: "Approve")
+    internal static let deny = Strings.tr("Localizable", "agent_chat.deny", fallback: "Decline")
+    internal static let submitAnswers = Strings.tr("Localizable", "agent_chat.submit_answers", fallback: "Submit")
+    internal static let resolvedBadge = Strings.tr("Localizable", "agent_chat.resolved_badge", fallback: "Answered")
+    internal static let signInAction = Strings.tr("Localizable", "agent_chat.sign_in_action", fallback: "Sign In")
+    internal static func switchAndContinue(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.switch_and_continue", String(describing: p1), fallback: "Switch to %@ & Continue")
+    }
+    internal static let stuckNotice = Strings.tr("Localizable", "agent_chat.stuck_notice", fallback: "No response for 5 minutes.")
+    internal static let resetSession = Strings.tr("Localizable", "agent_chat.reset_session", fallback: "Reset Session")
+    internal static let stoppedAndReset = Strings.tr("Localizable", "agent_chat.stopped_and_reset", fallback: "Session stopped and reset.")
+    internal static func loginBrowserOpened(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.login_browser_opened", String(describing: p1), fallback: "Opened %@ login in your browser. Once signed in, send your message again.")
+    }
+    internal static func loginCommandHint(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.login_command_hint", String(describing: p1), fallback: "Please run the official login command for %@ in Terminal, then try again.")
+    }
+    internal static func pendingSwitchNote(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.pending_switch_note", String(describing: p1), fallback: "Will switch to %@ after this turn finishes.")
+    }
+    internal static let pendingRetuneNote = Strings.tr("Localizable", "agent_chat.pending_retune_note", fallback: "Model change will apply after this turn finishes.")
+    internal static func switchedProviderNote(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.switched_provider_note", String(describing: p1), fallback: "Switched to %@. Recent context will carry over on your next message.")
+    }
+    internal static func switchedModelNote(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.switched_model_note", String(describing: p1), fallback: "Switched model to %@.")
+    }
+    internal static func continueAfterSwitchPrompt(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.continue_after_switch_prompt", String(describing: p1), fallback: "Switched to %@. Please continue the previous task.")
+    }
+    internal static let sessionRecoveredNote = Strings.tr("Localizable", "agent_chat.session_recovered_note", fallback: "Previous CLI session expired; continuing in a fresh session with recent context.")
+    internal static func cliNotInstalled(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.cli_not_installed", String(describing: p1), fallback: "%@ CLI was not found on this Mac.")
+    }
+    internal static let errorGeneric = Strings.tr("Localizable", "agent_chat.error_generic", fallback: "Something went wrong.")
+    internal static let errorRateLimit = Strings.tr("Localizable", "agent_chat.error_rate_limit", fallback: "Usage limit reached.")
+    internal static func errorRateLimitReset(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.error_rate_limit_reset", String(describing: p1), fallback: "Usage limit reached (resets at %@).")
+    }
+    internal static let errorAuthRequired = Strings.tr("Localizable", "agent_chat.error_auth_required", fallback: "Sign-in required or session expired.")
+    internal static let errorModelUnavailable = Strings.tr("Localizable", "agent_chat.error_model_unavailable", fallback: "Selected model is unavailable.")
+    internal static let errorSessionLost = Strings.tr("Localizable", "agent_chat.error_session_lost", fallback: "Previous session could not be resumed.")
+    internal static let errorBusy = Strings.tr("Localizable", "agent_chat.error_busy", fallback: "Service is busy, please try again shortly.")
+    internal static let errorNetwork = Strings.tr("Localizable", "agent_chat.error_network", fallback: "Network connection failed.")
+    internal static let copyAction = Strings.tr("Localizable", "agent_chat.copy_action", fallback: "Copy")
+    internal static let copiedAction = Strings.tr("Localizable", "agent_chat.copied_action", fallback: "Copied")
+    internal static let copyCode = Strings.tr("Localizable", "agent_chat.copy_code", fallback: "Copy code")
+    internal static let regenerateAction = Strings.tr("Localizable", "agent_chat.regenerate_action", fallback: "Regenerate")
+    internal static let editResendAction = Strings.tr("Localizable", "agent_chat.edit_resend_action", fallback: "Edit & Resend")
+    internal static let scrollToBottom = Strings.tr("Localizable", "agent_chat.scroll_to_bottom", fallback: "Scroll to bottom")
+    internal static func thoughtForSeconds(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.thought_for_seconds", p1, fallback: "Thought for %ds")
+    }
+    internal static func runningStepPrefix(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.running_step_prefix", String(describing: p1), fallback: "Running %@")
+    }
+    internal static let gracefulStop = Strings.tr("Localizable", "agent_chat.graceful_stop", fallback: "Stop")
+    internal static let otherOptionPlaceholder = Strings.tr("Localizable", "agent_chat.other_option_placeholder", fallback: "Other…")
+    internal static let quickReplyYes = Strings.tr("Localizable", "agent_chat.quick_reply_yes", fallback: "Yes, go ahead")
+    internal static let quickReplyWait = Strings.tr("Localizable", "agent_chat.quick_reply_wait", fallback: "Hold on")
+    internal static let attachFiles = Strings.tr("Localizable", "agent_chat.attach_files", fallback: "Attach image or file")
+    internal static let removeAttachment = Strings.tr("Localizable", "agent_chat.remove_attachment", fallback: "Remove attachment")
+    internal static let dropFilesHint = Strings.tr("Localizable", "agent_chat.drop_files_hint", fallback: "Drop images or files to attach")
+    internal static let attachmentTooLarge = Strings.tr("Localizable", "agent_chat.attachment_too_large", fallback: "Attachment skipped: exceeds 25 MB limit.")
+    internal static let slashClearDesc = Strings.tr("Localizable", "agent_chat.slash_clear_desc", fallback: "Clear chat and start a fresh session")
+    internal static let slashTodayDesc = Strings.tr("Localizable", "agent_chat.slash_today_desc", fallback: "Review today's schedule and unfinished tasks")
+    internal static let slashPlanDesc = Strings.tr("Localizable", "agent_chat.slash_plan_desc", fallback: "Plan remaining hours with preview first")
+    internal static let slashInboxDesc = Strings.tr("Localizable", "agent_chat.slash_inbox_desc", fallback: "Organize inbox captures and suggest priorities")
+    internal static let slashUndoDesc = Strings.tr("Localizable", "agent_chat.slash_undo_desc", fallback: "Undo the latest Margin AI write operation")
+    internal static let contextTriggerHelp = Strings.tr("Localizable", "agent_chat.context_trigger_help", fallback: "Add Margin live context (@)")
+    internal static let contextToday = Strings.tr("Localizable", "agent_chat.context_today", fallback: "Today's Schedule")
+    internal static let contextInbox = Strings.tr("Localizable", "agent_chat.context_inbox", fallback: "Inbox Tasks")
+    internal static let contextFocus = Strings.tr("Localizable", "agent_chat.context_focus", fallback: "Weekly Focus")
+    internal static let contextLists = Strings.tr("Localizable", "agent_chat.context_lists", fallback: "Task Lists")
+    internal static let skillBadgeRemove = Strings.tr("Localizable", "agent_chat.skill_badge_remove", fallback: "Remove skill")
+    internal static let limitModeStop = Strings.tr("Localizable", "agent_chat.limit_mode_stop", fallback: "Stop and wait for me")
+    internal static let limitModeWait = Strings.tr("Localizable", "agent_chat.limit_mode_wait", fallback: "Auto-resume after reset")
+    internal static let limitModeSwitch = Strings.tr("Localizable", "agent_chat.limit_mode_switch", fallback: "Auto-switch to fallback model")
+    internal static func limitWaitingBanner(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.limit_waiting_banner", String(describing: p1), fallback: "Rate limit hit — auto-resuming in %@")
+    }
+    internal static let limitCancelWait = Strings.tr("Localizable", "agent_chat.limit_cancel_wait", fallback: "Cancel wait")
+    internal static func limitAutoSwitched(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.limit_auto_switched", String(describing: p1), fallback: "Rate limit hit — switched to %@ to continue.")
+    }
+    internal static let limitAutoResumed = Strings.tr("Localizable", "agent_chat.limit_auto_resumed", fallback: "Quota window reset — resuming previous task.")
+    internal static let searchConversations = Strings.tr("Localizable", "agent_chat.search_conversations", fallback: "Search chats…")
+    internal static let sectionPinned = Strings.tr("Localizable", "agent_chat.section_pinned", fallback: "Pinned")
+    internal static let sectionToday = Strings.tr("Localizable", "agent_chat.section_today", fallback: "Today")
+    internal static let sectionThisWeek = Strings.tr("Localizable", "agent_chat.section_this_week", fallback: "This Week")
+    internal static let sectionEarlier = Strings.tr("Localizable", "agent_chat.section_earlier", fallback: "Earlier")
+    internal static let pinConversation = Strings.tr("Localizable", "agent_chat.pin_conversation", fallback: "Pin")
+    internal static let unpinConversation = Strings.tr("Localizable", "agent_chat.unpin_conversation", fallback: "Unpin")
+    internal static let renameConversation = Strings.tr("Localizable", "agent_chat.rename_conversation", fallback: "Rename")
+    internal static let clearConversation = Strings.tr("Localizable", "agent_chat.clear_conversation", fallback: "Clear Messages")
+    internal static let confirmDeleteTitle = Strings.tr("Localizable", "agent_chat.confirm_delete_title", fallback: "Delete this chat?")
+    internal static let noMatchingConversations = Strings.tr("Localizable", "agent_chat.no_matching_conversations", fallback: "No matching chats")
+    internal static let cardPlanPreview = Strings.tr("Localizable", "agent_chat.card_plan_preview", fallback: "Schedule Plan Preview")
+    internal static let cardPlanApplied = Strings.tr("Localizable", "agent_chat.card_plan_applied", fallback: "Applied to Margin")
+    internal static let cardWriteApplied = Strings.tr("Localizable", "agent_chat.card_write_applied", fallback: "Margin Updated")
+    internal static let cardUndone = Strings.tr("Localizable", "agent_chat.card_undone", fallback: "Undone")
+    internal static let cardConfirmApply = Strings.tr("Localizable", "agent_chat.card_confirm_apply", fallback: "Apply Plan")
+    internal static let cardCancelPlan = Strings.tr("Localizable", "agent_chat.card_cancel_plan", fallback: "Dismiss")
+    internal static let cardUndoOperation = Strings.tr("Localizable", "agent_chat.card_undo_operation", fallback: "Undo")
+    internal static func cardConflictsWarning(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.card_conflicts_warning", p1, fallback: "%d conflict(s) detected")
+    }
+    internal static let cardRevealInWorkspace = Strings.tr("Localizable", "agent_chat.card_reveal_in_workspace", fallback: "Show in Margin")
+    internal static let settingsBuiltinSection = Strings.tr("Localizable", "agent_chat.settings_builtin_section", fallback: "Built-in AI Assistant")
+    internal static let settingsCLIStatus = Strings.tr("Localizable", "agent_chat.settings_cli_status", fallback: "Local CLI Agents")
+    internal static let settingsCLIReady = Strings.tr("Localizable", "agent_chat.settings_cli_ready", fallback: "Ready")
+    internal static let settingsCLINotInstalled = Strings.tr("Localizable", "agent_chat.settings_cli_not_installed", fallback: "Not installed")
+    internal static let settingsPermissionPolicy = Strings.tr("Localizable", "agent_chat.settings_permission_policy", fallback: "Default permission")
+    internal static let settingsLimitPolicy = Strings.tr("Localizable", "agent_chat.settings_limit_policy", fallback: "When usage limit hits")
+    internal static let settingsFallbacksLabel = Strings.tr("Localizable", "agent_chat.settings_fallbacks_label", fallback: "Fallback order")
+  }
 }

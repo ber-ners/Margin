@@ -1,0 +1,1051 @@
+//
+//  AgentChatComposerView.swift
+//  Calendr
+//
+//  Auto-sizing native AppKit NSTextView chat composer integrated into a unified
+//  Margin Liquid Glass card with drag-to-resize handle, single-slot send/stop/queue
+//  button, permission mode toggle pill, Esc interrupt, Up/Down input history recall,
+//  and per-conversation draft persistence.
+//  Public macOS APIs only.
+//
+
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Input History Navigation Helper
+
+struct ComposerHistoryNavigator: Equatable, Sendable {
+    private var snapshotHistory: [String] = []
+    private var savedDraft: String = ""
+    private var cursorIndex: Int?
+
+    var isBrowsing: Bool { cursorIndex != nil }
+
+    mutating func reset() {
+        snapshotHistory = []
+        savedDraft = ""
+        cursorIndex = nil
+    }
+
+    /// Steps backward (`direction = -1`, ArrowUp) or forward (`direction = +1`, ArrowDown)
+    /// through previously sent prompts while keeping the unsent draft at the end.
+    mutating func step(direction: Int, currentText: String, history: [String]) -> String? {
+        if cursorIndex == nil {
+            guard direction < 0, !history.isEmpty else { return nil }
+            snapshotHistory = history
+            savedDraft = currentText
+            let nextIdx = snapshotHistory.count - 1
+            cursorIndex = nextIdx
+            return snapshotHistory[nextIdx]
+        }
+
+        guard let currentIdx = cursorIndex else { return nil }
+        let targetIdx = currentIdx + direction
+        if targetIdx < 0 {
+            return snapshotHistory.first
+        }
+        if targetIdx >= snapshotHistory.count {
+            let restored = savedDraft
+            reset()
+            return restored
+        }
+        cursorIndex = targetIdx
+        return snapshotHistory[targetIdx]
+    }
+}
+
+// MARK: - Unified Composer Card
+
+struct AgentChatComposerCard: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+
+    @State private var draft = ""
+    @State private var pendingAttachments: [ChatAttachmentMeta] = []
+    @State private var selectedSkill: String?
+    @State private var selectedContexts: [AgentContextMentionKind] = []
+    @State private var showContextPopover = false
+    @State private var menuSelectedIndex = 0
+    @State private var menuDismissedForText: String?
+    @State private var isDropTargeted = false
+    @State private var measuredHeight: CGFloat = 32
+    @State private var customHeight: CGFloat?
+    @State private var dragStartHeight: CGFloat?
+    @State private var isResizeHovered = false
+    @State private var isComposerFocused = false
+    @State private var historyNavigator = ComposerHistoryNavigator()
+    @State private var isApplyingHistoryStep = false
+    @State private var loadedConversationID = ""
+
+    private let minAutoHeight: CGFloat = 32
+    private let maxAutoHeight: CGFloat = 128
+    private let minCustomHeight: CGFloat = 34
+    private let maxCustomHeight: CGFloat = 240
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if !coordinator.queuedMessages.isEmpty {
+                queuedMessagesBar
+            }
+
+            activeFloatingMenu
+
+            VStack(spacing: 0) {
+                resizeHandle
+                composerCardBox
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+        .onAppear {
+            syncDraftForConversation(coordinator.activeConversationID)
+        }
+        .onChange(of: coordinator.activeConversationID) { _, nextID in
+            syncDraftForConversation(nextID)
+        }
+        .onChange(of: coordinator.composerDraftInjection?.id) { _, _ in
+            guard let injected = coordinator.composerDraftInjection else { return }
+            historyNavigator.reset()
+            draft = injected.text
+            coordinator.composerDraftInjection = nil
+        }
+        .onChange(of: draft) { _, newValue in
+            guard loadedConversationID == coordinator.activeConversationID else { return }
+            if !isApplyingHistoryStep, historyNavigator.isBrowsing {
+                historyNavigator.reset()
+            }
+            if menuDismissedForText != newValue {
+                menuDismissedForText = nil
+                menuSelectedIndex = 0
+            }
+            coordinator.saveDraftForActiveConversation(newValue, attachments: pendingAttachments)
+        }
+        .onChange(of: pendingAttachments) { _, newAtts in
+            guard loadedConversationID == coordinator.activeConversationID else { return }
+            coordinator.saveDraftForActiveConversation(draft, attachments: newAtts)
+        }
+    }
+
+    private var activeSlashItems: [AgentSlashCommandItem] {
+        guard menuDismissedForText != draft,
+              let query = AgentSlashMatcher.extractQuery(from: draft) else {
+            return []
+        }
+        return AgentSlashMatcher.match(query: query, skills: coordinator.discoveredSkills)
+    }
+
+    private var activeContextItems: [AgentContextMentionKind] {
+        guard menuDismissedForText != draft,
+              activeSlashItems.isEmpty,
+              let query = AgentContextMentionKind.extractQuery(from: draft) else {
+            return []
+        }
+        return AgentContextMentionKind.match(query: query)
+    }
+
+    @ViewBuilder
+    private var activeFloatingMenu: some View {
+        let slash = activeSlashItems
+        if !slash.isEmpty {
+            let safeIdx = min(menuSelectedIndex, max(0, slash.count - 1))
+            SlashCommandMenuView(items: slash, selectedIndex: safeIdx, theme: theme) { item in
+                pickSlashCommand(item)
+            }
+        } else {
+            let ctxs = activeContextItems
+            if !ctxs.isEmpty {
+                let safeIdx = min(menuSelectedIndex, max(0, ctxs.count - 1))
+                ContextMentionMenuView(items: ctxs, selectedIndex: safeIdx, theme: theme) { ctx in
+                    pickContextMention(ctx, stripFromDraft: true)
+                }
+            }
+        }
+    }
+
+    private var composerCardBox: some View {
+        let bgColor = isComposerFocused ? theme.composerFocusedSurface : theme.composerSurface
+        let borderColor: Color = isDropTargeted
+            ? Color.accentColor
+            : (isComposerFocused ? Color.accentColor.opacity(0.45) : theme.hairline)
+        let borderStyle = StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: isDropTargeted ? [5, 3] : [])
+
+        return VStack(spacing: 4) {
+            if selectedSkill != nil || !selectedContexts.isEmpty {
+                ComposerActiveTagsBar(
+                    selectedSkill: selectedSkill,
+                    selectedContexts: selectedContexts,
+                    theme: theme,
+                    onRemoveSkill: { selectedSkill = nil },
+                    onRemoveContext: { ctx in selectedContexts.removeAll { $0 == ctx } }
+                )
+            }
+            if !pendingAttachments.isEmpty {
+                ComposerAttachmentStrip(attachments: pendingAttachments, theme: theme) { id in
+                    pendingAttachments.removeAll { $0.id == id }
+                }
+            }
+            editorRegion
+            bottomToolbar
+        }
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(borderColor, style: borderStyle)
+        )
+        .overlay { dropOverlay }
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
+    }
+
+    private var editorRegion: some View {
+        ZStack(alignment: .topLeading) {
+            if draft.isEmpty {
+                Text(Strings.AgentChat.inputPlaceholder)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.subtleText)
+                    .padding(.leading, 11)
+                    .padding(.top, 7)
+                    .allowsHitTesting(false)
+            }
+
+            AutoSizingChatTextView(
+                text: $draft,
+                isDark: theme.isDark,
+                minHeight: minAutoHeight,
+                maxHeight: customHeight ?? maxAutoHeight,
+                onMeasuredHeightChange: { height in
+                    let clamped = max(minAutoHeight, min(maxAutoHeight, height))
+                    if abs(measuredHeight - clamped) > 0.5 {
+                        measuredHeight = clamped
+                    }
+                },
+                onFocusChange: { focused in
+                    if isComposerFocused != focused {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isComposerFocused = focused
+                        }
+                    }
+                },
+                onSubmit: submitDraft,
+                onEscape: handleEscape,
+                onHistoryStep: handleHistoryStep,
+                onPasteAttachments: handlePasteboardAttachments,
+                onMenuKey: handleMenuKey,
+                onBackspaceAtStart: handleBackspaceAtStart
+            )
+            .frame(height: activeEditorHeight)
+        }
+    }
+
+    private var bottomToolbar: some View {
+        HStack(spacing: 6) {
+            Button(action: openFilePicker) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(width: 24, height: 24)
+                    .background(theme.pillBackground, in: Circle())
+                    .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(Strings.AgentChat.attachFiles)
+
+            Button {
+                showContextPopover.toggle()
+            } label: {
+                Text("@")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selectedContexts.isEmpty ? theme.secondaryText : Color.accentColor)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        selectedContexts.isEmpty ? theme.pillBackground : Color.accentColor.opacity(0.14),
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            selectedContexts.isEmpty ? theme.hairline : Color.accentColor.opacity(0.35),
+                            lineWidth: 1
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(Strings.AgentChat.contextTriggerHelp)
+            .popover(isPresented: $showContextPopover, arrowEdge: .top) {
+                ContextMentionMenuView(items: AgentContextMentionKind.allCases, selectedIndex: -1, theme: theme) { ctx in
+                    pickContextMention(ctx, stripFromDraft: false)
+                    showContextPopover = false
+                }
+                .frame(width: 210)
+            }
+
+            AgentModelTriggerPill(coordinator: coordinator, theme: theme)
+
+            PermissionModePill(
+                askBeforeAct: coordinator.askBeforeAct,
+                theme: theme
+            ) {
+                coordinator.setAskBeforeAct(!coordinator.askBeforeAct)
+            }
+
+            Spacer(minLength: 4)
+
+            primaryActionButton
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 7)
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var dropOverlay: some View {
+        if isDropTargeted {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Color.accentColor.opacity(0.1))
+                .overlay(
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip")
+                        Text(Strings.AgentChat.dropFilesHint)
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                )
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var activeEditorHeight: CGFloat {
+        if let customHeight {
+            return max(minCustomHeight, min(maxCustomHeight, customHeight))
+        }
+        return max(minAutoHeight, min(maxAutoHeight, measuredHeight))
+    }
+
+    private var hasDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !pendingAttachments.isEmpty
+            || selectedSkill != nil
+    }
+
+    private var canSend: Bool {
+        coordinator.hasInstalledCLIs && hasDraft
+    }
+
+    // MARK: - Drag Resize Handle
+
+    private var resizeHandle: some View {
+        ZStack {
+            Color.clear
+                .frame(height: 10)
+                .contentShape(Rectangle())
+            Capsule()
+                .fill(isResizeHovered || dragStartHeight != nil ? theme.elevatedHairline : theme.hairline.opacity(0.55))
+                .frame(width: isResizeHovered || dragStartHeight != nil ? 34 : 24, height: 3)
+                .animation(.easeOut(duration: 0.14), value: isResizeHovered)
+        }
+        .onHover { hovering in
+            isResizeHovered = hovering
+            if hovering {
+                NSCursor.resizeUpDown.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .onTapGesture(count: 2) {
+            withAnimation(.easeOut(duration: 0.16)) {
+                customHeight = nil
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { value in
+                    if dragStartHeight == nil {
+                        dragStartHeight = activeEditorHeight
+                    }
+                    let base = dragStartHeight ?? activeEditorHeight
+                    let proposed = base - value.translation.height
+                    customHeight = max(minCustomHeight, min(maxCustomHeight, proposed))
+                }
+                .onEnded { _ in
+                    dragStartHeight = nil
+                }
+        )
+    }
+
+    // MARK: - Queued Messages Strip
+
+    private var queuedMessagesBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "text.badge.plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(Strings.AgentChat.queuedCount(coordinator.queuedMessages.count))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
+                Spacer()
+            }
+            ForEach(Array(coordinator.queuedMessages.enumerated()), id: \.offset) { index, message in
+                HStack(spacing: 6) {
+                    Text(message)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button {
+                        coordinator.removeQueuedMessage(at: index)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                            .frame(width: 18, height: 18)
+                            .background(theme.pillBackground, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(Strings.AgentChat.queueCancel)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(theme.hairline, lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    // MARK: - Single-Slot Primary Action Button
+
+    @ViewBuilder
+    private var primaryActionButton: some View {
+        if coordinator.isBusy && !hasDraft {
+            Button {
+                coordinator.stopCurrentTurn()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(theme.stopButtonFill)
+                        .frame(width: 26, height: 26)
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(Color.white)
+                        .frame(width: 9, height: 9)
+                }
+            }
+            .buttonStyle(.plain)
+            .help(Strings.AgentChat.stopAction)
+        } else {
+            let active = canSend
+            Button(action: submitDraft) {
+                ZStack {
+                    Circle()
+                        .fill(active ? Color.accentColor : theme.pillBackground)
+                        .frame(width: 26, height: 26)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(active ? Color.clear : theme.hairline, lineWidth: 1)
+                        )
+                    Image(systemName: coordinator.isBusy ? "arrow.up.to.line" : "arrow.up")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(active ? Color.white : theme.subtleText)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!active)
+            .help(coordinator.isBusy ? Strings.AgentChat.queueSendAction : Strings.AgentChat.sendAction)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func syncDraftForConversation(_ conversationID: String) {
+        loadedConversationID = conversationID
+        historyNavigator.reset()
+        let saved = coordinator.loadDraftPayloadForActiveConversation()
+        let savedText = saved?.text ?? ""
+        let savedAtts = saved?.attachments ?? []
+        if draft != savedText {
+            draft = savedText
+        }
+        if pendingAttachments != savedAtts {
+            pendingAttachments = savedAtts
+        }
+    }
+
+    private func submitDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let atts = pendingAttachments
+        let skill = selectedSkill
+        let contexts = selectedContexts
+        guard (!text.isEmpty || !atts.isEmpty || skill != nil), coordinator.hasInstalledCLIs else { return }
+        draft = ""
+        pendingAttachments = []
+        selectedSkill = nil
+        selectedContexts = []
+        historyNavigator.reset()
+        coordinator.sendMessage(text, attachments: atts, skillName: skill, contexts: contexts)
+    }
+
+    private func pickSlashCommand(_ item: AgentSlashCommandItem) {
+        draft = ""
+        menuSelectedIndex = 0
+        menuDismissedForText = nil
+        if item.isBuiltin {
+            coordinator.executeBuiltinSlashCommand(item.name)
+        } else {
+            selectedSkill = item.name
+        }
+    }
+
+    private func pickContextMention(_ ctx: AgentContextMentionKind, stripFromDraft: Bool) {
+        if stripFromDraft {
+            draft = AgentContextMentionKind.removingTrailingQuery(from: draft)
+        }
+        menuSelectedIndex = 0
+        menuDismissedForText = nil
+        if !selectedContexts.contains(ctx) {
+            selectedContexts.append(ctx)
+        }
+    }
+
+    private func handleMenuKey(_ action: ComposerMenuKeyAction) -> Bool {
+        let slash = activeSlashItems
+        if !slash.isEmpty {
+            let count = min(slash.count, 8)
+            switch action {
+            case .up:
+                menuSelectedIndex = (menuSelectedIndex - 1 + count) % count
+            case .down:
+                menuSelectedIndex = (menuSelectedIndex + 1) % count
+            case .confirm:
+                pickSlashCommand(slash[min(menuSelectedIndex, count - 1)])
+            case .dismiss:
+                menuDismissedForText = draft
+            }
+            return true
+        }
+        let ctxs = activeContextItems
+        if !ctxs.isEmpty {
+            let count = ctxs.count
+            switch action {
+            case .up:
+                menuSelectedIndex = (menuSelectedIndex - 1 + count) % count
+            case .down:
+                menuSelectedIndex = (menuSelectedIndex + 1) % count
+            case .confirm:
+                pickContextMention(ctxs[min(menuSelectedIndex, count - 1)], stripFromDraft: true)
+            case .dismiss:
+                menuDismissedForText = draft
+            }
+            return true
+        }
+        return false
+    }
+
+    private func handleBackspaceAtStart() -> Bool {
+        if let _ = selectedContexts.popLast() {
+            return true
+        }
+        if selectedSkill != nil {
+            selectedSkill = nil
+            return true
+        }
+        return false
+    }
+
+    private func openFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image, .pdf, .plainText, .json, .sourceCode, .data]
+        guard panel.runModal() == .OK else { return }
+        let added = coordinator.attachFromURLs(panel.urls)
+        pendingAttachments.append(contentsOf: added)
+    }
+
+    private func handlePasteboardAttachments(_ pasteboard: NSPasteboard) -> Bool {
+        let added = coordinator.attachFromPasteboard(pasteboard)
+        guard !added.isEmpty else { return false }
+        pendingAttachments.append(contentsOf: added)
+        return true
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let u = item as? URL {
+                        url = u
+                    } else {
+                        url = nil
+                    }
+                    guard let url else { return }
+                    DispatchQueue.main.async {
+                        let added = coordinator.attachFromURLs([url])
+                        pendingAttachments.append(contentsOf: added)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                accepted = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    DispatchQueue.main.async {
+                        let pb = NSPasteboard(name: .init("margin.drop.\(UUID().uuidString)"))
+                        pb.declareTypes([.png], owner: nil)
+                        pb.setData(data, forType: .png)
+                        let added = coordinator.attachFromPasteboard(pb)
+                        pendingAttachments.append(contentsOf: added)
+                    }
+                }
+            }
+        }
+        return accepted
+    }
+
+    private func handleEscape() {
+        if coordinator.isBusy {
+            coordinator.stopCurrentTurn()
+        }
+    }
+
+    private func handleHistoryStep(_ direction: Int) -> Bool {
+        guard let recalled = historyNavigator.step(
+            direction: direction,
+            currentText: draft,
+            history: coordinator.inputHistory
+        ) else {
+            return false
+        }
+        isApplyingHistoryStep = true
+        draft = recalled
+        DispatchQueue.main.async {
+            isApplyingHistoryStep = false
+        }
+        return true
+    }
+}
+
+// MARK: - Attachment Preview Strip
+
+private struct ComposerAttachmentStrip: View {
+    let attachments: [ChatAttachmentMeta]
+    let theme: AgentChatThemeState
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(attachments) { att in
+                    ZStack(alignment: .topTrailing) {
+                        if att.kind == "image" {
+                            AgentAsyncThumbnailView(
+                                path: att.path,
+                                size: 48,
+                                cornerRadius: 8,
+                                strokeColor: theme.hairline,
+                                placeholderColor: theme.surfaceCard
+                            )
+                        } else {
+                            VStack(spacing: 2) {
+                                Text(fileExtBadge(att.name))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(att.name)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(width: 74, height: 48)
+                            .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(theme.hairline, lineWidth: 1)
+                            )
+                        }
+
+                        Button {
+                            onRemove(att.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(theme.primaryText, theme.popoverSurface)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 4, y: -4)
+                        .help(Strings.AgentChat.removeAttachment)
+                    }
+                    .padding(.top, 5)
+                    .padding(.trailing, 4)
+                }
+            }
+            .padding(.horizontal, 9)
+        }
+    }
+
+    private func fileExtBadge(_ name: String) -> String {
+        let ext = (name as NSString).pathExtension.uppercased()
+        return (!ext.isEmpty && ext.count <= 5) ? ext : "FILE"
+    }
+}
+
+// MARK: - Permission Mode Toggle Pill
+
+private struct PermissionModePill: View {
+    let askBeforeAct: Bool
+    let theme: AgentChatThemeState
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: askBeforeAct ? "checkmark.shield" : "bolt.shield")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(askBeforeAct ? theme.warningAccent : theme.secondaryText)
+                Text(askBeforeAct ? Strings.AgentChat.permissionAsk : Strings.AgentChat.permissionAuto)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(askBeforeAct ? theme.primaryText : theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                askBeforeAct
+                    ? theme.warningFill
+                    : (isHovered ? theme.pillHoverBackground : theme.pillBackground),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        askBeforeAct ? theme.warningBorder : theme.hairline,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { isHovered = $0 }
+        .help(askBeforeAct ? Strings.AgentChat.permissionAskHelp : Strings.AgentChat.permissionAutoHelp)
+    }
+}
+
+// MARK: - Auto-Sizing AppKit NSTextView (Full IME, Focus, Esc & History Recall)
+
+enum ComposerMenuKeyAction {
+    case up, down, confirm, dismiss
+}
+
+private struct AutoSizingChatTextView: NSViewRepresentable {
+    @Binding var text: String
+    let isDark: Bool
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    let onMeasuredHeightChange: (CGFloat) -> Void
+    let onFocusChange: (Bool) -> Void
+    let onSubmit: () -> Void
+    let onEscape: () -> Void
+    let onHistoryStep: (Int) -> Bool
+    let onPasteAttachments: (NSPasteboard) -> Bool
+    let onMenuKey: (ComposerMenuKeyAction) -> Bool
+    let onBackspaceAtStart: () -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = AutoSizingComposerScrollView(frame: NSRect(x: 0, y: 0, width: 280, height: minHeight))
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.onLayoutWidthChange = { [weak coordinator = context.coordinator] in
+            coordinator?.scheduleHeightMeasure()
+        }
+
+        let textView = AutoSizingComposerNSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: minHeight))
+        textView.delegate = context.coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.usesFindBar = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 12.5)
+        textView.textColor = MarginTheme.primaryText(isDark: isDark)
+        textView.insertionPointColor = .controlAccentColor
+        textView.textContainerInset = NSSize(width: 6, height: 7)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.minSize = NSSize(width: 0, height: minHeight)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 280, height: CGFloat.greatestFiniteMagnitude)
+        textView.string = text
+
+        context.coordinator.textView = textView
+        wireCallbacks(textView, coordinator: context.coordinator)
+
+        scrollView.documentView = textView
+        context.coordinator.scheduleHeightMeasure()
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? AutoSizingComposerNSTextView else { return }
+        wireCallbacks(textView, coordinator: context.coordinator)
+
+        let desiredColor = MarginTheme.primaryText(isDark: isDark)
+        if textView.textColor != desiredColor {
+            textView.textColor = desiredColor
+        }
+        if !textView.hasMarkedText(), textView.string != text {
+            textView.string = text
+            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            context.coordinator.scheduleHeightMeasure()
+        }
+    }
+
+    private func wireCallbacks(_ textView: AutoSizingComposerNSTextView, coordinator: Coordinator) {
+        textView.onSubmit = { [weak coordinator] in
+            coordinator?.parent.onSubmit()
+        }
+        textView.onEscape = { [weak coordinator] in
+            coordinator?.parent.onEscape()
+        }
+        textView.onFocusChange = { [weak coordinator] focused in
+            coordinator?.parent.onFocusChange(focused)
+        }
+        textView.onHistoryStep = { [weak coordinator] step in
+            guard let coordinator else { return false }
+            let handled = coordinator.parent.onHistoryStep(step)
+            if handled {
+                coordinator.scheduleHeightMeasure()
+            }
+            return handled
+        }
+        textView.onPasteAttachments = { [weak coordinator] pasteboard in
+            coordinator?.parent.onPasteAttachments(pasteboard) ?? false
+        }
+        textView.onMenuKey = { [weak coordinator] action in
+            coordinator?.parent.onMenuKey(action) ?? false
+        }
+        textView.onBackspaceAtStart = { [weak coordinator] in
+            coordinator?.parent.onBackspaceAtStart() ?? false
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: AutoSizingChatTextView
+        weak var textView: AutoSizingComposerNSTextView?
+        private var lastReportedHeight: CGFloat = 0
+
+        init(_ parent: AutoSizingChatTextView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if parent.text != tv.string {
+                parent.text = tv.string
+            }
+            scheduleHeightMeasure()
+        }
+
+        func scheduleHeightMeasure() {
+            DispatchQueue.main.async { [weak self] in
+                self?.measureHeightNow()
+            }
+        }
+
+        private func measureHeightNow() {
+            guard let tv = textView,
+                  let layoutManager = tv.layoutManager,
+                  let textContainer = tv.textContainer else { return }
+            layoutManager.ensureLayout(for: textContainer)
+            let usedRect = layoutManager.usedRect(for: textContainer)
+            let verticalInset = tv.textContainerInset.height * 2
+            let measured = max(parent.minHeight, ceil(usedRect.height + verticalInset))
+            if abs(measured - lastReportedHeight) > 0.5 {
+                lastReportedHeight = measured
+                parent.onMeasuredHeightChange(measured)
+            }
+        }
+    }
+}
+
+private final class AutoSizingComposerScrollView: NSScrollView {
+    var onLayoutWidthChange: (() -> Void)?
+    private var lastWidth: CGFloat = 0
+
+    override func mouseDown(with event: NSEvent) {
+        if let tv = documentView as? NSTextView {
+            if !NSApp.isActive { NSApp.activate() }
+            window?.makeKeyAndOrderFront(nil)
+            window?.makeFirstResponder(tv)
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func layout() {
+        super.layout()
+        if let tv = documentView as? NSTextView {
+            let targetWidth = max(contentSize.width, 1)
+            let targetHeight = max(contentSize.height, 32)
+            if abs(tv.frame.width - targetWidth) > 0.5 {
+                tv.frame.size.width = targetWidth
+            }
+            if tv.minSize.height != targetHeight {
+                tv.minSize = NSSize(width: 0, height: targetHeight)
+            }
+            if abs(targetWidth - lastWidth) > 0.5 {
+                lastWidth = targetWidth
+                onLayoutWidthChange?()
+            }
+        }
+    }
+}
+
+private final class AutoSizingComposerNSTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    var onHistoryStep: ((Int) -> Bool)?
+    var onPasteAttachments: ((NSPasteboard) -> Bool)?
+    var onMenuKey: ((ComposerMenuKeyAction) -> Bool)?
+    var onBackspaceAtStart: (() -> Bool)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        let hasFileURLs = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.isEmpty == false
+        let hasImage = pb.data(forType: .png) != nil
+            || pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
+            || pb.data(forType: .tiff) != nil
+        if (hasFileURLs || hasImage), onPasteAttachments?(pb) == true {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if !NSApp.isActive {
+            NSApp.activate()
+        }
+        window?.makeKeyAndOrderFront(nil)
+        if window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let noModifiers = flags.isEmpty
+
+        // Slash / @context menu keyboard navigation takes priority when open.
+        if !hasMarkedText() && noModifiers {
+            if event.keyCode == 126, onMenuKey?(.up) == true { return }
+            if event.keyCode == 125, onMenuKey?(.down) == true { return }
+            if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 48), onMenuKey?(.confirm) == true { return }
+            if event.keyCode == 53, onMenuKey?(.dismiss) == true { return }
+            if event.keyCode == 51 { // Backspace at start removes active skill/context chip
+                let sel = selectedRange()
+                if sel.location == 0 && sel.length == 0 && onBackspaceAtStart?() == true {
+                    return
+                }
+            }
+        }
+
+        // Enter submits (unless composing IME text or holding Shift/Option/Control/Command).
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn && !hasMarkedText() && noModifiers {
+            onSubmit?()
+            return
+        }
+
+        // Escape interrupts active generation when not dismissing IME candidates.
+        if event.keyCode == 53 && !hasMarkedText() && noModifiers {
+            onEscape?()
+            return
+        }
+
+        // ArrowUp (126) / ArrowDown (125) recall input history when caret is on the first/last line.
+        if (event.keyCode == 126 || event.keyCode == 125) && !hasMarkedText() && noModifiers {
+            let selection = selectedRange()
+            if selection.length == 0 {
+                let goingUp = event.keyCode == 126
+                if (goingUp && isCaretOnFirstLine(selection.location))
+                    || (!goingUp && isCaretOnLastLine(selection.location)) {
+                    if onHistoryStep?(goingUp ? -1 : 1) == true {
+                        return
+                    }
+                }
+            }
+        }
+
+        super.keyDown(with: event)
+    }
+
+    private func isCaretOnFirstLine(_ location: Int) -> Bool {
+        let ns = string as NSString
+        guard ns.length > 0 else { return true }
+        if location == 0 { return true }
+        guard let lm = layoutManager, let tc = textContainer else {
+            return !ns.substring(to: min(location, ns.length)).contains("\n")
+        }
+        lm.ensureLayout(for: tc)
+        let glyphIndex = lm.glyphIndexForCharacter(at: min(location, max(0, ns.length - 1)))
+        let lineRect = lm.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+        let firstRect = lm.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
+        return abs(lineRect.minY - firstRect.minY) < 2
+    }
+
+    private func isCaretOnLastLine(_ location: Int) -> Bool {
+        let ns = string as NSString
+        guard ns.length > 0 else { return true }
+        if location >= ns.length { return true }
+        guard let lm = layoutManager, let tc = textContainer else {
+            return !ns.substring(from: min(location, ns.length)).contains("\n")
+        }
+        lm.ensureLayout(for: tc)
+        let glyphCount = lm.numberOfGlyphs
+        guard glyphCount > 0 else { return true }
+        let glyphIndex = min(lm.glyphIndexForCharacter(at: min(location, max(0, ns.length - 1))), glyphCount - 1)
+        let lineRect = lm.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+        let lastRect = lm.lineFragmentUsedRect(forGlyphAt: glyphCount - 1, effectiveRange: nil)
+        return abs(lineRect.minY - lastRect.minY) < 2
+    }
+}
