@@ -51,11 +51,24 @@ final class AgentChatCoordinator {
     var composerDraftInjection: (id: UUID, text: String)?
 
     var availableModels: [AgentModelOption] {
-        discoveredCLIs.first(where: { $0.kind == selectedProvider })?.models ?? selectedProvider.defaultModels
+        models(for: selectedProvider)
     }
 
     var availableEfforts: [String] {
-        availableModels.first(where: { $0.id == selectedModel })?.efforts ?? []
+        efforts(for: selectedProvider, model: selectedModel)
+    }
+
+    func models(for provider: AgentProviderKind) -> [AgentModelOption] {
+        discoveredCLIs.first(where: { $0.kind == provider })?.models ?? provider.defaultModels
+    }
+
+    func efforts(for provider: AgentProviderKind, model: String) -> [String] {
+        models(for: provider).first(where: { $0.id == model })?.efforts ?? []
+    }
+
+    var pendingSwitchTarget: (provider: AgentProviderKind, model: String, effort: String)? {
+        guard let pending = pendingSwitchAfterTurn else { return nil }
+        return (pending.provider, pending.model, pending.effort)
     }
 
     var isBusy: Bool {
@@ -235,17 +248,21 @@ final class AgentChatCoordinator {
         if let preferred = updated.defaultProvider,
            discoveredCLIs.contains(where: { $0.kind == preferred }) {
             let tune = updated.savedTune(for: preferred)
-            if selectedProvider != preferred || selectedModel != tune.model || selectedEffort != tune.effort {
+            let providerChanged = selectedProvider != preferred
+            if providerChanged || selectedModel != tune.model || selectedEffort != tune.effort {
                 selectedProvider = preferred
                 selectedModel = tune.model
                 selectedEffort = tune.effort
+                if providerChanged {
+                    activeNativeSessionID = nil
+                }
                 normalizeSelectionForCurrentModels()
                 updateActiveConversationMeta()
                 needsTeardown = true
             }
         }
         if needsTeardown, activeDriver != nil {
-            Task { await teardownDriver() }
+            detachAndCloseDriverInBackground()
         }
     }
 
@@ -786,20 +803,25 @@ final class AgentChatCoordinator {
         let targetEffort = effort ?? saved.effort
 
         if target == selectedProvider {
+            if pendingSwitchAfterTurn != nil {
+                pendingSwitchAfterTurn = nil
+                pendingSwitchBanner = nil
+            }
             selectTune(model: targetModel, effort: targetEffort)
             return
         }
 
         if isBusy {
+            let previousPendingProvider = pendingSwitchAfterTurn?.provider
             pendingSwitchAfterTurn = (target, targetModel, targetEffort, autoContinue)
             pendingSwitchBanner = Strings.AgentChat.pendingSwitchNote(target.displayName)
-            appendNote(Strings.AgentChat.pendingSwitchNote(target.displayName))
+            if previousPendingProvider != target {
+                appendNote(Strings.AgentChat.pendingSwitchNote(target.displayName))
+            }
             return
         }
 
-        Task {
-            await performProviderSwitch(to: target, model: targetModel, effort: targetEffort, autoContinue: autoContinue)
-        }
+        performProviderSwitch(to: target, model: targetModel, effort: targetEffort, autoContinue: autoContinue)
     }
 
     func selectTune(model: String, effort: String) {
@@ -849,7 +871,7 @@ final class AgentChatCoordinator {
         model: String,
         effort: String,
         autoContinue: Bool
-    ) async {
+    ) {
         let previous = selectedProvider
         pendingSwitchAfterTurn = nil
         pendingSwitchBanner = nil
@@ -858,12 +880,18 @@ final class AgentChatCoordinator {
 
         let hadTurns = hasConversationTurns
         let handoff: String
-        if hadTurns {
-            store.flush()
-            let fullItems = store.loadItems(conversationID: activeConversationID)
+        if hadTurns && previous != target {
+            let sourceItems: [ChatMessageItem]
+            if hasOlderMessages {
+                store.flush()
+                let fullItems = store.loadItems(conversationID: activeConversationID)
+                sourceItems = fullItems.isEmpty ? items : fullItems
+            } else {
+                sourceItems = items
+            }
             handoff = store.buildHandoffLead(
                 conversationID: activeConversationID,
-                items: fullItems.isEmpty ? items : fullItems,
+                items: sourceItems,
                 from: previous,
                 to: target
             )
@@ -871,23 +899,40 @@ final class AgentChatCoordinator {
             handoff = ""
         }
 
-        await teardownDriver()
+        // Detach any existing CLI process immediately so switching providers
+        // updates UI state and preferences synchronously without waiting on subprocess teardown.
+        detachAndCloseDriverInBackground()
 
         selectedProvider = target
         selectedModel = model
         selectedEffort = effort
         normalizeSelectionForCurrentModels()
-        activeNativeSessionID = nil
-        pendingLead = handoff
+        if previous != target {
+            activeNativeSessionID = nil
+            pendingLead = handoff
+        }
         persistSelectedPreferences()
         updateActiveConversationMeta()
 
-        if hadTurns {
+        if hadTurns && previous != target {
             appendNote(Strings.AgentChat.switchedProviderNote(target.displayName))
         }
 
         if autoContinue {
             sendMessage(Strings.AgentChat.continueAfterSwitchPrompt(target.displayName))
+        }
+    }
+
+    private func detachAndCloseDriverInBackground() {
+        flushBufferedDelta()
+        driverGeneration += 1
+        driverEventTask?.cancel()
+        driverEventTask = nil
+        if let driver = activeDriver {
+            activeDriver = nil
+            Task {
+                await driver.close()
+            }
         }
     }
 
@@ -1240,7 +1285,7 @@ final class AgentChatCoordinator {
 
             if nextPhase == .done || nextPhase == .error || nextPhase == .idle {
                 if let pendingSwitch = pendingSwitchAfterTurn {
-                    await performProviderSwitch(
+                    performProviderSwitch(
                         to: pendingSwitch.provider,
                         model: pendingSwitch.model,
                         effort: pendingSwitch.effort,

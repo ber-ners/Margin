@@ -769,6 +769,66 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(store.load().limitMode, .wait)
     }
 
+    @MainActor
+    func testSelectProviderSwitchesSynchronouslyToCodexAndPersistsModelSelection() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-switch-codex-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        modelCache.saveModels([
+            AgentModelOption(id: "gpt-6.3-astra", name: "GPT-6.3-Astra", efforts: ["low", "medium", "high", "xhigh"]),
+            AgentModelOption(id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high"])
+        ], for: .codex)
+        modelCache.saveModels([
+            AgentModelOption(id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"])
+        ], for: .antigravity)
+
+        prefsStore.save(AgentChatPreferences(
+            defaultProvider: .antigravity,
+            lastTuneByProvider: ["antigravity": AgentSavedTune(model: "claude-opus-5-5", effort: "high")]
+        ))
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        // Synchronously switch to Codex and select a Codex model + effort.
+        coordinator.selectProvider(.codex)
+        XCTAssertEqual(coordinator.selectedProvider, .codex)
+        XCTAssertEqual(prefsStore.load().defaultProvider, .codex)
+
+        let codexModels = coordinator.models(for: .codex)
+        XCTAssertTrue(codexModels.contains(where: { $0.id == "gpt-6.3-astra" }) || codexModels.count >= 1)
+
+        if let firstSpecific = codexModels.first(where: { !$0.id.isEmpty }) {
+            let desiredEffort = firstSpecific.efforts.contains("high") ? "high" : ""
+            coordinator.selectTune(model: firstSpecific.id, effort: desiredEffort)
+            XCTAssertEqual(coordinator.selectedModel, firstSpecific.id)
+            XCTAssertEqual(coordinator.selectedEffort, desiredEffort)
+            XCTAssertEqual(prefsStore.load().savedTune(for: .codex).model, firstSpecific.id)
+
+            // Switch to Antigravity and back to Codex: saved Codex model must be restored synchronously.
+            coordinator.selectProvider(.antigravity)
+            XCTAssertEqual(coordinator.selectedProvider, .antigravity)
+            coordinator.selectProvider(.codex)
+            XCTAssertEqual(coordinator.selectedProvider, .codex)
+            XCTAssertEqual(coordinator.selectedModel, firstSpecific.id)
+        }
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

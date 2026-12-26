@@ -344,12 +344,13 @@ enum AgentQuotaQuickProbe {
 struct AgentQuotaDualRingView: View {
     let windows: [AgentQuotaWindow]
     var size: CGFloat = 14
+    var interactiveTooltip: Bool = true
 
     var body: some View {
         let five = windows.first(where: { $0.key == "five" })
         let week = windows.first(where: { $0.key == "week" }) ?? windows.first(where: { $0.key == "model" })
         if five != nil || week != nil {
-            ZStack {
+            let ring = ZStack {
                 if let five {
                     Circle()
                         .stroke(Color.primary.opacity(0.14), lineWidth: 2)
@@ -377,7 +378,12 @@ struct AgentQuotaDualRingView: View {
                 }
             }
             .frame(width: size, height: size)
-            .help(tooltipText(five: five, week: week))
+
+            if interactiveTooltip {
+                ring.help(tooltipText(five: five, week: week))
+            } else {
+                ring.allowsHitTesting(false)
+            }
         }
     }
 
@@ -435,7 +441,7 @@ struct AgentModelTriggerPill: View {
                 }
 
                 if !activeQuotaWindows.isEmpty {
-                    AgentQuotaDualRingView(windows: activeQuotaWindows, size: 13)
+                    AgentQuotaDualRingView(windows: activeQuotaWindows, size: 13, interactiveTooltip: false)
                         .fixedSize()
                 }
 
@@ -457,6 +463,7 @@ struct AgentModelTriggerPill: View {
                         lineWidth: 1
                     )
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!coordinator.hasInstalledCLIs)
@@ -519,6 +526,48 @@ struct AgentModelPickerPopoverView: View {
     let theme: AgentChatThemeState
     let onDismiss: () -> Void
 
+    @State private var browsingProvider: AgentProviderKind
+
+    init(
+        coordinator: AgentChatCoordinator,
+        theme: AgentChatThemeState,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.coordinator = coordinator
+        self.theme = theme
+        self.onDismiss = onDismiss
+        let initial = coordinator.pendingSwitchTarget?.provider ?? coordinator.selectedProvider
+        self._browsingProvider = State(initialValue: initial)
+    }
+
+    private var browsingModels: [AgentModelOption] {
+        coordinator.models(for: browsingProvider)
+    }
+
+    private var browsingModelID: String {
+        if let pending = coordinator.pendingSwitchTarget, pending.provider == browsingProvider {
+            return pending.model
+        }
+        if browsingProvider == coordinator.selectedProvider {
+            return coordinator.selectedModel
+        }
+        return coordinator.savedTune(for: browsingProvider).model
+    }
+
+    private var browsingEffort: String {
+        if let pending = coordinator.pendingSwitchTarget, pending.provider == browsingProvider {
+            return pending.effort
+        }
+        if browsingProvider == coordinator.selectedProvider {
+            return coordinator.selectedEffort
+        }
+        return coordinator.savedTune(for: browsingProvider).effort
+    }
+
+    private var browsingEfforts: [String] {
+        coordinator.efforts(for: browsingProvider, model: browsingModelID)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
@@ -545,6 +594,11 @@ struct AgentModelPickerPopoverView: View {
         }
         .frame(width: 478)
         .background(theme.popoverSurface)
+        .onChange(of: coordinator.selectedProvider) { _, nextProvider in
+            if coordinator.pendingSwitchTarget == nil {
+                browsingProvider = nextProvider
+            }
+        }
     }
 
     private var verticalHairline: some View {
@@ -571,9 +625,10 @@ struct AgentModelPickerPopoverView: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(coordinator.discoveredCLIs) { cli in
-                        let selected = cli.kind == coordinator.selectedProvider
+                        let selected = cli.kind == browsingProvider
                         let quota = coordinator.quotaByProvider[cli.kind]
                         PickerOptionRow(isSelected: selected, theme: theme) {
+                            browsingProvider = cli.kind
                             coordinator.selectProvider(cli.kind)
                         } content: {
                             HStack(spacing: 6) {
@@ -587,7 +642,7 @@ struct AgentModelPickerPopoverView: View {
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(theme.warningAccent)
                                 } else if let wins = quota?.windows, !wins.isEmpty {
-                                    AgentQuotaDualRingView(windows: wins, size: 13)
+                                    AgentQuotaDualRingView(windows: wins, size: 13, interactiveTooltip: false)
                                 }
                             }
                         }
@@ -602,7 +657,9 @@ struct AgentModelPickerPopoverView: View {
     // MARK: Column 2: Model
 
     private var modelColumn: some View {
-        let quota = coordinator.quotaByProvider[coordinator.selectedProvider]
+        let quota = coordinator.quotaByProvider[browsingProvider]
+        let models = browsingModels
+        let activeModel = browsingModelID
         return VStack(spacing: 0) {
             HStack {
                 columnHeader(Strings.AgentChat.pickerModel)
@@ -617,11 +674,20 @@ struct AgentModelPickerPopoverView: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(coordinator.availableModels) { model in
-                        let selected = model.id == coordinator.selectedModel
+                    ForEach(models) { model in
+                        let selected = model.id == activeModel
                         let modelWindows = quota?.windows(forModel: model.id) ?? []
                         PickerOptionRow(isSelected: selected, theme: theme) {
-                            coordinator.selectTune(model: model.id, effort: coordinator.selectedEffort)
+                            let targetEffort = resolvedEffortForSelection(
+                                provider: browsingProvider,
+                                model: model,
+                                currentEffort: browsingEffort
+                            )
+                            if browsingProvider == coordinator.selectedProvider && coordinator.pendingSwitchTarget == nil {
+                                coordinator.selectTune(model: model.id, effort: targetEffort)
+                            } else {
+                                coordinator.selectProvider(browsingProvider, model: model.id, effort: targetEffort)
+                            }
                         } content: {
                             HStack(spacing: 6) {
                                 Text(model.name)
@@ -631,7 +697,7 @@ struct AgentModelPickerPopoverView: View {
                                     .truncationMode(.tail)
                                 Spacer(minLength: 4)
                                 if !modelWindows.isEmpty, !model.id.isEmpty {
-                                    AgentQuotaDualRingView(windows: modelWindows, size: 12)
+                                    AgentQuotaDualRingView(windows: modelWindows, size: 12, interactiveTooltip: false)
                                 }
                                 if selected {
                                     Image(systemName: "checkmark")
@@ -642,6 +708,7 @@ struct AgentModelPickerPopoverView: View {
                         }
                     }
                 }
+                .id(browsingProvider)
                 .padding(.horizontal, 6)
                 .padding(.bottom, 8)
             }
@@ -651,8 +718,10 @@ struct AgentModelPickerPopoverView: View {
     // MARK: Column 3: Reasoning Effort
 
     private var effortColumn: some View {
-        let supported = coordinator.availableEfforts
-        let allowsAuto = coordinator.selectedProvider != .antigravity || coordinator.selectedModel.isEmpty || supported.isEmpty
+        let activeModel = browsingModelID
+        let activeEffort = browsingEffort
+        let supported = browsingEfforts
+        let allowsAuto = browsingProvider != .antigravity || activeModel.isEmpty || supported.isEmpty
         let options: [String] = (allowsAuto ? [""] : []) + supported
 
         return VStack(spacing: 0) {
@@ -660,9 +729,13 @@ struct AgentModelPickerPopoverView: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(options, id: \.self) { level in
-                        let selected = level == coordinator.selectedEffort || (options.count == 1 && level.isEmpty)
+                        let selected = level == activeEffort || (options.count == 1 && level.isEmpty)
                         PickerOptionRow(isSelected: selected, theme: theme) {
-                            coordinator.selectTune(model: coordinator.selectedModel, effort: level)
+                            if browsingProvider == coordinator.selectedProvider && coordinator.pendingSwitchTarget == nil {
+                                coordinator.selectTune(model: activeModel, effort: level)
+                            } else {
+                                coordinator.selectProvider(browsingProvider, model: activeModel, effort: level)
+                            }
                         } content: {
                             HStack(spacing: 4) {
                                 Text(AgentEffortDisplay.label(for: level))
@@ -678,31 +751,44 @@ struct AgentModelPickerPopoverView: View {
                         }
                     }
                 }
+                .id("\(browsingProvider.rawValue)-\(activeModel)")
                 .padding(.horizontal, 6)
                 .padding(.bottom, 8)
             }
         }
     }
 
+    private func resolvedEffortForSelection(
+        provider: AgentProviderKind,
+        model: AgentModelOption,
+        currentEffort: String
+    ) -> String {
+        var resolved = model.efforts.contains(currentEffort) ? currentEffort : ""
+        if provider == .antigravity, !model.id.isEmpty, !model.efforts.isEmpty, resolved.isEmpty {
+            resolved = model.efforts.contains("high") ? "high" : (model.efforts.first ?? "")
+        }
+        return resolved
+    }
+
     // MARK: Footer: Live Quota & Auth
 
     private var quotaFooter: some View {
-        let quota = coordinator.quotaByProvider[coordinator.selectedProvider]
-        let windows = quota?.windows(forModel: coordinator.selectedModel) ?? []
+        let quota = coordinator.quotaByProvider[browsingProvider]
+        let windows = quota?.windows(forModel: browsingModelID) ?? []
 
         return HStack(spacing: 10) {
             if quota?.authNeeded == true {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.warningAccent)
-                Text("\(coordinator.selectedProvider.displayName) · \(Strings.AgentChat.pickerNotSignedIn)")
+                Text("\(browsingProvider.displayName) · \(Strings.AgentChat.pickerNotSignedIn)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(theme.secondaryText)
                 Spacer()
-                if coordinator.selectedProvider.loginCommand != nil {
+                if browsingProvider.loginCommand != nil {
                     Button(Strings.AgentChat.signInAction) {
                         onDismiss()
-                        coordinator.triggerLogin(for: coordinator.selectedProvider)
+                        coordinator.triggerLogin(for: browsingProvider)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
@@ -811,8 +897,10 @@ private struct PickerOptionRow<Content: View>: View {
                         : (isHovered ? theme.pillBackground : Color.clear),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onHover { isHovered = $0 }
     }
 }

@@ -460,7 +460,8 @@ enum AgentCLIDiscovery {
         cacheStore: AgentModelCacheStore = .shared
     ) -> [DiscoveredAgentCLI] {
         let path = ShellPathResolver.fallbackPATH()
-        let codexModels = loadCodexCachedModels()
+        let liveCodex = loadCodexCachedModels()
+        let codexModels = liveCodex.isEmpty ? cacheStore.loadModels(for: .codex) : liveCodex
         let cachedAgy = cacheStore.loadModels(for: .antigravity)
         var found: [DiscoveredAgentCLI] = []
         for kind in AgentProviderKind.allCases {
