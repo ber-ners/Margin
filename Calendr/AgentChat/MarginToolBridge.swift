@@ -77,6 +77,10 @@ final class MarginToolBridge {
         )
     }
 
+    var isServerRunning: Bool {
+        lock.withLock { server != nil }
+    }
+
     func stop() {
         lock.withLock {
             server?.stop()

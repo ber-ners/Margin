@@ -34,12 +34,15 @@ final class AgentChatCoordinator {
     private(set) var askBeforeAct: Bool = false
     private(set) var limitMode: AgentLimitMode = .wait
     private(set) var limitFallbacks: [String] = []
-    private(set) var activeLimitWaitDueAt: Date?
+    private(set) var activeLimitWaitDueAt: Date? {
+        didSet { syncIdleDriverTimer() }
+    }
 
     private(set) var phase: AgentTurnPhase = .idle {
         didSet {
             if phase != oldValue {
                 syncWatchdogForPhase()
+                syncIdleDriverTimer()
             }
         }
     }
@@ -55,6 +58,12 @@ final class AgentChatCoordinator {
     private(set) var isFetchingQuota = false
     /// When set (e.g. "Edit & Resend"), the composer adopts this draft text and clears the request.
     var composerDraftInjection: (id: UUID, text: String)?
+    /// Preserved across sidebar collapse/unmount cycles so toggling the AI panel never loses active chips.
+    var composerSelectedSkill: String?
+    var composerSelectedContexts: [AgentContextMentionKind] = []
+    private(set) var isPanelVisible = false
+
+    var hasActiveDriver: Bool { activeDriver != nil }
 
     var availableModels: [AgentModelOption] {
         models(for: selectedProvider)
@@ -102,7 +111,9 @@ final class AgentChatCoordinator {
     private var activeNativeSessionID: String?
 
     private var pendingLead: String = ""
-    private(set) var queuedMessages: [String] = []
+    private(set) var queuedMessages: [String] = [] {
+        didSet { syncIdleDriverTimer() }
+    }
     private var inFlightMessage: String = ""
     private var lastTimeAnchorSentAt: Date?
     private var thinkingStartedAt: Date?
@@ -130,6 +141,15 @@ final class AgentChatCoordinator {
     private let stuckThresholdSeconds: TimeInterval = 300
     private var hasBootstrapped = false
 
+    // Automatic idle teardown for background CLI subprocesses (e.g. `agy acp`, `claude`, `codex`)
+    // so unused sessions never keep 100+ MB resident for hours. Resumes transparently via `nativeSessionID`.
+    private let idleDriverTimeoutWhileOpen: TimeInterval
+    private let idleDriverTimeoutWhileCollapsed: TimeInterval
+    private let driverFactory: ((AgentDriverConfig) -> any AgentDriver)?
+    private var idleDriverTask: Task<Void, Never>?
+    private var driverIdleSince: Date?
+    private var isDispatchingToDriver = false
+
     init(
         toolBridge: MarginToolBridge,
         store: AgentTranscriptStore = AgentTranscriptStore(),
@@ -137,7 +157,10 @@ final class AgentChatCoordinator {
         preferencesStore: AgentPreferencesStore = .shared,
         modelCacheStore: AgentModelCacheStore = .shared,
         quotaService: AgentQuotaService = AgentQuotaService(),
-        limitOrchestrator: AgentLimitOrchestrator? = nil
+        limitOrchestrator: AgentLimitOrchestrator? = nil,
+        idleDriverTimeoutWhileOpen: TimeInterval = 600,
+        idleDriverTimeoutWhileCollapsed: TimeInterval = 180,
+        driverFactory: ((AgentDriverConfig) -> any AgentDriver)? = nil
     ) {
         self.toolBridge = toolBridge
         self.store = store
@@ -146,6 +169,9 @@ final class AgentChatCoordinator {
         self.modelCacheStore = modelCacheStore
         self.quotaService = quotaService
         self.limitOrchestrator = limitOrchestrator ?? AgentLimitOrchestrator()
+        self.idleDriverTimeoutWhileOpen = idleDriverTimeoutWhileOpen
+        self.idleDriverTimeoutWhileCollapsed = idleDriverTimeoutWhileCollapsed
+        self.driverFactory = driverFactory
         self.preferences = preferencesStore.load()
         self.askBeforeAct = preferences.askBeforeAct
         self.limitMode = preferences.limitMode
@@ -306,8 +332,18 @@ final class AgentChatCoordinator {
         preferences.savedTune(for: provider)
     }
 
+    func setPanelVisible(_ visible: Bool) {
+        guard isPanelVisible != visible else { return }
+        isPanelVisible = visible
+        syncIdleDriverTimer()
+    }
+
     func shutdownSync() {
         watchdogTask?.cancel()
+        watchdogTask = nil
+        idleDriverTask?.cancel()
+        idleDriverTask = nil
+        driverIdleSince = nil
         deltaFlushTask?.cancel()
         driverEventTask?.cancel()
         quotaFetchTask?.cancel()
@@ -515,6 +551,8 @@ final class AgentChatCoordinator {
             conversations.insert(meta, at: 0)
             activeConversationID = meta.id
             activeNativeSessionID = nil
+            composerSelectedSkill = nil
+            composerSelectedContexts = []
             items = []
             hasOlderMessages = false
             phase = .idle
@@ -534,6 +572,8 @@ final class AgentChatCoordinator {
             selectedModel = meta.model
             selectedEffort = meta.effort
             activeNativeSessionID = meta.nativeSessionID
+            composerSelectedSkill = nil
+            composerSelectedContexts = []
             let page = store.loadRecentItems(conversationID: meta.id, limit: 80)
             items = page.items
             hasOlderMessages = page.hasMoreOlder
@@ -590,6 +630,8 @@ final class AgentChatCoordinator {
                 items = []
                 hasOlderMessages = false
                 activeNativeSessionID = nil
+                composerSelectedSkill = nil
+                composerSelectedContexts = []
                 pendingLead = ""
                 queuedMessages.removeAll()
                 inFlightMessage = ""
@@ -948,18 +990,34 @@ final class AgentChatCoordinator {
 
     private func detachAndCloseDriverInBackground() {
         flushBufferedDelta()
+        idleDriverTask?.cancel()
+        idleDriverTask = nil
+        driverIdleSince = nil
         driverGeneration += 1
         driverEventTask?.cancel()
         driverEventTask = nil
         if let driver = activeDriver {
             activeDriver = nil
-            Task {
+            Task { [weak self] in
                 await driver.close()
+                await MainActor.run {
+                    guard let self, self.activeDriver == nil else { return }
+                    self.toolBridge.stop()
+                }
             }
+        } else {
+            toolBridge.stop()
         }
     }
 
     private func dispatchToDriver(_ text: String) async {
+        isDispatchingToDriver = true
+        syncIdleDriverTimer()
+        defer {
+            isDispatchingToDriver = false
+            syncIdleDriverTimer()
+        }
+
         if activeDriver == nil {
             let started = await bootDriver()
             guard started else { return }
@@ -1006,6 +1064,8 @@ final class AgentChatCoordinator {
         ) {
             executablePath = direct
             refreshInstalledCLIs()
+        } else if driverFactory != nil {
+            executablePath = ""
         } else {
             appendNote(Strings.AgentChat.cliNotInstalled(selectedProvider.displayName))
             phase = .error
@@ -1056,13 +1116,17 @@ final class AgentChatCoordinator {
         )
 
         let driver: any AgentDriver
-        switch selectedProvider {
-        case .claude:
-            driver = ClaudeDriver(config: config)
-        case .codex:
-            driver = CodexDriver(config: config)
-        case .antigravity:
-            driver = AcpDriver(config: config, tuneMode: .levelSuffix)
+        if let driverFactory {
+            driver = driverFactory(config)
+        } else {
+            switch selectedProvider {
+            case .claude:
+                driver = ClaudeDriver(config: config)
+            case .codex:
+                driver = CodexDriver(config: config)
+            case .antigravity:
+                driver = AcpDriver(config: config, tuneMode: .levelSuffix)
+            }
         }
 
         driverGeneration += 1
@@ -1093,6 +1157,7 @@ final class AgentChatCoordinator {
             if phase == .warming {
                 phase = .idle
             }
+            syncIdleDriverTimer()
             return true
         } catch {
             // If resuming an expired session failed at boot, retry once cleanly with a fresh session + recap.
@@ -1119,12 +1184,18 @@ final class AgentChatCoordinator {
 
     private func teardownDriver() async {
         flushBufferedDelta()
+        idleDriverTask?.cancel()
+        idleDriverTask = nil
+        driverIdleSince = nil
         driverGeneration += 1
         driverEventTask?.cancel()
         driverEventTask = nil
         if let driver = activeDriver {
             activeDriver = nil
             await driver.close()
+        }
+        if activeDriver == nil {
+            toolBridge.stop()
         }
     }
 
@@ -1337,7 +1408,11 @@ final class AgentChatCoordinator {
         case .exited(let errorText):
             flushBufferedDelta()
             finalizeActiveThinkingDuration()
+            idleDriverTask?.cancel()
+            idleDriverTask = nil
+            driverIdleSince = nil
             activeDriver = nil
+            toolBridge.stop()
             statusBanner = nil
             activeStepSummary = nil
             turnStartedAt = nil
@@ -1655,7 +1730,51 @@ final class AgentChatCoordinator {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.lastTickAt = Date()
+                self?.syncIdleDriverTimer()
             }
+        }
+    }
+
+    private var isDriverEligibleForIdleTeardown: Bool {
+        activeDriver != nil
+            && !isBusy
+            && !isDispatchingToDriver
+            && queuedMessages.isEmpty
+            && activeLimitWaitDueAt == nil
+            && pendingSwitchAfterTurn == nil
+            && !pendingRetuneAfterTurn
+    }
+
+    private func syncIdleDriverTimer() {
+        guard isDriverEligibleForIdleTeardown else {
+            idleDriverTask?.cancel()
+            idleDriverTask = nil
+            driverIdleSince = nil
+            return
+        }
+
+        let timeout = isPanelVisible ? idleDriverTimeoutWhileOpen : idleDriverTimeoutWhileCollapsed
+        guard timeout > 0 else {
+            idleDriverTask?.cancel()
+            idleDriverTask = nil
+            return
+        }
+
+        let now = Date()
+        let idleStart = driverIdleSince ?? now
+        driverIdleSince = idleStart
+        let remaining = max(0, timeout - now.timeIntervalSince(idleStart))
+        let generation = driverGeneration
+
+        idleDriverTask?.cancel()
+        idleDriverTask = Task { [weak self] in
+            if remaining > 0 {
+                let nanos = UInt64(remaining * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard generation == self.driverGeneration, self.isDriverEligibleForIdleTeardown else { return }
+            await self.teardownDriver()
         }
     }
 

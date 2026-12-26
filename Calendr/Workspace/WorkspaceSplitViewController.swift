@@ -19,6 +19,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     private let rightPane: WorkspaceRightPaneViewController
     private var agentChatItem: NSSplitViewItem?
     private var agentChatViewController: AgentChatPanelViewController?
+    private var agentChatToggleGeneration: UInt64 = 0
+    private var isAnimatingAgentChatCollapse = false
 
     /// Real onboarding targets exposed to the interactive guide.
     var onboardingTaskInputView: NSView? { sidebarViewController.onboardingTaskInputView }
@@ -52,7 +54,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             self.agentChatViewController = AgentChatPanelViewController(
                 coordinator: agentChatCoordinator,
                 workspaceAppearance: viewModel.workspaceAppearance,
-                workspaceGlassOpacity: viewModel.workspaceGlassOpacity
+                workspaceGlassOpacity: viewModel.workspaceGlassOpacity,
+                initiallyExpanded: false
             )
         }
         super.init(nibName: nil, bundle: nil)
@@ -155,12 +158,39 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         guard let agentChatItem else { return }
         let targetCollapsed = !visible
         guard agentChatItem.isCollapsed != targetCollapsed else { return }
-        NSAnimationContext.runAnimationGroup { context in
+        agentChatToggleGeneration &+= 1
+        let generation = agentChatToggleGeneration
+        if visible {
+            isAnimatingAgentChatCollapse = false
+            agentChatViewController?.setPanelExpanded(true)
+        } else {
+            isAnimatingAgentChatCollapse = true
+        }
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.2
             context.allowsImplicitAnimation = true
             agentChatItem.animator().isCollapsed = targetCollapsed
-        }
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.agentChatToggleGeneration == generation else { return }
+                self.isAnimatingAgentChatCollapse = false
+                if !visible, self.agentChatItem?.isCollapsed == true {
+                    self.agentChatViewController?.setPanelExpanded(false)
+                }
+            }
+        })
         calendarViewController.setAgentChatActive(visible, animated: true)
+    }
+
+    func setWorkspaceWindowVisible(_ visible: Bool) {
+        agentChatViewController?.setHostWindowVisible(visible)
+    }
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        guard let agentChatItem, !isAnimatingAgentChatCollapse else { return }
+        agentChatViewController?.setPanelExpanded(!agentChatItem.isCollapsed)
+        calendarViewController.setAgentChatActive(!agentChatItem.isCollapsed, animated: false)
     }
 
     private func setUpWindowBorder() {

@@ -147,6 +147,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
+        splitViewController.setWorkspaceWindowVisible(true)
         onVisibilityChanged?(true)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -234,6 +235,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         commandPopover?.close()
+        splitViewController.setWorkspaceWindowVisible(false)
         onWorkspaceStarterHidden?()
         onVisibilityChanged?(false)
     }

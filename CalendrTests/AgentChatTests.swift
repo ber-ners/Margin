@@ -1078,4 +1078,180 @@ final class AgentChatTests: XCTestCase {
 
         await client.close()
     }
+
+    // MARK: - Performance: Idle Driver Reaping & Panel Lifecycle
+
+    private actor FakeIdleAgentDriver: AgentDriver {
+        nonisolated let kind: AgentProviderKind
+        nonisolated let events: AsyncStream<AgentEvent>
+        private let continuation: AsyncStream<AgentEvent>.Continuation
+        private(set) var nativeSessionID: String?
+        private let onStart: @Sendable (String?) -> Void
+        private let onClose: @Sendable () -> Void
+        private let sessionIDToEmit: String
+
+        init(
+            config: AgentDriverConfig,
+            sessionIDToEmit: String,
+            onStart: @escaping @Sendable (String?) -> Void,
+            onClose: @escaping @Sendable () -> Void
+        ) {
+            self.kind = config.kind
+            self.nativeSessionID = config.resumeSessionID
+            self.sessionIDToEmit = sessionIDToEmit
+            self.onStart = onStart
+            self.onClose = onClose
+            var cont: AsyncStream<AgentEvent>.Continuation!
+            self.events = AsyncStream { cont = $0 }
+            self.continuation = cont
+        }
+
+        func start() async throws {
+            onStart(nativeSessionID)
+            if nativeSessionID == nil {
+                nativeSessionID = sessionIDToEmit
+                continuation.yield(.nativeSessionID(sessionIDToEmit))
+            }
+        }
+
+        func send(_ text: String) async throws {
+            continuation.yield(.turnPhase(phase: .running))
+            continuation.yield(.aiText("ok: \(text)", append: false, messageKey: 1))
+            continuation.yield(.turnPhase(phase: .done))
+        }
+
+        func answer(askID: String, reply: AskReply) async -> Bool { false }
+        func answerWithFreeText(_ text: String) async -> Bool { false }
+        func retune(model: String?, effort: String?) async -> Bool { true }
+        func interrupt() async {}
+        func close() async {
+            onClose()
+            continuation.finish()
+        }
+    }
+
+    @MainActor
+    func testIdleDriverReapsAfterTimeoutAndResumesViaNativeSessionID() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-idle-reap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+
+        final class Counters: @unchecked Sendable {
+            private let lock = NSLock()
+            var starts: [String?] = []
+            var closes = 0
+            func recordStart(_ resumeID: String?) { lock.withLock { starts.append(resumeID) } }
+            func recordClose() { lock.withLock { closes += 1 } }
+            func snapshot() -> ([String?], Int) { lock.withLock { (starts, closes) } }
+        }
+        let counters = Counters()
+
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            idleDriverTimeoutWhileOpen: 0.4,
+            idleDriverTimeoutWhileCollapsed: 0.08,
+            driverFactory: { config in
+                FakeIdleAgentDriver(
+                    config: config,
+                    sessionIDToEmit: "sess-idle-42",
+                    onStart: { counters.recordStart($0) },
+                    onClose: { counters.recordClose() }
+                )
+            }
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.setPanelVisible(false)
+        coordinator.sendMessage("first prompt")
+
+        // Wait for the first turn to complete and the collapsed idle timer (80ms) to reap the driver & bridge.
+        let deadline1 = Date().addingTimeInterval(3.0)
+        while Date() < deadline1 {
+            let (starts, closes) = counters.snapshot()
+            if starts.count == 1 && closes == 1 && !coordinator.hasActiveDriver && !bridge.isServerRunning {
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let snap1 = counters.snapshot()
+        XCTAssertEqual(snap1.0, [nil])
+        XCTAssertEqual(snap1.1, 1)
+        XCTAssertFalse(coordinator.hasActiveDriver)
+        XCTAssertFalse(bridge.isServerRunning)
+
+        // Sending a second prompt transparently boots a new driver resuming the saved native session ID.
+        coordinator.setPanelVisible(true)
+        coordinator.sendMessage("second prompt")
+
+        let deadline2 = Date().addingTimeInterval(3.0)
+        while Date() < deadline2 {
+            let (starts, _) = counters.snapshot()
+            if starts.count == 2 && coordinator.phase == .done {
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let snap2 = counters.snapshot()
+        XCTAssertEqual(snap2.0, [nil, "sess-idle-42"])
+    }
+
+    @MainActor
+    func testAgentChatPanelLazyMountsAndUnmountsHostingView() {
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-panel-lazy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm),
+            preferencesStore: AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm),
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let panelVC = AgentChatPanelViewController(
+            coordinator: coordinator,
+            initiallyExpanded: false
+        )
+        _ = panelVC.view
+        XCTAssertFalse(panelVC.isHostingViewMounted)
+        XCTAssertFalse(coordinator.isPanelVisible)
+
+        panelVC.setPanelExpanded(true)
+        XCTAssertTrue(panelVC.isHostingViewMounted)
+        XCTAssertTrue(coordinator.isPanelVisible)
+
+        panelVC.setPanelExpanded(false)
+        XCTAssertFalse(panelVC.isHostingViewMounted)
+        XCTAssertFalse(coordinator.isPanelVisible)
+
+        panelVC.setPanelExpanded(true)
+        XCTAssertTrue(panelVC.isHostingViewMounted)
+        panelVC.setHostWindowVisible(false)
+        XCTAssertFalse(panelVC.isHostingViewMounted)
+        XCTAssertFalse(coordinator.isPanelVisible)
+        panelVC.setHostWindowVisible(true)
+        XCTAssertTrue(panelVC.isHostingViewMounted)
+        XCTAssertTrue(coordinator.isPanelVisible)
+    }
 }

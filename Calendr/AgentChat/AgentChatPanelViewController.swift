@@ -18,17 +18,24 @@ final class AgentChatPanelViewController: NSViewController {
     private let workspaceGlassOpacity: Observable<Int>
     private let disposeBag = DisposeBag()
     private let divider = NSView()
+    private var hostingView: NSHostingView<AgentChatPanelView>?
+    private var isExpanded: Bool
+    private var isHostWindowVisible = true
     var onClose: (() -> Void)?
     var onRevealMarginEntry: ((MarginActionEntry) -> Void)?
+
+    var isHostingViewMounted: Bool { hostingView != nil }
 
     init(
         coordinator: AgentChatCoordinator,
         workspaceAppearance: Observable<WorkspaceAppearance> = .just(.liquidGlass),
-        workspaceGlassOpacity: Observable<Int> = .just(35)
+        workspaceGlassOpacity: Observable<Int> = .just(35),
+        initiallyExpanded: Bool = true
     ) {
         self.coordinator = coordinator
         self.workspaceAppearance = workspaceAppearance
         self.workspaceGlassOpacity = workspaceGlassOpacity
+        self.isExpanded = initiallyExpanded
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -38,19 +45,9 @@ final class AgentChatPanelViewController: NSViewController {
     }
 
     override func loadView() {
-        let rootView = AgentChatPanelView(
-            coordinator: coordinator,
-            theme: themeState,
-            onClose: { [weak self] in self?.onClose?() },
-            onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) }
-        )
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-
         let container = AppearanceObservingView()
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.clear.cgColor
-        container.addSubview(hosting)
 
         divider.wantsLayer = true
         divider.translatesAutoresizingMaskIntoConstraints = false
@@ -60,12 +57,7 @@ final class AgentChatPanelViewController: NSViewController {
             divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             divider.topAnchor.constraint(equalTo: container.topAnchor),
             divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-
-            hosting.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            divider.widthAnchor.constraint(equalToConstant: 1)
         ])
 
         container.onAppearanceChanged = { [weak self] in
@@ -73,6 +65,9 @@ final class AgentChatPanelViewController: NSViewController {
         }
 
         self.view = container
+        if isExpanded && isHostWindowVisible {
+            mountHostingViewIfNeeded()
+        }
     }
 
     override func viewDidLoad() {
@@ -100,9 +95,67 @@ final class AgentChatPanelViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        isHostWindowVisible = true
         syncTheme()
-        coordinator.bootstrapIfNeeded()
-        coordinator.refreshQuotaIfNeeded(force: false)
+        syncHostingAndVisibility()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        coordinator.setPanelVisible(false)
+    }
+
+    func setPanelExpanded(_ expanded: Bool) {
+        guard isExpanded != expanded else { return }
+        isExpanded = expanded
+        syncHostingAndVisibility()
+    }
+
+    func setHostWindowVisible(_ visible: Bool) {
+        guard isHostWindowVisible != visible else { return }
+        isHostWindowVisible = visible
+        syncHostingAndVisibility()
+    }
+
+    private func syncHostingAndVisibility() {
+        let shouldShow = isExpanded && isHostWindowVisible
+        coordinator.setPanelVisible(shouldShow)
+        if shouldShow {
+            if isViewLoaded {
+                mountHostingViewIfNeeded()
+                syncTheme()
+            }
+            coordinator.bootstrapIfNeeded()
+            coordinator.refreshQuotaIfNeeded(force: false)
+        } else {
+            unmountHostingView()
+        }
+    }
+
+    private func mountHostingViewIfNeeded() {
+        guard hostingView == nil, isViewLoaded else { return }
+        let rootView = AgentChatPanelView(
+            coordinator: coordinator,
+            theme: themeState,
+            onClose: { [weak self] in self?.onClose?() },
+            onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) }
+        )
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: view.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        hostingView = hosting
+    }
+
+    private func unmountHostingView() {
+        guard let hosting = hostingView else { return }
+        hosting.removeFromSuperview()
+        hostingView = nil
     }
 
     private func syncTheme() {

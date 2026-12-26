@@ -126,6 +126,14 @@ struct AgentChatComposerCard: View {
             guard loadedConversationID == coordinator.activeConversationID else { return }
             coordinator.saveDraftForActiveConversation(draft, attachments: newAtts)
         }
+        .onChange(of: selectedSkill) { _, newSkill in
+            guard loadedConversationID == coordinator.activeConversationID else { return }
+            coordinator.composerSelectedSkill = newSkill
+        }
+        .onChange(of: selectedContexts) { _, newContexts in
+            guard loadedConversationID == coordinator.activeConversationID else { return }
+            coordinator.composerSelectedContexts = newContexts
+        }
     }
 
     private var activeSlashItems: [AgentSlashCommandItem] {
@@ -481,6 +489,8 @@ struct AgentChatComposerCard: View {
         if pendingAttachments != savedAtts {
             pendingAttachments = savedAtts
         }
+        selectedSkill = coordinator.composerSelectedSkill
+        selectedContexts = coordinator.composerSelectedContexts
     }
 
     private func submitDraft() {
@@ -493,6 +503,8 @@ struct AgentChatComposerCard: View {
         pendingAttachments = []
         selectedSkill = nil
         selectedContexts = []
+        coordinator.composerSelectedSkill = nil
+        coordinator.composerSelectedContexts = []
         historyNavigator.reset()
         coordinator.sendMessage(text, attachments: atts, skillName: skill, contexts: contexts)
     }
