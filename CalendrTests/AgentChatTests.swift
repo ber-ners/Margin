@@ -455,6 +455,29 @@ final class AgentChatTests: XCTestCase {
         XCTAssertNotEqual(AgentEffortDisplay.label(for: "low"), "low")
     }
 
+    func testComposerHistoryNavigatorPreservesDraftAndBounds() {
+        var nav = ComposerHistoryNavigator()
+        let history = ["plan morning", "check inbox", "summarize week"]
+
+        // Stepping down while not browsing does nothing.
+        XCTAssertNil(nav.step(direction: 1, currentText: "half typed", history: history))
+        XCTAssertFalse(nav.isBrowsing)
+
+        // Step up through history from newest to oldest.
+        XCTAssertEqual(nav.step(direction: -1, currentText: "half typed", history: history), "summarize week")
+        XCTAssertTrue(nav.isBrowsing)
+        XCTAssertEqual(nav.step(direction: -1, currentText: "summarize week", history: history), "check inbox")
+        XCTAssertEqual(nav.step(direction: -1, currentText: "check inbox", history: history), "plan morning")
+        // Clamps at oldest entry.
+        XCTAssertEqual(nav.step(direction: -1, currentText: "plan morning", history: history), "plan morning")
+
+        // Step back down restores original unsent draft at the end.
+        XCTAssertEqual(nav.step(direction: 1, currentText: "plan morning", history: history), "check inbox")
+        XCTAssertEqual(nav.step(direction: 1, currentText: "check inbox", history: history), "summarize week")
+        XCTAssertEqual(nav.step(direction: 1, currentText: "summarize week", history: history), "half typed")
+        XCTAssertFalse(nav.isBrowsing)
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

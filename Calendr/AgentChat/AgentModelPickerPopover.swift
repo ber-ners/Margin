@@ -415,27 +415,20 @@ struct AgentModelTriggerPill: View {
                 Circle()
                     .fill(statusDotColor)
                     .frame(width: 6, height: 6)
+                    .fixedSize()
 
-                Text(coordinator.selectedProvider.displayName)
+                Text(primaryTriggerTitle)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(1)
-
-                if let modelTitle = compactModelLabel {
-                    Text("·")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.subtleText)
-                    Text(modelTitle)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(theme.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                    .truncationMode(.tail)
 
                 if let effortBadge = compactEffortLabel {
                     Text(effortBadge)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(theme.pillActiveBackground.opacity(0.75), in: Capsule())
@@ -443,11 +436,13 @@ struct AgentModelTriggerPill: View {
 
                 if !activeQuotaWindows.isEmpty {
                     AgentQuotaDualRingView(windows: activeQuotaWindows, size: 13)
+                        .fixedSize()
                 }
 
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(theme.subtleText)
+                    .fixedSize()
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
@@ -466,6 +461,7 @@ struct AgentModelTriggerPill: View {
         .buttonStyle(.plain)
         .disabled(!coordinator.hasInstalledCLIs)
         .onHover { isHovered = $0 }
+        .help(triggerTooltip)
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             AgentModelPickerPopoverView(
                 coordinator: coordinator,
@@ -484,12 +480,22 @@ struct AgentModelTriggerPill: View {
         return theme.healthyGreen
     }
 
-    private var compactModelLabel: String? {
-        if coordinator.selectedModel.isEmpty {
-            return coordinator.availableModels.count > 1 ? Strings.AgentChat.modelDefault : nil
+    private var primaryTriggerTitle: String {
+        if !coordinator.selectedModel.isEmpty,
+           let model = coordinator.availableModels.first(where: { $0.id == coordinator.selectedModel }) {
+            return model.name
         }
-        return coordinator.availableModels.first(where: { $0.id == coordinator.selectedModel })?.name
-            ?? coordinator.selectedModel
+        return coordinator.selectedProvider.displayName
+    }
+
+    private var triggerTooltip: String {
+        let provider = coordinator.selectedProvider.displayName
+        let model = coordinator.availableModels.first(where: { $0.id == coordinator.selectedModel })?.name
+            ?? Strings.AgentChat.modelDefault
+        if let effort = compactEffortLabel {
+            return "\(provider) · \(model) (\(effort))"
+        }
+        return "\(provider) · \(model)"
     }
 
     private var compactEffortLabel: String? {
