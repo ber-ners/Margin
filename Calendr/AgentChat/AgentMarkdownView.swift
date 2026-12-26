@@ -88,9 +88,9 @@ enum AgentMarkdownParser {
                 continue
             }
 
-            // 3. ATX Heading (#, ##, ###, ...)
+            // 3. ATX Heading (#, ##, ###, ####, ...)
             if let (level, text) = parseHeading(trimmed) {
-                blocks.append(.heading(id: takeID(), level: min(level, 3), text: text))
+                blocks.append(.heading(id: takeID(), level: min(level, 4), text: text))
                 i += 1
                 continue
             }
@@ -297,6 +297,391 @@ enum AgentMarkdownParser {
     }
 }
 
+// MARK: - Native Inline Markdown Renderer (CJK-Safe)
+
+enum AgentInlineMarkdown {
+    private struct InlineStyle {
+        var bold: Bool = false
+        var italic: Bool = false
+        var strikethrough: Bool = false
+    }
+
+    static func plainText(_ raw: String) -> String {
+        String(attributedString(raw, fontSize: 12, baseWeight: .regular, isDark: true).characters)
+    }
+
+    /// Parses inline Markdown (`**bold**`, `__bold__`, `*italic*`, `_italic_`, `***bold italic***`,
+    /// `` `code` ``, `~~strike~~`, `[label](url)`, bare `https://...`, and backslash escapes)
+    /// without CommonMark's CJK punctuation-flanking bug (e.g. `任务**「标题」**完成`).
+    static func attributedString(
+        _ raw: String,
+        fontSize: CGFloat,
+        baseWeight: Font.Weight = .regular,
+        isDark: Bool
+    ) -> AttributedString {
+        var result = AttributedString()
+        parseSpan(
+            raw,
+            style: InlineStyle(bold: baseWeight == .semibold || baseWeight == .bold),
+            fontSize: fontSize,
+            baseWeight: baseWeight,
+            isDark: isDark,
+            into: &result
+        )
+        return result
+    }
+
+    private static func parseSpan(
+        _ text: String,
+        style: InlineStyle,
+        fontSize: CGFloat,
+        baseWeight: Font.Weight,
+        isDark: Bool,
+        into out: inout AttributedString
+    ) {
+        let chars = Array(text)
+        let n = chars.count
+        var i = 0
+        var plainBuffer = ""
+
+        func flushPlain() {
+            guard !plainBuffer.isEmpty else { return }
+            out.append(styledChunk(plainBuffer, style: style, fontSize: fontSize, baseWeight: baseWeight))
+            plainBuffer.removeAll(keepingCapacity: true)
+        }
+
+        while i < n {
+            let ch = chars[i]
+
+            // 1. Backslash escape
+            if ch == "\\", i + 1 < n, isEscapable(chars[i + 1]) {
+                plainBuffer.append(chars[i + 1])
+                i += 2
+                continue
+            }
+
+            // 2. Inline code (`...` or ``...``)
+            if ch == "`" {
+                var tickCount = 0
+                while i + tickCount < n, chars[i + tickCount] == "`" { tickCount += 1 }
+                if let closeIdx = findClosingTicks(chars: chars, from: i + tickCount, count: tickCount) {
+                    flushPlain()
+                    var codeText = String(chars[(i + tickCount)..<closeIdx])
+                    if codeText.count >= 2, codeText.first == " ", codeText.last == " ", !codeText.trimmingCharacters(in: .whitespaces).isEmpty {
+                        codeText = String(codeText.dropFirst().dropLast())
+                    }
+                    out.append(styledCode(codeText, style: style, fontSize: fontSize, isDark: isDark))
+                    i = closeIdx + tickCount
+                    continue
+                }
+            }
+
+            // 3. Markdown link [label](url)
+            if ch == "[", let (label, urlStr, nextIndex) = parseMarkdownLink(chars: chars, from: i) {
+                flushPlain()
+                var linkAttr = AttributedString()
+                parseSpan(label, style: style, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &linkAttr)
+                if let url = URL(string: urlStr) {
+                    linkAttr.link = url
+                }
+                linkAttr.foregroundColor = Color.accentColor
+                out.append(linkAttr)
+                i = nextIndex
+                continue
+            }
+
+            // 4. Bare http(s):// URL
+            if ch == "h",
+               let (urlStr, nextIndex) = parseBareURL(chars: chars, from: i) {
+                flushPlain()
+                var linkAttr = styledChunk(urlStr, style: style, fontSize: fontSize, baseWeight: baseWeight)
+                if let url = URL(string: urlStr) {
+                    linkAttr.link = url
+                }
+                linkAttr.foregroundColor = Color.accentColor
+                out.append(linkAttr)
+                i = nextIndex
+                continue
+            }
+
+            // 5. Bold + Italic (***...***)
+            if ch == "*", i + 2 < n, chars[i + 1] == "*", chars[i + 2] == "*",
+               !isSpaceOrNewline(chars[safe: i + 3]),
+               let closeIdx = findClosingDelimiter(chars: chars, from: i + 3, delimiter: "***", allowNewlines: false) {
+                flushPlain()
+                let inner = String(chars[(i + 3)..<closeIdx])
+                var nextStyle = style
+                nextStyle.bold = true
+                nextStyle.italic = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 3
+                continue
+            }
+
+            // 6. Bold (**...**) — CJK-punctuation friendly (only requires non-whitespace inner edge)
+            if ch == "*", i + 1 < n, chars[i + 1] == "*",
+               !isSpaceOrNewline(chars[safe: i + 2]),
+               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "**", allowNewlines: false) {
+                flushPlain()
+                let inner = String(chars[(i + 2)..<closeIdx])
+                var nextStyle = style
+                nextStyle.bold = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 2
+                continue
+            }
+
+            // 7. Bold (__...__) when not intraword
+            if ch == "_", i + 1 < n, chars[i + 1] == "_",
+               !isASCIIWord(chars[safe: i - 1]),
+               !isSpaceOrNewline(chars[safe: i + 2]),
+               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "__", allowNewlines: false, requireWordBoundaryAfter: true) {
+                flushPlain()
+                let inner = String(chars[(i + 2)..<closeIdx])
+                var nextStyle = style
+                nextStyle.bold = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 2
+                continue
+            }
+
+            // 8. Strikethrough (~~...~~)
+            if ch == "~", i + 1 < n, chars[i + 1] == "~",
+               !isSpaceOrNewline(chars[safe: i + 2]),
+               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "~~", allowNewlines: false) {
+                flushPlain()
+                let inner = String(chars[(i + 2)..<closeIdx])
+                var nextStyle = style
+                nextStyle.strikethrough = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 2
+                continue
+            }
+
+            // 9. Italic (*...*)
+            if ch == "*", chars[safe: i + 1] != "*",
+               !isSpaceOrNewline(chars[safe: i + 1]),
+               let closeIdx = findClosingSingleStar(chars: chars, from: i + 1) {
+                flushPlain()
+                let inner = String(chars[(i + 1)..<closeIdx])
+                var nextStyle = style
+                nextStyle.italic = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 1
+                continue
+            }
+
+            // 10. Italic (_..._) only at ASCII word boundaries (preserves snake_case identifiers)
+            if ch == "_", chars[safe: i + 1] != "_",
+               !isASCIIWord(chars[safe: i - 1]),
+               !isSpaceOrNewline(chars[safe: i + 1]),
+               let closeIdx = findClosingDelimiter(chars: chars, from: i + 1, delimiter: "_", allowNewlines: false, requireWordBoundaryAfter: true) {
+                flushPlain()
+                let inner = String(chars[(i + 1)..<closeIdx])
+                var nextStyle = style
+                nextStyle.italic = true
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                i = closeIdx + 1
+                continue
+            }
+
+            plainBuffer.append(ch)
+            i += 1
+        }
+
+        flushPlain()
+    }
+
+    private static func styledChunk(
+        _ str: String,
+        style: InlineStyle,
+        fontSize: CGFloat,
+        baseWeight: Font.Weight
+    ) -> AttributedString {
+        var attr = AttributedString(str)
+        let weight: Font.Weight = style.bold ? .bold : baseWeight
+        var font = Font.system(size: fontSize, weight: weight)
+        if style.italic {
+            font = font.italic()
+        }
+        attr.font = font
+        if style.strikethrough {
+            attr.strikethroughStyle = .single
+        }
+        return attr
+    }
+
+    private static func styledCode(
+        _ str: String,
+        style: InlineStyle,
+        fontSize: CGFloat,
+        isDark: Bool
+    ) -> AttributedString {
+        var attr = AttributedString("\u{2009}\(str)\u{2009}")
+        var font = Font.system(size: max(10.5, fontSize - 1.0), weight: style.bold ? .semibold : .regular, design: .monospaced)
+        if style.italic {
+            font = font.italic()
+        }
+        attr.font = font
+        attr.backgroundColor = isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
+        if style.strikethrough {
+            attr.strikethroughStyle = .single
+        }
+        return attr
+    }
+
+    private static func isEscapable(_ ch: Character) -> Bool {
+        #"\\`*_{}[]()#+-.!~"#.contains(ch)
+    }
+
+    private static func isSpaceOrNewline(_ ch: Character?) -> Bool {
+        guard let ch else { return true }
+        return ch.isWhitespace || ch.isNewline
+    }
+
+    private static func isASCIIWord(_ ch: Character?) -> Bool {
+        guard let ch, let ascii = ch.asciiValue else { return false }
+        return (ascii >= 48 && ascii <= 57) || (ascii >= 65 && ascii <= 90) || (ascii >= 97 && ascii <= 122)
+    }
+
+    private static func findClosingTicks(chars: [Character], from start: Int, count: Int) -> Int? {
+        var j = start
+        while j < chars.count {
+            if chars[j] == "`" {
+                var run = 0
+                while j + run < chars.count, chars[j + run] == "`" { run += 1 }
+                if run == count { return j }
+                j += run
+                continue
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func findClosingDelimiter(
+        chars: [Character],
+        from start: Int,
+        delimiter: String,
+        allowNewlines: Bool,
+        requireWordBoundaryAfter: Bool = false
+    ) -> Int? {
+        let dChars = Array(delimiter)
+        let dLen = dChars.count
+        var j = start
+        while j + dLen <= chars.count {
+            let c = chars[j]
+            if !allowNewlines && c == "\n" { return nil }
+            if c == "\\", j + 1 < chars.count {
+                j += 2
+                continue
+            }
+            if c == "`" {
+                var ticks = 0
+                while j + ticks < chars.count, chars[j + ticks] == "`" { ticks += 1 }
+                if let endTick = findClosingTicks(chars: chars, from: j + ticks, count: ticks) {
+                    j = endTick + ticks
+                    continue
+                }
+            }
+            var matched = true
+            for k in 0..<dLen where chars[j + k] != dChars[k] {
+                matched = false
+                break
+            }
+            if matched, j > start, !isSpaceOrNewline(chars[j - 1]) {
+                if !requireWordBoundaryAfter || !isASCIIWord(chars[safe: j + dLen]) {
+                    return j
+                }
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func findClosingSingleStar(chars: [Character], from start: Int) -> Int? {
+        var j = start
+        while j < chars.count {
+            let c = chars[j]
+            if c == "\n" { return nil }
+            if c == "\\", j + 1 < chars.count {
+                j += 2
+                continue
+            }
+            if c == "`" {
+                var ticks = 0
+                while j + ticks < chars.count, chars[j + ticks] == "`" { ticks += 1 }
+                if let endTick = findClosingTicks(chars: chars, from: j + ticks, count: ticks) {
+                    j = endTick + ticks
+                    continue
+                }
+            }
+            if c == "*" {
+                // Skip ** spans inside italic so `*foo **bar** baz*` doesn't terminate early.
+                if chars[safe: j + 1] == "*" {
+                    j += 2
+                    continue
+                }
+                if j > start, !isSpaceOrNewline(chars[j - 1]) {
+                    return j
+                }
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func parseMarkdownLink(chars: [Character], from start: Int) -> (label: String, url: String, nextIndex: Int)? {
+        var j = start + 1
+        var bracketDepth = 1
+        while j < chars.count && bracketDepth > 0 {
+            if chars[j] == "\\", j + 1 < chars.count { j += 2; continue }
+            if chars[j] == "\n" { return nil }
+            if chars[j] == "[" { bracketDepth += 1 }
+            else if chars[j] == "]" { bracketDepth -= 1 }
+            j += 1
+        }
+        guard bracketDepth == 0 else { return nil }
+        let labelEnd = j - 1
+        guard j < chars.count, chars[j] == "(" else { return nil }
+        j += 1
+        let urlStart = j
+        var parenDepth = 1
+        while j < chars.count && parenDepth > 0 {
+            if chars[j] == "\n" || chars[j].isWhitespace { return nil }
+            if chars[j] == "(" { parenDepth += 1 }
+            else if chars[j] == ")" { parenDepth -= 1 }
+            j += 1
+        }
+        guard parenDepth == 0 else { return nil }
+        let urlEnd = j - 1
+        let label = String(chars[(start + 1)..<labelEnd])
+        let url = String(chars[urlStart..<urlEnd])
+        guard !label.isEmpty, !url.isEmpty else { return nil }
+        return (label, url, j)
+    }
+
+    private static func parseBareURL(chars: [Character], from start: Int) -> (url: String, nextIndex: Int)? {
+        let rest = String(chars[start..<min(chars.count, start + 8)])
+        guard rest.hasPrefix("https://") || rest.hasPrefix("http://") else { return nil }
+        if isASCIIWord(chars[safe: start - 1]) { return nil }
+        var j = start
+        while j < chars.count {
+            let c = chars[j]
+            if c.isWhitespace || c.isNewline || "<>\"'（）「」『』【】，。、；：".contains(c) {
+                break
+            }
+            j += 1
+        }
+        var end = j
+        while end > start, ".,;:!?)".contains(chars[end - 1]) {
+            end -= 1
+        }
+        guard end - start > 8 else { return nil }
+        return (String(chars[start..<end]), end)
+    }
+}
+
 // MARK: - SwiftUI Block Renderer
 
 struct AgentMarkdownView: View {
@@ -317,14 +702,18 @@ struct AgentMarkdownView: View {
     private func renderBlock(_ block: AgentMarkdownBlock) -> some View {
         switch block {
         case .heading(_, let level, let content):
-            inlineMarkdownText(content)
-                .font(.system(size: level == 1 ? 14.5 : (level == 2 ? 13.5 : 12.8), weight: .semibold))
-                .foregroundStyle(theme.primaryText)
-                .padding(.top, level == 1 ? 4 : 2)
+            let size: CGFloat = switch level {
+            case 1: 15.0
+            case 2: 14.0
+            case 3: 13.0
+            default: 12.5
+            }
+            inlineMarkdownText(content, fontSize: size, baseWeight: level == 1 ? .bold : .semibold)
+                .foregroundStyle(level >= 4 ? theme.primaryText.opacity(0.92) : theme.primaryText)
+                .padding(.top, level <= 2 ? 5 : (level == 3 ? 3.5 : 2))
 
         case .paragraph(_, let content):
-            inlineMarkdownText(content)
-                .font(.system(size: 12.5))
+            inlineMarkdownText(content, fontSize: 12.5, baseWeight: .regular)
                 .foregroundStyle(theme.primaryText)
                 .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -336,17 +725,16 @@ struct AgentMarkdownView: View {
             MarkdownTableView(headers: headers, rows: rows, theme: theme)
 
         case .list(_, let items):
-            VStack(alignment: .leading, spacing: 3.5) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.marker)
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(theme.secondaryText)
                             .frame(minWidth: item.marker == "•" ? 8 : 16, alignment: .trailing)
-                        inlineMarkdownText(item.text)
-                            .font(.system(size: 12.5))
+                        inlineMarkdownText(item.text, fontSize: 12.5, baseWeight: .regular)
                             .foregroundStyle(theme.primaryText)
-                            .lineSpacing(2)
+                            .lineSpacing(2.2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.indentLevel) * 14)
@@ -364,43 +752,9 @@ struct AgentMarkdownView: View {
         }
     }
 
-    @ViewBuilder
-    private func inlineMarkdownText(_ raw: String) -> some View {
-        let prepared = Self.linkifyLocalPathsAndURLs(raw)
-        if let attributed = try? AttributedString(
-            markdown: prepared,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            Text(attributed)
-                .tint(Color.accentColor)
-        } else {
-            Text(raw)
-        }
-    }
-
-    /// Ensures bare URLs remain clickable via AttributedString markdown links.
-    private static func linkifyLocalPathsAndURLs(_ raw: String) -> String {
-        // Avoid modifying strings that already contain explicit markdown links or inline code ticks.
-        guard !raw.contains("]("), !raw.contains("`") else { return raw }
-        guard let regex = try? NSRegularExpression(
-            pattern: #"https?://[^\s<>"'\u3000-\u303F\uFF00-\uFFEF]+"#
-        ) else { return raw }
-        let ns = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return raw }
-        var result = raw
-        for match in matches.reversed() {
-            guard let range = Range(match.range, in: result) else { continue }
-            var url = String(result[range])
-            var trailing = ""
-            while let last = url.last, ".,;:!?)".contains(last) {
-                trailing.insert(last, at: trailing.startIndex)
-                url.removeLast()
-            }
-            guard url.count > 8 else { continue }
-            result.replaceSubrange(range, with: "[\(url)](\(url))\(trailing)")
-        }
-        return result
+    private func inlineMarkdownText(_ raw: String, fontSize: CGFloat, baseWeight: Font.Weight) -> some View {
+        Text(AgentInlineMarkdown.attributedString(raw, fontSize: fontSize, baseWeight: baseWeight, isDark: theme.isDark))
+            .tint(Color.accentColor)
     }
 }
 
@@ -484,11 +838,12 @@ private struct MarkdownBlockquoteView: View {
                 .fill(Color.accentColor.opacity(0.65))
                 .frame(width: 3)
 
-            Text(text)
-                .font(.system(size: 12))
+            Text(AgentInlineMarkdown.attributedString(text, fontSize: 12, baseWeight: .regular, isDark: theme.isDark))
                 .foregroundStyle(theme.secondaryText)
+                .tint(Color.accentColor)
                 .lineSpacing(2)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if isHovered || copied {
@@ -519,40 +874,68 @@ private struct MarkdownTableView: View {
     let rows: [[String]]
     let theme: AgentChatThemeState
 
+    private func computedColumnWidths(colCount: Int) -> [CGFloat] {
+        (0..<colCount).map { col in
+            var maxUnits: CGFloat = 0
+            if col < headers.count {
+                maxUnits = max(maxUnits, visualUnits(AgentInlineMarkdown.plainText(headers[col])))
+            }
+            for row in rows where col < row.count {
+                maxUnits = max(maxUnits, visualUnits(AgentInlineMarkdown.plainText(row[col])))
+            }
+            // Roughly 7.4pt per half-width unit + 18pt padding, bounded so cells wrap neatly without ellipsis.
+            let estimated = maxUnits * 7.4 + 20
+            return min(210, max(74, estimated))
+        }
+    }
+
+    private func visualUnits(_ text: String) -> CGFloat {
+        var units: CGFloat = 0
+        for scalar in text.unicodeScalars {
+            units += scalar.isASCII ? 1.0 : 1.85
+        }
+        return units
+    }
+
     var body: some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
+        let widths = computedColumnWidths(colCount: colCount)
+
         ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 // Header row
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<colCount, id: \.self) { col in
                         let title = col < headers.count ? headers[col] : ""
-                        Text(title)
-                            .font(.system(size: 11, weight: .semibold))
+                        Text(AgentInlineMarkdown.attributedString(title, fontSize: 11.2, baseWeight: .semibold, isDark: theme.isDark))
                             .foregroundStyle(theme.primaryText)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .frame(minWidth: 72, maxWidth: 160, alignment: .leading)
+                            .tint(Color.accentColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6.5)
+                            .frame(width: widths[col], alignment: .topLeading)
                     }
                 }
-                .background(theme.isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.045))
+                .background(theme.isDark ? Color.white.opacity(0.065) : Color.black.opacity(0.045))
 
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
                 // Body rows
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
-                    HStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
                         ForEach(0..<colCount, id: \.self) { col in
                             let val = col < row.count ? row[col] : ""
-                            Text(val)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(theme.secondaryText)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(minWidth: 72, maxWidth: 160, alignment: .leading)
+                            Text(AgentInlineMarkdown.attributedString(val, fontSize: 11.5, baseWeight: .regular, isDark: theme.isDark))
+                                .foregroundStyle(theme.primaryText.opacity(0.88))
+                                .tint(Color.accentColor)
+                                .lineSpacing(1.8)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .frame(width: widths[col], alignment: .topLeading)
                         }
                     }
-                    .background(rowIdx % 2 == 1 ? theme.surfaceCard.opacity(0.6) : Color.clear)
+                    .background(rowIdx % 2 == 1 ? theme.surfaceCard.opacity(0.55) : Color.clear)
                     if rowIdx < rows.count - 1 {
                         Rectangle().fill(theme.hairline.opacity(0.6)).frame(height: 1)
                     }
@@ -563,6 +946,7 @@ private struct MarkdownTableView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(theme.hairline, lineWidth: 1)
             )
+            .padding(.bottom, 6)
         }
     }
 }

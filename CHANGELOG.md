@@ -25,6 +25,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Fix AI Assistant Markdown formatting and narrow-sidebar layout: render inline formatting inside GFM table cells and blockquotes without ellipsis clipping, replace `AttributedString(markdown:)` with a CJK-safe native inline Markdown renderer (fixing bold text adjacent to Chinese punctuation like `**「…」**`), and compact the composer permission toggle so the model pill and send button never clip at 340pt width.
 - Fix `SandboxDataMigrator` skipping legacy sandbox database and preference migration when a stale empty `margin.sqlite` seed file already existed in `~/Library/Application Support/Margin`, and automatically recover affected `0.7.0` installations after backing up the empty file.
 - Fix a delayed-presentation ARC deallocation regression in `Popover` (`schedulePresent`) that prevented clicking the menu bar calendar icon from expanding its popover.
 - Anchor the menu bar focus countdown capsule adjacent to the main Margin menu bar item so it never hides off to the edge or behind the notch.

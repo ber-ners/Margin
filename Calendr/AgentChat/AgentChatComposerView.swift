@@ -241,25 +241,27 @@ struct AgentChatComposerCard: View {
     }
 
     private var bottomToolbar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Button(action: openFilePicker) {
                 Image(systemName: "plus")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.secondaryText)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                     .background(theme.pillBackground, in: Circle())
                     .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .help(Strings.AgentChat.attachFiles)
 
             Button {
                 showContextPopover.toggle()
             } label: {
                 Text("@")
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(selectedContexts.isEmpty ? theme.secondaryText : Color.accentColor)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                     .background(
                         selectedContexts.isEmpty ? theme.pillBackground : Color.accentColor.opacity(0.14),
                         in: Circle()
@@ -270,8 +272,10 @@ struct AgentChatComposerCard: View {
                             lineWidth: 1
                         )
                     )
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .help(Strings.AgentChat.contextTriggerHelp)
             .popover(isPresented: $showContextPopover, arrowEdge: .top) {
                 ContextMentionMenuView(items: AgentContextMentionKind.allCases, selectedIndex: -1, theme: theme) { ctx in
@@ -282,6 +286,7 @@ struct AgentChatComposerCard: View {
             }
 
             AgentModelTriggerPill(coordinator: coordinator, theme: theme)
+                .layoutPriority(1)
 
             PermissionModePill(
                 askBeforeAct: coordinator.askBeforeAct,
@@ -289,10 +294,13 @@ struct AgentChatComposerCard: View {
             ) {
                 coordinator.setAskBeforeAct(!coordinator.askBeforeAct)
             }
+            .fixedSize()
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             primaryActionButton
+                .fixedSize()
+                .layoutPriority(2)
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 7)
@@ -710,35 +718,28 @@ private struct PermissionModePill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: askBeforeAct ? "checkmark.shield" : "bolt.shield")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(askBeforeAct ? theme.warningAccent : theme.secondaryText)
-                Text(askBeforeAct ? Strings.AgentChat.permissionAsk : Strings.AgentChat.permissionAuto)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(askBeforeAct ? theme.primaryText : theme.secondaryText)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                askBeforeAct
-                    ? theme.warningFill
-                    : (isHovered ? theme.pillHoverBackground : theme.pillBackground),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        askBeforeAct ? theme.warningBorder : theme.hairline,
-                        lineWidth: 1
-                    )
-            )
+            Image(systemName: askBeforeAct ? "checkmark.shield.fill" : "bolt.shield")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(askBeforeAct ? theme.warningAccent : theme.secondaryText)
+                .frame(width: 24, height: 22)
+                .background(
+                    askBeforeAct
+                        ? theme.warningFill
+                        : (isHovered ? theme.pillHoverBackground : theme.pillBackground),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            askBeforeAct ? theme.warningBorder : theme.hairline,
+                            lineWidth: 1
+                        )
+                )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
         .onHover { isHovered = $0 }
-        .help(askBeforeAct ? Strings.AgentChat.permissionAskHelp : Strings.AgentChat.permissionAutoHelp)
+        .help("\(askBeforeAct ? Strings.AgentChat.permissionAsk : Strings.AgentChat.permissionAuto) — \(askBeforeAct ? Strings.AgentChat.permissionAskHelp : Strings.AgentChat.permissionAutoHelp)")
     }
 }
 

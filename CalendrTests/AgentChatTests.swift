@@ -640,6 +640,37 @@ final class AgentChatTests: XCTestCase {
         } else { XCTFail("Expected codeBlock") }
     }
 
+    func testInlineMarkdownHandlesCJKPunctuationFlankingCodeNestingTablesAndSnakeCase() {
+        // Exact failing case from real assistant output: CJK punctuation inside **...** flanked by CJK text.
+        let cjkInput = "对应的任务**「心功能」**和**「我们需要一个超级思维导图」**目前仍处于未完成状态；"
+        let cjkAttr = AgentInlineMarkdown.attributedString(cjkInput, fontSize: 12.5, isDark: true)
+        let cjkPlain = String(cjkAttr.characters)
+        XCTAssertEqual(cjkPlain, "对应的任务「心功能」和「我们需要一个超级思维导图」目前仍处于未完成状态；")
+        XCTAssertFalse(cjkPlain.contains("**"))
+
+        // Table cell bold + CJK parenthetical suffix.
+        let cellInput = "**5 小时 45 分钟**（44.2%）"
+        XCTAssertEqual(AgentInlineMarkdown.plainText(cellInput), "5 小时 45 分钟（44.2%）")
+
+        // Italic wrapping inline code blocks.
+        let nestedInput = "*`04:10 - 04:35`、`04:50 - 05:15` 未分类番茄专注（共 50m）*"
+        let nestedPlain = AgentInlineMarkdown.plainText(nestedInput)
+        XCTAssertFalse(nestedPlain.contains("*"))
+        XCTAssertFalse(nestedPlain.contains("`"))
+        XCTAssertTrue(nestedPlain.contains("04:10 - 04:35"))
+
+        // Preserve snake_case identifiers and unmatched multiplication asterisks.
+        let identInput = "运行 `sandbox_data_migrator` 和 margin_test_case，共 2 * 3 项"
+        let identPlain = AgentInlineMarkdown.plainText(identInput)
+        XCTAssertTrue(identPlain.contains("margin_test_case"))
+        XCTAssertTrue(identPlain.contains("2 * 3"))
+
+        // Clickable bare URL + explicit markdown link.
+        let urlAttr = AgentInlineMarkdown.attributedString("见 https://example.com/a，以及 [文档](https://margin.app)", fontSize: 12.5, isDark: false)
+        let links = urlAttr.runs.compactMap(\.link).map(\.absoluteString)
+        XCTAssertEqual(links, ["https://example.com/a", "https://margin.app"])
+    }
+
     func testQuickReplyExtractorHandlesConfirmationsAndBoldChoices() {
         let confirmReply = "我已经生成了今天下午 14:30-16:30 深度工作块预览，确认应用吗？"
         let confirmChips = AgentQuickReplyExtractor.extract(from: confirmReply)

@@ -450,8 +450,8 @@ struct AgentModelTriggerPill: View {
                     .foregroundStyle(theme.subtleText)
                     .fixedSize()
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 4.5)
             .background(
                 (isPresented || isHovered) ? theme.pillHoverBackground : theme.pillBackground,
                 in: Capsule()
