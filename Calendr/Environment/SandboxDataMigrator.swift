@@ -5,10 +5,12 @@
 //  One-time non-destructive migration from the legacy App Sandbox container
 //  (~/Library/Containers/<bundleID>/Data/Library/...) to the unsandboxed
 //  Application Support directory and UserDefaults when Margin runs unsandboxed.
-//  Originals in the container are always kept intact as a backup.
+//  Safely recovers when a stale empty seed database already exists at the
+//  destination (backing it up first) and always keeps container originals intact.
 //
 
 import Foundation
+import SQLite3
 
 enum SandboxDataMigrator {
 
@@ -21,10 +23,24 @@ enum SandboxDataMigrator {
     }
 
     static let markerFileName = ".sandbox-migrated"
+    static let markerVersion = "v2"
+
+    private static let sqliteFileNames = ["margin.sqlite", "margin.sqlite-wal", "margin.sqlite-shm"]
+    private static let userContentTables = [
+        "tasks",
+        "blocks",
+        "events",
+        "focus_sessions",
+        "note_files",
+        "captures",
+        "imported_captures",
+        "agent_operations"
+    ]
+    private static let defaultSeedCollectionLimit = 4
 
     /// Runs once on normal unsandboxed launch before preferences or the SQLite
     /// store are opened. Safe to call repeatedly: becomes a no-op once migrated
-    /// or when the destination already holds user data.
+    /// or when the destination already holds active user data.
     @discardableResult
     static func migrateCurrentAppIfNeeded(
         fileManager: FileManager = .default,
@@ -67,8 +83,16 @@ enum SandboxDataMigrator {
         fileManager: FileManager = .default
     ) -> MigrationResult {
         let markerURL = destDir.appendingPathComponent(markerFileName)
+        let hasLegacyV1Marker: Bool
         if fileManager.fileExists(atPath: markerURL.path) {
-            return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "already-migrated")
+            let markerText = (try? String(contentsOf: markerURL, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if markerText.hasPrefix(markerVersion) {
+                return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "already-migrated")
+            }
+            hasLegacyV1Marker = true
+        } else {
+            hasLegacyV1Marker = false
         }
 
         let sourcePath = sourceDir.standardizedFileURL.path
@@ -79,10 +103,36 @@ enum SandboxDataMigrator {
 
         let existingDB = destDir.appendingPathComponent("margin.sqlite")
         let existingInbox = destDir.appendingPathComponent("inbox.json")
-        if fileManager.fileExists(atPath: existingDB.path) || fileManager.fileExists(atPath: existingInbox.path) {
-            // Destination already has active user data; never overwrite it.
+        let sourceDB = sourceDir.appendingPathComponent("margin.sqlite")
+
+        let destHasDB = fileManager.fileExists(atPath: existingDB.path)
+        let destHasNonEmptyInbox = hasNonEmptyInboxJSON(at: existingInbox, fileManager: fileManager)
+        var shouldReplaceEmptyDestDB = false
+
+        if destHasNonEmptyInbox {
             try? writeMarker(at: markerURL, fileManager: fileManager)
             return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "destination-has-data")
+        }
+
+        if destHasDB {
+            let destEmpty = isConfirmedEmptyMarginDatabase(at: existingDB, fileManager: fileManager)
+            let sourceHasData = fileManager.fileExists(atPath: sourceDB.path)
+                && hasConfirmedMarginUserContent(at: sourceDB, fileManager: fileManager)
+
+            if destEmpty && sourceHasData {
+                shouldReplaceEmptyDestDB = true
+            } else {
+                // Destination already has active (or unrecognized) user data; never overwrite it.
+                try? writeMarker(at: markerURL, fileManager: fileManager)
+                return MigrationResult(
+                    copiedFiles: [],
+                    importedPreferenceKeys: 0,
+                    skippedReason: hasLegacyV1Marker ? "already-migrated" : "destination-has-data"
+                )
+            }
+        } else if hasLegacyV1Marker {
+            try? writeMarker(at: markerURL, fileManager: fileManager)
+            return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "already-migrated")
         }
 
         var copiedFiles: [String] = []
@@ -100,6 +150,13 @@ enum SandboxDataMigrator {
 
             if hasPayload {
                 try? fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+                if shouldReplaceEmptyDestDB {
+                    guard backupExistingSQLiteFiles(in: destDir, fileManager: fileManager) else {
+                        return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "backup-failed")
+                    }
+                }
+
                 for item in entries {
                     let name = item.lastPathComponent
                     if name == markerFileName { continue }
@@ -149,9 +206,167 @@ enum SandboxDataMigrator {
         )
     }
 
+    // MARK: - SQLite Content Inspection (Fail-Safe & Read-Only)
+
+    private struct DatabaseSummary {
+        let recognizedMarginSchema: Bool
+        let userContentRows: Int
+        let collectionRows: Int
+    }
+
+    /// Returns true ONLY when the file is a valid Margin SQLite database whose
+    /// user-content tables are all empty and collections contain at most the 4 default seed lists.
+    /// Any unreadable or unrecognized file returns `false` (fail-safe: never overwrite).
+    static func isConfirmedEmptyMarginDatabase(at dbURL: URL, fileManager: FileManager = .default) -> Bool {
+        guard let summary = inspectMarginDatabase(at: dbURL, fileManager: fileManager),
+              summary.recognizedMarginSchema else {
+            return false
+        }
+        return summary.userContentRows == 0 && summary.collectionRows <= defaultSeedCollectionLimit
+    }
+
+    /// Returns true when the legacy sandbox database contains real Margin user data
+    /// (any task, block, event, focus session, note file, capture, agent operation, or custom list).
+    static func hasConfirmedMarginUserContent(at dbURL: URL, fileManager: FileManager = .default) -> Bool {
+        guard let summary = inspectMarginDatabase(at: dbURL, fileManager: fileManager),
+              summary.recognizedMarginSchema else {
+            return false
+        }
+        return summary.userContentRows > 0 || summary.collectionRows > defaultSeedCollectionLimit
+    }
+
+    private static func inspectMarginDatabase(at dbURL: URL, fileManager: FileManager) -> DatabaseSummary? {
+        guard fileManager.fileExists(atPath: dbURL.path) else { return nil }
+
+        // If a non-empty WAL exists without a companion -shm file, inspect a temporary copy
+        // so SQLite replays WAL frames accurately without ever touching the source directory.
+        let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
+        let shmURL = URL(fileURLWithPath: dbURL.path + "-shm")
+        let walSize = (try? fileManager.attributesOfItem(atPath: walURL.path)[.size] as? NSNumber)?.intValue ?? 0
+        let needsTempCopy = walSize > 0 && !fileManager.fileExists(atPath: shmURL.path)
+
+        var tempDir: URL?
+        let inspectURL: URL
+        if needsTempCopy {
+            let dir = fileManager.temporaryDirectory
+                .appendingPathComponent("margin-mig-probe-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+                let copyDB = dir.appendingPathComponent("margin.sqlite")
+                try fileManager.copyItem(at: dbURL, to: copyDB)
+                if fileManager.fileExists(atPath: walURL.path) {
+                    try fileManager.copyItem(at: walURL, to: URL(fileURLWithPath: copyDB.path + "-wal"))
+                }
+                tempDir = dir
+                inspectURL = copyDB
+            } catch {
+                try? fileManager.removeItem(at: dir)
+                return nil
+            }
+        } else {
+            inspectURL = dbURL
+        }
+        defer {
+            if let tempDir { try? fileManager.removeItem(at: tempDir) }
+        }
+
+        var db: OpaquePointer?
+        let flags = needsTempCopy ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY
+        guard sqlite3_open_v2(inspectURL.path, &db, flags, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+
+        let existingTables = fetchTableNames(db: db)
+        let recognized = existingTables.contains("tasks")
+            || existingTables.contains("blocks")
+            || existingTables.contains("focus_sessions")
+            || existingTables.contains("collections")
+        guard recognized else {
+            return DatabaseSummary(recognizedMarginSchema: false, userContentRows: 0, collectionRows: 0)
+        }
+
+        var totalUserRows = 0
+        for table in userContentTables where existingTables.contains(table) {
+            guard let count = countRows(in: table, db: db) else { return nil }
+            totalUserRows += count
+        }
+        let collectionCount: Int
+        if existingTables.contains("collections") {
+            guard let count = countRows(in: "collections", db: db) else { return nil }
+            collectionCount = count
+        } else {
+            collectionCount = 0
+        }
+
+        return DatabaseSummary(
+            recognizedMarginSchema: true,
+            userContentRows: totalUserRows,
+            collectionRows: collectionCount
+        )
+    }
+
+    private static func fetchTableNames(db: OpaquePointer) -> Set<String> {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type='table'", -1, &stmt, nil) == SQLITE_OK else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+        var names = Set<String>()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let cStr = sqlite3_column_text(stmt, 0) {
+                names.insert(String(cString: cStr))
+            }
+        }
+        return names
+    }
+
+    private static func countRows(in table: String, db: OpaquePointer) -> Int? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM \"\(table)\"", -1, &stmt, nil) == SQLITE_OK else {
+            return nil
+        }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    private static func hasNonEmptyInboxJSON(at url: URL, fileManager: FileManager) -> Bool {
+        guard fileManager.fileExists(atPath: url.path) else { return false }
+        guard let data = try? Data(contentsOf: url) else { return true }
+        if let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            return !arr.isEmpty
+        }
+        return !data.isEmpty
+    }
+
+    private static func backupExistingSQLiteFiles(in destDir: URL, fileManager: FileManager) -> Bool {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let backupDir = destDir.appendingPathComponent(
+            "pre-sandbox-migration-backup-\(formatter.string(from: Date()))",
+            isDirectory: true
+        )
+        do {
+            try fileManager.createDirectory(at: backupDir, withIntermediateDirectories: true)
+            for name in sqliteFileNames {
+                let src = destDir.appendingPathComponent(name)
+                guard fileManager.fileExists(atPath: src.path) else { continue }
+                let dst = backupDir.appendingPathComponent(name)
+                try fileManager.moveItem(at: src, to: dst)
+            }
+            return true
+        } catch {
+            NSLog("Margin sandbox migration failed to back up empty destination DB: %@", error.localizedDescription)
+            return false
+        }
+    }
+
     private static func writeMarker(at url: URL, fileManager: FileManager) throws {
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: Date())
-        try Data("\(stamp)\n".utf8).write(to: url, options: .atomic)
+        try Data("\(markerVersion) \(stamp)\n".utf8).write(to: url, options: .atomic)
     }
 }

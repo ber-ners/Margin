@@ -91,6 +91,105 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(content, "new-db")
     }
 
+    func testSandboxMigrationRecoversLegacyDataOverEmptySeedDatabaseAndV1Marker() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-mig-recover-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let sourceDir = tempRoot.appendingPathComponent("old-container", isDirectory: true)
+        let destDir = tempRoot.appendingPathComponent("new-app-support", isDirectory: true)
+        let prefsURL = tempRoot.appendingPathComponent("old.plist")
+        try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        // Create a real empty Margin seed database at destination (4 default collections, 0 user rows)
+        // plus a v1 .sandbox-migrated marker simulating a user who previously launched 0.7.0.
+        let destDB = destDir.appendingPathComponent("margin.sqlite")
+        _ = try LocalDatabase(url: destDB)
+        try Data("2026-12-26T08:56:00Z\n".utf8).write(to: destDir.appendingPathComponent(SandboxDataMigrator.markerFileName))
+
+        // Create a real legacy sandbox database containing actual user tasks and an agent token.
+        let sourceDB = sourceDir.appendingPathComponent("margin.sqlite")
+        let legacyDB = try LocalDatabase(url: sourceDB)
+        _ = try legacyDB.execute("INSERT INTO collections (id, payload) VALUES ('c1', '{\"id\":\"c1\",\"title\":\"Work\"}')")
+        _ = try legacyDB.execute("INSERT INTO tasks (id, payload) VALUES ('t1', '{\"id\":\"t1\",\"collectionId\":\"c1\",\"title\":\"Important\"}')")
+        try Data("legacy-token".utf8).write(to: sourceDir.appendingPathComponent(".agent-token"))
+
+        let legacyPlist: NSDictionary = ["edge_dock_enabled": true, "workspace_glass_opacity": 42]
+        legacyPlist.write(to: prefsURL, atomically: true)
+
+        let suiteName = "margin.test.mig.recover.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertTrue(SandboxDataMigrator.isConfirmedEmptyMarginDatabase(at: destDB, fileManager: fm))
+        XCTAssertTrue(SandboxDataMigrator.hasConfirmedMarginUserContent(at: sourceDB, fileManager: fm))
+
+        let recovered = SandboxDataMigrator.migrateIfNeeded(
+            fromDataDirectory: sourceDir,
+            toDataDirectory: destDir,
+            fromPreferencesPlist: prefsURL,
+            into: defaults,
+            fileManager: fm
+        )
+
+        XCTAssertTrue(recovered.didMigrate)
+        XCTAssertTrue(recovered.copiedFiles.contains("margin.sqlite"))
+        XCTAssertTrue(recovered.copiedFiles.contains(".agent-token"))
+        XCTAssertEqual(recovered.importedPreferenceKeys, 2)
+        XCTAssertEqual(defaults.integer(forKey: "workspace_glass_opacity"), 42)
+        XCTAssertTrue(SandboxDataMigrator.hasConfirmedMarginUserContent(at: destDB, fileManager: fm))
+
+        // Empty destination DB was backed up and original sandbox container remains untouched.
+        let destEntries = try fm.contentsOfDirectory(atPath: destDir.path)
+        XCTAssertTrue(destEntries.contains { $0.hasPrefix("pre-sandbox-migration-backup-") })
+        XCTAssertTrue(fm.fileExists(atPath: sourceDB.path))
+
+        // Subsequent launch sees v2 marker and becomes a fast no-op.
+        let second = SandboxDataMigrator.migrateIfNeeded(
+            fromDataDirectory: sourceDir,
+            toDataDirectory: destDir,
+            fromPreferencesPlist: prefsURL,
+            into: defaults,
+            fileManager: fm
+        )
+        XCTAssertFalse(second.didMigrate)
+        XCTAssertEqual(second.skippedReason, "already-migrated")
+    }
+
+    func testSandboxMigrationPreservesNonEmptyDestinationDatabaseEvenWithV1Marker() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-mig-keep-dest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let sourceDir = tempRoot.appendingPathComponent("old-container", isDirectory: true)
+        let destDir = tempRoot.appendingPathComponent("new-app-support", isDirectory: true)
+        try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let destDB = destDir.appendingPathComponent("margin.sqlite")
+        let activeDB = try LocalDatabase(url: destDB)
+        _ = try activeDB.execute("INSERT INTO collections (id, payload) VALUES ('c1', '{\"id\":\"c1\",\"title\":\"Active\"}')")
+        _ = try activeDB.execute("INSERT INTO tasks (id, payload) VALUES ('t-active', '{\"id\":\"t-active\",\"collectionId\":\"c1\",\"title\":\"Keep Me\"}')")
+        try Data("2026-12-26T08:56:00Z\n".utf8).write(to: destDir.appendingPathComponent(SandboxDataMigrator.markerFileName))
+
+        let sourceDB = sourceDir.appendingPathComponent("margin.sqlite")
+        let legacyDB = try LocalDatabase(url: sourceDB)
+        _ = try legacyDB.execute("INSERT INTO collections (id, payload) VALUES ('c2', '{\"id\":\"c2\",\"title\":\"Old\"}')")
+        _ = try legacyDB.execute("INSERT INTO tasks (id, payload) VALUES ('t-old', '{\"id\":\"t-old\",\"collectionId\":\"c2\",\"title\":\"Old\"}')")
+
+        XCTAssertFalse(SandboxDataMigrator.isConfirmedEmptyMarginDatabase(at: destDB, fileManager: fm))
+        let res = SandboxDataMigrator.migrateIfNeeded(
+            fromDataDirectory: sourceDir,
+            toDataDirectory: destDir,
+            fileManager: fm
+        )
+        XCTAssertFalse(res.didMigrate)
+        XCTAssertEqual(res.skippedReason, "already-migrated")
+        let destEntries = try fm.contentsOfDirectory(atPath: destDir.path)
+        XCTAssertFalse(destEntries.contains { $0.hasPrefix("pre-sandbox-migration-backup-") })
+    }
+
     // MARK: - Environment & Discovery
 
     func testAgentEnvironmentSanitizesSessionVarsAndPreservesExtras() {

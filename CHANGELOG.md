@@ -25,6 +25,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Fix `SandboxDataMigrator` skipping legacy sandbox database and preference migration when a stale empty `margin.sqlite` seed file already existed in `~/Library/Application Support/Margin`, and automatically recover affected `0.7.0` installations after backing up the empty file.
 - Fix a delayed-presentation ARC deallocation regression in `Popover` (`schedulePresent`) that prevented clicking the menu bar calendar icon from expanding its popover.
 - Anchor the menu bar focus countdown capsule adjacent to the main Margin menu bar item so it never hides off to the edge or behind the notch.
 - Add a native Margin-styled update download animation and live progress experience: stream real byte progress from `URLSession` through `AutoUpdater`, disclose an animated status banner in Settings -> About with a circular orbital/progress ring emblem, live byte and smooth percentage readouts, and a shimmering pill progress bar across checking, downloading, verifying, and installing phases, plus a compact status/progress indicator on the Settings About tab. Honors Reduce Motion and idles at zero CPU when inactive or hidden.
