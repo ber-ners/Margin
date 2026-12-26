@@ -150,8 +150,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             _ = AgentPidRegistry.shared.reapStaleProcesses()
         }
+        let builtInAgentService = MarginAgentService(
+            localWorkspaceStore: localWorkspaceStore,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { [weak runtime] in
+                AgentIntegrationPolicy(
+                    enabled: true,
+                    accessMode: .readWrite,
+                    allowDelete: runtime?.currentPolicy().allowDelete ?? false,
+                    port: AgentIntegrationPolicy.defaultPortForBuild
+                )
+            }
+        )
         let toolBridge = MarginToolBridge(
-            serviceProvider: { agentService },
+            serviceProvider: { builtInAgentService },
             allowDeleteProvider: { [weak runtime] in runtime?.currentPolicy().allowDelete ?? false }
         )
         let chatCoordinator = AgentChatCoordinator(toolBridge: toolBridge)
