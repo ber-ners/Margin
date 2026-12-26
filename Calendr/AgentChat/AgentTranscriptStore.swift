@@ -52,6 +52,20 @@ struct ChatToolStep: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct ChatAttachmentMeta: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    var name: String
+    var path: String
+    var kind: String // "image", "pdf", "file"
+
+    init(id: String = UUID().uuidString, name: String, path: String, kind: String = "file") {
+        self.id = id
+        self.name = name
+        self.path = path
+        self.kind = kind
+    }
+}
+
 struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let kind: ChatItemKind
@@ -63,6 +77,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     var messageKey: Int?
     let timestamp: Date
     var provider: AgentProviderKind?
+    var attachments: [ChatAttachmentMeta]
+    var operationID: String?
 
     init(
         id: String,
@@ -74,7 +90,9 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         askCard: AskCard? = nil,
         messageKey: Int? = nil,
         timestamp: Date = Date(),
-        provider: AgentProviderKind? = nil
+        provider: AgentProviderKind? = nil,
+        attachments: [ChatAttachmentMeta] = [],
+        operationID: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -86,10 +104,12 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         self.messageKey = messageKey
         self.timestamp = timestamp
         self.provider = provider
+        self.attachments = attachments
+        self.operationID = operationID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider
+        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID
     }
 
     init(from decoder: Decoder) throws {
@@ -104,6 +124,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         messageKey = try c.decodeIfPresent(Int.self, forKey: .messageKey)
         timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
         provider = try c.decodeIfPresent(AgentProviderKind.self, forKey: .provider)
+        attachments = try c.decodeIfPresent([ChatAttachmentMeta].self, forKey: .attachments) ?? []
+        operationID = try c.decodeIfPresent(String.self, forKey: .operationID)
     }
 
     static func user(_ text: String, at date: Date = Date()) -> ChatMessageItem {
@@ -193,17 +215,87 @@ struct AgentConversationMeta: Codable, Equatable, Identifiable, Sendable {
     var effort: String
     var nativeSessionID: String?
     var updatedAt: Date
+    var isPinned: Bool
+    var lastPreview: String
+
+    init(
+        id: String,
+        title: String,
+        provider: AgentProviderKind,
+        model: String,
+        effort: String,
+        nativeSessionID: String?,
+        updatedAt: Date,
+        isPinned: Bool = false,
+        lastPreview: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.provider = provider
+        self.model = model
+        self.effort = effort
+        self.nativeSessionID = nativeSessionID
+        self.updatedAt = updatedAt
+        self.isPinned = isPinned
+        self.lastPreview = lastPreview
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, provider, model, effort, nativeSessionID, updatedAt, isPinned, lastPreview
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        provider = try c.decode(AgentProviderKind.self, forKey: .provider)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
+        nativeSessionID = try c.decodeIfPresent(String.self, forKey: .nativeSessionID)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        lastPreview = try c.decodeIfPresent(String.self, forKey: .lastPreview) ?? ""
+    }
+}
+
+struct AgentDraftPayload: Codable, Equatable, Sendable {
+    var text: String
+    var attachments: [ChatAttachmentMeta]
+    var updatedAt: Date
+
+    init(text: String, attachments: [ChatAttachmentMeta] = [], updatedAt: Date = Date()) {
+        self.text = text
+        self.attachments = attachments
+        self.updatedAt = updatedAt
+    }
+
+    var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+    }
+}
+
+struct TranscriptPage: Equatable, Sendable {
+    let items: [ChatMessageItem]
+    let totalCount: Int
+    let hasMoreOlder: Bool
 }
 
 final class AgentTranscriptStore: @unchecked Sendable {
+    private static let compactionAppendThreshold = 200
+    private static let maxInputHistoryCount = 80
+    private static let maxInputHistoryItemLength = 4_000
+
     private let rootDirectory: URL
     private let sessionsDirectory: URL
     private let handoffsDirectory: URL
+    private let draftsDirectory: URL
     private let indexURL: URL
+    private let inputHistoryURL: URL
     private let fileManager: FileManager
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let ioQueue = DispatchQueue(label: "io.github.ber-ners.Margin.agent.transcript")
+    private var appendsSinceCompaction: [String: Int] = [:]
 
     init(
         rootDirectory: URL = BuildConfig.dataRootURL.appendingPathComponent("agent-chat", isDirectory: true),
@@ -212,7 +304,9 @@ final class AgentTranscriptStore: @unchecked Sendable {
         self.rootDirectory = rootDirectory
         self.sessionsDirectory = rootDirectory.appendingPathComponent("sessions", isDirectory: true)
         self.handoffsDirectory = rootDirectory.appendingPathComponent("handoffs", isDirectory: true)
+        self.draftsDirectory = rootDirectory.appendingPathComponent("drafts", isDirectory: true)
         self.indexURL = rootDirectory.appendingPathComponent("conversations.json")
+        self.inputHistoryURL = rootDirectory.appendingPathComponent("input-history.json")
         self.fileManager = fileManager
 
         let enc = JSONEncoder()
@@ -224,18 +318,26 @@ final class AgentTranscriptStore: @unchecked Sendable {
         self.decoder = dec
     }
 
+    /// Blocks until all queued asynchronous appends finish writing to disk.
+    func flush() {
+        ioQueue.sync {}
+    }
+
     func loadConversations() -> [AgentConversationMeta] {
         ioQueue.sync {
             guard let data = try? Data(contentsOf: indexURL),
                   let items = try? decoder.decode([AgentConversationMeta].self, from: data) else {
                 return []
             }
-            return items.sorted { $0.updatedAt > $1.updatedAt }
+            return items.sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return lhs.updatedAt > rhs.updatedAt
+            }
         }
     }
 
     func saveConversations(_ list: [AgentConversationMeta]) {
-        ioQueue.sync {
+        ioQueue.async { [self] in
             try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
             if let data = try? encoder.encode(list) {
                 try? data.write(to: indexURL, options: .atomic)
@@ -245,52 +347,196 @@ final class AgentTranscriptStore: @unchecked Sendable {
 
     func loadItems(conversationID: String) -> [ChatMessageItem] {
         ioQueue.sync {
-            let fileURL = sessionFileURL(for: conversationID)
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
-                return []
+            loadAllItemsLocked(conversationID: conversationID).items
+        }
+    }
+
+    func loadRecentItems(conversationID: String, limit: Int = 80) -> TranscriptPage {
+        ioQueue.sync {
+            let all = loadAllItemsLocked(conversationID: conversationID).items
+            guard limit > 0, all.count > limit else {
+                return TranscriptPage(items: all, totalCount: all.count, hasMoreOlder: false)
             }
-            // Last entry for a given ID wins (supports resolved ask cards & growing tool groups).
-            var order: [String] = []
-            var byID: [String: ChatMessageItem] = [:]
-            for line in text.split(whereSeparator: \.isNewline) {
-                guard let lineData = String(line).data(using: .utf8),
-                      var item = try? decoder.decode(ChatMessageItem.self, from: lineData) else {
-                    continue
-                }
-                if item.kind == .ask, var card = item.askCard, !card.isResolved {
-                    // Pending ask cards from a previous process can no longer be answered.
-                    card.isResolved = true
-                    item.askCard = card
-                }
-                if byID[item.id] == nil {
-                    order.append(item.id)
-                }
-                byID[item.id] = item
+            let slice = Array(all.suffix(limit))
+            return TranscriptPage(items: slice, totalCount: all.count, hasMoreOlder: true)
+        }
+    }
+
+    func loadOlderItems(conversationID: String, alreadyLoadedFromEnd: Int, limit: Int = 60) -> TranscriptPage {
+        ioQueue.sync {
+            let all = loadAllItemsLocked(conversationID: conversationID).items
+            let endIndex = max(0, all.count - max(0, alreadyLoadedFromEnd))
+            guard endIndex > 0, limit > 0 else {
+                return TranscriptPage(items: [], totalCount: all.count, hasMoreOlder: false)
             }
-            return order.compactMap { byID[$0] }
+            let startIndex = max(0, endIndex - limit)
+            let slice = Array(all[startIndex..<endIndex])
+            return TranscriptPage(items: slice, totalCount: all.count, hasMoreOlder: startIndex > 0)
+        }
+    }
+
+    /// Incrementally appends one item update line to the conversation JSONL file on the background
+    /// IO queue, periodically compacting duplicate IDs without ever dropping older history.
+    func appendItem(_ item: ChatMessageItem, conversationID: String) {
+        ioQueue.async { [self] in
+            appendItemLocked(item, conversationID: conversationID)
         }
     }
 
     func saveItems(_ items: [ChatMessageItem], conversationID: String) {
         ioQueue.sync {
-            try? fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
-            let fileURL = sessionFileURL(for: conversationID)
-            var output = Data()
-            for item in items.suffix(400) {
-                if let encoded = try? encoder.encode(item) {
-                    output.append(encoded)
-                    output.append(0x0A)
-                }
-            }
-            try? output.write(to: fileURL, options: .atomic)
+            writeAllItemsLocked(items, conversationID: conversationID)
+            appendsSinceCompaction[conversationID] = 0
         }
     }
 
     func deleteConversation(id: String) {
         ioQueue.sync {
-            let fileURL = sessionFileURL(for: id)
-            try? fileManager.removeItem(at: fileURL)
+            try? fileManager.removeItem(at: sessionFileURL(for: id))
+            try? fileManager.removeItem(at: draftFileURL(for: id))
+            appendsSinceCompaction.removeValue(forKey: id)
         }
+    }
+
+    // MARK: - Drafts & Input History
+
+    func loadDraft(conversationID: String) -> AgentDraftPayload? {
+        ioQueue.sync {
+            let url = draftFileURL(for: conversationID)
+            guard let data = try? Data(contentsOf: url),
+                  let payload = try? decoder.decode(AgentDraftPayload.self, from: data),
+                  !payload.isEmpty else {
+                return nil
+            }
+            return payload
+        }
+    }
+
+    func saveDraft(_ draft: AgentDraftPayload?, conversationID: String) {
+        ioQueue.async { [self] in
+            let url = draftFileURL(for: conversationID)
+            guard let draft, !draft.isEmpty else {
+                try? fileManager.removeItem(at: url)
+                return
+            }
+            try? fileManager.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+            if let data = try? encoder.encode(draft) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
+    func loadInputHistory() -> [String] {
+        ioQueue.sync {
+            guard let data = try? Data(contentsOf: inputHistoryURL),
+                  let list = try? decoder.decode([String].self, from: data) else {
+                return []
+            }
+            return list
+        }
+    }
+
+    func recordInputHistory(_ rawText: String) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxInputHistoryItemLength else { return }
+        ioQueue.async { [self] in
+            var list: [String]
+            if let data = try? Data(contentsOf: inputHistoryURL),
+               let existing = try? decoder.decode([String].self, from: data) {
+                list = existing
+            } else {
+                list = []
+            }
+            list.removeAll { $0 == trimmed }
+            list.append(trimmed)
+            if list.count > Self.maxInputHistoryCount {
+                list = Array(list.suffix(Self.maxInputHistoryCount))
+            }
+            try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            if let data = try? encoder.encode(list) {
+                try? data.write(to: inputHistoryURL, options: .atomic)
+            }
+        }
+    }
+
+    // MARK: - Internal JSONL Helpers
+
+    private func loadAllItemsLocked(conversationID: String) -> (items: [ChatMessageItem], rawLineCount: Int) {
+        let fileURL = sessionFileURL(for: conversationID)
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
+            return ([], 0)
+        }
+        // Last entry for a given ID wins (supports streaming updates, resolved ask cards & growing tool groups).
+        var order: [String] = []
+        var byID: [String: ChatMessageItem] = [:]
+        var rawLines = 0
+        for line in text.split(whereSeparator: \.isNewline) {
+            rawLines += 1
+            guard let lineData = String(line).data(using: .utf8),
+                  var item = try? decoder.decode(ChatMessageItem.self, from: lineData) else {
+                continue
+            }
+            if item.kind == .ask, var card = item.askCard, !card.isResolved {
+                // Pending ask cards from a previous process can no longer be answered.
+                card.isResolved = true
+                item.askCard = card
+            }
+            if byID[item.id] == nil {
+                order.append(item.id)
+            }
+            byID[item.id] = item
+        }
+        return (order.compactMap { byID[$0] }, rawLines)
+    }
+
+    private func appendItemLocked(_ item: ChatMessageItem, conversationID: String) {
+        try? fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+        let fileURL = sessionFileURL(for: conversationID)
+        guard var encoded = try? encoder.encode(item) else { return }
+        encoded.append(0x0A)
+
+        if !fileManager.fileExists(atPath: fileURL.path) {
+            try? encoded.write(to: fileURL, options: .atomic)
+            appendsSinceCompaction[conversationID] = 1
+            return
+        }
+
+        do {
+            let handle = try FileHandle(forWritingTo: fileURL)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: encoded)
+        } catch {
+            try? encoded.write(to: fileURL, options: .atomic)
+        }
+
+        let count = (appendsSinceCompaction[conversationID] ?? 0) + 1
+        appendsSinceCompaction[conversationID] = count
+        if count >= Self.compactionAppendThreshold {
+            let loaded = loadAllItemsLocked(conversationID: conversationID)
+            if loaded.rawLineCount > max(200, loaded.items.count * 2) {
+                writeAllItemsLocked(loaded.items, conversationID: conversationID)
+            }
+            appendsSinceCompaction[conversationID] = 0
+        }
+    }
+
+    private func writeAllItemsLocked(_ items: [ChatMessageItem], conversationID: String) {
+        try? fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+        let fileURL = sessionFileURL(for: conversationID)
+        var output = Data()
+        for item in items {
+            if let encoded = try? encoder.encode(item) {
+                output.append(encoded)
+                output.append(0x0A)
+            }
+        }
+        try? output.write(to: fileURL, options: .atomic)
+    }
+
+    private func draftFileURL(for conversationID: String) -> URL {
+        let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
+        return draftsDirectory.appendingPathComponent("\(safe).json")
     }
 
     /// Generates handoff markdown files (and returns a concise prompt lead) when

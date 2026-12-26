@@ -323,6 +323,85 @@ final class AgentChatTests: XCTestCase {
         XCTAssertTrue(handoff.contains("marginctl tasks list"))
     }
 
+    func testIncrementalJSONLAppendPreservesOver500ItemsAndPaginates() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-chat-paging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempRoot, fileManager: fm)
+        let convID = "long-conv"
+        for i in 1...520 {
+            let item = ChatMessageItem.user("Message #\(i)")
+            store.appendItem(item, conversationID: convID)
+        }
+        // Also verify last-write-wins update on an existing item ID.
+        var growing = ChatMessageItem.assistant("Part 1", key: 1, provider: .codex)
+        store.appendItem(growing, conversationID: convID)
+        growing.text = "Part 1 + Part 2"
+        store.appendItem(growing, conversationID: convID)
+        store.flush()
+
+        let all = store.loadItems(conversationID: convID)
+        XCTAssertEqual(all.count, 521)
+        XCTAssertEqual(all.first?.text, "Message #1")
+        XCTAssertEqual(all.last?.text, "Part 1 + Part 2")
+
+        let recent = store.loadRecentItems(conversationID: convID, limit: 80)
+        XCTAssertEqual(recent.items.count, 80)
+        XCTAssertEqual(recent.totalCount, 521)
+        XCTAssertTrue(recent.hasMoreOlder)
+        XCTAssertEqual(recent.items.first?.text, "Message #442")
+
+        let older = store.loadOlderItems(conversationID: convID, alreadyLoadedFromEnd: 80, limit: 60)
+        XCTAssertEqual(older.items.count, 60)
+        XCTAssertTrue(older.hasMoreOlder)
+        XCTAssertEqual(older.items.last?.text, "Message #441")
+    }
+
+    func testBackwardCompatibleDecodingDraftsAndInputHistory() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-chat-compat-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let sessionsDir = tempRoot.appendingPathComponent("sessions", isDirectory: true)
+        try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        let legacyJSONL = """
+        {"id":"m1","kind":"user","text":"Legacy message","toolLabels":[],"toolCount":0,"timestamp":1798000000000}
+        """
+        try Data((legacyJSONL + "\n").utf8).write(to: sessionsDir.appendingPathComponent("legacy.jsonl"))
+
+        let legacyIndex = """
+        [{"id":"legacy","title":"Old Chat","provider":"codex","model":"","effort":"","updatedAt":1798000000000}]
+        """
+        try Data(legacyIndex.utf8).write(to: tempRoot.appendingPathComponent("conversations.json"))
+
+        let store = AgentTranscriptStore(rootDirectory: tempRoot, fileManager: fm)
+        let convs = store.loadConversations()
+        XCTAssertEqual(convs.count, 1)
+        XCTAssertFalse(convs[0].isPinned)
+        XCTAssertEqual(convs[0].lastPreview, "")
+
+        let loaded = store.loadItems(conversationID: "legacy")
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].text, "Legacy message")
+        XCTAssertTrue(loaded[0].attachments.isEmpty)
+
+        // Draft persistence + deletion cleanup
+        store.saveDraft(AgentDraftPayload(text: "Half-typed plan"), conversationID: "legacy")
+        store.flush()
+        XCTAssertEqual(store.loadDraft(conversationID: "legacy")?.text, "Half-typed plan")
+
+        store.deleteConversation(id: "legacy")
+        XCTAssertNil(store.loadDraft(conversationID: "legacy"))
+
+        // Input history deduplication
+        store.recordInputHistory("first prompt")
+        store.recordInputHistory("second prompt")
+        store.recordInputHistory("first prompt")
+        store.flush()
+        XCTAssertEqual(store.loadInputHistory(), ["second prompt", "first prompt"])
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

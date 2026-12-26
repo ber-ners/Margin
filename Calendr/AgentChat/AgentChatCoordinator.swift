@@ -24,6 +24,8 @@ final class AgentChatCoordinator {
     private(set) var conversations: [AgentConversationMeta] = []
     private(set) var activeConversationID: String = ""
     private(set) var items: [ChatMessageItem] = []
+    private(set) var hasOlderMessages = false
+    private(set) var inputHistory: [String] = []
 
     private(set) var selectedProvider: AgentProviderKind = .claude
     private(set) var selectedModel: String = ""
@@ -109,6 +111,7 @@ final class AgentChatCoordinator {
         self.askBeforeAct = preferences.askBeforeAct
 
         self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
+        self.inputHistory = store.loadInputHistory()
         loadInitialState()
         if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }) {
             let fallbackProvider = preferences.defaultProvider.flatMap { pref in
@@ -186,9 +189,49 @@ final class AgentChatCoordinator {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
-        persistCurrentItems()
+        flushBufferedDelta()
+        if let last = items.last {
+            store.appendItem(last, conversationID: activeConversationID)
+        }
+        store.flush()
         toolBridge.stop()
         pidRegistry.killAllSync()
+    }
+
+    // MARK: - Drafts, History & Pagination
+
+    func loadDraftForActiveConversation() -> String {
+        guard !activeConversationID.isEmpty else { return "" }
+        return store.loadDraft(conversationID: activeConversationID)?.text ?? ""
+    }
+
+    func saveDraftForActiveConversation(_ text: String) {
+        guard !activeConversationID.isEmpty else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            store.saveDraft(nil, conversationID: activeConversationID)
+        } else {
+            store.saveDraft(AgentDraftPayload(text: text), conversationID: activeConversationID)
+        }
+    }
+
+    func loadOlderMessages() {
+        guard hasOlderMessages, !activeConversationID.isEmpty else { return }
+        store.flush()
+        let page = store.loadOlderItems(
+            conversationID: activeConversationID,
+            alreadyLoadedFromEnd: items.count,
+            limit: 60
+        )
+        if !page.items.isEmpty {
+            items.insert(contentsOf: page.items, at: 0)
+        }
+        hasOlderMessages = page.hasMoreOlder
+    }
+
+    func removeQueuedMessage(at index: Int) {
+        guard queuedMessages.indices.contains(index) else { return }
+        queuedMessages.remove(at: index)
     }
 
     // MARK: - Conversations
@@ -220,6 +263,7 @@ final class AgentChatCoordinator {
             activeConversationID = meta.id
             activeNativeSessionID = nil
             items = []
+            hasOlderMessages = false
             phase = .idle
             store.saveConversations(conversations)
         }
@@ -229,14 +273,17 @@ final class AgentChatCoordinator {
         guard id != activeConversationID,
               let meta = conversations.first(where: { $0.id == id }) else { return }
         Task {
-            persistCurrentItems()
+            flushBufferedDelta()
+            store.flush()
             await teardownDriver()
             activeConversationID = meta.id
             selectedProvider = meta.provider
             selectedModel = meta.model
             selectedEffort = meta.effort
             activeNativeSessionID = meta.nativeSessionID
-            items = store.loadItems(conversationID: meta.id)
+            let page = store.loadRecentItems(conversationID: meta.id, limit: 80)
+            items = page.items
+            hasOlderMessages = page.hasMoreOlder
             pendingLead = ""
             queuedMessages.removeAll()
             inFlightMessage = ""
@@ -278,10 +325,12 @@ final class AgentChatCoordinator {
 
         let userItem = ChatMessageItem.user(text)
         items.append(userItem)
-        if items.filter({ $0.kind == .user }).count == 1 {
+        recordSentInput(text)
+        store.saveDraft(nil, conversationID: activeConversationID)
+        if items.filter({ $0.kind == .user }).count == 1 && !hasOlderMessages {
             updateConversationTitle(from: text)
         }
-        persistCurrentItems()
+        persistItem(userItem)
 
         Task {
             // If Claude has a pending question card and the user typed directly, treat it as the answer.
@@ -426,14 +475,19 @@ final class AgentChatCoordinator {
         authRequiredProvider = nil
 
         let hadTurns = hasConversationTurns
-        let handoff = hadTurns
-            ? store.buildHandoffLead(
+        let handoff: String
+        if hadTurns {
+            store.flush()
+            let fullItems = store.loadItems(conversationID: activeConversationID)
+            handoff = store.buildHandoffLead(
                 conversationID: activeConversationID,
-                items: items,
+                items: fullItems.isEmpty ? items : fullItems,
                 from: previous,
                 to: target
             )
-            : ""
+        } else {
+            handoff = ""
+        }
 
         await teardownDriver()
 
@@ -660,8 +714,9 @@ final class AgentChatCoordinator {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: false)
             } else {
                 flushBufferedDelta()
-                items.append(.assistant(text, key: key, provider: selectedProvider))
-                persistCurrentItems()
+                let item = ChatMessageItem.assistant(text, key: key, provider: selectedProvider)
+                items.append(item)
+                persistItem(item)
             }
 
         case .thinking(let text, let append, let key):
@@ -671,8 +726,9 @@ final class AgentChatCoordinator {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: true)
             } else {
                 flushBufferedDelta()
-                items.append(.thinking(text, key: key, provider: selectedProvider))
-                persistCurrentItems()
+                let item = ChatMessageItem.thinking(text, key: key, provider: selectedProvider)
+                items.append(item)
+                persistItem(item)
             }
 
         case .planUpdate(let steps):
@@ -687,9 +743,10 @@ final class AgentChatCoordinator {
 
         case .ask(let card):
             flushBufferedDelta()
-            items.append(.ask(card, provider: selectedProvider))
+            let item = ChatMessageItem.ask(card, provider: selectedProvider)
+            items.append(item)
             phase = .asking
-            persistCurrentItems()
+            persistItem(item)
 
         case .askResolved(let id):
             markAskResolved(id: id)
@@ -747,7 +804,10 @@ final class AgentChatCoordinator {
             }
 
             phase = hasPendingAsks && nextPhase != .gone ? .asking : nextPhase
-            persistCurrentItems()
+            if let last = items.last, last.kind == .assistant || last.kind == .thinking {
+                persistItem(last)
+            }
+            updateActiveConversationMeta()
 
             if nextPhase == .done || nextPhase == .error || nextPhase == .idle {
                 if let pendingSwitch = pendingSwitchAfterTurn {
@@ -784,7 +844,10 @@ final class AgentChatCoordinator {
                 appendNote(AgentErrorTranslator.friendlyMessage(raw: errorText, kind: kind, agentName: selectedProvider.displayName))
             }
             phase = .idle
-            persistCurrentItems()
+            if let last = items.last, last.kind == .assistant || last.kind == .thinking {
+                persistItem(last)
+            }
+            updateActiveConversationMeta()
         }
     }
 
@@ -838,7 +901,9 @@ final class AgentChatCoordinator {
             )
             items.append(.tools(firstStep: step, provider: selectedProvider, at: now))
         }
-        persistCurrentItems()
+        if let updated = items.last {
+            persistItem(updated)
+        }
     }
 
     private func bufferDelta(_ text: String, key: Int, provider: AgentProviderKind, isThinking: Bool) {
@@ -891,22 +956,32 @@ final class AgentChatCoordinator {
     private func markAskResolved(id: String) {
         guard let idx = items.lastIndex(where: { $0.kind == .ask && $0.askCard?.id == id }) else { return }
         items[idx].askCard?.isResolved = true
-        persistCurrentItems()
+        persistItem(items[idx])
     }
 
     private func resolveAllOpenAsks() {
-        var changed = false
         for idx in items.indices where items[idx].kind == .ask && items[idx].askCard?.isResolved == false {
             items[idx].askCard?.isResolved = true
-            changed = true
+            persistItem(items[idx])
         }
-        if changed { persistCurrentItems() }
     }
 
     private func appendNote(_ text: String) {
         if items.last?.kind == .note, items.last?.text == text { return }
-        items.append(.note(text))
-        persistCurrentItems()
+        let item = ChatMessageItem.note(text)
+        items.append(item)
+        persistItem(item)
+    }
+
+    private func recordSentInput(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        inputHistory.removeAll { $0 == trimmed }
+        inputHistory.append(trimmed)
+        if inputHistory.count > 80 {
+            inputHistory = Array(inputHistory.suffix(80))
+        }
+        store.recordInputHistory(trimmed)
     }
 
     private func loadInitialState() {
@@ -917,7 +992,9 @@ final class AgentChatCoordinator {
             selectedModel = first.model
             selectedEffort = first.effort
             activeNativeSessionID = first.nativeSessionID
-            items = store.loadItems(conversationID: first.id)
+            let page = store.loadRecentItems(conversationID: first.id, limit: 80)
+            items = page.items
+            hasOlderMessages = page.hasMoreOlder
         } else {
             let defaultProvider = preferences.defaultProvider ?? discoveredCLIs.first?.kind ?? .claude
             let saved = preferences.savedTune(for: defaultProvider)
@@ -984,6 +1061,21 @@ final class AgentChatCoordinator {
             conversations[idx].updatedAt = Date()
             store.saveConversations(conversations)
         }
+    }
+
+    private func persistItem(_ item: ChatMessageItem) {
+        guard !activeConversationID.isEmpty else { return }
+        store.appendItem(item, conversationID: activeConversationID)
+        if item.kind == .user || item.kind == .assistant {
+            let preview = item.text
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !preview.isEmpty,
+               let idx = conversations.firstIndex(where: { $0.id == activeConversationID }) {
+                conversations[idx].lastPreview = preview.count > 80 ? String(preview.prefix(79)) + "…" : preview
+            }
+        }
+        updateActiveConversationMeta()
     }
 
     private func persistCurrentItems() {
