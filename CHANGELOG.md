@@ -25,6 +25,7 @@ See [the release guide](CONTRIBUTING.md#release) for version selection and signi
 
 ### Fixed
 
+- Fix AI Assistant composer keyboard input failing inside WorkspaceWindow by isolating `AutoSizingComposerNSTextView` (and `WorkspaceNotesTextView`) onto a dedicated event-grouped `UndoManager` instead of inheriting `WorkspaceViewModel.undoManager` (`groupsByEvent = false`), and prevent stale SwiftUI animation frames from overwriting active typing or clearing composer undo history.
 - Fix Antigravity default-model sessions failing with `plan model not specified` by resolving a concrete fallback model/effort before prompting, strip raw Markdown syntax from chat history previews, support escaped pipes (`\|`) in Markdown tables and GFM task checkboxes (`- [x]` / `- [ ]`), and add curated bilingual `0.7.1` What's New highlights with a direct Settings -> Agent deep link.
 - Fix AI Assistant Markdown formatting and narrow-sidebar layout: render inline formatting inside GFM table cells and blockquotes without ellipsis clipping, replace `AttributedString(markdown:)` with a CJK-safe native inline Markdown renderer (fixing bold text adjacent to Chinese punctuation like `**「…」**`), and compact the composer permission toggle so the model pill and send button never clip at 340pt width.
 - Fix `SandboxDataMigrator` skipping legacy sandbox database and preference migration when a stale empty `margin.sqlite` seed file already existed in `~/Library/Application Support/Margin`, and automatically recover affected `0.7.0` installations after backing up the empty file.

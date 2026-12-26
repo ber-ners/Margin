@@ -7,6 +7,7 @@
 //  POSIX process-group NDJSON & JSON-RPC transport, transcript & handoff.
 //
 
+import RxSwift
 import XCTest
 @testable import Calendr
 
@@ -1253,5 +1254,106 @@ final class AgentChatTests: XCTestCase {
         panelVC.setHostWindowVisible(true)
         XCTAssertTrue(panelVC.isHostingViewMounted)
         XCTAssertTrue(coordinator.isPanelVisible)
+    }
+
+    @MainActor
+    func testWorkspaceAgentChatComposerAcceptsKeyboardInputWithIsolatedUndoManager() throws {
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-composer-input-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm),
+            preferencesStore: AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm),
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let dateProvider = MockDateProvider()
+        let dataProvider = InMemoryWorkspaceDataProvider()
+        let vm = WorkspaceViewModel(
+            dataProvider: dataProvider,
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+        XCTAssertFalse(vm.undoManager.groupsByEvent)
+        let focus = FocusStore(store: try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { dateProvider.now }))
+        let analytics = TimeAnalyticsService(focusStore: focus, dataProvider: dataProvider, dateProvider: dateProvider, scheduler: MainScheduler.instance)
+
+        let wc = WorkspaceWindowController(
+            viewModel: vm,
+            analyticsProvider: analytics,
+            agentChatCoordinator: coordinator,
+            frameAutosaveName: nil
+        )
+        defer { wc.close() }
+        wc.showOrFocus()
+        let window = try XCTUnwrap(wc.window)
+
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            var out: [T] = []
+            if let v = view as? T { out.append(v) }
+            for sub in view.subviews { out.append(contentsOf: find(type, in: sub)) }
+            return out
+        }
+
+        if let split = window.contentViewController?.children.first as? WorkspaceSplitViewController {
+            split.setAgentChatVisible(true)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        window.layoutIfNeeded()
+
+        let content = try XCTUnwrap(window.contentView)
+        let composer = try XCTUnwrap(
+            find(NSTextView.self, in: content).first {
+                String(describing: type(of: $0)).contains("AutoSizingComposer")
+            }
+        )
+
+        XCTAssertTrue(window.makeFirstResponder(composer))
+        XCTAssertNotNil(composer.undoManager)
+        XCTAssertTrue(composer.undoManager !== vm.undoManager)
+        XCTAssertTrue(composer.undoManager?.groupsByEvent == true)
+
+        for (char, code): (String, UInt16) in [("h", 4), ("i", 34)] {
+            let ev = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: char,
+                charactersIgnoringModifiers: char,
+                isARepeat: false,
+                keyCode: code
+            ))
+            window.sendEvent(ev)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertEqual(composer.string, "hi")
+        XCTAssertEqual(coordinator.loadDraftForActiveConversation(), "hi")
+        XCTAssertFalse(vm.undoManager.canUndo)
+        XCTAssertTrue(composer.undoManager?.canUndo == true)
+
+        composer.undoManager?.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(composer.string, "")
+        XCTAssertFalse(vm.undoManager.canUndo)
+
+        composer.undoManager?.redo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(composer.string, "hi")
+        XCTAssertFalse(vm.undoManager.canUndo)
     }
 }

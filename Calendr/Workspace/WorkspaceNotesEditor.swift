@@ -99,9 +99,12 @@ private final class NoteImageAttachment: NSTextAttachment {
 }
 
 final class WorkspaceNotesTextView: NSTextView {
+    private let notesUndoManager = UndoManager()
     var onEdit: (() -> Void)?
     var onFiles: ((NSPasteboard) throws -> Bool)?
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    override var undoManager: UndoManager? { notesUndoManager }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         super.readablePasteboardTypes + [.fileURL, .png, .tiff, .init("public.jpeg"), .pdf, .URL]

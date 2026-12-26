@@ -77,6 +77,7 @@ struct AgentChatComposerCard: View {
     @State private var historyNavigator = ComposerHistoryNavigator()
     @State private var isApplyingHistoryStep = false
     @State private var loadedConversationID = ""
+    @State private var externalTextRevision: UInt64 = 0
 
     private let minAutoHeight: CGFloat = 32
     private let maxAutoHeight: CGFloat = 128
@@ -109,6 +110,7 @@ struct AgentChatComposerCard: View {
             guard let injected = coordinator.composerDraftInjection else { return }
             historyNavigator.reset()
             draft = injected.text
+            externalTextRevision &+= 1
             coordinator.composerDraftInjection = nil
         }
         .onChange(of: draft) { _, newValue in
@@ -221,6 +223,8 @@ struct AgentChatComposerCard: View {
 
             AutoSizingChatTextView(
                 text: $draft,
+                externalTextRevision: externalTextRevision,
+                conversationID: coordinator.activeConversationID,
                 isDark: theme.isDark,
                 minHeight: minAutoHeight,
                 maxHeight: customHeight ?? maxAutoHeight,
@@ -486,6 +490,7 @@ struct AgentChatComposerCard: View {
         if draft != savedText {
             draft = savedText
         }
+        externalTextRevision &+= 1
         if pendingAttachments != savedAtts {
             pendingAttachments = savedAtts
         }
@@ -500,6 +505,7 @@ struct AgentChatComposerCard: View {
         let contexts = selectedContexts
         guard (!text.isEmpty || !atts.isEmpty || skill != nil), coordinator.hasInstalledCLIs else { return }
         draft = ""
+        externalTextRevision &+= 1
         pendingAttachments = []
         selectedSkill = nil
         selectedContexts = []
@@ -511,6 +517,7 @@ struct AgentChatComposerCard: View {
 
     private func pickSlashCommand(_ item: AgentSlashCommandItem) {
         draft = ""
+        externalTextRevision &+= 1
         menuSelectedIndex = 0
         menuDismissedForText = nil
         if item.isBuiltin {
@@ -523,6 +530,7 @@ struct AgentChatComposerCard: View {
     private func pickContextMention(_ ctx: AgentContextMentionKind, stripFromDraft: Bool) {
         if stripFromDraft {
             draft = AgentContextMentionKind.removingTrailingQuery(from: draft)
+            externalTextRevision &+= 1
         }
         menuSelectedIndex = 0
         menuDismissedForText = nil
@@ -647,6 +655,7 @@ struct AgentChatComposerCard: View {
         }
         isApplyingHistoryStep = true
         draft = recalled
+        externalTextRevision &+= 1
         DispatchQueue.main.async {
             isApplyingHistoryStep = false
         }
@@ -763,6 +772,8 @@ enum ComposerMenuKeyAction {
 
 private struct AutoSizingChatTextView: NSViewRepresentable {
     @Binding var text: String
+    let externalTextRevision: UInt64
+    let conversationID: String
     let isDark: Bool
     let minHeight: CGFloat
     let maxHeight: CGFloat
@@ -815,6 +826,8 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         textView.string = text
 
         context.coordinator.textView = textView
+        context.coordinator.lastAppliedExternalRevision = externalTextRevision
+        context.coordinator.lastConversationID = conversationID
         wireCallbacks(textView, coordinator: context.coordinator)
 
         scrollView.documentView = textView
@@ -831,10 +844,28 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         if textView.textColor != desiredColor {
             textView.textColor = desiredColor
         }
-        if !textView.hasMarkedText(), textView.string != text {
-            textView.string = text
-            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-            context.coordinator.scheduleHeightMeasure()
+
+        let conversationChanged = context.coordinator.lastConversationID != conversationID
+        let externalChanged = context.coordinator.lastAppliedExternalRevision != externalTextRevision
+        if conversationChanged {
+            context.coordinator.lastConversationID = conversationID
+        }
+        if externalChanged {
+            context.coordinator.lastAppliedExternalRevision = externalTextRevision
+        }
+
+        // Only push SwiftUI's `text` back into `NSTextView` on explicit programmatic changes
+        // (conversation switch, submit/clear, slash/context pick, draft injection, history recall)
+        // so stale animation frames never overwrite active typing or wipe the undo stack.
+        if (conversationChanged || externalChanged), !textView.hasMarkedText() {
+            if textView.string != text {
+                textView.string = text
+                textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+                context.coordinator.scheduleHeightMeasure()
+            }
+            if conversationChanged || text.isEmpty {
+                textView.resetUndoHistory()
+            }
         }
     }
 
@@ -870,6 +901,8 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: AutoSizingChatTextView
         weak var textView: AutoSizingComposerNSTextView?
+        var lastAppliedExternalRevision: UInt64 = 0
+        var lastConversationID: String = ""
         private var lastReportedHeight: CGFloat = 0
 
         init(_ parent: AutoSizingChatTextView) {
@@ -882,6 +915,10 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
                 parent.text = tv.string
             }
             scheduleHeightMeasure()
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            (view as? AutoSizingComposerNSTextView)?.composerUndoManager
         }
 
         func scheduleHeightMeasure() {
@@ -939,6 +976,10 @@ private final class AutoSizingComposerScrollView: NSScrollView {
 }
 
 private final class AutoSizingComposerNSTextView: NSTextView {
+    /// Dedicated event-grouped undo manager isolated from `WorkspaceWindowController`'s
+    /// `WorkspaceViewModel.undoManager` (which disables `groupsByEvent` for explicit calendar undo).
+    let composerUndoManager = UndoManager()
+
     var onSubmit: (() -> Void)?
     var onEscape: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
@@ -948,6 +989,11 @@ private final class AutoSizingComposerNSTextView: NSTextView {
     var onBackspaceAtStart: (() -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
+    override var undoManager: UndoManager? { composerUndoManager }
+
+    func resetUndoHistory() {
+        composerUndoManager.removeAllActions()
+    }
 
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
