@@ -14,6 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchServices: LaunchServiceProvider?
     private var edgeDockController: EdgeDockController?
     private var agentIntegrationRuntime: AgentIntegrationRuntime?
+    private var agentChatCoordinator: AgentChatCoordinator?
     private var localNotificationScheduler: LocalNotificationScheduler?
     private var calendarMirrorService: CalendarMirrorService?
     private var focusAutomationBridge: FocusAutomationBridge?
@@ -39,6 +40,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let appLaunch = startSentry()
         defer { appLaunch?.finish() }
+
+        SandboxDataMigrator.migrateCurrentAppIfNeeded()
 
         let localStorage = LocalStorageProvider.shared
         let notificationCenter = NotificationCenter.default
@@ -143,7 +146,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             serviceFactory: { agentService }
         )
         agentIntegrationRuntime = runtime
-        launchServices.prepareForRelaunch = {
+
+        DispatchQueue.global(qos: .utility).async {
+            _ = AgentPidRegistry.shared.reapStaleProcesses()
+        }
+        let toolBridge = MarginToolBridge(
+            serviceProvider: { agentService },
+            allowDeleteProvider: { [weak runtime] in runtime?.currentPolicy().allowDelete ?? false }
+        )
+        let chatCoordinator = AgentChatCoordinator(toolBridge: toolBridge)
+        agentChatCoordinator = chatCoordinator
+
+        launchServices.prepareForRelaunch = { [weak chatCoordinator] in
+            chatCoordinator?.shutdownSync()
             let restoreTimer = try pomodoroTimer.prepareForRelaunch()
             let restoreAgent = runtime.prepareForRelaunch()
             return {
@@ -219,6 +234,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             notificationCenter: notificationCenter,
             fileProvider: fileProvider,
             agentIntegration: runtime,
+            agentChatCoordinator: chatCoordinator,
             calendarMirror: calendarMirror
         )
 
@@ -254,6 +270,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        agentChatCoordinator?.shutdownSync()
         focusAutomationBridge?.stop()
         viewController?.stopDesktopSticky()
         edgeDockController?.stop()

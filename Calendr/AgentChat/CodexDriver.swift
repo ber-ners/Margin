@@ -1,0 +1,460 @@
+//
+//  CodexDriver.swift
+//  Calendr
+//
+//  Native Swift driver for OpenAI Codex CLI (`codex app-server`) via stdio
+//  JSON-RPC. Supports thread/resume, mid-turn turn/steer, live model/effort
+//  retuning, old & new approval schemas, and rate-limit events.
+//  Public macOS APIs only.
+//
+
+import Foundation
+
+actor CodexDriver: AgentDriver {
+    nonisolated let kind: AgentProviderKind = .codex
+    nonisolated let events: AsyncStream<AgentEvent>
+
+    private let continuation: AsyncStream<AgentEvent>.Continuation
+    private let config: AgentDriverConfig
+    private var rpc: JsonRpcClient?
+    private(set) var nativeSessionID: String?
+
+    private var currentModel: String?
+    private var currentEffort: String?
+    private var activeTurnID: String?
+    private var endedTurnIDs = Set<String>()
+    private var rateLimitFull = false
+    private var messageCounter = 0
+    private var streamedItemIDs = Set<String>()
+    private var activeStreamMessageKey: [String: Int] = [:]
+
+    private struct PendingAsk {
+        let continuation: CheckedContinuation<JSONValue, Error>
+        let buildReply: @Sendable (AskReply) throws -> JSONValue
+    }
+    private var pendingAsks: [String: PendingAsk] = [:]
+
+    init(config: AgentDriverConfig) {
+        self.config = config
+        self.nativeSessionID = config.resumeSessionID
+        self.currentModel = config.model
+        self.currentEffort = config.effort
+        var cont: AsyncStream<AgentEvent>.Continuation!
+        self.events = AsyncStream { cont = $0 }
+        self.continuation = cont
+    }
+
+    func start() async throws {
+        let client = JsonRpcClient(
+            includeJsonRpcField: false,
+            onNotify: { [weak self] method, params in
+                await self?.handleNotify(method: method, params: params)
+            },
+            onRequest: { [weak self] method, params, reqID in
+                guard let self else { throw PosixProcessError.processNotRunning }
+                return try await self.handleRequest(method: method, params: params, requestID: reqID)
+            },
+            onNonJSON: { [weak self] line in
+                Task { await self?.emit(.log("Codex non-JSON: \(line.prefix(240))")) }
+            },
+            onExit: { [weak self] info in
+                Task { await self?.handleExit(info) }
+            }
+        )
+
+        try await client.start(
+            executablePath: config.executablePath,
+            arguments: ["app-server"],
+            workingDirectory: config.workingDirectory,
+            environment: config.environment
+        )
+        self.rpc = client
+
+        _ = try await client.call(method: "initialize", params: [
+            "clientInfo": .object([
+                "name": .string("margin"),
+                "title": .string("Margin"),
+                "version": .string(BuildConfig.shortVersion)
+            ])
+        ])
+        await client.notify(method: "initialized")
+
+        var extra: [String: JSONValue] = [
+            "cwd": .string(config.workingDirectory),
+            "approvalPolicy": .string(config.askBeforeAct ? "on-request" : "never"),
+            "sandbox": .string(config.askBeforeAct ? "workspace-write" : "danger-full-access")
+        ]
+        if let currentModel, !currentModel.isEmpty {
+            extra["model"] = .string(currentModel)
+        }
+        if !config.systemNotes.isEmpty {
+            extra["developerInstructions"] = .string(config.systemNotes)
+        }
+
+        var response: JSONValue?
+        if let resumeID = nativeSessionID, !resumeID.isEmpty {
+            var resumeParams = extra
+            resumeParams["threadId"] = .string(resumeID)
+            do {
+                response = try await client.call(method: "thread/resume", params: resumeParams)
+            } catch {
+                emit(.freshFallback("\(resumeID): \(error.localizedDescription)"))
+            }
+        }
+        if response == nil {
+            response = try await client.call(method: "thread/start", params: extra)
+        }
+
+        if let threadID = response?["thread"]?["id"]?.stringValue, !threadID.isEmpty {
+            if threadID != nativeSessionID {
+                nativeSessionID = threadID
+                emit(.nativeSessionID(threadID))
+            }
+        }
+    }
+
+    func send(_ text: String) async throws {
+        guard let rpc, let threadID = nativeSessionID else {
+            throw PosixProcessError.processNotRunning
+        }
+
+        if let turnID = activeTurnID {
+            do {
+                _ = try await rpc.call(method: "turn/steer", params: [
+                    "threadId": .string(threadID),
+                    "expectedTurnId": .string(turnID),
+                    "input": .array([.object(["type": .string("text"), "text": .string(text)])])
+                ])
+                return
+            } catch {
+                emit(.log("Codex steer fallback: \(error.localizedDescription)"))
+                if activeTurnID != nil {
+                    emit(.turnPhase(phase: .error, error: error.localizedDescription))
+                    return
+                }
+            }
+        }
+
+        emit(.turnPhase(phase: .running))
+        var params: [String: JSONValue] = [
+            "threadId": .string(threadID),
+            "input": .array([.object(["type": .string("text"), "text": .string(text)])])
+        ]
+        if let currentModel, !currentModel.isEmpty {
+            params["model"] = .string(currentModel)
+        }
+        if let currentEffort, !currentEffort.isEmpty {
+            params["effort"] = .string(currentEffort)
+        }
+
+        do {
+            let result = try await rpc.call(method: "turn/start", params: params)
+            if let startedID = result["turn"]?["id"]?.stringValue, !endedTurnIDs.contains(startedID) {
+                activeTurnID = startedID
+            }
+        } catch {
+            emit(.turnPhase(phase: .error, error: String(error.localizedDescription.prefix(300))))
+        }
+    }
+
+    func answer(askID: String, reply: AskReply) async -> Bool {
+        guard let pending = pendingAsks.removeValue(forKey: askID) else { return false }
+        do {
+            let response = try pending.buildReply(reply)
+            pending.continuation.resume(returning: response)
+        } catch {
+            pending.continuation.resume(throwing: error)
+        }
+        emit(.askResolved(id: askID))
+        return true
+    }
+
+    func answerWithFreeText(_ text: String) async -> Bool {
+        return false
+    }
+
+    func retune(model: String?, effort: String?) async -> Bool {
+        if let model { currentModel = model }
+        currentEffort = effort
+        return true
+    }
+
+    func interrupt() async {
+        guard let rpc, let threadID = nativeSessionID, let turnID = activeTurnID else { return }
+        _ = try? await rpc.call(method: "turn/interrupt", params: [
+            "threadId": .string(threadID),
+            "turnId": .string(turnID)
+        ])
+    }
+
+    func close() async {
+        let asks = pendingAsks
+        pendingAsks.removeAll()
+        for (_, pending) in asks {
+            pending.continuation.resume(throwing: PosixProcessError.processNotRunning)
+        }
+        await rpc?.close()
+    }
+
+    // MARK: - RPC Handlers
+
+    private func handleRequest(method: String, params: [String: JSONValue], requestID: JSONValue) async throws -> JSONValue {
+        let askID = "codex-\(requestID.compactJSONString)"
+
+        if !config.askBeforeAct {
+            if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
+                return .object(["decision": .string("acceptForSession")])
+            }
+            if method == "execCommandApproval" || method == "applyPatchApproval" {
+                return .object(["decision": .string("approved_for_session")])
+            }
+            if method == "item/permissions/requestApproval" {
+                return .object([
+                    "permissions": params["permissions"] ?? .object([:]),
+                    "scope": .string("turn")
+                ])
+            }
+        }
+
+        let isLegacy = method == "execCommandApproval" || method == "applyPatchApproval"
+        let isPermissions = method == "item/permissions/requestApproval"
+        let isApproval = isLegacy || isPermissions
+            || method == "item/commandExecution/requestApproval"
+            || method == "item/fileChange/requestApproval"
+
+        if isApproval {
+            let isCmd = method == "execCommandApproval" || method == "item/commandExecution/requestApproval"
+            let commandText: String
+            if let arr = params["command"]?.arrayValue {
+                commandText = arr.compactMap(\.stringValue).joined(separator: " ")
+            } else {
+                commandText = params["command"]?.stringValue ?? ""
+            }
+            let files = params["fileChanges"]?.objectValue?.keys.sorted().joined(separator: "\n") ?? ""
+            let detail = [
+                isCmd ? commandText : (files.isEmpty ? (params["grantRoot"]?.stringValue ?? "") : files),
+                params["reason"]?.stringValue ?? "",
+                isPermissions ? (params["permissions"]?.compactJSONString ?? "") : ""
+            ].filter { !$0.isEmpty }.joined(separator: "\n")
+
+            let card = AskCard(
+                id: askID,
+                kind: .permission,
+                title: isPermissions ? Strings.AgentChat.permissionTitle : (isCmd ? Strings.AgentChat.runCommandTitle : Strings.AgentChat.editFilesTitle),
+                detail: String(detail.prefix(2000)),
+                options: [
+                    AskOption(id: "allow", label: Strings.AgentChat.allow, kind: "allow_once"),
+                    AskOption(id: "always", label: Strings.AgentChat.allowAlways, kind: "allow_always"),
+                    AskOption(id: "deny", label: Strings.AgentChat.deny, kind: "reject_once")
+                ]
+            )
+            let permissionsSnapshot = params["permissions"] ?? .object([:])
+            return try await waitForAsk(card: card) { reply in
+                if isPermissions {
+                    let granted = (reply.optionID == "allow" || reply.optionID == "always") ? permissionsSnapshot : .object([:])
+                    return .object([
+                        "permissions": granted,
+                        "scope": .string(reply.optionID == "always" ? "session" : "turn")
+                    ])
+                }
+                let decision: String
+                if isLegacy {
+                    decision = reply.optionID == "allow" ? "approved" : (reply.optionID == "always" ? "approved_for_session" : "denied")
+                } else {
+                    decision = reply.optionID == "allow" ? "accept" : (reply.optionID == "always" ? "acceptForSession" : "decline")
+                }
+                return .object(["decision": .string(decision)])
+            }
+        }
+
+        if method == "item/tool/requestUserInput" {
+            let rawQuestions = params["questions"]?.arrayValue ?? []
+            let questions: [AskQuestion] = rawQuestions.map { q in
+                let opts = (q["options"]?.arrayValue ?? []).map { o in
+                    let lbl = o["label"]?.stringValue ?? ""
+                    return AskOption(id: lbl, label: lbl, description: o["description"]?.stringValue ?? "")
+                }
+                return AskQuestion(
+                    id: q["id"]?.stringValue ?? UUID().uuidString,
+                    header: q["header"]?.stringValue ?? "",
+                    question: q["question"]?.stringValue ?? "",
+                    multiSelect: false,
+                    options: opts
+                )
+            }
+            let card = AskCard(id: askID, kind: .question, title: Strings.AgentChat.questionTitle, questions: questions)
+            return try await waitForAsk(card: card) { reply in
+                var answers: [String: JSONValue] = [:]
+                for (index, q) in questions.enumerated() {
+                    let picked = index < reply.answers.count ? reply.answers[index] : []
+                    answers[q.id] = .object(["answers": .array(picked.map { .string($0) })])
+                }
+                return .object(["answers": .object(answers)])
+            }
+        }
+
+        let card = AskCard(
+            id: askID,
+            kind: .other,
+            title: method,
+            detail: String(JSONValue.object(params).compactJSONString.prefix(1500)),
+            options: [
+                AskOption(id: "allow", label: Strings.AgentChat.allow),
+                AskOption(id: "deny", label: Strings.AgentChat.deny)
+            ]
+        )
+        let isElicit = method.localizedCaseInsensitiveContains("elicitation")
+        return try await waitForAsk(card: card) { reply in
+            if reply.optionID == "allow" {
+                return isElicit ? .object(["action": .string("accept"), "content": .object([:])]) : .object([:])
+            }
+            if isElicit { return .object(["action": .string("decline")]) }
+            throw JsonRpcError(code: -32000, message: "User declined", data: nil)
+        }
+    }
+
+    private func waitForAsk(
+        card: AskCard,
+        buildReply: @escaping @Sendable (AskReply) throws -> JSONValue
+    ) async throws -> JSONValue {
+        try await withCheckedThrowingContinuation { continuation in
+            pendingAsks[card.id] = PendingAsk(continuation: continuation, buildReply: buildReply)
+            emit(.ask(card))
+        }
+    }
+
+    private func handleNotify(method: String, params: [String: JSONValue]) {
+        if let threadID = params["threadId"]?.stringValue,
+           let own = nativeSessionID, threadID != own {
+            return
+        }
+
+        switch method {
+        case "turn/started":
+            if let tid = params["turn"]?["id"]?.stringValue, !endedTurnIDs.contains(tid) {
+                activeTurnID = tid
+            }
+        case "item/agentMessage/delta":
+            if let delta = params["delta"]?.stringValue, !delta.isEmpty {
+                let itemID = params["itemId"]?.stringValue ?? "default"
+                let key: Int
+                if let existing = activeStreamMessageKey[itemID] {
+                    key = existing
+                } else {
+                    messageCounter += 1
+                    key = messageCounter
+                    activeStreamMessageKey[itemID] = key
+                }
+                streamedItemIDs.insert(itemID)
+                emit(.aiText(delta, append: true, messageKey: key))
+            }
+        case "item/completed":
+            guard let item = params["item"]?.objectValue,
+                  let type = item["type"]?.stringValue else { return }
+            switch type {
+            case "agentMessage":
+                let itemID = item["id"]?.stringValue ?? ""
+                if !itemID.isEmpty, streamedItemIDs.remove(itemID) != nil {
+                    activeStreamMessageKey.removeValue(forKey: itemID)
+                    return
+                }
+                if let text = item["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    messageCounter += 1
+                    emit(.aiText(text, append: false, messageKey: messageCounter))
+                }
+            case "commandExecution":
+                let cmd = Self.shortCommand(item["command"]?.stringValue ?? "")
+                emit(.toolUse(label: "Run \(cmd)"))
+            case "fileChange":
+                let names = (item["changes"]?.arrayValue ?? [])
+                    .compactMap { $0["path"]?.stringValue }
+                    .map { ($0 as NSString).lastPathComponent }
+                    .prefix(3)
+                    .joined(separator: ", ")
+                emit(.toolUse(label: "Edit \(names.isEmpty ? "files" : names)"))
+            case "mcpToolCall":
+                let tool = item["tool"]?.stringValue ?? item["server"]?.stringValue ?? "tool"
+                emit(.toolUse(label: tool))
+            case "webSearch":
+                let query = item["query"]?.stringValue ?? ""
+                emit(.toolUse(label: "Search \(query.prefix(30))"))
+            default:
+                break
+            }
+        case "serverRequest/resolved":
+            if let reqID = params["requestId"] {
+                let askID = "codex-\(reqID.compactJSONString)"
+                if pendingAsks.removeValue(forKey: askID) != nil {
+                    emit(.askResolved(id: askID))
+                }
+            }
+        case "turn/completed":
+            if let tid = params["turn"]?["id"]?.stringValue {
+                endedTurnIDs.insert(tid)
+            }
+            activeTurnID = nil
+            streamedItemIDs.removeAll()
+            activeStreamMessageKey.removeAll()
+            if let err = params["turn"]?["error"]?.objectValue {
+                let msg = err["message"]?.stringValue ?? JSONValue.object(err).compactJSONString
+                let isLimit = Self.isRateLimitError(err, rateLimitFull: rateLimitFull)
+                emit(.turnPhase(phase: .error, error: String(msg.prefix(1000)), kind: isLimit ? .rateLimit : nil))
+            } else {
+                emit(.turnPhase(phase: .done))
+            }
+        case "error":
+            if let err = params["error"]?.objectValue {
+                let msg = err["message"]?.stringValue ?? "Codex error"
+                if params["willRetry"]?.boolValue == true {
+                    emit(.retrying(msg))
+                } else {
+                    let isLimit = Self.isRateLimitError(err, rateLimitFull: rateLimitFull)
+                    emit(.turnPhase(phase: .error, error: msg, kind: isLimit ? .rateLimit : nil))
+                }
+            }
+        case "account/rateLimits/updated":
+            let limits = params["rateLimits"]?.objectValue ?? [:]
+            let windows = limits.values.compactMap(\.objectValue)
+            rateLimitFull = windows.contains { ($0["usedPercent"]?.doubleValue ?? 0) >= 100 }
+            if let exhausted = windows.first(where: { ($0["usedPercent"]?.doubleValue ?? 0) >= 100 }),
+               let resetsAt = exhausted["resetsAt"]?.doubleValue, resetsAt > 0 {
+                emit(.rateLimitReset(Date(timeIntervalSince1970: resetsAt)))
+            }
+        default:
+            if activeTurnID != nil {
+                emit(.alive)
+            }
+        }
+    }
+
+    private func handleExit(_ info: ProcessExitInfo) {
+        emit(.log("Codex exited: \(info.summaryLine)"))
+        let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
+        emit(.exited(error: errorText))
+        continuation.finish()
+    }
+
+    private func emit(_ event: AgentEvent) {
+        continuation.yield(event)
+    }
+
+    private static func isRateLimitError(_ err: [String: JSONValue], rateLimitFull: Bool) -> Bool {
+        if rateLimitFull { return true }
+        guard let info = err["codexErrorInfo"] else { return false }
+        if info.stringValue == "usageLimitExceeded" { return true }
+        if let obj = info.objectValue, obj["usageLimitExceeded"] != nil { return true }
+        return false
+    }
+
+    private static func shortCommand(_ raw: String) -> String {
+        let stripped = raw.replacingOccurrences(
+            of: #"^/bin/(?:zsh|bash|sh)\s+-l?c\s+'([\s\S]*)'$"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        let compact = stripped
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return compact.count <= 40 ? compact : String(compact.prefix(39)) + "…"
+    }
+}

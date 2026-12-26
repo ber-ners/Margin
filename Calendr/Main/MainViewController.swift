@@ -14,6 +14,7 @@ class MainViewController: NSViewController {
     // ViewControllers
     private var settingsWindowController: SettingsWindowController?
     private let agentIntegration: AgentIntegrationControlling?
+    private let agentChatCoordinator: AgentChatCoordinator?
     private let calendarMirror: CalendarMirrorControlling?
 
     // Views
@@ -104,7 +105,8 @@ class MainViewController: NSViewController {
         isWorkspaceWindowLoaded = true
         let controller = WorkspaceWindowController(
             viewModel: workspaceViewModel,
-            analyticsProvider: timeAnalyticsService
+            analyticsProvider: timeAnalyticsService,
+            agentChatCoordinator: agentChatCoordinator
         )
         controller.onVisibilityChanged = { [weak self] isVisible in
             self?.dockPolicyManager.setMainWindowVisible(isVisible)
@@ -145,6 +147,7 @@ class MainViewController: NSViewController {
         notificationCenter: NotificationCenter,
         fileProvider: FileProviding,
         agentIntegration: AgentIntegrationControlling? = nil,
+        agentChatCoordinator: AgentChatCoordinator? = nil,
         calendarMirror: CalendarMirrorControlling? = nil
     ) {
 
@@ -163,6 +166,7 @@ class MainViewController: NSViewController {
         self.localStorage = localStorage
         self.notificationCenter = notificationCenter
         self.agentIntegration = agentIntegration
+        self.agentChatCoordinator = agentChatCoordinator
         self.calendarMirror = calendarMirror
 
         mainStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

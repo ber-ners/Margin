@@ -1,0 +1,817 @@
+//
+//  AgentChatCoordinator.swift
+//  Calendr
+//
+//  MainActor state coordinator for Margin's built-in local CLI AI assistant.
+//  Owns session lifecycle, streaming throttle, sleep-aware stuck detection,
+//  mid-turn session recovery, seamless brain switching with handoff, and
+//  rate-limit / auth recovery prompts.
+//  Public macOS APIs only.
+//
+
+import AppKit
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class AgentChatCoordinator {
+
+    // MARK: - Observable UI State
+
+    private(set) var discoveredCLIs: [DiscoveredAgentCLI] = []
+    private(set) var isDiscovering = false
+    private(set) var conversations: [AgentConversationMeta] = []
+    private(set) var activeConversationID: String = ""
+    private(set) var items: [ChatMessageItem] = []
+
+    private(set) var selectedProvider: AgentProviderKind = .claude
+    private(set) var selectedModel: String = ""
+    private(set) var selectedEffort: String = ""
+    var askBeforeAct: Bool = false
+
+    private(set) var phase: AgentTurnPhase = .idle
+    private(set) var statusBanner: String?
+    private(set) var isStuck = false
+    private(set) var authRequiredProvider: AgentProviderKind?
+    private(set) var rateLimitFallbackProvider: AgentProviderKind?
+    private(set) var pendingSwitchBanner: String?
+
+    var availableModels: [AgentModelOption] {
+        discoveredCLIs.first(where: { $0.kind == selectedProvider })?.models ?? selectedProvider.defaultModels
+    }
+
+    var availableEfforts: [String] {
+        availableModels.first(where: { $0.id == selectedModel })?.efforts ?? []
+    }
+
+    var isBusy: Bool {
+        phase == .warming || phase == .running || phase == .asking
+    }
+
+    var hasInstalledCLIs: Bool {
+        !discoveredCLIs.isEmpty
+    }
+
+    // MARK: - Internal Runtime
+
+    private let store: AgentTranscriptStore
+    private let toolBridge: MarginToolBridge
+    private let pidRegistry: AgentPidRegistry
+
+    private var activeDriver: (any AgentDriver)?
+    private var driverEventTask: Task<Void, Never>?
+    private var driverGeneration = 0
+    private var activeNativeSessionID: String?
+
+    private var pendingLead: String = ""
+    private var queuedMessages: [String] = []
+    private var inFlightMessage: String = ""
+    private var recoveryAttemptedThisTurn = false
+    private var lastRateLimitReset: Date?
+
+    private var pendingRetuneAfterTurn = false
+    private var pendingSwitchAfterTurn: (provider: AgentProviderKind, model: String, effort: String, autoContinue: Bool)?
+
+    // Streaming delta batching (40ms window to keep 120Hz UI smooth).
+    private var bufferedDeltaText = ""
+    private var bufferedDeltaKey: Int?
+    private var bufferedDeltaProvider: AgentProviderKind?
+    private var deltaFlushTask: Task<Void, Never>?
+
+    // Sleep-aware stuck watchdog.
+    private var watchdogTask: Task<Void, Never>?
+    private var lastTickAt = Date()
+    private var quietSeconds: TimeInterval = 0
+    private var holdUntil = Date.distantPast
+    private var wakeObserver: NSObjectProtocol?
+    private let stuckThresholdSeconds: TimeInterval = 300
+
+    init(
+        toolBridge: MarginToolBridge,
+        store: AgentTranscriptStore = AgentTranscriptStore(),
+        pidRegistry: AgentPidRegistry = .shared
+    ) {
+        self.toolBridge = toolBridge
+        self.store = store
+        self.pidRegistry = pidRegistry
+
+        loadInitialState()
+        installWakeObserver()
+        startWatchdog()
+    }
+
+    // MARK: - Lifecycle
+
+    func bootstrapIfNeeded() {
+        guard !isDiscovering, discoveredCLIs.isEmpty else { return }
+        refreshInstalledCLIs()
+    }
+
+    func refreshInstalledCLIs() {
+        isDiscovering = true
+        Task { [weak self] in
+            let found = await AgentCLIDiscovery.discoverInstalled()
+            await MainActor.run {
+                guard let self else { return }
+                self.discoveredCLIs = found
+                self.isDiscovering = false
+                if !found.contains(where: { $0.kind == self.selectedProvider }),
+                   let first = found.first {
+                    self.selectedProvider = first.kind
+                    self.selectedModel = ""
+                    self.selectedEffort = ""
+                    self.updateActiveConversationMeta()
+                }
+            }
+        }
+    }
+
+    func shutdownSync() {
+        watchdogTask?.cancel()
+        deltaFlushTask?.cancel()
+        driverEventTask?.cancel()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        persistCurrentItems()
+        toolBridge.stop()
+        pidRegistry.killAllSync()
+    }
+
+    // MARK: - Conversations
+
+    func createNewConversation() {
+        Task {
+            await teardownDriver()
+            pendingLead = ""
+            queuedMessages.removeAll()
+            inFlightMessage = ""
+            authRequiredProvider = nil
+            rateLimitFallbackProvider = nil
+            pendingSwitchBanner = nil
+            statusBanner = nil
+            isStuck = false
+
+            let meta = AgentConversationMeta(
+                id: UUID().uuidString,
+                title: Strings.AgentChat.newConversation,
+                provider: selectedProvider,
+                model: selectedModel,
+                effort: selectedEffort,
+                nativeSessionID: nil,
+                updatedAt: Date()
+            )
+            conversations.insert(meta, at: 0)
+            activeConversationID = meta.id
+            activeNativeSessionID = nil
+            items = []
+            phase = .idle
+            store.saveConversations(conversations)
+        }
+    }
+
+    func selectConversation(id: String) {
+        guard id != activeConversationID,
+              let meta = conversations.first(where: { $0.id == id }) else { return }
+        Task {
+            persistCurrentItems()
+            await teardownDriver()
+            activeConversationID = meta.id
+            selectedProvider = meta.provider
+            selectedModel = meta.model
+            selectedEffort = meta.effort
+            activeNativeSessionID = meta.nativeSessionID
+            items = store.loadItems(conversationID: meta.id)
+            pendingLead = ""
+            queuedMessages.removeAll()
+            inFlightMessage = ""
+            authRequiredProvider = nil
+            rateLimitFallbackProvider = nil
+            pendingSwitchBanner = nil
+            statusBanner = nil
+            isStuck = false
+            phase = .idle
+        }
+    }
+
+    func deleteConversation(id: String) {
+        conversations.removeAll { $0.id == id }
+        store.deleteConversation(id: id)
+        store.saveConversations(conversations)
+        if activeConversationID == id {
+            if let first = conversations.first {
+                selectConversation(id: first.id)
+            } else {
+                createNewConversation()
+            }
+        }
+    }
+
+    // MARK: - Sending & Interactions
+
+    func sendMessage(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        authRequiredProvider = nil
+        rateLimitFallbackProvider = nil
+        statusBanner = nil
+        isStuck = false
+        recoveryAttemptedThisTurn = false
+
+        let userItem = ChatMessageItem.user(text)
+        items.append(userItem)
+        if items.filter({ $0.kind == .user }).count == 1 {
+            updateConversationTitle(from: text)
+        }
+        persistCurrentItems()
+
+        Task {
+            // If Claude has a pending question card and the user typed directly, treat it as the answer.
+            if phase == .asking, let driver = activeDriver {
+                if await driver.answerWithFreeText(text) {
+                    return
+                }
+            }
+
+            if phase == .warming {
+                queuedMessages.append(text)
+                return
+            }
+
+            if (phase == .running || phase == .asking), selectedProvider == .antigravity {
+                queuedMessages.append(text)
+                return
+            }
+
+            await dispatchToDriver(text)
+        }
+    }
+
+    func answerAsk(askID: String, reply: AskReply) {
+        Task {
+            guard let driver = activeDriver else {
+                markAskResolved(id: askID)
+                return
+            }
+            let handled = await driver.answer(askID: askID, reply: reply)
+            if !handled {
+                markAskResolved(id: askID)
+            }
+        }
+    }
+
+    func stopCurrentTurn() {
+        queuedMessages.removeAll()
+        if let driver = activeDriver {
+            Task {
+                await driver.interrupt()
+            }
+        }
+        if isStuck {
+            Task {
+                await teardownDriver()
+                phase = .idle
+                isStuck = false
+                appendNote(Strings.AgentChat.stoppedAndReset)
+            }
+        }
+    }
+
+    func triggerLoginForAuthError() {
+        let provider = authRequiredProvider ?? selectedProvider
+        Task {
+            let started = await AgentCLIDiscovery.launchLogin(for: provider)
+            if started {
+                appendNote(Strings.AgentChat.loginBrowserOpened(provider.displayName))
+            } else {
+                appendNote(Strings.AgentChat.loginCommandHint(provider.displayName))
+            }
+        }
+    }
+
+    // MARK: - Switching Provider / Model / Effort
+
+    func selectProvider(_ target: AgentProviderKind, model: String = "", effort: String = "", autoContinue: Bool = false) {
+        if target == selectedProvider {
+            selectTune(model: model, effort: effort)
+            return
+        }
+
+        if isBusy {
+            pendingSwitchAfterTurn = (target, model, effort, autoContinue)
+            pendingSwitchBanner = Strings.AgentChat.pendingSwitchNote(target.displayName)
+            appendNote(Strings.AgentChat.pendingSwitchNote(target.displayName))
+            return
+        }
+
+        Task {
+            await performProviderSwitch(to: target, model: model, effort: effort, autoContinue: autoContinue)
+        }
+    }
+
+    func selectTune(model: String, effort: String) {
+        let validEffort = availableModels.first(where: { $0.id == model })?.efforts.contains(effort) == true ? effort : ""
+        selectedModel = model
+        selectedEffort = validEffort
+        updateActiveConversationMeta()
+
+        guard let driver = activeDriver else { return }
+        Task {
+            let liveUpdated = await driver.retune(model: model, effort: validEffort)
+            if liveUpdated {
+                return
+            }
+            if isBusy {
+                pendingRetuneAfterTurn = true
+                pendingSwitchBanner = Strings.AgentChat.pendingRetuneNote
+            } else {
+                await teardownDriver()
+                appendNote(Strings.AgentChat.switchedModelNote(model.isEmpty ? Strings.AgentChat.modelDefault : model))
+            }
+        }
+    }
+
+    func switchToRateLimitFallbackAndContinue() {
+        guard let fallback = rateLimitFallbackProvider else { return }
+        rateLimitFallbackProvider = nil
+        selectProvider(fallback, autoContinue: true)
+    }
+
+    // MARK: - Driver Lifecycle
+
+    private func performProviderSwitch(
+        to target: AgentProviderKind,
+        model: String,
+        effort: String,
+        autoContinue: Bool
+    ) async {
+        let previous = selectedProvider
+        pendingSwitchAfterTurn = nil
+        pendingSwitchBanner = nil
+        rateLimitFallbackProvider = nil
+        authRequiredProvider = nil
+
+        let handoff = store.buildHandoffLead(
+            conversationID: activeConversationID,
+            items: items,
+            from: previous,
+            to: target
+        )
+
+        await teardownDriver()
+
+        selectedProvider = target
+        selectedModel = model
+        selectedEffort = effort
+        activeNativeSessionID = nil
+        pendingLead = handoff
+        updateActiveConversationMeta()
+
+        appendNote(Strings.AgentChat.switchedProviderNote(target.displayName))
+
+        if autoContinue {
+            sendMessage(Strings.AgentChat.continueAfterSwitchPrompt(target.displayName))
+        }
+    }
+
+    private func dispatchToDriver(_ text: String) async {
+        if activeDriver == nil {
+            let started = await bootDriver()
+            guard started else { return }
+        }
+        guard let driver = activeDriver else { return }
+
+        inFlightMessage = text
+        let payload: String
+        if !pendingLead.isEmpty {
+            payload = "\(pendingLead)\n\n[User message]\n\(text)"
+            pendingLead = ""
+        } else {
+            payload = text
+        }
+
+        do {
+            try await driver.send(payload)
+        } catch {
+            phase = .error
+            appendNote(AgentErrorTranslator.friendlyMessage(raw: error.localizedDescription, agentName: selectedProvider.displayName))
+        }
+    }
+
+    private func bootDriver() async -> Bool {
+        guard let cli = discoveredCLIs.first(where: { $0.kind == selectedProvider }) else {
+            appendNote(Strings.AgentChat.cliNotInstalled(selectedProvider.displayName))
+            phase = .error
+            return false
+        }
+
+        phase = .warming
+        statusBanner = Strings.AgentChat.startingAgent(selectedProvider.displayName)
+        quietSeconds = 0
+        holdUntil = Date.distantPast
+
+        let resolvedPATH = await ShellPathResolver.shared.resolvedPATH()
+        let bridgeContext = await toolBridge.prepareContext()
+        let env = AgentEnvironmentBuilder.build(
+            resolvedPATH: resolvedPATH,
+            extra: bridgeContext.environmentExtras
+        )
+
+        let config = AgentDriverConfig(
+            kind: selectedProvider,
+            executablePath: cli.executablePath,
+            workingDirectory: bridgeContext.workingDirectory,
+            environment: env,
+            resumeSessionID: activeNativeSessionID,
+            model: selectedModel.isEmpty ? nil : selectedModel,
+            effort: selectedEffort.isEmpty ? nil : selectedEffort,
+            askBeforeAct: askBeforeAct,
+            systemNotes: bridgeContext.systemNotes
+        )
+
+        let driver: any AgentDriver
+        switch selectedProvider {
+        case .claude:
+            driver = ClaudeDriver(config: config)
+        case .codex:
+            driver = CodexDriver(config: config)
+        case .antigravity:
+            driver = AcpDriver(config: config, tuneMode: .levelSuffix)
+        }
+
+        driverGeneration += 1
+        let generation = driverGeneration
+        activeDriver = driver
+
+        driverEventTask?.cancel()
+        driverEventTask = Task { [weak self] in
+            for await event in driver.events {
+                guard !Task.isCancelled else { break }
+                await self?.handleDriverEvent(event, generation: generation)
+            }
+        }
+
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await driver.start()
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 45_000_000_000)
+                    throw PosixProcessError.spawnFailed(cli.kind.executableName, ETIMEDOUT)
+                }
+                try await group.next()
+                group.cancelAll()
+            }
+            statusBanner = nil
+            if phase == .warming {
+                phase = .idle
+            }
+            return true
+        } catch {
+            // If resuming an expired session failed at boot, retry once cleanly with a fresh session + recap.
+            if activeNativeSessionID != nil,
+               AgentErrorTranslator.isSessionLost(error.localizedDescription) {
+                activeNativeSessionID = nil
+                updateActiveConversationMeta()
+                pendingLead = AgentTranscriptStore.buildRecoveryRecap(items: items)
+                await teardownDriver()
+                return await bootDriver()
+            }
+
+            await teardownDriver()
+            statusBanner = nil
+            phase = .error
+            let kind = AgentErrorTranslator.classify(error.localizedDescription)
+            if kind == .authRequired {
+                authRequiredProvider = selectedProvider
+            }
+            appendNote(AgentErrorTranslator.friendlyMessage(raw: error.localizedDescription, kind: kind, agentName: selectedProvider.displayName))
+            return false
+        }
+    }
+
+    private func teardownDriver() async {
+        flushBufferedDelta()
+        driverGeneration += 1
+        driverEventTask?.cancel()
+        driverEventTask = nil
+        if let driver = activeDriver {
+            activeDriver = nil
+            await driver.close()
+        }
+    }
+
+    // MARK: - Event Processing
+
+    private func handleDriverEvent(_ event: AgentEvent, generation: Int) async {
+        guard generation == driverGeneration else { return }
+
+        quietSeconds = 0
+        if isStuck { isStuck = false }
+
+        switch event {
+        case .nativeSessionID(let sid):
+            activeNativeSessionID = sid
+            updateActiveConversationMeta()
+
+        case .alive:
+            break
+
+        case .log(let line):
+            NSLog("[Margin AgentChat %@] %@", selectedProvider.rawValue, line)
+
+        case .waitHint(let ms):
+            let extended = Date().addingTimeInterval(TimeInterval(ms) / 1000.0 + 60.0)
+            if extended > holdUntil { holdUntil = extended }
+
+        case .rateLimitReset(let resetDate):
+            lastRateLimitReset = resetDate
+
+        case .retrying:
+            statusBanner = Strings.AgentChat.retryingNote
+
+        case .freshFallback:
+            activeNativeSessionID = nil
+            updateActiveConversationMeta()
+            if pendingLead.isEmpty {
+                pendingLead = AgentTranscriptStore.buildRecoveryRecap(items: items)
+            }
+
+        case .aiText(let text, let append, let key):
+            inFlightMessage = ""
+            recoveryAttemptedThisTurn = false
+            statusBanner = nil
+            if append {
+                bufferDelta(text, key: key, provider: selectedProvider)
+            } else {
+                flushBufferedDelta()
+                items.append(.assistant(text, key: key, provider: selectedProvider))
+                persistCurrentItems()
+            }
+
+        case .toolUse(let label):
+            flushBufferedDelta()
+            inFlightMessage = ""
+            recoveryAttemptedThisTurn = false
+            if var last = items.last, last.kind == .tools {
+                last.toolLabels = Array((last.toolLabels + [label]).suffix(30))
+                last.toolCount += 1
+                items[items.count - 1] = last
+            } else {
+                items.append(.tools(firstLabel: label, provider: selectedProvider))
+            }
+            persistCurrentItems()
+
+        case .ask(let card):
+            flushBufferedDelta()
+            items.append(.ask(card, provider: selectedProvider))
+            phase = .asking
+            persistCurrentItems()
+
+        case .askResolved(let id):
+            markAskResolved(id: id)
+            if phase == .asking, !hasPendingAsks {
+                phase = .running
+            }
+
+        case .turnPhase(let nextPhase, let errorText, let knownKind):
+            flushBufferedDelta()
+
+            // Mid-turn session expiration self-healing (e.g. ACP session/load succeeded optimistically).
+            if nextPhase == .error,
+               let errorText,
+               AgentErrorTranslator.isSessionLost(errorText),
+               !recoveryAttemptedThisTurn {
+                recoveryAttemptedThisTurn = true
+                let retryText = inFlightMessage
+                inFlightMessage = ""
+                activeNativeSessionID = nil
+                updateActiveConversationMeta()
+                pendingLead = AgentTranscriptStore.buildRecoveryRecap(items: items)
+                appendNote(Strings.AgentChat.sessionRecoveredNote)
+                await teardownDriver()
+                if !retryText.isEmpty {
+                    await dispatchToDriver(retryText)
+                }
+                return
+            }
+
+            if nextPhase != .running {
+                statusBanner = nil
+                holdUntil = Date.distantPast
+                resolveAllOpenAsks()
+                if nextPhase == .done {
+                    inFlightMessage = ""
+                    recoveryAttemptedThisTurn = false
+                }
+            }
+
+            if nextPhase == .error, let errorText {
+                let kind = knownKind ?? AgentErrorTranslator.classify(errorText)
+                if kind == .authRequired {
+                    authRequiredProvider = selectedProvider
+                }
+                if kind == .rateLimit {
+                    rateLimitFallbackProvider = discoveredCLIs.first(where: { $0.kind != selectedProvider })?.kind
+                }
+                let friendly = AgentErrorTranslator.friendlyMessage(
+                    raw: errorText,
+                    kind: kind,
+                    agentName: selectedProvider.displayName,
+                    resetAt: lastRateLimitReset
+                )
+                appendNote(friendly)
+            }
+
+            phase = hasPendingAsks && nextPhase != .gone ? .asking : nextPhase
+            persistCurrentItems()
+
+            if nextPhase == .done || nextPhase == .error || nextPhase == .idle {
+                if let pendingSwitch = pendingSwitchAfterTurn {
+                    await performProviderSwitch(
+                        to: pendingSwitch.provider,
+                        model: pendingSwitch.model,
+                        effort: pendingSwitch.effort,
+                        autoContinue: pendingSwitch.autoContinue
+                    )
+                    return
+                }
+                if pendingRetuneAfterTurn {
+                    pendingRetuneAfterTurn = false
+                    pendingSwitchBanner = nil
+                    await teardownDriver()
+                }
+                if !queuedMessages.isEmpty {
+                    let combined = queuedMessages.joined(separator: "\n\n")
+                    queuedMessages.removeAll()
+                    await dispatchToDriver(combined)
+                }
+            }
+
+        case .exited(let errorText):
+            flushBufferedDelta()
+            activeDriver = nil
+            statusBanner = nil
+            resolveAllOpenAsks()
+            if let errorText, !errorText.isEmpty {
+                let kind = AgentErrorTranslator.classify(errorText)
+                if kind == .authRequired {
+                    authRequiredProvider = selectedProvider
+                }
+                appendNote(AgentErrorTranslator.friendlyMessage(raw: errorText, kind: kind, agentName: selectedProvider.displayName))
+            }
+            phase = .idle
+            persistCurrentItems()
+        }
+    }
+
+    // MARK: - Streaming Batching (40ms)
+
+    private func bufferDelta(_ text: String, key: Int, provider: AgentProviderKind) {
+        if bufferedDeltaKey != nil && bufferedDeltaKey != key {
+            flushBufferedDelta()
+        }
+        bufferedDeltaKey = key
+        bufferedDeltaProvider = provider
+        bufferedDeltaText += text
+
+        guard deltaFlushTask == nil else { return }
+        deltaFlushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            guard !Task.isCancelled else { return }
+            self?.flushBufferedDelta()
+        }
+    }
+
+    private func flushBufferedDelta() {
+        deltaFlushTask?.cancel()
+        deltaFlushTask = nil
+        guard !bufferedDeltaText.isEmpty,
+              let key = bufferedDeltaKey,
+              let provider = bufferedDeltaProvider else { return }
+        let chunk = bufferedDeltaText
+        bufferedDeltaText = ""
+
+        if var last = items.last, last.kind == .assistant, last.messageKey == key {
+            last.text += chunk
+            items[items.count - 1] = last
+        } else {
+            items.append(.assistant(chunk, key: key, provider: provider))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var hasPendingAsks: Bool {
+        items.contains { $0.kind == .ask && $0.askCard?.isResolved == false }
+    }
+
+    private func markAskResolved(id: String) {
+        guard let idx = items.lastIndex(where: { $0.kind == .ask && $0.askCard?.id == id }) else { return }
+        items[idx].askCard?.isResolved = true
+        persistCurrentItems()
+    }
+
+    private func resolveAllOpenAsks() {
+        var changed = false
+        for idx in items.indices where items[idx].kind == .ask && items[idx].askCard?.isResolved == false {
+            items[idx].askCard?.isResolved = true
+            changed = true
+        }
+        if changed { persistCurrentItems() }
+    }
+
+    private func appendNote(_ text: String) {
+        if items.last?.kind == .note, items.last?.text == text { return }
+        items.append(.note(text))
+        persistCurrentItems()
+    }
+
+    private func loadInitialState() {
+        conversations = store.loadConversations()
+        if let first = conversations.first {
+            activeConversationID = first.id
+            selectedProvider = first.provider
+            selectedModel = first.model
+            selectedEffort = first.effort
+            activeNativeSessionID = first.nativeSessionID
+            items = store.loadItems(conversationID: first.id)
+        } else {
+            let initial = AgentConversationMeta(
+                id: UUID().uuidString,
+                title: Strings.AgentChat.newConversation,
+                provider: .claude,
+                model: "",
+                effort: "",
+                nativeSessionID: nil,
+                updatedAt: Date()
+            )
+            conversations = [initial]
+            activeConversationID = initial.id
+            store.saveConversations(conversations)
+        }
+    }
+
+    private func updateConversationTitle(from text: String) {
+        let cleaned = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let title = cleaned.count > 26 ? String(cleaned.prefix(25)) + "…" : cleaned
+        if let idx = conversations.firstIndex(where: { $0.id == activeConversationID }) {
+            conversations[idx].title = title
+            conversations[idx].updatedAt = Date()
+            store.saveConversations(conversations)
+        }
+    }
+
+    private func updateActiveConversationMeta() {
+        if let idx = conversations.firstIndex(where: { $0.id == activeConversationID }) {
+            conversations[idx].provider = selectedProvider
+            conversations[idx].model = selectedModel
+            conversations[idx].effort = selectedEffort
+            conversations[idx].nativeSessionID = activeNativeSessionID
+            conversations[idx].updatedAt = Date()
+            store.saveConversations(conversations)
+        }
+    }
+
+    private func persistCurrentItems() {
+        guard !activeConversationID.isEmpty else { return }
+        store.saveItems(items, conversationID: activeConversationID)
+        updateActiveConversationMeta()
+    }
+
+    // MARK: - Sleep-Aware Watchdog
+
+    private func installWakeObserver() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.lastTickAt = Date()
+            }
+        }
+    }
+
+    private func startWatchdog() {
+        watchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                let now = Date()
+                let dt = now.timeIntervalSince(self.lastTickAt)
+                self.lastTickAt = now
+                // Skip large gaps caused by macOS sleep so waking never falsely triggers stuck.
+                guard self.phase == .running, !self.isStuck, dt < 45, now >= self.holdUntil else { continue }
+                self.quietSeconds += dt
+                if self.quietSeconds >= self.stuckThresholdSeconds {
+                    self.isStuck = true
+                }
+            }
+        }
+    }
+}
