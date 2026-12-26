@@ -213,5 +213,36 @@ struct WhatsNewTests {
         controller.contentVC.applyTheme()
         controller.window?.appearance = NSAppearance(named: .aqua)
         controller.contentVC.applyTheme()
+        #expect(controller.window?.collectionBehavior.contains(.fullScreenAuxiliary) == true)
+    }
+
+    @Test func postUpdateRelaunchChain_triggersWhatsNewFromAutoUpdaterFlag() throws {
+        let storage = MockLocalStorageProvider()
+        storage.updatedVersion = BuildConfig.appVersion
+        storage.lastSeenWhatsNewVersion = BuildConfig.shortVersion
+
+        let updater = AutoUpdater(
+            launchServices: MockLaunchServiceProvider(),
+            localStorage: storage,
+            notificationProvider: MockLocalNotificationProvider(),
+            networkProvider: MockNetworkServiceProvider(),
+            fileProvider: MockFileProvider(),
+            bundleInfo: .main,
+            updatesEnabled: true
+        )
+
+        #expect(storage.updatedVersion == nil)
+        #expect(updater.justUpdatedVersion == BuildConfig.appVersion)
+
+        let decision = WhatsNewPolicy.evaluateLaunch(
+            currentVersion: BuildConfig.shortVersion,
+            lastSeenVersion: storage.lastSeenWhatsNewVersion,
+            justUpdatedVersion: updater.justUpdatedVersion,
+            isFreshWorkspace: false,
+            isTesting: false,
+            isUITesting: false,
+            isPreview: false
+        )
+        #expect(decision == .present(version: WhatsNewSemVer.normalized(BuildConfig.shortVersion)))
     }
 }

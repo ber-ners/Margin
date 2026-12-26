@@ -44,7 +44,7 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.moveToActiveSpace]
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
         let rootContainer = AppearanceObservingView(frame: NSRect(origin: .zero, size: WhatsNewViewController.preferredSize))
         rootContainer.autoresizingMask = [.width, .height]
@@ -97,6 +97,7 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
         window.center()
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
     }
 

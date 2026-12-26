@@ -1000,7 +1000,7 @@ class AutoUpdaterTests {
             return true
         }
 
-        _ = AutoUpdater(
+        let updater = AutoUpdater(
             launchServices: launchServices,
             localStorage: localStorage,
             notificationProvider: notificationProvider,
@@ -1013,6 +1013,7 @@ class AutoUpdaterTests {
         await fulfillment(of: [expectation])
 
         #expect(localStorage.updatedVersion == nil)
+        #expect(updater.justUpdatedVersion == BuildConfig.appVersion)
     }
 
     @Test func testInit_withUpdatedVersion_differentVersion_shouldNotSendNotification() async {
@@ -1029,7 +1030,7 @@ class AutoUpdaterTests {
             return true
         }
 
-        _ = AutoUpdater(
+        let updater = AutoUpdater(
             launchServices: launchServices,
             localStorage: localStorage,
             notificationProvider: notificationProvider,
@@ -1042,6 +1043,7 @@ class AutoUpdaterTests {
         await fulfillment(of: [expectation])
 
         #expect(localStorage.updatedVersion == nil)
+        #expect(updater.justUpdatedVersion == nil)
     }
 
     @Test func testInit_withoutUpdatedVersion_shouldNotSendNotification() async {

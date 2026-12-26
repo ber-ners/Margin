@@ -833,9 +833,12 @@ class MainViewController: NSViewController {
         case .seedCurrentVersionWithoutPresenting(let version):
             localStorage.lastSeenWhatsNewVersion = version
         case .present(let version):
-            localStorage.lastSeenWhatsNewVersion = version
+            // Wait briefly for the previous app instance to finish terminating
+            // after an in-app update relaunch before ordering the window front.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.showWhatsNew(preferredVersion: version)
+                guard let self else { return }
+                self.localStorage.lastSeenWhatsNewVersion = version
+                self.showWhatsNew(preferredVersion: version)
             }
         }
     }

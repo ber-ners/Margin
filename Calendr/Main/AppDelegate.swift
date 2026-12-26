@@ -246,7 +246,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             viewController?.openWorkspaceWindow()
         }
         if ProcessInfo.processInfo.environment["MARGIN_DEBUG_SHOW_WHATS_NEW"] == "1" {
-            viewController?.openWhatsNew()
+            DispatchQueue.main.async { [weak self] in
+                self?.viewController?.openWhatsNew()
+            }
         }
         #endif
     }
