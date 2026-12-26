@@ -42,7 +42,7 @@ assert_eq() {
 
 assert_contains() {
     local label="$1" haystack="$2" needle="$3"
-    if printf '%s' "$haystack" | grep -Fq -- "$needle"; then
+    if [[ "$haystack" == *"$needle"* ]]; then
         ok "$label"
     else
         bad "$label (missing '$needle')"
@@ -51,7 +51,7 @@ assert_contains() {
 
 assert_not_contains() {
     local label="$1" haystack="$2" needle="$3"
-    if printf '%s' "$haystack" | grep -Fq -- "$needle"; then
+    if [[ "$haystack" == *"$needle"* ]]; then
         bad "$label (unexpected '$needle')"
     else
         ok "$label"
