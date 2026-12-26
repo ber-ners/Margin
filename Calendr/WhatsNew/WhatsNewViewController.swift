@@ -26,7 +26,6 @@ final class WhatsNewViewController: NSViewController {
     private let rootView = AppearanceObservingView()
     private let headerContainer = NSView()
     private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: Strings.WhatsNew.windowTitle)
     private let versionLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
     private let versionSwitcherStack = NSStackView(.horizontal)
@@ -120,12 +119,11 @@ final class WhatsNewViewController: NSViewController {
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.size(equalTo: CGSize(width: 56, height: 56))
 
-        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        titleLabel.alignment = .center
-        titleLabel.setAccessibilityIdentifier("whatsNew.title")
-
-        versionLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        versionLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         versionLabel.alignment = .center
+        versionLabel.lineBreakMode = .byWordWrapping
+        versionLabel.maximumNumberOfLines = 2
+        versionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         versionLabel.setAccessibilityIdentifier("whatsNew.versionBadge")
 
         subtitleLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
@@ -137,19 +135,19 @@ final class WhatsNewViewController: NSViewController {
         versionSwitcherStack.alignment = .centerY
         versionSwitcherStack.spacing = 12
 
-        let headerStack = NSStackView(views: [iconView, titleLabel, versionLabel, subtitleLabel, versionSwitcherStack])
+        let headerStack = NSStackView(views: [iconView, versionLabel, subtitleLabel, versionSwitcherStack])
             .with(orientation: .vertical)
             .with(alignment: .centerX)
-            .with(spacing: 5)
-        headerStack.setCustomSpacing(10, after: iconView)
-        headerStack.setCustomSpacing(2, after: titleLabel)
-        headerStack.setCustomSpacing(8, after: versionLabel)
+            .with(spacing: 6)
+        headerStack.setCustomSpacing(12, after: iconView)
+        headerStack.setCustomSpacing(6, after: versionLabel)
         headerStack.setCustomSpacing(12, after: subtitleLabel)
 
+        versionLabel.width(equalTo: headerStack, constant: -12)
         subtitleLabel.width(equalTo: headerStack, constant: -24)
 
         headerContainer.addSubview(headerStack)
-        headerStack.edges(equalTo: headerContainer, margins: NSEdgeInsets(top: 30, left: 32, bottom: 16, right: 32))
+        headerStack.edges(equalTo: headerContainer, margins: NSEdgeInsets(top: 28, left: 32, bottom: 14, right: 32))
     }
 
     private func setupScrollBody() {
@@ -368,8 +366,37 @@ final class WhatsNewViewController: NSViewController {
     func applyTheme() {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
-        titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
-        versionLabel.textColor = MarginTheme.readableAccent(MarginTheme.pomodoroGreen, isDark: isDark)
+        if let release = currentRelease {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            let headline = NSMutableAttributedString(
+                string: release.displayVersion,
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold),
+                    .foregroundColor: MarginTheme.readableAccent(MarginTheme.pomodoroGreen, isDark: isDark),
+                    .paragraphStyle: paragraph
+                ]
+            )
+            headline.append(NSAttributedString(
+                string: " · ",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 15, weight: .medium),
+                    .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
+                    .paragraphStyle: paragraph
+                ]
+            ))
+            headline.append(NSAttributedString(
+                string: release.headline,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+                    .foregroundColor: MarginTheme.primaryText(isDark: isDark),
+                    .paragraphStyle: paragraph
+                ]
+            ))
+            versionLabel.attributedStringValue = headline
+        } else {
+            versionLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+        }
         subtitleLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
 
         bottomDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
