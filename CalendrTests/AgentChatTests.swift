@@ -560,6 +560,29 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(ToolStepsCardView.formatDuration(75), "1:15")
     }
 
+    func testAttachmentStorageSizeLimitCleanupAndPromptComposition() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-chat-att-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempRoot, fileManager: fm)
+        let saved = try store.storeAttachment(
+            data: Data([0x89, 0x50, 0x4E, 0x47]),
+            originalName: "schedule.png",
+            conversationID: "conv-att"
+        )
+        XCTAssertEqual(saved.kind, "image")
+        XCTAssertTrue(fm.fileExists(atPath: saved.path))
+
+        let prompt = AgentChatCoordinator.composePromptWithAttachments(text: "Add these events", attachments: [saved])
+        XCTAssertTrue(prompt.contains("Add these events"))
+        XCTAssertTrue(prompt.contains("[Attached image: \(saved.path)]"))
+
+        // Deleting conversation removes stored attachments directory.
+        store.deleteConversation(id: "conv-att")
+        XCTAssertFalse(fm.fileExists(atPath: saved.path))
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

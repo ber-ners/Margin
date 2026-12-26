@@ -678,20 +678,25 @@ private struct MessageRowView: View {
     var body: some View {
         switch item.kind {
         case .user:
-            VStack(alignment: .trailing, spacing: 3) {
-                HStack {
-                    Spacer(minLength: 32)
-                    Text(item.text)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(theme.primaryText)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 8)
-                        .background(theme.userBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(theme.userBubbleBorder, lineWidth: 1)
-                        )
+            VStack(alignment: .trailing, spacing: 4) {
+                if !item.attachments.isEmpty {
+                    UserAttachmentGallery(attachments: item.attachments, theme: theme)
+                }
+                if !item.text.isEmpty {
+                    HStack {
+                        Spacer(minLength: 32)
+                        Text(item.text)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(theme.primaryText)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(theme.userBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(theme.userBubbleBorder, lineWidth: 1)
+                            )
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -851,6 +856,88 @@ private struct MessageRowView: View {
             f.dateFormat = "yyyy/M/d HH:mm"
         }
         return f.string(from: date)
+    }
+}
+
+// MARK: - User Bubble Attachment Gallery + Lightbox Preview
+
+private struct UserAttachmentGallery: View {
+    let attachments: [ChatAttachmentMeta]
+    let theme: AgentChatThemeState
+
+    @State private var previewImageURL: URL?
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 32)
+            FlowWrapHStack(spacing: 6) {
+                ForEach(attachments) { att in
+                    if att.kind == "image", let img = NSImage(contentsOfFile: att.path) {
+                        Button {
+                            previewImageURL = URL(fileURLWithPath: att.path)
+                        } label: {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 72, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .strokeBorder(theme.elevatedHairline, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(att.name)
+                    } else {
+                        Button {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: att.path))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: att.kind == "pdf" ? "doc.richtext" : "doc.text")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(att.name)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(theme.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { previewImageURL != nil },
+            set: { if !$0 { previewImageURL = nil } }
+        )) {
+            if let url = previewImageURL, let image = NSImage(contentsOf: url) {
+                VStack(spacing: 10) {
+                    HStack {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Button(Strings.About.close) { previewImageURL = nil }
+                            .controlSize(.small)
+                    }
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 640, maxHeight: 520)
+                }
+                .padding(16)
+                .frame(minWidth: 360, minHeight: 280)
+            }
+        }
     }
 }
 

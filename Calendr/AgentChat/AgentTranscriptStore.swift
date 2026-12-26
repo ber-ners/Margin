@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import UniformTypeIdentifiers
 
 enum ChatItemKind: String, Codable, Equatable, Sendable {
     case user
@@ -132,12 +133,13 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         thinkingDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingDurationSeconds)
     }
 
-    static func user(_ text: String, at date: Date = Date()) -> ChatMessageItem {
+    static func user(_ text: String, attachments: [ChatAttachmentMeta] = [], at date: Date = Date()) -> ChatMessageItem {
         ChatMessageItem(
             id: UUID().uuidString,
             kind: .user,
             text: text,
-            timestamp: date
+            timestamp: date,
+            attachments: attachments
         )
     }
 
@@ -284,7 +286,20 @@ struct TranscriptPage: Equatable, Sendable {
     let hasMoreOlder: Bool
 }
 
+enum AgentAttachmentError: Error, LocalizedError, Equatable {
+    case fileTooLarge(maxBytes: Int)
+    case unreadableFile
+
+    var errorDescription: String? {
+        switch self {
+        case .fileTooLarge: return Strings.AgentChat.attachmentTooLarge
+        case .unreadableFile: return Strings.AgentChat.errorGeneric
+        }
+    }
+}
+
 final class AgentTranscriptStore: @unchecked Sendable {
+    static let maxAttachmentBytes = 25 * 1024 * 1024
     private static let compactionAppendThreshold = 200
     private static let maxInputHistoryCount = 80
     private static let maxInputHistoryItemLength = 4_000
@@ -293,6 +308,7 @@ final class AgentTranscriptStore: @unchecked Sendable {
     private let sessionsDirectory: URL
     private let handoffsDirectory: URL
     private let draftsDirectory: URL
+    private let attachmentsDirectory: URL
     private let indexURL: URL
     private let inputHistoryURL: URL
     private let fileManager: FileManager
@@ -309,6 +325,7 @@ final class AgentTranscriptStore: @unchecked Sendable {
         self.sessionsDirectory = rootDirectory.appendingPathComponent("sessions", isDirectory: true)
         self.handoffsDirectory = rootDirectory.appendingPathComponent("handoffs", isDirectory: true)
         self.draftsDirectory = rootDirectory.appendingPathComponent("drafts", isDirectory: true)
+        self.attachmentsDirectory = rootDirectory.appendingPathComponent("attachments", isDirectory: true)
         self.indexURL = rootDirectory.appendingPathComponent("conversations.json")
         self.inputHistoryURL = rootDirectory.appendingPathComponent("input-history.json")
         self.fileManager = fileManager
@@ -398,8 +415,75 @@ final class AgentTranscriptStore: @unchecked Sendable {
         ioQueue.sync {
             try? fileManager.removeItem(at: sessionFileURL(for: id))
             try? fileManager.removeItem(at: draftFileURL(for: id))
+            try? fileManager.removeItem(at: attachmentFolderURL(for: id))
             appendsSinceCompaction.removeValue(forKey: id)
         }
+    }
+
+    // MARK: - Attachments
+
+    func storeAttachment(data: Data, originalName: String, conversationID: String) throws -> ChatAttachmentMeta {
+        guard data.count <= Self.maxAttachmentBytes else {
+            throw AgentAttachmentError.fileTooLarge(maxBytes: Self.maxAttachmentBytes)
+        }
+        return try ioQueue.sync {
+            let folder = attachmentFolderURL(for: conversationID)
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let cleanName = Self.sanitizedFilename(originalName)
+            let stamp = Self.attachmentTimestamp()
+            let short = String(UUID().uuidString.prefix(6)).lowercased()
+            let dest = folder.appendingPathComponent("\(stamp)-\(short)-\(cleanName)")
+            try data.write(to: dest, options: .atomic)
+            return ChatAttachmentMeta(
+                name: cleanName,
+                path: dest.path,
+                kind: Self.classifyAttachmentKind(filename: cleanName)
+            )
+        }
+    }
+
+    func storeAttachment(fileURL: URL, conversationID: String) throws -> ChatAttachmentMeta {
+        let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values?.isRegularFile == true else {
+            throw AgentAttachmentError.unreadableFile
+        }
+        if let size = values?.fileSize, size > Self.maxAttachmentBytes {
+            throw AgentAttachmentError.fileTooLarge(maxBytes: Self.maxAttachmentBytes)
+        }
+        let data = try Data(contentsOf: fileURL)
+        return try storeAttachment(data: data, originalName: fileURL.lastPathComponent, conversationID: conversationID)
+    }
+
+    static func classifyAttachmentKind(filename: String) -> String {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        if let ut = UTType(filenameExtension: ext) {
+            if ut.conforms(to: .image) { return "image" }
+            if ut.conforms(to: .pdf) { return "pdf" }
+        }
+        if ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "bmp"].contains(ext) {
+            return "image"
+        }
+        if ext == "pdf" { return "pdf" }
+        return "file"
+    }
+
+    private func attachmentFolderURL(for conversationID: String) -> URL {
+        let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
+        return attachmentsDirectory.appendingPathComponent(safe, isDirectory: true)
+    }
+
+    private static func sanitizedFilename(_ raw: String) -> String {
+        let base = (raw as NSString).lastPathComponent
+        let cleaned = base.replacingOccurrences(of: #"[/\\\x00-\x1f]"#, with: "_", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "attachment.bin" : String(cleaned.prefix(120))
+    }
+
+    private static func attachmentTimestamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f.string(from: Date())
     }
 
     // MARK: - Drafts & Input History

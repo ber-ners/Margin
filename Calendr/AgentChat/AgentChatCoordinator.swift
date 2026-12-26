@@ -211,17 +211,78 @@ final class AgentChatCoordinator {
     // MARK: - Drafts, History & Pagination
 
     func loadDraftForActiveConversation() -> String {
-        guard !activeConversationID.isEmpty else { return "" }
-        return store.loadDraft(conversationID: activeConversationID)?.text ?? ""
+        loadDraftPayloadForActiveConversation()?.text ?? ""
     }
 
-    func saveDraftForActiveConversation(_ text: String) {
+    func loadDraftPayloadForActiveConversation() -> AgentDraftPayload? {
+        guard !activeConversationID.isEmpty else { return nil }
+        return store.loadDraft(conversationID: activeConversationID)
+    }
+
+    func saveDraftForActiveConversation(_ text: String, attachments: [ChatAttachmentMeta] = []) {
         guard !activeConversationID.isEmpty else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        if trimmed.isEmpty && attachments.isEmpty {
             store.saveDraft(nil, conversationID: activeConversationID)
         } else {
-            store.saveDraft(AgentDraftPayload(text: text), conversationID: activeConversationID)
+            store.saveDraft(AgentDraftPayload(text: text, attachments: attachments), conversationID: activeConversationID)
+        }
+    }
+
+    func attachFromURLs(_ urls: [URL]) -> [ChatAttachmentMeta] {
+        guard !activeConversationID.isEmpty else { return [] }
+        var added: [ChatAttachmentMeta] = []
+        var skippedLarge = false
+        for url in urls {
+            do {
+                let meta = try store.storeAttachment(fileURL: url, conversationID: activeConversationID)
+                added.append(meta)
+            } catch AgentAttachmentError.fileTooLarge {
+                skippedLarge = true
+            } catch {
+                continue
+            }
+        }
+        if skippedLarge {
+            appendNote(Strings.AgentChat.attachmentTooLarge)
+        }
+        return added
+    }
+
+    func attachFromPasteboard(_ pasteboard: NSPasteboard) -> [ChatAttachmentMeta] {
+        guard !activeConversationID.isEmpty else { return [] }
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            return attachFromURLs(urls)
+        }
+
+        // Convert clipboard screenshots (PNG / JPEG / TIFF) to compact PNG/JPEG files for local CLIs.
+        if let png = pasteboard.data(forType: .png) {
+            return saveRawAttachment(data: png, name: "Screenshot.png")
+        }
+        if let jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) {
+            return saveRawAttachment(data: jpeg, name: "Image.jpg")
+        }
+        if let tiff = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return saveRawAttachment(data: png, name: "Screenshot.png")
+        }
+        if let pdf = pasteboard.data(forType: .pdf) {
+            return saveRawAttachment(data: pdf, name: "Document.pdf")
+        }
+        return []
+    }
+
+    private func saveRawAttachment(data: Data, name: String) -> [ChatAttachmentMeta] {
+        do {
+            let meta = try store.storeAttachment(data: data, originalName: name, conversationID: activeConversationID)
+            return [meta]
+        } catch AgentAttachmentError.fileTooLarge {
+            appendNote(Strings.AgentChat.attachmentTooLarge)
+            return []
+        } catch {
+            return []
         }
     }
 
@@ -336,9 +397,9 @@ final class AgentChatCoordinator {
 
     // MARK: - Sending & Interactions
 
-    func sendMessage(_ rawText: String) {
+    func sendMessage(_ rawText: String, attachments: [ChatAttachmentMeta] = []) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return }
 
         authRequiredProvider = nil
         rateLimitFallbackProvider = nil
@@ -346,35 +407,52 @@ final class AgentChatCoordinator {
         isStuck = false
         recoveryAttemptedThisTurn = false
 
-        let userItem = ChatMessageItem.user(text)
+        let userItem = ChatMessageItem.user(text, attachments: attachments)
         items.append(userItem)
-        recordSentInput(text)
+        if !text.isEmpty {
+            recordSentInput(text)
+        }
         store.saveDraft(nil, conversationID: activeConversationID)
         if items.filter({ $0.kind == .user }).count == 1 && !hasOlderMessages {
-            updateConversationTitle(from: text)
+            let titleSeed = text.isEmpty ? (attachments.first?.name ?? Strings.AgentChat.newConversation) : text
+            updateConversationTitle(from: titleSeed)
         }
         persistItem(userItem)
+
+        let cliPayload = Self.composePromptWithAttachments(text: text, attachments: attachments)
 
         Task {
             // If Claude has a pending question card and the user typed directly, treat it as the answer.
             if phase == .asking, let driver = activeDriver {
-                if await driver.answerWithFreeText(text) {
+                if await driver.answerWithFreeText(cliPayload) {
                     return
                 }
             }
 
             if phase == .warming {
-                queuedMessages.append(text)
+                queuedMessages.append(cliPayload)
                 return
             }
 
             if (phase == .running || phase == .asking), selectedProvider == .antigravity {
-                queuedMessages.append(text)
+                queuedMessages.append(cliPayload)
                 return
             }
 
-            await dispatchToDriver(text)
+            await dispatchToDriver(cliPayload)
         }
+    }
+
+    nonisolated static func composePromptWithAttachments(text: String, attachments: [ChatAttachmentMeta]) -> String {
+        guard !attachments.isEmpty else { return text }
+        let lines = attachments.map { att -> String in
+            let label = att.kind == "image" ? "Attached image" : (att.kind == "pdf" ? "Attached PDF" : "Attached file")
+            return "[\(label): \(att.path)]"
+        }
+        if text.isEmpty {
+            return lines.joined(separator: "\n")
+        }
+        return text + "\n\n" + lines.joined(separator: "\n")
     }
 
     func answerAsk(askID: String, reply: AskReply) {

@@ -11,6 +11,7 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Input History Navigation Helper
 
@@ -61,6 +62,8 @@ struct AgentChatComposerCard: View {
     let theme: AgentChatThemeState
 
     @State private var draft = ""
+    @State private var pendingAttachments: [ChatAttachmentMeta] = []
+    @State private var isDropTargeted = false
     @State private var measuredHeight: CGFloat = 32
     @State private var customHeight: CGFloat?
     @State private var dragStartHeight: CGFloat?
@@ -83,72 +86,7 @@ struct AgentChatComposerCard: View {
 
             VStack(spacing: 0) {
                 resizeHandle
-
-                VStack(spacing: 4) {
-                    ZStack(alignment: .topLeading) {
-                        if draft.isEmpty {
-                            Text(Strings.AgentChat.inputPlaceholder)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(theme.subtleText)
-                                .padding(.leading, 11)
-                                .padding(.top, 7)
-                                .allowsHitTesting(false)
-                        }
-
-                        AutoSizingChatTextView(
-                            text: $draft,
-                            isDark: theme.isDark,
-                            minHeight: minAutoHeight,
-                            maxHeight: customHeight ?? maxAutoHeight,
-                            onMeasuredHeightChange: { height in
-                                let clamped = max(minAutoHeight, min(maxAutoHeight, height))
-                                if abs(measuredHeight - clamped) > 0.5 {
-                                    measuredHeight = clamped
-                                }
-                            },
-                            onFocusChange: { focused in
-                                if isComposerFocused != focused {
-                                    withAnimation(.easeOut(duration: 0.14)) {
-                                        isComposerFocused = focused
-                                    }
-                                }
-                            },
-                            onSubmit: submitDraft,
-                            onEscape: handleEscape,
-                            onHistoryStep: handleHistoryStep
-                        )
-                        .frame(height: activeEditorHeight)
-                    }
-
-                    HStack(spacing: 6) {
-                        AgentModelTriggerPill(coordinator: coordinator, theme: theme)
-
-                        PermissionModePill(
-                            askBeforeAct: coordinator.askBeforeAct,
-                            theme: theme
-                        ) {
-                            coordinator.setAskBeforeAct(!coordinator.askBeforeAct)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        primaryActionButton
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 7)
-                    .padding(.top, 2)
-                }
-                .background(
-                    isComposerFocused ? theme.composerFocusedSurface : theme.composerSurface,
-                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(
-                            isComposerFocused ? Color.accentColor.opacity(0.45) : theme.hairline,
-                            lineWidth: 1
-                        )
-                )
+                composerCardBox
             }
         }
         .padding(.horizontal, 12)
@@ -171,7 +109,124 @@ struct AgentChatComposerCard: View {
             if !isApplyingHistoryStep, historyNavigator.isBrowsing {
                 historyNavigator.reset()
             }
-            coordinator.saveDraftForActiveConversation(newValue)
+            coordinator.saveDraftForActiveConversation(newValue, attachments: pendingAttachments)
+        }
+        .onChange(of: pendingAttachments) { _, newAtts in
+            guard loadedConversationID == coordinator.activeConversationID else { return }
+            coordinator.saveDraftForActiveConversation(draft, attachments: newAtts)
+        }
+    }
+
+    private var composerCardBox: some View {
+        let bgColor = isComposerFocused ? theme.composerFocusedSurface : theme.composerSurface
+        let borderColor: Color = isDropTargeted
+            ? Color.accentColor
+            : (isComposerFocused ? Color.accentColor.opacity(0.45) : theme.hairline)
+        let borderStyle = StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: isDropTargeted ? [5, 3] : [])
+
+        return VStack(spacing: 4) {
+            if !pendingAttachments.isEmpty {
+                ComposerAttachmentStrip(attachments: pendingAttachments, theme: theme) { id in
+                    pendingAttachments.removeAll { $0.id == id }
+                }
+            }
+            editorRegion
+            bottomToolbar
+        }
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(borderColor, style: borderStyle)
+        )
+        .overlay { dropOverlay }
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
+    }
+
+    private var editorRegion: some View {
+        ZStack(alignment: .topLeading) {
+            if draft.isEmpty {
+                Text(Strings.AgentChat.inputPlaceholder)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.subtleText)
+                    .padding(.leading, 11)
+                    .padding(.top, 7)
+                    .allowsHitTesting(false)
+            }
+
+            AutoSizingChatTextView(
+                text: $draft,
+                isDark: theme.isDark,
+                minHeight: minAutoHeight,
+                maxHeight: customHeight ?? maxAutoHeight,
+                onMeasuredHeightChange: { height in
+                    let clamped = max(minAutoHeight, min(maxAutoHeight, height))
+                    if abs(measuredHeight - clamped) > 0.5 {
+                        measuredHeight = clamped
+                    }
+                },
+                onFocusChange: { focused in
+                    if isComposerFocused != focused {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isComposerFocused = focused
+                        }
+                    }
+                },
+                onSubmit: submitDraft,
+                onEscape: handleEscape,
+                onHistoryStep: handleHistoryStep,
+                onPasteAttachments: handlePasteboardAttachments
+            )
+            .frame(height: activeEditorHeight)
+        }
+    }
+
+    private var bottomToolbar: some View {
+        HStack(spacing: 6) {
+            Button(action: openFilePicker) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(width: 24, height: 24)
+                    .background(theme.pillBackground, in: Circle())
+                    .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(Strings.AgentChat.attachFiles)
+
+            AgentModelTriggerPill(coordinator: coordinator, theme: theme)
+
+            PermissionModePill(
+                askBeforeAct: coordinator.askBeforeAct,
+                theme: theme
+            ) {
+                coordinator.setAskBeforeAct(!coordinator.askBeforeAct)
+            }
+
+            Spacer(minLength: 4)
+
+            primaryActionButton
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 7)
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var dropOverlay: some View {
+        if isDropTargeted {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Color.accentColor.opacity(0.1))
+                .overlay(
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip")
+                        Text(Strings.AgentChat.dropFilesHint)
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                )
+                .allowsHitTesting(false)
         }
     }
 
@@ -183,7 +238,7 @@ struct AgentChatComposerCard: View {
     }
 
     private var hasDraft: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
     }
 
     private var canSend: Bool {
@@ -321,18 +376,80 @@ struct AgentChatComposerCard: View {
     private func syncDraftForConversation(_ conversationID: String) {
         loadedConversationID = conversationID
         historyNavigator.reset()
-        let saved = coordinator.loadDraftForActiveConversation()
-        if draft != saved {
-            draft = saved
+        let saved = coordinator.loadDraftPayloadForActiveConversation()
+        let savedText = saved?.text ?? ""
+        let savedAtts = saved?.attachments ?? []
+        if draft != savedText {
+            draft = savedText
+        }
+        if pendingAttachments != savedAtts {
+            pendingAttachments = savedAtts
         }
     }
 
     private func submitDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, coordinator.hasInstalledCLIs else { return }
+        let atts = pendingAttachments
+        guard (!text.isEmpty || !atts.isEmpty), coordinator.hasInstalledCLIs else { return }
         draft = ""
+        pendingAttachments = []
         historyNavigator.reset()
-        coordinator.sendMessage(text)
+        coordinator.sendMessage(text, attachments: atts)
+    }
+
+    private func openFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image, .pdf, .plainText, .json, .sourceCode, .data]
+        guard panel.runModal() == .OK else { return }
+        let added = coordinator.attachFromURLs(panel.urls)
+        pendingAttachments.append(contentsOf: added)
+    }
+
+    private func handlePasteboardAttachments(_ pasteboard: NSPasteboard) -> Bool {
+        let added = coordinator.attachFromPasteboard(pasteboard)
+        guard !added.isEmpty else { return false }
+        pendingAttachments.append(contentsOf: added)
+        return true
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let u = item as? URL {
+                        url = u
+                    } else {
+                        url = nil
+                    }
+                    guard let url else { return }
+                    DispatchQueue.main.async {
+                        let added = coordinator.attachFromURLs([url])
+                        pendingAttachments.append(contentsOf: added)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                accepted = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    DispatchQueue.main.async {
+                        let pb = NSPasteboard(name: .init("margin.drop.\(UUID().uuidString)"))
+                        pb.declareTypes([.png], owner: nil)
+                        pb.setData(data, forType: .png)
+                        let added = coordinator.attachFromPasteboard(pb)
+                        pendingAttachments.append(contentsOf: added)
+                    }
+                }
+            }
+        }
+        return accepted
     }
 
     private func handleEscape() {
@@ -355,6 +472,73 @@ struct AgentChatComposerCard: View {
             isApplyingHistoryStep = false
         }
         return true
+    }
+}
+
+// MARK: - Attachment Preview Strip
+
+private struct ComposerAttachmentStrip: View {
+    let attachments: [ChatAttachmentMeta]
+    let theme: AgentChatThemeState
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(attachments) { att in
+                    ZStack(alignment: .topTrailing) {
+                        if att.kind == "image", let img = NSImage(contentsOfFile: att.path) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(theme.hairline, lineWidth: 1)
+                                )
+                        } else {
+                            VStack(spacing: 2) {
+                                Text(fileExtBadge(att.name))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(att.name)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(width: 74, height: 48)
+                            .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(theme.hairline, lineWidth: 1)
+                            )
+                        }
+
+                        Button {
+                            onRemove(att.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(theme.primaryText, theme.popoverSurface)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 4, y: -4)
+                        .help(Strings.AgentChat.removeAttachment)
+                    }
+                    .padding(.top, 5)
+                    .padding(.trailing, 4)
+                }
+            }
+            .padding(.horizontal, 9)
+        }
+    }
+
+    private func fileExtBadge(_ name: String) -> String {
+        let ext = (name as NSString).pathExtension.uppercased()
+        return (!ext.isEmpty && ext.count <= 5) ? ext : "FILE"
     }
 }
 
@@ -413,6 +597,7 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
     let onSubmit: () -> Void
     let onEscape: () -> Void
     let onHistoryStep: (Int) -> Bool
+    let onPasteAttachments: (NSPasteboard) -> Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -495,6 +680,9 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
             }
             return handled
         }
+        textView.onPasteAttachments = { [weak coordinator] pasteboard in
+            coordinator?.parent.onPasteAttachments(pasteboard) ?? false
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -573,8 +761,21 @@ private final class AutoSizingComposerNSTextView: NSTextView {
     var onEscape: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onHistoryStep: ((Int) -> Bool)?
+    var onPasteAttachments: ((NSPasteboard) -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        let hasFileURLs = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.isEmpty == false
+        let hasImage = pb.data(forType: .png) != nil
+            || pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
+            || pb.data(forType: .tiff) != nil
+        if (hasFileURLs || hasImage), onPasteAttachments?(pb) == true {
+            return
+        }
+        super.paste(sender)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
