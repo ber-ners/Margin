@@ -149,42 +149,7 @@ private struct AgentChatPanelView: View {
 
     private var headerBar: some View {
         HStack(spacing: 6) {
-            Menu {
-                ForEach(coordinator.conversations) { conv in
-                    Button {
-                        coordinator.selectConversation(id: conv.id)
-                    } label: {
-                        HStack {
-                            Text(conv.title)
-                            if conv.id == coordinator.activeConversationID {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Button(Strings.AgentChat.newConversation) {
-                    coordinator.createNewConversation()
-                }
-                if coordinator.conversations.count > 1 {
-                    Button(Strings.AgentChat.deleteConversation, role: .destructive) {
-                        coordinator.deleteConversation(id: coordinator.activeConversationID)
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.tint)
-                    Text(activeTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.primaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize(horizontal: false, vertical: true)
+            AgentConversationHeaderButton(coordinator: coordinator, theme: theme)
 
             Spacer(minLength: 4)
 
@@ -212,13 +177,8 @@ private struct AgentChatPanelView: View {
                 action: onClose
             )
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .frame(height: 52)
-    }
-
-    private var activeTitle: String {
-        coordinator.conversations.first(where: { $0.id == coordinator.activeConversationID })?.title
-            ?? Strings.AgentChat.panelTitle
     }
 
     // MARK: - Empty States

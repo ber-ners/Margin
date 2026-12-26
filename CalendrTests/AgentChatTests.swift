@@ -656,6 +656,26 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(exhausted["gemini-4-neon"], ISO8601DateFormatter().date(from: "2026-12-26T20:00:00Z"))
     }
 
+    func testConversationGrouperPinsBucketsAndSearches() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = Date(timeIntervalSince1970: 1_798_265_000)
+        let convs: [AgentConversationMeta] = [
+            AgentConversationMeta(id: "1", title: "Pinned Sprint", provider: .antigravity, model: "", effort: "", nativeSessionID: nil, updatedAt: now.addingTimeInterval(-20 * 86_400), isPinned: true, lastPreview: "deep work"),
+            AgentConversationMeta(id: "2", title: "Morning Plan", provider: .codex, model: "", effort: "", nativeSessionID: nil, updatedAt: now.addingTimeInterval(-1200), isPinned: false, lastPreview: "focus block"),
+            AgentConversationMeta(id: "3", title: "Weekly Review", provider: .claude, model: "", effort: "", nativeSessionID: nil, updatedAt: now.addingTimeInterval(-3 * 86_400), isPinned: false, lastPreview: "summary"),
+            AgentConversationMeta(id: "4", title: "Old Archive", provider: .codex, model: "", effort: "", nativeSessionID: nil, updatedAt: now.addingTimeInterval(-15 * 86_400), isPinned: false, lastPreview: "quarterly")
+        ]
+
+        let sections = AgentConversationGrouper.group(convs, query: "", now: now, calendar: cal)
+        XCTAssertEqual(sections.map(\.id), ["pinned", "today", "week", "earlier"])
+        XCTAssertEqual(sections[0].conversations.map(\.id), ["1"])
+        XCTAssertEqual(sections[1].conversations.map(\.id), ["2"])
+
+        let searched = AgentConversationGrouper.group(convs, query: "focus", now: now, calendar: cal)
+        XCTAssertEqual(searched.count, 1)
+        XCTAssertEqual(searched[0].conversations.map(\.id), ["2"])
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

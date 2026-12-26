@@ -428,6 +428,7 @@ final class AgentChatCoordinator {
     }
 
     func deleteConversation(id: String) {
+        limitOrchestrator.clearWait(for: id)
         conversations.removeAll { $0.id == id }
         store.deleteConversation(id: id)
         store.saveConversations(conversations)
@@ -436,6 +437,58 @@ final class AgentChatCoordinator {
                 selectConversation(id: first.id)
             } else {
                 createNewConversation()
+            }
+        }
+    }
+
+    func renameConversation(id: String, title: String) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[idx].title = String(clean.prefix(60))
+        store.saveConversations(conversations)
+    }
+
+    func togglePinConversation(id: String) {
+        guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[idx].isPinned.toggle()
+        conversations.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        store.saveConversations(conversations)
+    }
+
+    func clearConversationMessages(id: String) {
+        if id == activeConversationID {
+            Task {
+                await teardownDriver()
+                items = []
+                hasOlderMessages = false
+                activeNativeSessionID = nil
+                pendingLead = ""
+                queuedMessages.removeAll()
+                inFlightMessage = ""
+                activePlanSteps = []
+                activeStepSummary = nil
+                turnStartedAt = nil
+                lastTimeAnchorSentAt = nil
+                isStuck = false
+                phase = .idle
+                store.saveItems([], conversationID: id)
+                if let idx = conversations.firstIndex(where: { $0.id == id }) {
+                    conversations[idx].nativeSessionID = nil
+                    conversations[idx].lastPreview = ""
+                    conversations[idx].updatedAt = Date()
+                    store.saveConversations(conversations)
+                }
+            }
+        } else {
+            store.saveItems([], conversationID: id)
+            if let idx = conversations.firstIndex(where: { $0.id == id }) {
+                conversations[idx].nativeSessionID = nil
+                conversations[idx].lastPreview = ""
+                store.saveConversations(conversations)
             }
         }
     }
