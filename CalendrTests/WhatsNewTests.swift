@@ -133,34 +133,35 @@ struct WhatsNewTests {
         #expect(!entry060.features.isEmpty)
         #expect(entry060.releaseNotesMarkdown?.contains("Native Liquid Glass") == true)
 
-        // 2. Future uncurated version (0.7.0) synthesizes top release backed by cached GitHub Markdown.
-        let cached070 = Data(
+        // 2. Future uncurated version (0.8.0) synthesizes top release backed by cached GitHub Markdown.
+        let cached080 = Data(
             """
-            {"tag_name":"margin-v0.7.0","body":"### Added\\n- Native What's New screen","html_url":"https://github.com/ber-ners/Margin/releases/tag/margin-v0.7.0"}
+            {"tag_name":"margin-v0.8.0","body":"### Added\\n- Native What's New screen","html_url":"https://github.com/ber-ners/Margin/releases/tag/margin-v0.8.0"}
             """.utf8
         )
-        let resolved070 = WhatsNewReleaseResolver.resolve(currentVersion: "0.7.0", cachedReleaseData: cached070)
-        #expect(resolved070.selectedVersion == "0.7.0")
-        #expect(resolved070.releases.first?.version == "0.7.0")
-        #expect(resolved070.releases.first?.features.isEmpty == true)
-        #expect(resolved070.releases.first?.releaseNotesMarkdown?.contains("Native What's New screen") == true)
-        // Earlier curated highlights remain browsable in the switcher.
-        #expect(resolved070.releases.contains(where: { $0.version == "0.6.0" }))
+        let resolved080 = WhatsNewReleaseResolver.resolve(currentVersion: "0.8.0", cachedReleaseData: cached080)
+        #expect(resolved080.selectedVersion == "0.8.0")
+        #expect(resolved080.releases.first?.version == "0.8.0")
+        #expect(resolved080.releases.first?.features.isEmpty == true)
+        #expect(resolved080.releases.first?.releaseNotesMarkdown?.contains("Native What's New screen") == true)
+        // Earlier curated highlights (0.7.1 & 0.6.0) remain browsable in the switcher.
+        #expect(resolved080.releases.contains(where: { $0.version == "0.7.1" }))
+        #expect(resolved080.releases.contains(where: { $0.version == "0.6.0" }))
 
-        // 3. Debug build (0.1.0) older than curated entries falls back to the latest curated entry (0.6.0).
+        // 3. Debug build (0.1.0) older than curated entries falls back to the latest curated entry (0.7.1).
         let resolvedDebug = WhatsNewReleaseResolver.resolve(currentVersion: "0.1.0", cachedReleaseData: Data("corrupt".utf8))
-        #expect(resolvedDebug.selectedVersion == "0.6.0")
+        #expect(resolvedDebug.selectedVersion == "0.7.1")
     }
 
     @Test @MainActor func windowAndViewController_renderCuratedAndMarkdownReleasesAndDispatchActions() throws {
         _ = NSApplication.shared
 
-        let cached070 = Data(
+        let cached080 = Data(
             """
-            {"tag_name":"margin-v0.7.0","body":"### Added\\n- Native What's New window","html_url":"https://github.com/ber-ners/Margin/releases/tag/margin-v0.7.0"}
+            {"tag_name":"margin-v0.8.0","body":"### Added\\n- Native What's New window","html_url":"https://github.com/ber-ners/Margin/releases/tag/margin-v0.8.0"}
             """.utf8
         )
-        let resolved = WhatsNewReleaseResolver.resolve(currentVersion: "0.7.0", cachedReleaseData: cached070)
+        let resolved = WhatsNewReleaseResolver.resolve(currentVersion: "0.8.0", cachedReleaseData: cached080)
 
         let appearance = MockAppearanceSettings(workspaceAppearance: .just(.liquidGlass))
         let controller = WhatsNewWindowController(
@@ -173,7 +174,7 @@ struct WhatsNewTests {
         controller.onAction = { receivedActions.append($0) }
 
         controller.window?.layoutIfNeeded()
-        #expect(controller.contentVC.selectedVersion == "0.7.0")
+        #expect(controller.contentVC.selectedVersion == "0.8.0")
 
         // Switch to curated 0.6.0 and verify borderless feature rows span full width + deep-link button works.
         controller.contentVC.selectRelease(version: "0.6.0")

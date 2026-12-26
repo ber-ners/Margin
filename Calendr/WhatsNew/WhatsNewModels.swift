@@ -67,6 +67,7 @@ enum WhatsNewAction: Equatable, Sendable {
     case openAppearanceSettings
     case openEdgeDockSettings
     case openCalendarSettings
+    case openAgentSettings
     case openAboutSettings
     case openWorkspace
     case openQuickCapture
@@ -177,6 +178,51 @@ enum WhatsNewCatalog {
     /// Ordered newest-first.
     static var curatedReleases: [WhatsNewRelease] {
         [
+            WhatsNewRelease(
+                version: "0.7.1",
+                headline: Strings.WhatsNew.V071.headline,
+                subtitle: Strings.WhatsNew.V071.subtitle,
+                releaseNotesMarkdown: nil,
+                releaseURL: releaseURL(for: "0.7.1"),
+                features: [
+                    WhatsNewFeature(
+                        id: "0.7.1.aiAssistant",
+                        symbolName: "sparkles",
+                        accentHex: "#439fcf",
+                        title: Strings.WhatsNew.V071.aiAssistantTitle,
+                        summary: Strings.WhatsNew.V071.aiAssistantSummary,
+                        action: .openWorkspace,
+                        actionTitle: Strings.WhatsNew.actionOpenWorkspace
+                    ),
+                    WhatsNewFeature(
+                        id: "0.7.1.cockpitQuota",
+                        symbolName: "dial.medium",
+                        accentHex: "#3eb8a0",
+                        title: Strings.WhatsNew.V071.cockpitQuotaTitle,
+                        summary: Strings.WhatsNew.V071.cockpitQuotaSummary,
+                        action: .openAgentSettings,
+                        actionTitle: Strings.WhatsNew.actionConfigure
+                    ),
+                    WhatsNewFeature(
+                        id: "0.7.1.marginCards",
+                        symbolName: "calendar.badge.checkmark",
+                        accentHex: "#4285f4",
+                        title: Strings.WhatsNew.V071.marginCardsTitle,
+                        summary: Strings.WhatsNew.V071.marginCardsSummary,
+                        action: .openWorkspace,
+                        actionTitle: Strings.WhatsNew.actionOpenWorkspace
+                    ),
+                    WhatsNewFeature(
+                        id: "0.7.1.migration",
+                        symbolName: "externaldrive.badge.checkmark",
+                        accentHex: "#eb803d",
+                        title: Strings.WhatsNew.V071.migrationTitle,
+                        summary: Strings.WhatsNew.V071.migrationSummary,
+                        action: .openAgentSettings,
+                        actionTitle: Strings.WhatsNew.actionConfigure
+                    )
+                ]
+            ),
             WhatsNewRelease(
                 version: "0.6.0",
                 headline: Strings.WhatsNew.V060.headline,

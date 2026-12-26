@@ -886,6 +886,8 @@ class MainViewController: NSViewController {
             openSettingsWindow(tab: .edgeDock)
         case .openCalendarSettings:
             openSettingsWindow(tab: .calendars)
+        case .openAgentSettings:
+            openSettingsWindow(tab: .agentIntegration)
         case .openAboutSettings:
             openSettingsWindow(tab: .about)
         case .openWorkspace:

@@ -669,6 +669,41 @@ final class AgentChatTests: XCTestCase {
         let urlAttr = AgentInlineMarkdown.attributedString("见 https://example.com/a，以及 [文档](https://margin.app)", fontSize: 12.5, isDark: false)
         let links = urlAttr.runs.compactMap(\.link).map(\.absoluteString)
         XCTAssertEqual(links, ["https://example.com/a", "https://margin.app"])
+
+        // Escaped pipe inside table cells + GFM task list checkboxes.
+        let tableAndChecklist = """
+        | Key | Expression |
+        | --- | --- |
+        | Or | `a \\| b` |
+
+        - [x] **Done item**
+        - [ ] Pending item
+        """
+        let parsedBlocks = AgentMarkdownParser.parse(tableAndChecklist)
+        if case .table(_, let h, let rows) = parsedBlocks[0] {
+            XCTAssertEqual(h, ["Key", "Expression"])
+            XCTAssertEqual(rows.first, ["Or", "`a | b`"])
+        } else { XCTFail("Expected table") }
+        if case .list(_, let listItems) = parsedBlocks[1] {
+            XCTAssertEqual(listItems.count, 2)
+            XCTAssertEqual(listItems[0].checkboxState, true)
+            XCTAssertEqual(listItems[0].text, "**Done item**")
+            XCTAssertEqual(listItems[1].checkboxState, false)
+            XCTAssertEqual(listItems[1].text, "Pending item")
+        } else { XCTFail("Expected checklist") }
+
+        // Plain-text conversation preview strips Markdown syntax cleanly.
+        let preview = AgentChatCoordinator.plainPreview(from: "### 1. 今日概览\n- **病生**：`45m` 已完成")
+        XCTAssertEqual(preview, "1. 今日概览 病生：45m 已完成")
+
+        // Antigravity default model resolves to a concrete model + effort so agy acp never errors.
+        let agyFallback = AgentChatCoordinator.resolveAntigravityFallbackModel(from: [
+            AgentModelOption(id: "", name: "Default", efforts: []),
+            AgentModelOption(id: "gemini-4-carbon", name: "Gemini Carbon", efforts: ["low", "medium", "high"]),
+            AgentModelOption(id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "medium", "high", "xhigh"])
+        ])
+        XCTAssertEqual(agyFallback?.model, "gemini-4-neon")
+        XCTAssertEqual(agyFallback?.effort, "high")
     }
 
     func testQuickReplyExtractorHandlesConfirmationsAndBoldChoices() {

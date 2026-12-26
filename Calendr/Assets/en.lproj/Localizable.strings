@@ -848,6 +848,17 @@
 "whats_new.action.workspace" = "Open";
 "whats_new.action.about" = "About";
 
+"whats_new.v0_7_1.headline" = "Built-in Local AI Assistant & Native Schedule Cards";
+"whats_new.v0_7_1.subtitle" = "Chat directly with your logged-in Claude Code, Codex, and Antigravity CLIs inside Margin's Liquid Glass workspace — zero WebView, zero extra login.";
+"whats_new.v0_7_1.ai_assistant.title" = "Built-in Local CLI AI Sidebar (⌘⇧A)";
+"whats_new.v0_7_1.ai_assistant.summary" = "Open a native AI sidebar right inside Workspace with real-time streaming, collapsible thinking & tool cards, CJK-safe Markdown tables, screenshot paste, /slash commands, and @today/@inbox live context.";
+"whats_new.v0_7_1.cockpit_quota.title" = "3-Column Model, Effort & Live Quota Cockpit";
+"whats_new.v0_7_1.cockpit_quota.summary" = "Switch Agents, models, and reasoning effort synchronously with live 5-hour and weekly quota rings, automatic rate-limit wait or fallback switching, and CLI health management in Settings -> Agent.";
+"whats_new.v0_7_1.margin_cards.title" = "Native Schedule Preview & One-Click Undo Cards";
+"whats_new.v0_7_1.margin_cards.summary" = "Review AI-proposed time blocks with conflict warnings before applying, undo any write in one click, and jump straight to created tasks or blocks in your calendar.";
+"whats_new.v0_7_1.migration.title" = "Safe Non-Sandbox Data Recovery";
+"whats_new.v0_7_1.migration.summary" = "Automatically migrates and recovers your legacy sandboxed schedules, focus records, and preferences without overwriting active data or touching originals.";
+
 "whats_new.v0_6_0.headline" = "Liquid Glass Suite, Desktop Sticky & Flow Focus";
 "whats_new.v0_6_0.subtitle" = "A major native visual refresh paired with bidirectional Apple Calendar sync, recurring routines, and desktop rings.";
 "whats_new.v0_6_0.liquid_glass.title" = "Native macOS Liquid Glass Suite";

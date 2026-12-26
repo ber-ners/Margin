@@ -1025,16 +1025,22 @@ final class AgentChatCoordinator {
             extra: bridgeContext.environmentExtras
         )
 
-        let effectiveEffort: String?
-        if selectedProvider == .antigravity, !selectedModel.isEmpty {
-            let supported = availableModels.first(where: { $0.id == selectedModel })?.efforts ?? []
-            if !supported.isEmpty && selectedEffort.isEmpty {
-                effectiveEffort = supported.contains("high") ? "high" : supported.first
-            } else {
-                effectiveEffort = selectedEffort.isEmpty ? nil : selectedEffort
+        var effectiveModel = selectedModel
+        var effectiveEffort = selectedEffort
+        if selectedProvider == .antigravity {
+            if effectiveModel.isEmpty,
+               let fallback = Self.resolveAntigravityFallbackModel(from: availableModels) {
+                effectiveModel = fallback.model
+                if effectiveEffort.isEmpty {
+                    effectiveEffort = fallback.effort
+                }
             }
-        } else {
-            effectiveEffort = selectedEffort.isEmpty ? nil : selectedEffort
+            if !effectiveModel.isEmpty {
+                let supported = availableModels.first(where: { $0.id == effectiveModel })?.efforts ?? []
+                if !supported.isEmpty && effectiveEffort.isEmpty {
+                    effectiveEffort = supported.contains("high") ? "high" : (supported.first ?? "")
+                }
+            }
         }
 
         let config = AgentDriverConfig(
@@ -1043,8 +1049,8 @@ final class AgentChatCoordinator {
             workingDirectory: bridgeContext.workingDirectory,
             environment: env,
             resumeSessionID: activeNativeSessionID,
-            model: selectedModel.isEmpty ? nil : selectedModel,
-            effort: effectiveEffort,
+            model: effectiveModel.isEmpty ? nil : effectiveModel,
+            effort: effectiveEffort.isEmpty ? nil : effectiveEffort,
             askBeforeAct: askBeforeAct,
             systemNotes: bridgeContext.systemNotes
         )
@@ -1579,16 +1585,55 @@ final class AgentChatCoordinator {
         }
     }
 
+    /// `agy acp` requires an explicit model ID on every session; when the user keeps "Default",
+    /// pick a reliable concrete model and matching effort so the first prompt never fails.
+    nonisolated static func resolveAntigravityFallbackModel(
+        from models: [AgentModelOption]
+    ) -> (model: String, effort: String)? {
+        let concrete = models.filter { !$0.id.isEmpty }
+        guard !concrete.isEmpty else { return nil }
+        let preferredIDs = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium"]
+        let chosen = preferredIDs.compactMap { id in concrete.first(where: { $0.id == id }) }.first
+            ?? concrete.first!
+        let effort = chosen.efforts.isEmpty
+            ? ""
+            : (chosen.efforts.contains("high") ? "high" : (chosen.efforts.first ?? ""))
+        return (chosen.id, effort)
+    }
+
+    nonisolated static func plainPreview(from raw: String, maxLength: Int = 80) -> String {
+        let strippedLines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .compactMap { rawLine -> String? in
+                var line = rawLine.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty || line.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) { return nil }
+                if line.hasPrefix("#") {
+                    line = line.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+                } else {
+                    line = line.replacingOccurrences(of: #"^>\s*"#, with: "", options: .regularExpression)
+                    line = line.replacingOccurrences(of: #"^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)"#, with: "", options: .regularExpression)
+                }
+                let plain = AgentInlineMarkdown.plainText(line)
+                    .replacingOccurrences(of: "\u{2009}", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return plain.isEmpty ? nil : plain
+            }
+        let joined = strippedLines.joined(separator: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard joined.count > maxLength else { return joined }
+        return String(joined.prefix(max(1, maxLength - 1))) + "…"
+    }
+
     private func persistItem(_ item: ChatMessageItem) {
         guard !activeConversationID.isEmpty else { return }
         store.appendItem(item, conversationID: activeConversationID)
         if item.kind == .user || item.kind == .assistant {
-            let preview = item.text
-                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = Self.plainPreview(from: item.text)
             if !preview.isEmpty,
                let idx = conversations.firstIndex(where: { $0.id == activeConversationID }) {
-                conversations[idx].lastPreview = preview.count > 80 ? String(preview.prefix(79)) + "…" : preview
+                conversations[idx].lastPreview = preview
             }
         }
         updateActiveConversationMeta()

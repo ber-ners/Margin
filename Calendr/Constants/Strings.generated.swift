@@ -1539,6 +1539,18 @@ extension Strings {
     internal static let actionConfigure = Strings.tr("Localizable", "whats_new.action.configure", fallback: "Configure")
     internal static let actionOpenWorkspace = Strings.tr("Localizable", "whats_new.action.workspace", fallback: "Open")
     internal static let actionOpenAbout = Strings.tr("Localizable", "whats_new.action.about", fallback: "About")
+    internal enum V071 {
+      internal static let headline = Strings.tr("Localizable", "whats_new.v0_7_1.headline", fallback: "Built-in Local AI Assistant & Native Schedule Cards")
+      internal static let subtitle = Strings.tr("Localizable", "whats_new.v0_7_1.subtitle", fallback: "Chat directly with your logged-in Claude Code, Codex, and Antigravity CLIs inside Margin's Liquid Glass workspace — zero WebView, zero extra login.")
+      internal static let aiAssistantTitle = Strings.tr("Localizable", "whats_new.v0_7_1.ai_assistant.title", fallback: "Built-in Local CLI AI Sidebar (⌘⇧A)")
+      internal static let aiAssistantSummary = Strings.tr("Localizable", "whats_new.v0_7_1.ai_assistant.summary", fallback: "Open a native AI sidebar right inside Workspace with real-time streaming, collapsible thinking & tool cards, CJK-safe Markdown tables, screenshot paste, /slash commands, and @today/@inbox live context.")
+      internal static let cockpitQuotaTitle = Strings.tr("Localizable", "whats_new.v0_7_1.cockpit_quota.title", fallback: "3-Column Model, Effort & Live Quota Cockpit")
+      internal static let cockpitQuotaSummary = Strings.tr("Localizable", "whats_new.v0_7_1.cockpit_quota.summary", fallback: "Switch Agents, models, and reasoning effort synchronously with live 5-hour and weekly quota rings, automatic rate-limit wait or fallback switching, and CLI health management in Settings -> Agent.")
+      internal static let marginCardsTitle = Strings.tr("Localizable", "whats_new.v0_7_1.margin_cards.title", fallback: "Native Schedule Preview & One-Click Undo Cards")
+      internal static let marginCardsSummary = Strings.tr("Localizable", "whats_new.v0_7_1.margin_cards.summary", fallback: "Review AI-proposed time blocks with conflict warnings before applying, undo any write in one click, and jump straight to created tasks or blocks in your calendar.")
+      internal static let migrationTitle = Strings.tr("Localizable", "whats_new.v0_7_1.migration.title", fallback: "Safe Non-Sandbox Data Recovery")
+      internal static let migrationSummary = Strings.tr("Localizable", "whats_new.v0_7_1.migration.summary", fallback: "Automatically migrates and recovers your legacy sandboxed schedules, focus records, and preferences without overwriting active data or touching originals.")
+    }
     internal enum V060 {
       internal static let headline = Strings.tr("Localizable", "whats_new.v0_6_0.headline", fallback: "Liquid Glass Suite, Desktop Sticky & Flow Focus")
       internal static let subtitle = Strings.tr("Localizable", "whats_new.v0_6_0.subtitle", fallback: "A major native visual refresh paired with bidirectional Apple Calendar sync, recurring routines, and desktop rings.")

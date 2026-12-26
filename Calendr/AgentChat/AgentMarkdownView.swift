@@ -19,6 +19,15 @@ struct AgentMarkdownListItem: Equatable, Identifiable, Sendable {
     let indentLevel: Int
     let marker: String
     let text: String
+    let checkboxState: Bool?
+
+    init(id: Int, indentLevel: Int, marker: String, text: String, checkboxState: Bool? = nil) {
+        self.id = id
+        self.indentLevel = indentLevel
+        self.marker = marker
+        self.text = text
+        self.checkboxState = checkboxState
+    }
 }
 
 enum AgentMarkdownBlock: Equatable, Identifiable, Sendable {
@@ -140,7 +149,8 @@ enum AgentMarkdownParser {
                             id: itemID,
                             indentLevel: parsed.indentLevel,
                             marker: parsed.marker,
-                            text: parsed.text
+                            text: parsed.text,
+                            checkboxState: parsed.checkboxState
                         ))
                         itemID += 1
                         i += 1
@@ -159,7 +169,8 @@ enum AgentMarkdownParser {
                             id: prev.id,
                             indentLevel: prev.indentLevel,
                             marker: prev.marker,
-                            text: prev.text + "\n" + cont
+                            text: prev.text + "\n" + cont,
+                            checkboxState: prev.checkboxState
                         )
                         i += 1
                     } else {
@@ -252,12 +263,30 @@ enum AgentMarkdownParser {
     private static func splitTableRow(_ line: String) -> [String] {
         var s = line.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("|") { s.removeFirst() }
-        if s.hasSuffix("|") { s.removeLast() }
-        return s.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        let chars = Array(s)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\", i + 1 < chars.count, chars[i + 1] == "|" {
+                current.append("|")
+                i += 2
+                continue
+            }
+            if chars[i] == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(chars[i])
+            }
+            i += 1
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 
-    private static func parseListItem(_ line: String) -> (indentLevel: Int, marker: String, text: String)? {
+    private static func parseListItem(_ line: String) -> (indentLevel: Int, marker: String, text: String, checkboxState: Bool?)? {
         var spaces = 0
         for ch in line {
             if ch == " " { spaces += 1 }
@@ -267,13 +296,21 @@ enum AgentMarkdownParser {
         let rest = line.dropFirst(line.prefix(while: { $0 == " " || $0 == "\t" }).count)
         guard !rest.isEmpty else { return nil }
 
-        // Bullet list: -, *, +
+        // Bullet list: -, *, + (including GFM task list `- [x] ` / `- [ ] `)
         if let first = rest.first, (first == "-" || first == "*" || first == "+") {
             let after = rest.dropFirst()
             if after.first == " " || after.first == "\t" {
                 let text = after.trimmingCharacters(in: .whitespaces)
                 if !text.isEmpty {
-                    return (min(spaces / 2, 4), "•", text)
+                    let level = min(spaces / 2, 4)
+                    if text.hasPrefix("[x] ") || text.hasPrefix("[X] ") {
+                        let body = String(text.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                        if !body.isEmpty { return (level, "✓", body, true) }
+                    } else if text.hasPrefix("[ ] ") {
+                        let body = String(text.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                        if !body.isEmpty { return (level, "○", body, false) }
+                    }
+                    return (level, "•", text, nil)
                 }
             }
         }
@@ -287,7 +324,7 @@ enum AgentMarkdownParser {
                 if afterPunct.first == " " || afterPunct.first == "\t" {
                     let text = afterPunct.trimmingCharacters(in: .whitespaces)
                     if !text.isEmpty {
-                        return (min(spaces / 2, 4), "\(digits).", text)
+                        return (min(spaces / 2, 4), "\(digits).", text, nil)
                     }
                 }
             }
@@ -728,12 +765,19 @@ struct AgentMarkdownView: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.marker)
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.secondaryText)
-                            .frame(minWidth: item.marker == "•" ? 8 : 16, alignment: .trailing)
+                        if let checked = item.checkboxState {
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(checked ? theme.healthyGreen : theme.subtleText)
+                                .frame(minWidth: 14, alignment: .trailing)
+                        } else {
+                            Text(item.marker)
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(theme.secondaryText)
+                                .frame(minWidth: item.marker == "•" ? 8 : 16, alignment: .trailing)
+                        }
                         inlineMarkdownText(item.text, fontSize: 12.5, baseWeight: .regular)
-                            .foregroundStyle(theme.primaryText)
+                            .foregroundStyle(item.checkboxState == true ? theme.secondaryText : theme.primaryText)
                             .lineSpacing(2.2)
                             .fixedSize(horizontal: false, vertical: true)
                     }

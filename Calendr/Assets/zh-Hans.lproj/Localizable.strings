@@ -838,6 +838,17 @@
 "whats_new.action.workspace" = "打开工作台";
 "whats_new.action.about" = "查看关于";
 
+"whats_new.v0_7_1.headline" = "内置本机 AI 日程助手与原生日程卡片";
+"whats_new.v0_7_1.subtitle" = "在 Margin 液态玻璃工作台内直连本机已登录的 Claude Code、Codex 与 Antigravity，零 WebView、免重复登录。";
+"whats_new.v0_7_1.ai_assistant.title" = "原生内置 AI 助手侧边栏（⌘⇧A）";
+"whats_new.v0_7_1.ai_assistant.summary" = "支持真流式输出、折叠思考流与可展开工具步骤、中文友好的原生 Markdown 表格与任务清单、截图粘贴、/ 斜杠命令、本地 Skills 与 @今日/@收件箱 实时上下文注入。";
+"whats_new.v0_7_1.cockpit_quota.title" = "三栏模型 / 强度 / 实时额度驾驶舱";
+"whats_new.v0_7_1.cockpit_quota.summary" = "一键瞬时切换 Agent、模型与推理强度，实时显示 5 小时与每周额度圆环，支持限流自动等待或切备用模型，并在「设置 → Agent」集中体检管理本机 CLI。";
+"whats_new.v0_7_1.margin_cards.title" = "原生日程预览卡与一键撤销联动";
+"whats_new.v0_7_1.margin_cards.summary" = "AI 规划时间块先呈现冲突检测与原生预览卡片，支持一键确认落块、一键撤销 operationId，点击卡片条目即可直接定位到工作台日历或清单。";
+"whats_new.v0_7_1.migration.title" = "无损非沙盒数据迁移与空库自动恢复";
+"whats_new.v0_7_1.migration.summary" = "自动将旧沙盒容器中的日程、待办、专注记录与偏好设置安全迁入，即使目标目录残留早期空库也能自动备份并无损恢复。";
+
 "whats_new.v0_6_0.headline" = "液态玻璃全家桶、桌面贴纸与心流专注引擎";
 "whats_new.v0_6_0.subtitle" = "全面接入 macOS 26 原生液态玻璃视觉体系，同时带来苹果日历双向同步、重复例程与原生桌面贴纸。";
 "whats_new.v0_6_0.liquid_glass.title" = "macOS 26 原生液态玻璃全家桶";

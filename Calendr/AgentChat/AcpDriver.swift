@@ -333,22 +333,33 @@ actor AcpDriver: AgentDriver {
         let effort = currentEffort ?? ""
 
         if tuneMode == .levelSuffix {
-            // Resolve base model: explicit selection first, otherwise fall back to current ACP config model if exposed.
+            // Resolve base model: explicit selection first, otherwise fall back to current ACP config model
+            // or the first exposed option so `agy acp` never rejects prompts with "plan model not specified".
             var resolvedModel = model
-            if resolvedModel.isEmpty, !effort.isEmpty {
-                if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }),
-                   let currentVal = modelOpt["currentValue"]?.stringValue, !currentVal.isEmpty {
-                    let suffixes = AgentEffortDisplay.canonicalOrder
-                    var stripped = currentVal
-                    for level in suffixes where currentVal.hasSuffix("-\(level)") {
-                        stripped = String(currentVal.dropLast(level.count + 1))
-                        break
+            var resolvedEffort = effort
+            if resolvedModel.isEmpty {
+                if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }) {
+                    let candidate = modelOpt["currentValue"]?.stringValue
+                        ?? modelOpt["options"]?.arrayValue?.first?["value"]?.stringValue
+                        ?? modelOpt["options"]?.arrayValue?.first?.stringValue
+                        ?? ""
+                    if !candidate.isEmpty {
+                        if !resolvedEffort.isEmpty {
+                            let suffixes = AgentEffortDisplay.canonicalOrder
+                            var stripped = candidate
+                            for level in suffixes where candidate.hasSuffix("-\(level)") {
+                                stripped = String(candidate.dropLast(level.count + 1))
+                                break
+                            }
+                            resolvedModel = stripped
+                        } else {
+                            resolvedModel = candidate
+                        }
                     }
-                    resolvedModel = stripped
                 }
             }
             guard !resolvedModel.isEmpty else { return }
-            let modelID = effort.isEmpty ? resolvedModel : "\(resolvedModel)-\(effort)"
+            let modelID = resolvedEffort.isEmpty ? resolvedModel : "\(resolvedModel)-\(resolvedEffort)"
             _ = try? await rpc.call(method: "session/set_model", params: [
                 "sessionId": .string(sessionID),
                 "modelId": .string(modelID)
