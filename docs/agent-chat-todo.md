@@ -19,7 +19,7 @@
 | 阶段一｜底座修复 | T1. CLI 模型发现、登录探测与持久化缓存 | `[x]` | 彻底解决 Antigravity 模型消失与 Codex 强度不全 |
 | 阶段一｜底座修复 | T2. 三家驱动真流式、思考流与动态时间注入 | `[x]` | Claude 真逐字流式、ACP 思考/计划/工具态完整透出 |
 | 阶段一｜底座修复 | T3. 增量 JSONL 存储与草稿/历史持久化 | `[x]` | 移除 400 条硬截断、支持分页加载与草稿不丢 |
-| 阶段二｜视觉与驾驶舱 | T4. 对齐 Margin `MarginTheme` 与 Liquid Glass | `[ ]` | 消除割裂边框与色带，响应深浅色与玻璃透明度 |
+| 阶段二｜视觉与驾驶舱 | T4. 对齐 Margin `MarginTheme` 与 Liquid Glass | `[x]` | 消除割裂边框与色带，响应深浅色与玻璃透明度 |
 | 阶段二｜视觉与驾驶舱 | T5. 一体化模型/强度/额度三栏 Popover | `[ ]` | 消灭「双箭头」原生菜单，中文强度 + 额度圆环 |
 | 阶段二｜视觉与驾驶舱 | T6. 原生 Composer 重做与权限模式开关 | `[ ]` | 1～6 行平滑撑高、单槽位发送/停止、权限胶囊、快捷键 |
 | 阶段三｜Agent 基本功 | T7. 完整原生 Markdown 渲染与消息交互 | `[ ]` | 代码块/表格/列表/链接、复制/重试/编辑、防抢滚动 |
@@ -67,13 +67,13 @@
 
 ## 阶段二｜视觉体系重构与核心驾驶舱
 
-### - [ ] T4. 面板视觉全面接入 Margin `MarginTheme` 与 Liquid Glass 体系
+### - [x] T4. 面板视觉全面接入 Margin `MarginTheme` 与 Liquid Glass 体系
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、`Calendr/Workspace/WorkspaceSplitViewController.swift`、`Calendr/Theme/MarginTheme.swift`
 
-- [ ] 将 `AgentChatPanelViewController` 容器接入 Margin 主题观察（响应系统深浅色、`WorkspaceAppearance` 的 Liquid Glass / 磨砂 / 实色模式、以及玻璃透明度变化），与左侧栏和日历画布浑然一体。
-- [ ] 移除生硬的 `Divider().opacity(0.45)`、过重灰框与底部割裂色带，改用 `MarginTheme.hairlineColor`、`nestedOverlay`、`primaryText` / `secondaryText` 与 `cardRimColors` 统一质感。
-- [ ] 重新打磨顶部栏（克制的图标按钮 hover 态、标题排版与对齐）及空态引导视图（更通透精致的欢迎区与可点击提示卡片）。
-- [ ] **验收标准**：分别在深色 Liquid Glass、浅色 Liquid Glass、实色深色三种模式下启动 `Margin Dev` 肉眼验收，侧边栏与主画布风格一致，无色带断层或低对比度文字。
+- [x] 将 `AgentChatPanelViewController` 容器接入 Margin 主题观察（响应系统深浅色、`WorkspaceAppearance` 的 Liquid Glass / 磨砂 / 实色模式、以及玻璃透明度变化），与左侧栏和日历画布浑然一体。
+- [x] 移除生硬的 `Divider().opacity(0.45)`、过重灰框与底部割裂色带，改用 `MarginTheme.hairlineColor`、`nestedOverlay`、`primaryText` / `secondaryText` 与 `cardRimColors` 统一质感。
+- [x] 重新打磨顶部栏（克制的图标按钮 hover 态、标题排版与对齐）及空态引导视图（更通透精致的欢迎区与可点击提示卡片）。
+- [x] **验收标准**：分别在深色 Liquid Glass、浅色 Liquid Glass、实色深色三种模式下启动 `Margin Dev` 肉眼验收，侧边栏与主画布风格一致，无色带断层或低对比度文字。
 
 ### - [ ] T5. 重做一体式模型 / 强度 / 额度三栏 Popover（替换底部原生 `Menu`）
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、新增 `Calendr/AgentChat/AgentModelPickerPopover.swift`

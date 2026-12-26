@@ -8,14 +8,26 @@
 //
 
 import AppKit
+import RxSwift
 import SwiftUI
 
 final class AgentChatPanelViewController: NSViewController {
     private let coordinator: AgentChatCoordinator
+    private let themeState = AgentChatThemeState()
+    private let workspaceAppearance: Observable<WorkspaceAppearance>
+    private let workspaceGlassOpacity: Observable<Int>
+    private let disposeBag = DisposeBag()
+    private let divider = NSView()
     var onClose: (() -> Void)?
 
-    init(coordinator: AgentChatCoordinator) {
+    init(
+        coordinator: AgentChatCoordinator,
+        workspaceAppearance: Observable<WorkspaceAppearance> = .just(.liquidGlass),
+        workspaceGlassOpacity: Observable<Int> = .just(35)
+    ) {
         self.coordinator = coordinator
+        self.workspaceAppearance = workspaceAppearance
+        self.workspaceGlassOpacity = workspaceGlassOpacity
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -27,19 +39,19 @@ final class AgentChatPanelViewController: NSViewController {
     override func loadView() {
         let rootView = AgentChatPanelView(
             coordinator: coordinator,
+            theme: themeState,
             onClose: { [weak self] in self?.onClose?() }
         )
         let hosting = NSHostingView(rootView: rootView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
-        let container = NSView()
+        let container = AppearanceObservingView()
         container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
         container.addSubview(hosting)
 
-        let divider = NSView()
         divider.wantsLayer = true
         divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
         container.addSubview(divider)
 
         NSLayoutConstraint.activate([
@@ -54,12 +66,46 @@ final class AgentChatPanelViewController: NSViewController {
             hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
 
+        container.onAppearanceChanged = { [weak self] in
+            self?.syncTheme()
+        }
+
         self.view = container
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        workspaceAppearance
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .subscribe(onNext: { [weak self] mode in
+                self?.themeState.appearance = mode
+                self?.syncTheme()
+            })
+            .disposed(by: disposeBag)
+
+        workspaceGlassOpacity
+            .distinctUntilChanged()
+            .observe(on: MainScheduler.instance)
+            .subscribe(onNext: { [weak self] opacity in
+                self?.themeState.glassOpacity = opacity
+                self?.syncTheme()
+            })
+            .disposed(by: disposeBag)
+
+        syncTheme()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        syncTheme()
         coordinator.bootstrapIfNeeded()
+    }
+
+    private func syncTheme() {
+        let isDark = MarginTheme.isDark(view.effectiveAppearance)
+        themeState.isDark = isDark
+        divider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
     }
 }
 
@@ -67,6 +113,7 @@ final class AgentChatPanelViewController: NSViewController {
 
 private struct AgentChatPanelView: View {
     @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
     let onClose: () -> Void
 
     @State private var draft = ""
@@ -74,7 +121,7 @@ private struct AgentChatPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().opacity(0.45)
+            hairlineDivider
 
             if !coordinator.hasInstalledCLIs && !coordinator.isDiscovering && coordinator.items.isEmpty {
                 noCLIEmptyState
@@ -85,17 +132,21 @@ private struct AgentChatPanelView: View {
             }
 
             actionBanners
-
-            Divider().opacity(0.45)
             composerArea
         }
-        .background(Color.clear)
+        .background(theme.panelBacking)
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(theme.hairline)
+            .frame(height: 1)
     }
 
     // MARK: - Header
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Menu {
                 ForEach(coordinator.conversations) { conv in
                     Button {
@@ -125,11 +176,9 @@ private struct AgentChatPanelView: View {
                         .foregroundStyle(.tint)
                     Text(activeTitle)
                         .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.primaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
                 }
             }
             .menuStyle(.borderlessButton)
@@ -137,33 +186,32 @@ private struct AgentChatPanelView: View {
 
             Spacer(minLength: 4)
 
-            Button {
+            HeaderIconButton(
+                systemName: "square.and.pencil",
+                help: Strings.AgentChat.newConversation,
+                theme: theme
+            ) {
                 coordinator.createNewConversation()
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help(Strings.AgentChat.newConversation)
 
-            Button {
-                coordinator.refreshInstalledCLIs()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11.5, weight: .medium))
+            HeaderIconButton(
+                systemName: "arrow.clockwise",
+                help: Strings.AgentChat.rescanCLIs,
+                theme: theme,
+                isSpinning: coordinator.isDiscovering
+            ) {
+                coordinator.refreshInstalledCLIs(forceRefresh: true)
             }
-            .buttonStyle(.borderless)
-            .help(Strings.AgentChat.rescanCLIs)
 
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .buttonStyle(.borderless)
-            .help(Strings.AgentChat.closePanel)
+            HeaderIconButton(
+                systemName: "xmark",
+                help: Strings.AgentChat.closePanel,
+                theme: theme,
+                action: onClose
+            )
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .frame(height: 52)
     }
 
     private var activeTitle: String {
@@ -176,19 +224,26 @@ private struct AgentChatPanelView: View {
     private var noCLIEmptyState: some View {
         VStack(spacing: 12) {
             Spacer()
-            Image(systemName: "terminal")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.secondary)
+            ZStack {
+                Circle()
+                    .fill(theme.surfaceCard)
+                    .frame(width: 52, height: 52)
+                    .overlay(Circle().strokeBorder(theme.rimGradient(), lineWidth: 1))
+                Image(systemName: "terminal")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+            }
             Text(Strings.AgentChat.noCLITitle)
                 .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.primaryText)
             Text(Strings.AgentChat.noCLISubtitle)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondaryText)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 24)
 
             Button(Strings.AgentChat.rescanCLIs) {
-                coordinator.refreshInstalledCLIs()
+                coordinator.refreshInstalledCLIs(forceRefresh: true)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -200,21 +255,36 @@ private struct AgentChatPanelView: View {
     private var starterEmptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "sparkles")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(.tint)
-            Text(Strings.AgentChat.emptyTitle)
-                .font(.system(size: 14, weight: .semibold))
-            Text(Strings.AgentChat.emptySubtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(theme.isDark ? 0.16 : 0.12))
+                    .frame(width: 48, height: 48)
+                    .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1))
+                Image(systemName: "sparkles")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+            VStack(spacing: 5) {
+                Text(Strings.AgentChat.emptyTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
+                Text(Strings.AgentChat.emptySubtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 22)
+            }
 
             VStack(spacing: 8) {
-                starterChip(Strings.AgentChat.starterPlanDay)
-                starterChip(Strings.AgentChat.starterOrganizeInbox)
-                starterChip(Strings.AgentChat.starterWeeklyFocus)
+                StarterPromptCard(prompt: Strings.AgentChat.starterPlanDay, theme: theme) {
+                    coordinator.sendMessage(Strings.AgentChat.starterPlanDay)
+                }
+                StarterPromptCard(prompt: Strings.AgentChat.starterOrganizeInbox, theme: theme) {
+                    coordinator.sendMessage(Strings.AgentChat.starterOrganizeInbox)
+                }
+                StarterPromptCard(prompt: Strings.AgentChat.starterWeeklyFocus, theme: theme) {
+                    coordinator.sendMessage(Strings.AgentChat.starterWeeklyFocus)
+                }
             }
             .padding(.top, 4)
             Spacer()
@@ -223,42 +293,40 @@ private struct AgentChatPanelView: View {
         .padding(.horizontal, 16)
     }
 
-    private func starterChip(_ prompt: String) -> some View {
-        Button {
-            coordinator.sendMessage(prompt)
-        } label: {
-            HStack {
-                Text(prompt)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Message Stream
 
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if coordinator.hasOlderMessages {
+                        HStack {
+                            Spacer()
+                            Button {
+                                coordinator.loadOlderMessages()
+                            } label: {
+                                Text(Strings.AgentChat.loadOlderMessages)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(theme.pillBackground, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
+                        }
+                    }
+
                     ForEach(coordinator.items) { item in
-                        MessageRowView(item: item) { askID, reply in
+                        MessageRowView(item: item, theme: theme) { askID, reply in
                             coordinator.answerAsk(askID: askID, reply: reply)
                         }
                         .id(item.id)
+                    }
+
+                    if !coordinator.activePlanSteps.isEmpty, coordinator.isBusy {
+                        PlanProgressCard(steps: coordinator.activePlanSteps, theme: theme)
                     }
 
                     if coordinator.isBusy {
@@ -267,9 +335,9 @@ private struct AgentChatPanelView: View {
                                 .controlSize(.small)
                             Text(coordinator.statusBanner ?? Strings.AgentChat.thinking)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.secondaryText)
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 6)
                         .padding(.top, 2)
                         .id("busy-indicator")
                     }
@@ -336,7 +404,7 @@ private struct AgentChatPanelView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, hasBanner ? 8 : 0)
+        .padding(.bottom, hasBanner ? 6 : 0)
     }
 
     private var hasBanner: Bool {
@@ -355,9 +423,10 @@ private struct AgentChatPanelView: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 12))
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.warningAccent)
             Text(text)
                 .font(.system(size: 11.5))
+                .foregroundStyle(theme.primaryText)
                 .lineLimit(2)
             Spacer(minLength: 4)
             if let buttonTitle, let action {
@@ -368,7 +437,11 @@ private struct AgentChatPanelView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(theme.warningFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(theme.warningBorder, lineWidth: 1)
+        )
     }
 
     // MARK: - Composer
@@ -535,10 +608,132 @@ private struct AgentChatPanelView: View {
     }
 }
 
+// MARK: - Header & Starter Components
+
+private struct HeaderIconButton: View {
+    let systemName: String
+    let help: String
+    let theme: AgentChatThemeState
+    var isSpinning: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isHovered ? theme.primaryText : theme.secondaryText)
+                .frame(width: 26, height: 26)
+                .background(
+                    isHovered ? theme.pillHoverBackground : Color.clear,
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(isHovered ? theme.hairline : Color.clear, lineWidth: 1)
+                )
+                .opacity(isSpinning ? 0.55 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
+private struct StarterPromptCard: View {
+    let prompt: String
+    let theme: AgentChatThemeState
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(prompt)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.primaryText)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovered ? theme.primaryText : theme.secondaryText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                isHovered ? theme.surfaceCardHover : theme.surfaceCard,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(theme.rimGradient(hovered: isHovered), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct PlanProgressCard: View {
+    let steps: [AgentPlanStep]
+    let theme: AgentChatThemeState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "list.bullet.clipboard")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(Strings.AgentChat.planHeader)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
+            }
+            ForEach(steps) { step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: iconFor(status: step.status))
+                        .font(.system(size: 10))
+                        .foregroundStyle(colorFor(status: step.status))
+                    Text(step.title)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(step.status == "completed" ? theme.secondaryText : theme.primaryText)
+                        .strikethrough(step.status == "completed", color: theme.subtleText)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(theme.hairline, lineWidth: 1)
+        )
+    }
+
+    private func iconFor(status: String) -> String {
+        switch status.lowercased() {
+        case "completed", "done": return "checkmark.circle.fill"
+        case "in_progress", "running": return "circle.inset.filled"
+        default: return "circle"
+        }
+    }
+
+    private func colorFor(status: String) -> Color {
+        switch status.lowercased() {
+        case "completed", "done": return theme.healthyGreen
+        case "in_progress", "running": return Color.accentColor
+        default: return theme.subtleText
+        }
+    }
+}
+
 // MARK: - Message Row
 
 private struct MessageRowView: View {
     let item: ChatMessageItem
+    let theme: AgentChatThemeState
     let onAnswer: (String, AskReply) -> Void
 
     @State private var toolsExpanded = false
@@ -550,10 +745,15 @@ private struct MessageRowView: View {
                 Spacer(minLength: 32)
                 Text(item.text)
                     .font(.system(size: 12.5))
+                    .foregroundStyle(theme.primaryText)
                     .textSelection(.enabled)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(theme.userBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(theme.userBubbleBorder, lineWidth: 1)
+                    )
             }
 
         case .assistant:
@@ -561,14 +761,20 @@ private struct MessageRowView: View {
                 if let provider = item.provider {
                     Text(provider.displayName)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.subtleText)
+                        .padding(.leading, 2)
                 }
                 markdownText(item.text)
                     .font(.system(size: 12.5))
+                    .foregroundStyle(theme.primaryText)
                     .textSelection(.enabled)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(theme.assistantBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(theme.rimGradient(), lineWidth: 1)
+                    )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -580,22 +786,31 @@ private struct MessageRowView: View {
                     HStack(spacing: 5) {
                         Image(systemName: toolsExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "brain")
+                            .font(.system(size: 10))
                         Text(Strings.AgentChat.thinkingHeader)
                             .font(.system(size: 11, weight: .medium))
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryText)
                 }
                 .buttonStyle(.plain)
 
                 if toolsExpanded {
                     Text(item.text)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryText)
                         .textSelection(.enabled)
-                        .padding(.leading, 12)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(theme.hairline, lineWidth: 1)
+                        )
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
 
         case .tools:
             VStack(alignment: .leading, spacing: 4) {
@@ -608,44 +823,77 @@ private struct MessageRowView: View {
                         Text(Strings.AgentChat.toolsSummary(item.toolCount))
                             .font(.system(size: 11, weight: .medium))
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryText)
                 }
                 .buttonStyle(.plain)
 
                 if toolsExpanded {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(item.toolLabels.enumerated()), id: \.offset) { _, label in
-                            Text("• \(label)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !item.toolSteps.isEmpty {
+                            ForEach(item.toolSteps) { step in
+                                HStack(spacing: 5) {
+                                    toolStatusIcon(step.status)
+                                    Text(step.title)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(theme.secondaryText)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                            }
+                        } else {
+                            ForEach(Array(item.toolLabels.enumerated()), id: \.offset) { _, label in
+                                Text("• \(label)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
                     }
                     .padding(.leading, 12)
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
 
         case .note:
             HStack {
                 Spacer()
                 Text(item.text)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryText)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.04), in: Capsule())
+                    .background(theme.pillBackground, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
                 Spacer()
             }
 
         case .ask:
             if let card = item.askCard {
-                AskCardView(card: card) { reply in
+                AskCardView(card: card, theme: theme) { reply in
                     onAnswer(card.id, reply)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func toolStatusIcon(_ status: ToolStepStatus) -> some View {
+        switch status {
+        case .running:
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.65)
+                .frame(width: 11, height: 11)
+        case .completed:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.healthyGreen)
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.stopButtonFill)
         }
     }
 
@@ -664,6 +912,7 @@ private struct MessageRowView: View {
 
 private struct AskCardView: View {
     let card: AskCard
+    let theme: AgentChatThemeState
     let onSubmit: (AskReply) -> Void
 
     @State private var selectedByQuestion: [Int: Set<String>] = [:]
@@ -763,10 +1012,10 @@ private struct AskCardView: View {
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(card.isResolved ? Color.primary.opacity(0.06) : Color.accentColor.opacity(0.3), lineWidth: 1)
+                .strokeBorder(card.isResolved ? theme.hairline : Color.accentColor.opacity(0.38), lineWidth: 1)
         )
     }
 

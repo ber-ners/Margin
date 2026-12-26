@@ -49,7 +49,11 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             analyticsViewController: analyticsViewController
         )
         if let agentChatCoordinator {
-            self.agentChatViewController = AgentChatPanelViewController(coordinator: agentChatCoordinator)
+            self.agentChatViewController = AgentChatPanelViewController(
+                coordinator: agentChatCoordinator,
+                workspaceAppearance: viewModel.workspaceAppearance,
+                workspaceGlassOpacity: viewModel.workspaceGlassOpacity
+            )
         }
         super.init(nibName: nil, bundle: nil)
     }
@@ -90,8 +94,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         addSplitViewItem(calendarItem)
         if let agentChatViewController {
             let chatItem = NSSplitViewItem(viewController: agentChatViewController)
-            chatItem.minimumThickness = 320
-            chatItem.maximumThickness = 460
+            chatItem.minimumThickness = 340
+            chatItem.maximumThickness = 520
             chatItem.canCollapse = true
             chatItem.isCollapsed = true
             chatItem.holdingPriority = .defaultHigh
