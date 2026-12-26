@@ -70,7 +70,6 @@ private struct AgentChatPanelView: View {
     let onClose: () -> Void
 
     @State private var draft = ""
-    @FocusState private var isComposerFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -382,24 +381,17 @@ private struct AgentChatPanelView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .padding(.top, 7)
-                        .padding(.leading, 6)
+                        .padding(.leading, 8)
                         .allowsHitTesting(false)
                 }
 
-                TextEditor(text: $draft)
-                    .font(.system(size: 12.5))
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 36, maxHeight: 96)
-                    .focused($isComposerFocused)
-                    .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.shift) {
-                            return .ignored
-                        }
-                        submitDraft()
-                        return .handled
-                    }
+                NativeChatComposerView(
+                    text: $draft,
+                    onSubmit: submitDraft
+                )
+                .frame(minHeight: 38, maxHeight: 100)
             }
-            .padding(6)
+            .padding(4)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -770,5 +762,133 @@ private struct AskCardView: View {
             set = [label]
         }
         selectedByQuestion[index] = set
+    }
+}
+
+// MARK: - Native AppKit Composer (Full IME + Keyboard Focus Support)
+
+private struct NativeChatComposerView: NSViewRepresentable {
+    @Binding var text: String
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = ComposerScrollView(frame: NSRect(x: 0, y: 0, width: 280, height: 38))
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        let textView = ComposerNSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 38))
+        textView.delegate = context.coordinator
+        textView.onSubmit = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onSubmit()
+        }
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.usesFindBar = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 12.5)
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .controlAccentColor
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.minSize = NSSize(width: 0, height: 36)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 280, height: CGFloat.greatestFiniteMagnitude)
+        textView.string = text
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
+        textView.onSubmit = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onSubmit()
+        }
+        if !textView.hasMarkedText(), textView.string != text {
+            textView.string = text
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: NativeChatComposerView
+
+        init(_ parent: NativeChatComposerView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            if parent.text != textView.string {
+                parent.text = textView.string
+            }
+        }
+    }
+}
+
+private final class ComposerScrollView: NSScrollView {
+    override func mouseDown(with event: NSEvent) {
+        if let tv = documentView as? NSTextView {
+            if !NSApp.isActive { NSApp.activate() }
+            window?.makeKeyAndOrderFront(nil)
+            window?.makeFirstResponder(tv)
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func layout() {
+        super.layout()
+        if let tv = documentView as? NSTextView {
+            let targetWidth = max(contentSize.width, 1)
+            let targetHeight = max(contentSize.height, 36)
+            if abs(tv.frame.width - targetWidth) > 0.5 {
+                tv.frame.size.width = targetWidth
+            }
+            if tv.minSize.height != targetHeight {
+                tv.minSize = NSSize(width: 0, height: targetHeight)
+            }
+        }
+    }
+}
+
+private final class ComposerNSTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if !NSApp.isActive {
+            NSApp.activate()
+        }
+        window?.makeKeyAndOrderFront(nil)
+        if window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn && !hasMarkedText() && !flags.contains(.shift) && !flags.contains(.option) && !flags.contains(.control) && !flags.contains(.command) {
+            onSubmit?()
+            return
+        }
+        super.keyDown(with: event)
     }
 }
