@@ -646,16 +646,14 @@ private struct ComposerAttachmentStrip: View {
             HStack(spacing: 6) {
                 ForEach(attachments) { att in
                     ZStack(alignment: .topTrailing) {
-                        if att.kind == "image", let img = NSImage(contentsOfFile: att.path) {
-                            Image(nsImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 48, height: 48)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(theme.hairline, lineWidth: 1)
-                                )
+                        if att.kind == "image" {
+                            AgentAsyncThumbnailView(
+                                path: att.path,
+                                size: 48,
+                                cornerRadius: 8,
+                                strokeColor: theme.hairline,
+                                placeholderColor: theme.surfaceCard
+                            )
                         } else {
                             VStack(spacing: 2) {
                                 Text(fileExtBadge(att.name))

@@ -307,6 +307,7 @@ struct SlashCommandMenuView: View {
                             isSelected ? theme.pillActiveBackground : Color.clear,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -355,6 +356,7 @@ struct ContextMentionMenuView: View {
                         isSelected ? theme.pillActiveBackground : Color.clear,
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }

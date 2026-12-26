@@ -9,6 +9,8 @@
 //  Public macOS APIs only.
 //
 
+import AppKit
+import ImageIO
 import SwiftUI
 
 // MARK: - Collapsible Thinking Card
@@ -49,6 +51,7 @@ struct ThinkingCardView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(isActiveStreaming ? Color.accentColor.opacity(0.32) : theme.hairline, lineWidth: 1)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
 
@@ -153,6 +156,7 @@ struct ToolStepsCardView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(runningStep != nil ? Color.accentColor.opacity(0.28) : theme.hairline, lineWidth: 1)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
 
@@ -330,6 +334,18 @@ struct QuickReplyChipOption: Equatable, Identifiable, Sendable {
 }
 
 enum AgentQuickReplyExtractor {
+    private static let choiceRegex = try? NSRegularExpression(
+        pattern: #"你选哪|选哪个|选哪|哪一种|倾向哪|which option|which one|prefer"#,
+        options: [.caseInsensitive]
+    )
+    private static let boldItemRegex = try? NSRegularExpression(
+        pattern: #"^(?:[-*•]|\d+[.)])\s+\*\*([^*]{1,36})\*\*"#
+    )
+    private static let confirmRegex = try? NSRegularExpression(
+        pattern: #"确认.*吗|要应用吗|可以应用吗|要继续吗|可以继续吗|行吗|可以吗|需要我.*吗|apply this|shall i|would you like me to|ready to apply|proceed\?"#,
+        options: [.caseInsensitive]
+    )
+
     static func extract(from assistantText: String) -> [QuickReplyChipOption] {
         let lines = assistantText
             .split(whereSeparator: \.isNewline)
@@ -347,11 +363,10 @@ enum AgentQuickReplyExtractor {
         }
         let askLine = lines[askIdx]
         guard askLine.contains("?") || askLine.contains("？") else { return [] }
+        let askRange = NSRange(askLine.startIndex..<askLine.endIndex, in: askLine)
 
         // Pattern 1: Bold option list right before a choice question ("- **Option A**: ...").
-        let choicePattern = #"你选哪|选哪个|选哪|哪一种|倾向哪|which option|which one|prefer"#
-        if askLine.range(of: choicePattern, options: [.regularExpression, .caseInsensitive]) != nil {
-            let boldItemRegex = try? NSRegularExpression(pattern: #"^(?:[-*•]|\d+[.)])\s+\*\*([^*]{1,36})\*\*"#)
+        if choiceRegex?.firstMatch(in: askLine, range: askRange) != nil {
             var picks: [String] = []
             for idx in stride(from: askIdx - 1, through: max(0, askIdx - 8), by: -1) {
                 let candidate = lines[idx]
@@ -371,8 +386,7 @@ enum AgentQuickReplyExtractor {
         }
 
         // Pattern 2: Yes/No confirmation prompt (plan apply, continue, proceed).
-        let confirmPattern = #"确认.*吗|要应用吗|可以应用吗|要继续吗|可以继续吗|行吗|可以吗|需要我.*吗|apply this|shall i|would you like me to|ready to apply|proceed\?"#
-        if askLine.range(of: confirmPattern, options: [.regularExpression, .caseInsensitive]) != nil {
+        if confirmRegex?.firstMatch(in: askLine, range: askRange) != nil {
             return [
                 QuickReplyChipOption(id: "yes", label: Strings.AgentChat.quickReplyYes, prompt: Strings.AgentChat.quickReplyYes),
                 QuickReplyChipOption(id: "wait", label: Strings.AgentChat.quickReplyWait, prompt: Strings.AgentChat.quickReplyWait)
@@ -401,11 +415,95 @@ struct QuickRepliesBar: View {
                         .padding(.vertical, 5)
                         .background(theme.pillBackground, in: Capsule())
                         .overlay(Capsule().strokeBorder(theme.elevatedHairline, lineWidth: 1))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.top, 2)
+    }
+}
+
+// MARK: - Bounded Async Thumbnail Cache (Zero Main-Thread Image Decoding)
+
+final class AgentThumbnailCache: @unchecked Sendable {
+    static let shared = AgentThumbnailCache()
+
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 80
+        c.totalCostLimit = 24 * 1024 * 1024
+        return c
+    }()
+
+    func cached(path: String, maxPixelSize: Int) -> NSImage? {
+        cache.object(forKey: "\(path)#\(maxPixelSize)" as NSString)
+    }
+
+    func loadThumbnail(path: String, maxPixelSize: Int) async -> NSImage? {
+        let key = "\(path)#\(maxPixelSize)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        let image: NSImage? = await Task.detached(priority: .utility) {
+            let url = URL(fileURLWithPath: path)
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                ]
+                if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }
+            }
+            return NSImage(contentsOf: url)
+        }.value
+        if let image {
+            let cost = Int(image.size.width * image.size.height * 4)
+            cache.setObject(image, forKey: key, cost: max(1, cost))
+        }
+        return image
+    }
+}
+
+struct AgentAsyncThumbnailView: View {
+    let path: String
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let strokeColor: Color
+    let placeholderColor: Color
+
+    @State private var image: NSImage?
+
+    var body: some View {
+        let maxPx = max(64, Int(size * 2))
+        Group {
+            if let img = image ?? AgentThumbnailCache.shared.cached(path: path, maxPixelSize: maxPx) {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    placeholderColor
+                    Image(systemName: "photo")
+                        .font(.system(size: max(12, size * 0.24)))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(strokeColor, lineWidth: 1)
+        )
+        .task(id: path) {
+            if image == nil {
+                image = await AgentThumbnailCache.shared.loadThumbnail(path: path, maxPixelSize: maxPx)
+            }
+        }
     }
 }
 

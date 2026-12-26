@@ -371,6 +371,7 @@ struct MarginActionCardView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 4.5)
             .background(theme.pillBackground.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!canReveal || card.state == .undone)

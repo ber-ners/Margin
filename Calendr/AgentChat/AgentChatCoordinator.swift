@@ -36,7 +36,13 @@ final class AgentChatCoordinator {
     private(set) var limitFallbacks: [String] = []
     private(set) var activeLimitWaitDueAt: Date?
 
-    private(set) var phase: AgentTurnPhase = .idle
+    private(set) var phase: AgentTurnPhase = .idle {
+        didSet {
+            if phase != oldValue {
+                syncWatchdogForPhase()
+            }
+        }
+    }
     private(set) var statusBanner: String?
     private(set) var activeStepSummary: String?
     private(set) var turnStartedAt: Date?
@@ -115,13 +121,14 @@ final class AgentChatCoordinator {
     private var quotaFetchTask: Task<Void, Never>?
     private var lastQuotaRefreshAt: Date = .distantPast
 
-    // Sleep-aware stuck watchdog.
+    // Sleep-aware stuck watchdog (active only while phase == .running for zero idle wakeups).
     private var watchdogTask: Task<Void, Never>?
     private var lastTickAt = Date()
     private var quietSeconds: TimeInterval = 0
     private var holdUntil = Date.distantPast
     private var wakeObserver: NSObjectProtocol?
     private let stuckThresholdSeconds: TimeInterval = 300
+    private var hasBootstrapped = false
 
     init(
         toolBridge: MarginToolBridge,
@@ -145,7 +152,6 @@ final class AgentChatCoordinator {
         self.limitFallbacks = preferences.limitFallbacks
 
         self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
-        self.discoveredSkills = AgentSkillDiscovery.discoverSkills()
         self.inputHistory = store.loadInputHistory()
         loadInitialState()
         if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }) {
@@ -164,7 +170,6 @@ final class AgentChatCoordinator {
             normalizeSelectionForCurrentModels()
         }
         installWakeObserver()
-        startWatchdog()
         self.limitOrchestrator.onResumeDue = { [weak self] convID in
             self?.handleLimitResumeDue(conversationID: convID)
         }
@@ -173,17 +178,35 @@ final class AgentChatCoordinator {
         }
         self.limitOrchestrator.restorePendingTimers()
         activeLimitWaitDueAt = self.limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
-        refreshInstalledCLIs(forceRefresh: false)
     }
 
     // MARK: - Lifecycle
 
     func bootstrapIfNeeded() {
-        guard !isDiscovering, discoveredCLIs.isEmpty else { return }
-        refreshInstalledCLIs(forceRefresh: false)
+        if !hasBootstrapped {
+            hasBootstrapped = true
+            refreshSkillsInBackground()
+            refreshInstalledCLIs(forceRefresh: false)
+            return
+        }
+        if !isDiscovering && discoveredCLIs.isEmpty {
+            refreshInstalledCLIs(forceRefresh: false)
+        }
+    }
+
+    private func refreshSkillsInBackground() {
+        Task.detached(priority: .utility) { [weak self] in
+            let skills = AgentSkillDiscovery.discoverSkills()
+            await MainActor.run { [weak self] in
+                self?.discoveredSkills = skills
+            }
+        }
     }
 
     func refreshInstalledCLIs(forceRefresh: Bool = true) {
+        if forceRefresh {
+            refreshSkillsInBackground()
+        }
         isDiscovering = true
         let cache = modelCacheStore
         Task { [weak self] in
@@ -1591,21 +1614,28 @@ final class AgentChatCoordinator {
         }
     }
 
-    private func startWatchdog() {
-        watchdogTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                guard !Task.isCancelled, let self else { break }
-                let now = Date()
-                let dt = now.timeIntervalSince(self.lastTickAt)
-                self.lastTickAt = now
-                // Skip large gaps caused by macOS sleep so waking never falsely triggers stuck.
-                guard self.phase == .running, !self.isStuck, dt < 45, now >= self.holdUntil else { continue }
-                self.quietSeconds += dt
-                if self.quietSeconds >= self.stuckThresholdSeconds {
-                    self.isStuck = true
+    private func syncWatchdogForPhase() {
+        if phase == .running {
+            guard watchdogTask == nil else { return }
+            lastTickAt = Date()
+            watchdogTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, let self else { break }
+                    let now = Date()
+                    let dt = now.timeIntervalSince(self.lastTickAt)
+                    self.lastTickAt = now
+                    // Skip large gaps caused by macOS sleep so waking never falsely triggers stuck.
+                    guard self.phase == .running, !self.isStuck, dt < 45, now >= self.holdUntil else { continue }
+                    self.quietSeconds += dt
+                    if self.quietSeconds >= self.stuckThresholdSeconds {
+                        self.isStuck = true
+                    }
                 }
             }
+        } else {
+            watchdogTask?.cancel()
+            watchdogTask = nil
         }
     }
 }

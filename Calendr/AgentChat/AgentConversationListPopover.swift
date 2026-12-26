@@ -124,6 +124,7 @@ struct AgentConversationHeaderButton: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder((isPopoverOpen || isHovered) ? theme.hairline : Color.clear, lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

@@ -549,6 +549,7 @@ private struct HeaderIconButton: View {
                     Circle()
                         .strokeBorder(isHovered ? theme.hairline : Color.clear, lineWidth: 1)
                 )
+                .contentShape(Circle())
                 .opacity(isSpinning ? 0.55 : 1)
         }
         .buttonStyle(.plain)
@@ -586,6 +587,7 @@ private struct StarterPromptCard: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(theme.rimGradient(hovered: isHovered), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -846,17 +848,33 @@ private struct MessageRowView: View {
         }
     }
 
+    private static let sameDayTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let sameYearTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+
+    private static let fullTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy/M/d HH:mm"
+        return f
+    }()
+
     private static func formatTimestamp(_ date: Date) -> String {
         let cal = Calendar.current
-        let f = DateFormatter()
         if cal.isDateInToday(date) {
-            f.dateFormat = "HH:mm"
-        } else if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
-            f.dateFormat = "M/d HH:mm"
-        } else {
-            f.dateFormat = "yyyy/M/d HH:mm"
+            return sameDayTimestampFormatter.string(from: date)
         }
-        return f.string(from: date)
+        if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+            return sameYearTimestampFormatter.string(from: date)
+        }
+        return fullTimestampFormatter.string(from: date)
     }
 }
 
@@ -873,19 +891,17 @@ private struct UserAttachmentGallery: View {
             Spacer(minLength: 32)
             FlowWrapHStack(spacing: 6) {
                 ForEach(attachments) { att in
-                    if att.kind == "image", let img = NSImage(contentsOfFile: att.path) {
+                    if att.kind == "image" {
                         Button {
                             previewImageURL = URL(fileURLWithPath: att.path)
                         } label: {
-                            Image(nsImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 72, height: 72)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(theme.elevatedHairline, lineWidth: 1)
-                                )
+                            AgentAsyncThumbnailView(
+                                path: att.path,
+                                size: 72,
+                                cornerRadius: 9,
+                                strokeColor: theme.elevatedHairline,
+                                placeholderColor: theme.surfaceCard
+                            )
                         }
                         .buttonStyle(.plain)
                         .help(att.name)
@@ -1020,6 +1036,7 @@ private struct AskCardView: View {
                                     (chosen ? Color.accentColor.opacity(0.14) : theme.surfaceCard),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 )
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .disabled(card.isResolved)

@@ -952,13 +952,8 @@ enum AgentErrorTranslator {
         options: [.caseInsensitive]
     )
 
-    static func isSessionLost(_ text: String) -> Bool {
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return sessionLostRegex.firstMatch(in: text, range: range) != nil
-    }
-
-    static func classify(_ raw: String) -> AgentErrorKind? {
-        let patterns: [(AgentErrorKind, String)] = [
+    private static let compiledClassificationPatterns: [(AgentErrorKind, NSRegularExpression)] = {
+        let specs: [(AgentErrorKind, String)] = [
             (.rateLimit, #"usage limit|hit your ([\w-]+ ){0,3}limit|limit reached|quota|resource_?exhausted|out of credits|credit balance|insufficient_quota|usageLimitExceeded"#),
             (.authRequired, #"\b401\b|unauthori[sz]ed|not logged in|log ?in (again|required)|please (run )?/?login|invalid (api )?key|authentication|oauth token|token (has )?expired|session expired|sign in"#),
             (.modelUnavailable, #"model[^.\n]{0,40}(not (found|available|supported)|does not exist|unsupported|no access|not allowed)|(invalid|unknown|unsupported) model|model_not_found"#),
@@ -966,10 +961,21 @@ enum AgentErrorTranslator {
             (.busy, #"\b(429|529|503)\b|rate.?limit|too many requests|overloaded|server (is )?busy|capacity"#),
             (.network, #"ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|socket hang up|fetch failed|network (error|is unreachable)"#)
         ]
+        return specs.compactMap { kind, pattern in
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            return (kind, regex)
+        }
+    }()
+
+    static func isSessionLost(_ text: String) -> Bool {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return sessionLostRegex.firstMatch(in: text, range: range) != nil
+    }
+
+    static func classify(_ raw: String) -> AgentErrorKind? {
         let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-        for (kind, pattern) in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-               regex.firstMatch(in: raw, range: range) != nil {
+        for (kind, regex) in compiledClassificationPatterns {
+            if regex.firstMatch(in: raw, range: range) != nil {
                 return kind
             }
         }
