@@ -1,0 +1,370 @@
+//
+//  AgentSlashAndContext.swift
+//  Calendr
+//
+//  Slash commands (/clear, /today, /plan, /inbox, /undo), local SKILL.md
+//  discovery, and Margin @context mention pills + floating keyboard-navigable
+//  menus for the built-in AI assistant composer.
+//  Public macOS APIs only.
+//
+
+import Foundation
+import SwiftUI
+
+// MARK: - Slash Commands & Local Skills
+
+struct AgentSlashCommandItem: Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let isBuiltin: Bool
+    let aliases: [String]
+
+    init(name: String, description: String, isBuiltin: Bool, aliases: [String] = []) {
+        self.id = "\(isBuiltin ? "builtin" : "skill"):\(name)"
+        self.name = name
+        self.description = description
+        self.isBuiltin = isBuiltin
+        self.aliases = aliases
+    }
+
+    static var builtins: [AgentSlashCommandItem] {
+        [
+            AgentSlashCommandItem(
+                name: "clear",
+                description: Strings.AgentChat.slashClearDesc,
+                isBuiltin: true,
+                aliases: ["new", "reset"]
+            ),
+            AgentSlashCommandItem(
+                name: "today",
+                description: Strings.AgentChat.slashTodayDesc,
+                isBuiltin: true,
+                aliases: ["schedule", "day"]
+            ),
+            AgentSlashCommandItem(
+                name: "plan",
+                description: Strings.AgentChat.slashPlanDesc,
+                isBuiltin: true,
+                aliases: ["timeblock"]
+            ),
+            AgentSlashCommandItem(
+                name: "inbox",
+                description: Strings.AgentChat.slashInboxDesc,
+                isBuiltin: true,
+                aliases: ["tasks", "triage"]
+            ),
+            AgentSlashCommandItem(
+                name: "undo",
+                description: Strings.AgentChat.slashUndoDesc,
+                isBuiltin: true,
+                aliases: ["revert"]
+            )
+        ]
+    }
+}
+
+enum AgentSkillDiscovery {
+    static func defaultRoots(homeURL: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [
+            homeURL.appendingPathComponent(".agents/skills", isDirectory: true),
+            homeURL.appendingPathComponent(".claude/skills", isDirectory: true),
+            homeURL.appendingPathComponent(".codex/skills", isDirectory: true),
+            homeURL.appendingPathComponent(".gemini/config/skills", isDirectory: true),
+            homeURL.appendingPathComponent(".gemini/skills", isDirectory: true)
+        ]
+    }
+
+    static func discoverSkills(
+        roots: [URL] = defaultRoots(),
+        fileManager: FileManager = .default
+    ) -> [AgentSlashCommandItem] {
+        var seen = Set<String>()
+        var out: [AgentSlashCommandItem] = []
+
+        for root in roots {
+            guard let entries = try? fileManager.contentsOfDirectory(atPath: root.path) else { continue }
+            for entry in entries.sorted() where !entry.hasPrefix(".") {
+                let skillDir = root.appendingPathComponent(entry, isDirectory: true)
+                let skillFile = skillDir.appendingPathComponent("SKILL.md")
+                guard fileManager.fileExists(atPath: skillFile.path),
+                      let text = try? String(contentsOf: skillFile, encoding: .utf8) else { continue }
+                let parsed = parseSkillFrontmatter(text, fallbackName: entry)
+                let key = parsed.name.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                out.append(AgentSlashCommandItem(
+                    name: parsed.name,
+                    description: parsed.description,
+                    isBuiltin: false
+                ))
+            }
+        }
+        return out
+    }
+
+    static func parseSkillFrontmatter(_ markdown: String, fallbackName: String) -> (name: String, description: String) {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var name = fallbackName
+        var desc = ""
+
+        if lines.first?.trimmingCharacters(in: .whitespaces) == "---" {
+            for line in lines.dropFirst() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed == "---" { break }
+                if let val = extractYAMLValue(line: trimmed, key: "name"), !val.isEmpty {
+                    name = val
+                } else if let val = extractYAMLValue(line: trimmed, key: "description"), !val.isEmpty {
+                    desc = val
+                }
+            }
+        }
+        if desc.count > 110 {
+            desc = String(desc.prefix(109)) + "…"
+        }
+        return (name, desc)
+    }
+
+    private static func extractYAMLValue(line: String, key: String) -> String? {
+        let prefix = "\(key):"
+        guard line.lowercased().hasPrefix(prefix) else { return nil }
+        var val = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if (val.hasPrefix("\"") && val.hasSuffix("\"")) || (val.hasPrefix("'") && val.hasSuffix("'")) {
+            val = String(val.dropFirst().dropLast())
+        }
+        return val.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+enum AgentSlashMatcher {
+    /// Extracts query if the input begins with `/token` (single leading slash command token).
+    static func extractQuery(from text: String) -> String? {
+        guard text.hasPrefix("/") else { return nil }
+        let rest = String(text.dropFirst())
+        if rest.contains(where: { $0.isWhitespace || $0 == "/" }) { return nil }
+        return rest.lowercased()
+    }
+
+    static func match(query: String, skills: [AgentSlashCommandItem]) -> [AgentSlashCommandItem] {
+        let all = AgentSlashCommandItem.builtins + skills
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return all }
+
+        let scored: [(Int, AgentSlashCommandItem)] = all.compactMap { item in
+            let n = item.name.lowercased()
+            let aliases = item.aliases.map { $0.lowercased() }
+            if n == q || aliases.contains(q) { return (0, item) }
+            if n.hasPrefix(q) || aliases.contains(where: { $0.hasPrefix(q) }) { return (1, item) }
+            if n.contains(q) { return (2, item) }
+            if item.description.lowercased().contains(q) { return (3, item) }
+            return nil
+        }
+        return scored.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+}
+
+// MARK: - Margin @Context Mentions
+
+enum AgentContextMentionKind: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case today
+    case inbox
+    case focus
+    case lists
+
+    var id: String { rawValue }
+
+    var iconName: String {
+        switch self {
+        case .today: return "calendar"
+        case .inbox: return "tray"
+        case .focus: return "flame"
+        case .lists: return "checklist"
+        }
+    }
+
+    var displayTitle: String {
+        switch self {
+        case .today: return Strings.AgentChat.contextToday
+        case .inbox: return Strings.AgentChat.contextInbox
+        case .focus: return Strings.AgentChat.contextFocus
+        case .lists: return Strings.AgentChat.contextLists
+        }
+    }
+
+    static func extractQuery(from text: String) -> String? {
+        guard let atIdx = text.lastIndex(of: "@") else { return nil }
+        // Only trigger `@` at start of string or right after whitespace.
+        if atIdx > text.startIndex {
+            let prev = text[text.index(before: atIdx)]
+            guard prev.isWhitespace else { return nil }
+        }
+        let after = String(text[text.index(after: atIdx)...])
+        if after.contains(where: \.isWhitespace) { return nil }
+        return after.lowercased()
+    }
+
+    static func removingTrailingQuery(from text: String) -> String {
+        guard let atIdx = text.lastIndex(of: "@") else { return text }
+        let prefix = String(text[..<atIdx])
+        return prefix.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func match(query: String) -> [AgentContextMentionKind] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return Array(allCases) }
+        return allCases.filter {
+            $0.rawValue.contains(q) || $0.displayTitle.lowercased().contains(q)
+        }
+    }
+}
+
+// MARK: - Floating Menus & Selected Chips UI
+
+struct ComposerActiveTagsBar: View {
+    let selectedSkill: String?
+    let selectedContexts: [AgentContextMentionKind]
+    let theme: AgentChatThemeState
+    let onRemoveSkill: () -> Void
+    let onRemoveContext: (AgentContextMentionKind) -> Void
+
+    var body: some View {
+        FlowWrapHStack(spacing: 5) {
+            if let skill = selectedSkill {
+                HStack(spacing: 4) {
+                    Text("/\(skill)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.accentColor)
+                    Button(action: onRemoveSkill) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Strings.AgentChat.skillBadgeRemove)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+            }
+
+            ForEach(selectedContexts) { ctx in
+                HStack(spacing: 4) {
+                    Image(systemName: ctx.iconName)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(ctx.displayTitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.primaryText)
+                    Button {
+                        onRemoveContext(ctx)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(theme.pillBackground, in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.elevatedHairline, lineWidth: 1))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.top, 6)
+    }
+}
+
+struct SlashCommandMenuView: View {
+    let items: [AgentSlashCommandItem]
+    let selectedIndex: Int
+    let theme: AgentChatThemeState
+    let onPick: (AgentSlashCommandItem) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(Array(items.prefix(8).enumerated()), id: \.element.id) { idx, item in
+                    let isSelected = idx == selectedIndex
+                    Button {
+                        onPick(item)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("/\(item.name)")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(item.isBuiltin ? Color.accentColor : theme.primaryText)
+                            Text(item.description)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected ? theme.pillActiveBackground : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(5)
+        }
+        .frame(maxHeight: 200)
+        .background(theme.popoverSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(theme.elevatedHairline, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.2), radius: 10, y: 4)
+    }
+}
+
+struct ContextMentionMenuView: View {
+    let items: [AgentContextMentionKind]
+    let selectedIndex: Int
+    let theme: AgentChatThemeState
+    let onPick: (AgentContextMentionKind) -> Void
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, ctx in
+                let isSelected = idx == selectedIndex
+                Button {
+                    onPick(ctx)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: ctx.iconName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 14)
+                        Text(ctx.displayTitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.primaryText)
+                        Text("@\(ctx.rawValue)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.subtleText)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        isSelected ? theme.pillActiveBackground : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .background(theme.popoverSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(theme.elevatedHairline, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.2), radius: 10, y: 4)
+    }
+}

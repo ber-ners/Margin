@@ -583,6 +583,36 @@ final class AgentChatTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: saved.path))
     }
 
+    func testSlashSkillDiscoveryAndContextMentionMatching() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-skills-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+        let skillDir = tempRoot.appendingPathComponent("daily-review", isDirectory: true)
+        try fm.createDirectory(at: skillDir, withIntermediateDirectories: true)
+        let md = """
+        ---
+        name: daily-review
+        description: "Review today's tasks and wrap up focus blocks"
+        ---
+        # Daily Review
+        """
+        try Data(md.utf8).write(to: skillDir.appendingPathComponent("SKILL.md"))
+
+        let skills = AgentSkillDiscovery.discoverSkills(roots: [tempRoot], fileManager: fm)
+        XCTAssertEqual(skills.count, 1)
+        XCTAssertEqual(skills[0].name, "daily-review")
+        XCTAssertTrue(skills[0].description.contains("Review today's tasks"))
+
+        XCTAssertEqual(AgentSlashMatcher.extractQuery(from: "/pl"), "pl")
+        XCTAssertNil(AgentSlashMatcher.extractQuery(from: "/plan today"))
+        let matched = AgentSlashMatcher.match(query: "daily", skills: skills)
+        XCTAssertEqual(matched.first?.name, "daily-review")
+
+        XCTAssertEqual(AgentContextMentionKind.extractQuery(from: "check @tod"), "tod")
+        XCTAssertEqual(AgentContextMentionKind.match(query: "tod"), [.today])
+        XCTAssertEqual(AgentContextMentionKind.removingTrailingQuery(from: "check @tod"), "check")
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

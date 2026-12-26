@@ -20,6 +20,7 @@ final class AgentChatCoordinator {
     // MARK: - Observable UI State
 
     private(set) var discoveredCLIs: [DiscoveredAgentCLI] = []
+    private(set) var discoveredSkills: [AgentSlashCommandItem] = []
     private(set) var isDiscovering = false
     private(set) var conversations: [AgentConversationMeta] = []
     private(set) var activeConversationID: String = ""
@@ -120,6 +121,7 @@ final class AgentChatCoordinator {
         self.askBeforeAct = preferences.askBeforeAct
 
         self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
+        self.discoveredSkills = AgentSkillDiscovery.discoverSkills()
         self.inputHistory = store.loadInputHistory()
         loadInitialState()
         if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }) {
@@ -397,9 +399,16 @@ final class AgentChatCoordinator {
 
     // MARK: - Sending & Interactions
 
-    func sendMessage(_ rawText: String, attachments: [ChatAttachmentMeta] = []) {
+    func sendMessage(
+        _ rawText: String,
+        attachments: [ChatAttachmentMeta] = [],
+        skillName: String? = nil,
+        contexts: [AgentContextMentionKind] = []
+    ) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachments.isEmpty else { return }
+        let cleanSkill = skillName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSkill = cleanSkill?.isEmpty == false
+        guard !text.isEmpty || !attachments.isEmpty || hasSkill else { return }
 
         authRequiredProvider = nil
         rateLimitFallbackProvider = nil
@@ -407,19 +416,41 @@ final class AgentChatCoordinator {
         isStuck = false
         recoveryAttemptedThisTurn = false
 
-        let userItem = ChatMessageItem.user(text, attachments: attachments)
+        let visibleBubbleText: String = {
+            var parts: [String] = []
+            if let cleanSkill, !cleanSkill.isEmpty {
+                parts.append("/\(cleanSkill)")
+            }
+            if !contexts.isEmpty {
+                parts.append(contexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
+            }
+            if !text.isEmpty {
+                parts.append(text)
+            }
+            return parts.joined(separator: " ")
+        }()
+
+        let userItem = ChatMessageItem.user(visibleBubbleText, attachments: attachments)
         items.append(userItem)
         if !text.isEmpty {
             recordSentInput(text)
         }
         store.saveDraft(nil, conversationID: activeConversationID)
         if items.filter({ $0.kind == .user }).count == 1 && !hasOlderMessages {
-            let titleSeed = text.isEmpty ? (attachments.first?.name ?? Strings.AgentChat.newConversation) : text
+            let titleSeed = text.isEmpty ? (cleanSkill ?? attachments.first?.name ?? Strings.AgentChat.newConversation) : text
             updateConversationTitle(from: titleSeed)
         }
         persistItem(userItem)
 
-        let cliPayload = Self.composePromptWithAttachments(text: text, attachments: attachments)
+        let skillLead: String = {
+            guard let cleanSkill, !cleanSkill.isEmpty else { return "" }
+            let prefix = selectedProvider == .codex ? "$" : "/"
+            return "\(prefix)\(cleanSkill)"
+        }()
+        let combinedLead = [skillLead, text].filter { !$0.isEmpty }.joined(separator: " ")
+        let contextBlock = toolBridge.snapshotLiveContext(for: contexts)
+        let withContext = contextBlock.isEmpty ? combinedLead : "\(contextBlock)\n\n\(combinedLead)"
+        let cliPayload = Self.composePromptWithAttachments(text: withContext, attachments: attachments)
 
         Task {
             // If Claude has a pending question card and the user typed directly, treat it as the answer.
@@ -440,6 +471,24 @@ final class AgentChatCoordinator {
             }
 
             await dispatchToDriver(cliPayload)
+        }
+    }
+
+    func executeBuiltinSlashCommand(_ name: String) {
+        switch name.lowercased() {
+        case "clear", "new", "reset":
+            createNewConversation()
+        case "today", "schedule", "day":
+            sendMessage(Strings.AgentChat.slashTodayDesc, contexts: [.today])
+        case "plan", "timeblock":
+            sendMessage(Strings.AgentChat.starterPlanDay, contexts: [.today, .inbox])
+        case "inbox", "tasks", "triage":
+            sendMessage(Strings.AgentChat.starterOrganizeInbox, contexts: [.inbox])
+        case "undo", "revert":
+            let outcome = toolBridge.undoLatestOperation()
+            appendNote(outcome.summary)
+        default:
+            break
         }
     }
 

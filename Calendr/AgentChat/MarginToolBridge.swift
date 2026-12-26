@@ -144,6 +144,76 @@ final class MarginToolBridge {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Builds a concise, bounded live snapshot from MarginAgentService for `@context` mentions.
+    @MainActor
+    func snapshotLiveContext(for kinds: [AgentContextMentionKind], now: Date = Date()) -> String {
+        guard !kinds.isEmpty, let service = serviceProvider() else { return "" }
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        let todayStr = dayFormatter.string(from: now)
+        let weekAgo = Calendar.current.date(byAdding: .day, value: -6, to: now) ?? now
+        let weekAgoStr = dayFormatter.string(from: weekAgo)
+
+        var sections: [String] = []
+        for kind in kinds {
+            switch kind {
+            case .today:
+                let events = try? service.handle(method: "events.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
+                let blocks = try? service.handle(method: "blocks.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
+                let tasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("today")], actor: "builtin-chat").response.data
+                let chunk = [
+                    events.map { "events: \($0.compactJSONString)" },
+                    blocks.map { "blocks: \($0.compactJSONString)" },
+                    tasks.map { "todayTasks: \($0.compactJSONString)" }
+                ].compactMap { $0 }.joined(separator: "\n")
+                if !chunk.isEmpty {
+                    sections.append("### @today (\(todayStr))\n\(String(chunk.prefix(1600)))")
+                }
+            case .inbox:
+                let inboxTasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("inbox")], actor: "builtin-chat").response.data
+                let captures = try? service.handle(method: "captures.list", params: [:], actor: "builtin-chat").response.data
+                let chunk = [
+                    inboxTasks.map { "inboxTasks: \($0.compactJSONString)" },
+                    captures.map { "captures: \($0.compactJSONString)" }
+                ].compactMap { $0 }.joined(separator: "\n")
+                if !chunk.isEmpty {
+                    sections.append("### @inbox\n\(String(chunk.prefix(1400)))")
+                }
+            case .focus:
+                if let res = try? service.handle(method: "analytics.summary", params: ["from": .string(weekAgoStr), "to": .string(todayStr)], actor: "builtin-chat").response.data {
+                    sections.append("### @focus (\(weekAgoStr)..\(todayStr))\n\(String(res.compactJSONString.prefix(1200)))")
+                }
+            case .lists:
+                if let res = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data {
+                    sections.append("### @lists\n\(String(res.compactJSONString.prefix(1000)))")
+                }
+            }
+        }
+        guard !sections.isEmpty else { return "" }
+        return "[Margin Live Context]\n" + sections.joined(separator: "\n\n")
+    }
+
+    @MainActor
+    func undoLatestOperation() -> (success: Bool, summary: String) {
+        guard let service = serviceProvider() else {
+            return (false, Strings.AgentChat.errorGeneric)
+        }
+        guard let history = try? service.handle(method: "history.list", params: ["limit": .int(5)], actor: "builtin-chat").response.data,
+              let ops = history["operations"]?.arrayValue,
+              let latest = ops.first(where: { $0["isUndone"]?.boolValue != true }),
+              let opID = latest["operationId"]?.stringValue ?? latest["id"]?.stringValue else {
+            return (false, Strings.AgentChat.errorGeneric)
+        }
+        do {
+            _ = try service.handle(method: "undo.apply", params: ["operationId": .string(opID)], actor: "builtin-chat")
+            let label = latest["summary"]?.stringValue ?? opID
+            return (true, "\(Strings.AgentChat.cardUndone): \(label)")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     /// Generates a lightweight local-time anchor prepended to turns when time advances
     /// across sessions/hours/days so long-lived CLI processes never rely on stale startup time.
     static func dynamicTimeAnchor(now: Date = Date(), timeZone: TimeZone = .current) -> String {

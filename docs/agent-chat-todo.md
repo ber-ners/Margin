@@ -25,7 +25,7 @@
 | 阶段三｜Agent 基本功 | T7. 完整原生 Markdown 渲染与消息交互 | `[x]` | 代码块/表格/列表/链接、复制/重试/编辑、防抢滚动 |
 | 阶段三｜Agent 基本功 | T8. 思考卡片、精细工具步骤与实时计时状态栏 | `[x]` | 折叠思考流、步骤状态与耗时、快捷回复与自由输入 |
 | 阶段三｜Agent 基本功 | T9. 附件支持（粘贴截图 / 拖拽图片与文件） | `[x]` | `⌘V` 贴图、拖拽 PDF/文件、气泡缩略图与大图预览 |
-| 阶段三｜Agent 基本功 | T10. `/` 斜杠命令、Skills 与 `@` 上下文引用 | `[ ]` | `/clear` `/plan` `/today` `/undo` + `@日程/清单` |
+| 阶段三｜Agent 基本功 | T10. `/` 斜杠命令、Skills 与 `@` 上下文引用 | `[x]` | `/clear` `/plan` `/today` `/undo` + `@日程/清单` |
 | 阶段三｜Agent 基本功 | T11. 实时额度监控与限流编排器 | `[ ]` | 5h/周额度拉取、速率配色、自动等待或切备用模型 |
 | 阶段三｜Agent 基本功 | T12. 会话管理升级（搜索 / 重命名 / 置顶） | `[ ]` | 会话列表面板、实时搜索、时间分组、置顶归档 |
 | 阶段四｜业务融合与收口 | T13. Margin 原生日程预览 / 变更卡片与联动 | `[ ]` | 一键确认落块、一键撤销 `operationId`、跳转定位 |
@@ -131,14 +131,14 @@
 - [x] 发送时自动将附件规范化路径注入消息体（兼容 Claude / Codex / Antigravity 所有本地 CLI 直接读取），并在用户气泡中以缩略图/文件卡片回显（隐藏冗长本地路径），点击图片支持原图放大预览。
 - [x] **验收标准**：截图复制后在输入框直接 `⌘V`，能看到缩略图并发送给 AI 成功识别内容排入日程。
 
-### - [ ] T10. `/` 斜杠命令、Skills 技能面板与 `@` Margin 上下文引用
+### - [x] T10. `/` 斜杠命令、Skills 技能面板与 `@` Margin 上下文引用
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`、`Calendr/AgentChat/MarginToolBridge.swift`
 
-- [ ] 输入框首字符输入 `/` 时浮现原生命令菜单（支持模糊过滤、`↑/↓/Enter/Tab/Esc` 键盘操作）：
+- [x] 输入框首字符输入 `/` 时浮现原生命令菜单（支持模糊过滤、`↑/↓/Enter/Tab/Esc` 键盘操作）：
   - 内置命令：`/clear`（清空并新开对话）、`/today`（总结今日日程与未完成任务）、`/plan`（智能规划今日剩余时间并先预览）、`/inbox`（整理收件箱待办优先级）、`/undo`（撤销最近一次 AI 写操作）；
   - 本机 Skills 发现（扫描 `~/.agents/skills`、`~/.claude/skills` 等目录），选中后在输入框上方显示可移除的 `/skill` 标签（Codex 自动适配 `$skill`）。
-- [ ] 输入 `@` 或点击底部上下文按钮弹出 Margin 上下文选择器：支持一键附加 `@今天日程`、`@收件箱`、`@本周专注统计`、`@当前选中清单`，发送时作为结构化上下文注入提示词。
-- [ ] **验收标准**：敲 `/` 与 `@` 均可全键盘流畅选定，标签可退格删除，命令执行与上下文注入生效。
+- [x] 输入 `@` 或点击底部上下文按钮弹出 Margin 上下文选择器：支持一键附加 `@今天日程`、`@收件箱`、`@本周专注统计`、`@当前选中清单`，发送时作为结构化上下文注入提示词。
+- [x] **验收标准**：敲 `/` 与 `@` 均可全键盘流畅选定，标签可退格删除，命令执行与上下文注入生效。
 
 ### - [ ] T11. 实时额度监控服务与限流编排器（QuotaMonitor & LimitOrchestrator）
 > 涉及文件：新增 `Calendr/AgentChat/AgentQuotaService.swift`、新增 `Calendr/AgentChat/AgentLimitOrchestrator.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`

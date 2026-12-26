@@ -63,6 +63,11 @@ struct AgentChatComposerCard: View {
 
     @State private var draft = ""
     @State private var pendingAttachments: [ChatAttachmentMeta] = []
+    @State private var selectedSkill: String?
+    @State private var selectedContexts: [AgentContextMentionKind] = []
+    @State private var showContextPopover = false
+    @State private var menuSelectedIndex = 0
+    @State private var menuDismissedForText: String?
     @State private var isDropTargeted = false
     @State private var measuredHeight: CGFloat = 32
     @State private var customHeight: CGFloat?
@@ -83,6 +88,8 @@ struct AgentChatComposerCard: View {
             if !coordinator.queuedMessages.isEmpty {
                 queuedMessagesBar
             }
+
+            activeFloatingMenu
 
             VStack(spacing: 0) {
                 resizeHandle
@@ -109,11 +116,51 @@ struct AgentChatComposerCard: View {
             if !isApplyingHistoryStep, historyNavigator.isBrowsing {
                 historyNavigator.reset()
             }
+            if menuDismissedForText != newValue {
+                menuDismissedForText = nil
+                menuSelectedIndex = 0
+            }
             coordinator.saveDraftForActiveConversation(newValue, attachments: pendingAttachments)
         }
         .onChange(of: pendingAttachments) { _, newAtts in
             guard loadedConversationID == coordinator.activeConversationID else { return }
             coordinator.saveDraftForActiveConversation(draft, attachments: newAtts)
+        }
+    }
+
+    private var activeSlashItems: [AgentSlashCommandItem] {
+        guard menuDismissedForText != draft,
+              let query = AgentSlashMatcher.extractQuery(from: draft) else {
+            return []
+        }
+        return AgentSlashMatcher.match(query: query, skills: coordinator.discoveredSkills)
+    }
+
+    private var activeContextItems: [AgentContextMentionKind] {
+        guard menuDismissedForText != draft,
+              activeSlashItems.isEmpty,
+              let query = AgentContextMentionKind.extractQuery(from: draft) else {
+            return []
+        }
+        return AgentContextMentionKind.match(query: query)
+    }
+
+    @ViewBuilder
+    private var activeFloatingMenu: some View {
+        let slash = activeSlashItems
+        if !slash.isEmpty {
+            let safeIdx = min(menuSelectedIndex, max(0, slash.count - 1))
+            SlashCommandMenuView(items: slash, selectedIndex: safeIdx, theme: theme) { item in
+                pickSlashCommand(item)
+            }
+        } else {
+            let ctxs = activeContextItems
+            if !ctxs.isEmpty {
+                let safeIdx = min(menuSelectedIndex, max(0, ctxs.count - 1))
+                ContextMentionMenuView(items: ctxs, selectedIndex: safeIdx, theme: theme) { ctx in
+                    pickContextMention(ctx, stripFromDraft: true)
+                }
+            }
         }
     }
 
@@ -125,6 +172,15 @@ struct AgentChatComposerCard: View {
         let borderStyle = StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: isDropTargeted ? [5, 3] : [])
 
         return VStack(spacing: 4) {
+            if selectedSkill != nil || !selectedContexts.isEmpty {
+                ComposerActiveTagsBar(
+                    selectedSkill: selectedSkill,
+                    selectedContexts: selectedContexts,
+                    theme: theme,
+                    onRemoveSkill: { selectedSkill = nil },
+                    onRemoveContext: { ctx in selectedContexts.removeAll { $0 == ctx } }
+                )
+            }
             if !pendingAttachments.isEmpty {
                 ComposerAttachmentStrip(attachments: pendingAttachments, theme: theme) { id in
                     pendingAttachments.removeAll { $0.id == id }
@@ -176,7 +232,9 @@ struct AgentChatComposerCard: View {
                 onSubmit: submitDraft,
                 onEscape: handleEscape,
                 onHistoryStep: handleHistoryStep,
-                onPasteAttachments: handlePasteboardAttachments
+                onPasteAttachments: handlePasteboardAttachments,
+                onMenuKey: handleMenuKey,
+                onBackspaceAtStart: handleBackspaceAtStart
             )
             .frame(height: activeEditorHeight)
         }
@@ -194,6 +252,34 @@ struct AgentChatComposerCard: View {
             }
             .buttonStyle(.plain)
             .help(Strings.AgentChat.attachFiles)
+
+            Button {
+                showContextPopover.toggle()
+            } label: {
+                Text("@")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selectedContexts.isEmpty ? theme.secondaryText : Color.accentColor)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        selectedContexts.isEmpty ? theme.pillBackground : Color.accentColor.opacity(0.14),
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            selectedContexts.isEmpty ? theme.hairline : Color.accentColor.opacity(0.35),
+                            lineWidth: 1
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(Strings.AgentChat.contextTriggerHelp)
+            .popover(isPresented: $showContextPopover, arrowEdge: .top) {
+                ContextMentionMenuView(items: AgentContextMentionKind.allCases, selectedIndex: -1, theme: theme) { ctx in
+                    pickContextMention(ctx, stripFromDraft: false)
+                    showContextPopover = false
+                }
+                .frame(width: 210)
+            }
 
             AgentModelTriggerPill(coordinator: coordinator, theme: theme)
 
@@ -238,7 +324,9 @@ struct AgentChatComposerCard: View {
     }
 
     private var hasDraft: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !pendingAttachments.isEmpty
+            || selectedSkill != nil
     }
 
     private var canSend: Bool {
@@ -390,11 +478,82 @@ struct AgentChatComposerCard: View {
     private func submitDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let atts = pendingAttachments
-        guard (!text.isEmpty || !atts.isEmpty), coordinator.hasInstalledCLIs else { return }
+        let skill = selectedSkill
+        let contexts = selectedContexts
+        guard (!text.isEmpty || !atts.isEmpty || skill != nil), coordinator.hasInstalledCLIs else { return }
         draft = ""
         pendingAttachments = []
+        selectedSkill = nil
+        selectedContexts = []
         historyNavigator.reset()
-        coordinator.sendMessage(text, attachments: atts)
+        coordinator.sendMessage(text, attachments: atts, skillName: skill, contexts: contexts)
+    }
+
+    private func pickSlashCommand(_ item: AgentSlashCommandItem) {
+        draft = ""
+        menuSelectedIndex = 0
+        menuDismissedForText = nil
+        if item.isBuiltin {
+            coordinator.executeBuiltinSlashCommand(item.name)
+        } else {
+            selectedSkill = item.name
+        }
+    }
+
+    private func pickContextMention(_ ctx: AgentContextMentionKind, stripFromDraft: Bool) {
+        if stripFromDraft {
+            draft = AgentContextMentionKind.removingTrailingQuery(from: draft)
+        }
+        menuSelectedIndex = 0
+        menuDismissedForText = nil
+        if !selectedContexts.contains(ctx) {
+            selectedContexts.append(ctx)
+        }
+    }
+
+    private func handleMenuKey(_ action: ComposerMenuKeyAction) -> Bool {
+        let slash = activeSlashItems
+        if !slash.isEmpty {
+            let count = min(slash.count, 8)
+            switch action {
+            case .up:
+                menuSelectedIndex = (menuSelectedIndex - 1 + count) % count
+            case .down:
+                menuSelectedIndex = (menuSelectedIndex + 1) % count
+            case .confirm:
+                pickSlashCommand(slash[min(menuSelectedIndex, count - 1)])
+            case .dismiss:
+                menuDismissedForText = draft
+            }
+            return true
+        }
+        let ctxs = activeContextItems
+        if !ctxs.isEmpty {
+            let count = ctxs.count
+            switch action {
+            case .up:
+                menuSelectedIndex = (menuSelectedIndex - 1 + count) % count
+            case .down:
+                menuSelectedIndex = (menuSelectedIndex + 1) % count
+            case .confirm:
+                pickContextMention(ctxs[min(menuSelectedIndex, count - 1)], stripFromDraft: true)
+            case .dismiss:
+                menuDismissedForText = draft
+            }
+            return true
+        }
+        return false
+    }
+
+    private func handleBackspaceAtStart() -> Bool {
+        if let _ = selectedContexts.popLast() {
+            return true
+        }
+        if selectedSkill != nil {
+            selectedSkill = nil
+            return true
+        }
+        return false
     }
 
     private func openFilePicker() {
@@ -587,6 +746,10 @@ private struct PermissionModePill: View {
 
 // MARK: - Auto-Sizing AppKit NSTextView (Full IME, Focus, Esc & History Recall)
 
+enum ComposerMenuKeyAction {
+    case up, down, confirm, dismiss
+}
+
 private struct AutoSizingChatTextView: NSViewRepresentable {
     @Binding var text: String
     let isDark: Bool
@@ -598,6 +761,8 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
     let onEscape: () -> Void
     let onHistoryStep: (Int) -> Bool
     let onPasteAttachments: (NSPasteboard) -> Bool
+    let onMenuKey: (ComposerMenuKeyAction) -> Bool
+    let onBackspaceAtStart: () -> Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -683,6 +848,12 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         textView.onPasteAttachments = { [weak coordinator] pasteboard in
             coordinator?.parent.onPasteAttachments(pasteboard) ?? false
         }
+        textView.onMenuKey = { [weak coordinator] action in
+            coordinator?.parent.onMenuKey(action) ?? false
+        }
+        textView.onBackspaceAtStart = { [weak coordinator] in
+            coordinator?.parent.onBackspaceAtStart() ?? false
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -762,6 +933,8 @@ private final class AutoSizingComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onHistoryStep: ((Int) -> Bool)?
     var onPasteAttachments: ((NSPasteboard) -> Bool)?
+    var onMenuKey: ((ComposerMenuKeyAction) -> Bool)?
+    var onBackspaceAtStart: (() -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -803,6 +976,20 @@ private final class AutoSizingComposerNSTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let noModifiers = flags.isEmpty
+
+        // Slash / @context menu keyboard navigation takes priority when open.
+        if !hasMarkedText() && noModifiers {
+            if event.keyCode == 126, onMenuKey?(.up) == true { return }
+            if event.keyCode == 125, onMenuKey?(.down) == true { return }
+            if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 48), onMenuKey?(.confirm) == true { return }
+            if event.keyCode == 53, onMenuKey?(.dismiss) == true { return }
+            if event.keyCode == 51 { // Backspace at start removes active skill/context chip
+                let sel = selectedRange()
+                if sel.location == 0 && sel.length == 0 && onBackspaceAtStart?() == true {
+                    return
+                }
+            }
+        }
 
         // Enter submits (unless composing IME text or holding Shift/Option/Control/Command).
         let isReturn = event.keyCode == 36 || event.keyCode == 76
