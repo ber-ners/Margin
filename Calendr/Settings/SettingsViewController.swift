@@ -117,6 +117,7 @@ final class SettingsViewController: NSViewController {
     private let additionalRevealWindows: () -> [NSWindow]
     private let onOpenWorkspaceGuide: () -> Void
     private let onOpenRetroactiveLog: (() -> Void)?
+    private let onShowWhatsNew: (() -> Void)?
     private let keyboard = Keyboard()
     private let disposeBag = DisposeBag()
     private let sidebar = NSStackView(.vertical)
@@ -142,7 +143,8 @@ final class SettingsViewController: NSViewController {
         isFocusSessionActive: Observable<Bool> = .just(false),
         additionalRevealWindows: @escaping () -> [NSWindow] = { [] },
         onOpenWorkspaceGuide: @escaping () -> Void,
-        onOpenRetroactiveLog: (() -> Void)? = nil
+        onOpenRetroactiveLog: (() -> Void)? = nil,
+        onShowWhatsNew: (() -> Void)? = nil
     ) {
         self.notificationCenter = notificationCenter
         self.settingsViewModel = settingsViewModel
@@ -155,6 +157,7 @@ final class SettingsViewController: NSViewController {
         self.additionalRevealWindows = additionalRevealWindows
         self.onOpenWorkspaceGuide = onOpenWorkspaceGuide
         self.onOpenRetroactiveLog = onOpenRetroactiveLog
+        self.onShowWhatsNew = onShowWhatsNew
         super.init(nibName: nil, bundle: nil)
         title = Strings.Settings.title
         preferredContentSize = NSSize(width: 780, height: 560)
@@ -193,7 +196,8 @@ final class SettingsViewController: NSViewController {
             AboutViewController(
                 autoUpdater: autoUpdater,
                 settingsViewModel: settingsViewModel,
-                isFocusSessionActive: isFocusSessionActive
+                isFocusSessionActive: isFocusSessionActive,
+                onShowWhatsNew: onShowWhatsNew
             )
         }
         pages[tab] = created

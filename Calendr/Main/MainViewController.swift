@@ -13,6 +13,8 @@ class MainViewController: NSViewController {
 
     // ViewControllers
     private var settingsWindowController: SettingsWindowController?
+    private var whatsNewWindowController: WhatsNewWindowController?
+    private weak var edgeDockController: EdgeDockController?
     private let agentIntegration: AgentIntegrationControlling?
     private let calendarMirror: CalendarMirrorControlling?
 
@@ -447,6 +449,7 @@ class MainViewController: NSViewController {
         KeyboardShortcuts.onKeyUp(for: .edgeDockQuickAdd) { [weak controller] in controller?.openQuickAdd() }
         KeyboardShortcuts.onKeyUp(for: .quickCapture) { [weak controller] in controller?.openQuickCapture() }
 
+        edgeDockController = controller
         return controller
     }
 
@@ -804,15 +807,89 @@ class MainViewController: NSViewController {
                     autoUpdater.downloadAndInstall()
 
                 case .openReleasePage:
-                    openReleasePage()
+                    openWhatsNew()
             }
 
         }
         .disposed(by: disposeBag)
     }
 
-    private func openReleasePage() {
-        workspace.open(URL(string: "https://github.com/ber-ners/Margin/releases/latest")!)
+    /// Evaluates whether the user just upgraded Margin and presents the native
+    /// What's New window once without competing with First-Run Onboarding.
+    @MainActor
+    func presentWhatsNewIfNeeded(isFreshWorkspace: Bool) {
+        let decision = WhatsNewPolicy.evaluateLaunch(
+            currentVersion: BuildConfig.shortVersion,
+            lastSeenVersion: localStorage.lastSeenWhatsNewVersion,
+            justUpdatedVersion: autoUpdater.justUpdatedVersion,
+            isFreshWorkspace: isFreshWorkspace,
+            isTesting: BuildConfig.isTesting,
+            isUITesting: BuildConfig.isUITesting,
+            isPreview: BuildConfig.isPreview
+        )
+        switch decision {
+        case .skip:
+            break
+        case .seedCurrentVersionWithoutPresenting(let version):
+            localStorage.lastSeenWhatsNewVersion = version
+        case .present(let version):
+            localStorage.lastSeenWhatsNewVersion = version
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.showWhatsNew(preferredVersion: version)
+            }
+        }
+    }
+
+    @objc func openWhatsNew() {
+        showWhatsNew(preferredVersion: nil)
+    }
+
+    func showWhatsNew(preferredVersion: String? = nil) {
+        Popover.closeAll()
+        let resolved = WhatsNewReleaseResolver.resolve(
+            currentVersion: preferredVersion ?? BuildConfig.shortVersion,
+            cachedReleaseData: localStorage.cachedReleaseData
+        )
+        let selected = preferredVersion.flatMap { version in
+            resolved.releases.first(where: { $0.version == WhatsNewSemVer.normalized(version) })?.version
+        } ?? resolved.selectedVersion
+
+        if let controller = whatsNewWindowController {
+            controller.showOrFocus(releases: resolved.releases, selectVersion: selected)
+            return
+        }
+
+        let controller = WhatsNewWindowController(
+            releases: resolved.releases,
+            initialVersion: selected,
+            appearanceSettings: settingsViewModel
+        )
+        controller.onAction = { [weak self] action in
+            self?.handleWhatsNewAction(action)
+        }
+        whatsNewWindowController = controller
+        controller.showOrFocus(releases: resolved.releases, selectVersion: selected)
+    }
+
+    private func handleWhatsNewAction(_ action: WhatsNewAction) {
+        switch action {
+        case .openAppearanceSettings:
+            openSettingsWindow(tab: .appearance)
+        case .openEdgeDockSettings:
+            openSettingsWindow(tab: .edgeDock)
+        case .openCalendarSettings:
+            openSettingsWindow(tab: .calendars)
+        case .openAboutSettings:
+            openSettingsWindow(tab: .about)
+        case .openWorkspace:
+            whatsNewWindowController?.window?.orderOut(nil)
+            openWorkspaceWindow()
+        case .openQuickCapture:
+            whatsNewWindowController?.window?.orderOut(nil)
+            edgeDockController?.openQuickCapture()
+        case .openReleaseURL(let url):
+            workspace.open(url)
+        }
     }
 
     private func setUpSettings() {
@@ -849,7 +926,8 @@ class MainViewController: NSViewController {
                 return [window]
             },
             onOpenWorkspaceGuide: { [weak self] in self?.openWorkspaceGuideFromSettings() },
-            onOpenRetroactiveLog: { [weak self] in self?.openRetroactiveFocusSheet() }
+            onOpenRetroactiveLog: { [weak self] in self?.openRetroactiveFocusSheet() },
+            onShowWhatsNew: { [weak self] in self?.openWhatsNew() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
         settingsWindowController = controller
@@ -1057,6 +1135,7 @@ class MainViewController: NSViewController {
         logFocusItem.target = self
         menu.addItem(logFocusItem)
         menu.addItem(.separator())
+        menu.addItem(withTitle: Strings.WhatsNew.menuTitle, action: #selector(openWhatsNew), keyEquivalent: "").target = self
         menu.addItem(withTitle: Strings.Settings.title, action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: Strings.quit, action: #selector(terminate), keyEquivalent: "q").target = self

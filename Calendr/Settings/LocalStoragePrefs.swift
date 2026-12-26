@@ -100,6 +100,7 @@ enum Prefs {
     static let releaseETag = "update_release_etag"
     static let cachedReleaseData = "update_cached_release_data"
     static let updatedVersion = "updated_version"
+    static let lastSeenWhatsNewVersion = "last_seen_whats_new_version"
     static let defaultBrowserPerCalendar = "default_browser_per_calendar"
     static let autoCheckForUpdates = "auto_check_for_updates"
 
@@ -708,6 +709,11 @@ extension LocalStorageProvider {
     @objc dynamic var updatedVersion: String? {
         get { string(forKey: Prefs.updatedVersion) }
         set { set(newValue, forKey: Prefs.updatedVersion) }
+    }
+
+    @objc dynamic var lastSeenWhatsNewVersion: String? {
+        get { string(forKey: Prefs.lastSeenWhatsNewVersion) }
+        set { set(newValue, forKey: Prefs.lastSeenWhatsNewVersion) }
     }
 
     @objc dynamic var defaultBrowserPerCalendar: [String: String] {

@@ -829,3 +829,43 @@
 "desktop_sticky.goal_progress" = "%1$@ / %2$@ goal";
 "desktop_sticky.open_workspace" = "Open Workspace";
 "desktop_sticky.hide" = "Hide Desktop Sticky";
+
+"whats_new.window_title" = "What's New in Margin";
+"whats_new.menu_title" = "What's New…";
+"whats_new.about_button" = "What's New";
+"whats_new.version_history" = "Releases";
+"whats_new.view_on_github" = "View on GitHub ↗";
+"whats_new.continue" = "Continue";
+"whats_new.show_full_notes" = "Show technical release notes";
+"whats_new.hide_full_notes" = "Hide technical release notes";
+"whats_new.updated_headline" = "Margin has been updated to %@";
+"whats_new.auto_notes_subtitle" = "Here are the latest changes included in this update.";
+"whats_new.github_fallback_subtitle" = "Browse recent highlights below or open the full release notes on GitHub.";
+"whats_new.fallback_card_title" = "Release Notes for %@";
+"whats_new.fallback_card_summary" = "Open the GitHub release page to review the complete list of changes in this version.";
+"whats_new.action.appearance" = "Appearance";
+"whats_new.action.configure" = "Configure";
+"whats_new.action.workspace" = "Open";
+"whats_new.action.about" = "About";
+
+"whats_new.v0_6_0.headline" = "Liquid Glass Suite, Desktop Sticky & Flow Focus";
+"whats_new.v0_6_0.subtitle" = "A major native visual refresh paired with bidirectional Apple Calendar sync, recurring routines, and desktop rings.";
+"whats_new.v0_6_0.liquid_glass.title" = "Native macOS Liquid Glass Suite";
+"whats_new.v0_6_0.liquid_glass.summary" = "Switch the Workspace window, Edge Dock Floating Island, and Quick Capture to crystal-clear Liquid Glass with adjustable opacity glaze.";
+"whats_new.v0_6_0.desktop_sticky.title" = "Desktop Sticky & 4-Ring Strip";
+"whats_new.v0_6_0.desktop_sticky.summary" = "Pin a native glass card or Apple-sized 4-ring focus strip directly on your wallpaper to glance at timers, goals, and today's plan.";
+"whats_new.v0_6_0.calendar_sync.title" = "Bidirectional Apple Calendar Sync";
+"whats_new.v0_6_0.calendar_sync.summary" = "Import events from iCloud and subscribed calendars into Margin, and optionally mirror scheduled time blocks back to Apple Calendar.";
+"whats_new.v0_6_0.flow_focus.title" = "Flow Focus Engine";
+"whats_new.v0_6_0.flow_focus.summary" = "Short/long breaks, Overflow flow mode past 00:00, retroactive focus logging, menu bar countdown capsule, and Shortcuts hooks.";
+"whats_new.v0_6_0.recurrence_nlp.title" = "Recurring Routines & Chinese NLP";
+"whats_new.v0_6_0.recurrence_nlp.summary" = "Repeat tasks and time blocks daily, weekdays, weekly, or monthly, and capture schedules naturally with Simplified/Traditional Chinese dates.";
+
+"whats_new.v0_5_0.headline" = "Two-Stage Updater, Workspace Guide & Agent CLI";
+"whats_new.v0_5_0.subtitle" = "Smooth in-app updates, a guided first-run flow inside your real workspace, and local automation via marginctl.";
+"whats_new.v0_5_0.updater.title" = "Native Update Download Animation";
+"whats_new.v0_5_0.updater.summary" = "Track real-time download progress, ETA, and release notes in Settings -> About, with focus-safe restart when ready.";
+"whats_new.v0_5_0.guide.title" = "Interactive Workspace Guide";
+"whats_new.v0_5_0.guide.summary" = "Learn capture, time-blocking, Pomodoro focus, and analytics directly inside your live Workspace with zero sample clutter.";
+"whats_new.v0_5_0.agent.title" = "Local Agent Integration & marginctl";
+"whats_new.v0_5_0.agent.summary" = "Opt-in loopback JSON-RPC endpoint and bundled marginctl CLI with full undo journal and granular write/delete controls.";

@@ -26,6 +26,7 @@ class MockAutoUpdater: AutoUpdating {
 
     let notificationTap: Observable<NotificationAction>
     let notificationTapObserver: AnyObserver<NotificationAction>
+    var justUpdatedVersion: String?
 
     var didStart: (() -> Void)?
     var didStop: (() -> Void)?

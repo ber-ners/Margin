@@ -137,6 +137,7 @@ protocol AutoUpdating {
     var releaseDetails: Observable<UpdateReleaseDetails?> { get }
     var error: Observable<UpdateError> { get }
     var notificationTap: Observable<NotificationAction> { get }
+    var justUpdatedVersion: String? { get }
 
     @MainActor func start()
     @MainActor func stop()
@@ -253,6 +254,7 @@ class AutoUpdater: AutoUpdating {
     }
 
     let notificationTap: Observable<NotificationAction>
+    private(set) var justUpdatedVersion: String?
 
     private let statusObserver: AnyObserver<UpdateStatus>
     let status: Observable<UpdateStatus>
@@ -698,6 +700,8 @@ class AutoUpdater: AutoUpdating {
 
         guard updated == BuildConfig.appVersion else { return }
 
+        justUpdatedVersion = updated
+
         let content = UNMutableNotificationContent()
         content.title = Strings.AutoUpdate.updatedTo("\(BuildConfig.appVersion) 🎉")
         content.sound = .default
@@ -724,9 +728,9 @@ class AutoUpdater: AutoUpdating {
         switch response {
         case .modified(let newData, let newETag):
             data = newData
+            localStorage.cachedReleaseData = newData
             if let newETag, !newETag.isEmpty {
                 localStorage.releaseETag = newETag
-                localStorage.cachedReleaseData = newData
             }
         case .notModified:
             guard let cached = localStorage.cachedReleaseData else {

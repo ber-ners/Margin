@@ -233,6 +233,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         setUpOnboardingIfNeeded(isFreshWorkspace: isFreshWorkspace)
+        viewController?.presentWhatsNewIfNeeded(isFreshWorkspace: isFreshWorkspace)
 
         notificationProvider.notificationTap
             .map(true)
@@ -243,6 +244,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print(Bundle.main.bundlePath)
         if ProcessInfo.processInfo.environment["MARGIN_DEBUG_SHOW_WORKSPACE"] == "1" {
             viewController?.openWorkspaceWindow()
+        }
+        if ProcessInfo.processInfo.environment["MARGIN_DEBUG_SHOW_WHATS_NEW"] == "1" {
+            viewController?.openWhatsNew()
         }
         #endif
     }

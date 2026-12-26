@@ -11,6 +11,7 @@ import RxSwift
 class AboutViewController: NSViewController, SettingsUI {
 
     private let licensesButton: NSButton
+    private let whatsNewButton: NSButton
     private let newVersionButton: NSButton
     private let autoCheckForUpdatesCheckbox: Checkbox
     private let updateProgressBanner = UpdateProgressBannerView()
@@ -21,18 +22,21 @@ class AboutViewController: NSViewController, SettingsUI {
     private let autoUpdater: AutoUpdating
     private let viewModel: SettingsViewModel
     private let isFocusSessionActive: Observable<Bool>
+    private let onShowWhatsNew: (() -> Void)?
 
     private let disposeBag = DisposeBag()
 
     init(
         autoUpdater: AutoUpdating,
         settingsViewModel: SettingsViewModel,
-        isFocusSessionActive: Observable<Bool> = .just(false)
+        isFocusSessionActive: Observable<Bool> = .just(false),
+        onShowWhatsNew: (() -> Void)? = nil
     ) {
 
         self.autoUpdater = autoUpdater
         self.viewModel = settingsViewModel
         self.isFocusSessionActive = isFocusSessionActive
+        self.onShowWhatsNew = onShowWhatsNew
 
         licensesButton = NSButton()
         licensesButton.title = Strings.About.licensesButton
@@ -41,6 +45,16 @@ class AboutViewController: NSViewController, SettingsUI {
         licensesButton.setAccessibilityLabel(Strings.About.licensesLabel)
         licensesButton.setAccessibilityHelp(Strings.About.licensesHelp)
         licensesButton.setAccessibilityIdentifier("about.licensesButton")
+
+        whatsNewButton = NSButton()
+        whatsNewButton.title = Strings.WhatsNew.aboutButton
+        whatsNewButton.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        whatsNewButton.imagePosition = .imageLeading
+        whatsNewButton.bezelStyle = .accessoryBarAction
+        whatsNewButton.setContentHuggingPriority(.required, for: .horizontal)
+        whatsNewButton.setAccessibilityLabel(Strings.WhatsNew.aboutButton)
+        whatsNewButton.setAccessibilityIdentifier("about.whatsNewButton")
 
         newVersionButton = NSButton()
         newVersionButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -54,6 +68,10 @@ class AboutViewController: NSViewController, SettingsUI {
 
         licensesButton.target = self
         licensesButton.action = #selector(showLicenses)
+
+        whatsNewButton.target = self
+        whatsNewButton.action = #selector(showWhatsNew)
+        whatsNewButton.isHidden = onShowWhatsNew == nil
 
         newVersionButton.target = self
         newVersionButton.refusesFirstResponder = true
@@ -126,7 +144,12 @@ class AboutViewController: NSViewController, SettingsUI {
         progressDisclosureHeight = disclosureHeight
 
         let updates = makeFullWidthStack([updatesRow, progressDisclosureContainer], spacing: 0)
-        let credits = NSStackView(views: [licensesButton, .spacer]).with(alignment: .centerY)
+        var creditItems: [NSView] = [licensesButton]
+        if onShowWhatsNew != nil {
+            creditItems.append(whatsNewButton)
+        }
+        creditItems.append(.spacer)
+        let credits = NSStackView(views: creditItems).with(alignment: .centerY).with(spacing: 8)
         installSections([makeCard(product), makeCard(updates), credits])
         applyPresentationState(updateProgressBanner.presentationState, animated: false)
     }
@@ -267,6 +290,10 @@ class AboutViewController: NSViewController, SettingsUI {
 
     @objc private func installReadyUpdate() {
         autoUpdater.installReadyUpdate()
+    }
+
+    @objc private func showWhatsNew() {
+        onShowWhatsNew?()
     }
 
     @objc private func showLicenses() {

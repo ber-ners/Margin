@@ -819,3 +819,43 @@
 "desktop_sticky.goal_progress" = "今日 %1$@ / 目标 %2$@";
 "desktop_sticky.open_workspace" = "打开工作台";
 "desktop_sticky.hide" = "隐藏桌面贴纸";
+
+"whats_new.window_title" = "Margin 更新亮点";
+"whats_new.menu_title" = "新版亮点…";
+"whats_new.about_button" = "更新亮点";
+"whats_new.version_history" = "历史版本";
+"whats_new.view_on_github" = "在 GitHub 查看完整日志 ↗";
+"whats_new.continue" = "开始使用";
+"whats_new.show_full_notes" = "展开完整技术更新日志";
+"whats_new.hide_full_notes" = "收起完整技术更新日志";
+"whats_new.updated_headline" = "Margin 已更新至 %@";
+"whats_new.auto_notes_subtitle" = "以下是本次更新包含的最新改动与优化。";
+"whats_new.github_fallback_subtitle" = "可在下方浏览近期重点特性，或前往 GitHub 查看本版本完整说明。";
+"whats_new.fallback_card_title" = "%@ 更新说明";
+"whats_new.fallback_card_summary" = "前往 GitHub Release 页面查看该版本的完整变更记录与校验信息。";
+"whats_new.action.appearance" = "前往外观";
+"whats_new.action.configure" = "前往设置";
+"whats_new.action.workspace" = "打开工作台";
+"whats_new.action.about" = "查看关于";
+
+"whats_new.v0_6_0.headline" = "液态玻璃全家桶、桌面贴纸与心流专注引擎";
+"whats_new.v0_6_0.subtitle" = "全面接入 macOS 26 原生液态玻璃视觉体系，同时带来苹果日历双向同步、重复例程与原生桌面贴纸。";
+"whats_new.v0_6_0.liquid_glass.title" = "macOS 26 原生液态玻璃全家桶";
+"whats_new.v0_6_0.liquid_glass.summary" = "主窗口、边缘停靠栏悬浮岛与快速捕获全面支持原生液态玻璃，可通过不透明度滑块自由微调通透度与可读性。";
+"whats_new.v0_6_0.desktop_sticky.title" = "原生桌面贴纸 & 横向四环条";
+"whats_new.v0_6_0.desktop_sticky.summary" = "直接贴在桌面壁纸层的液态玻璃卡片，支持与苹果原生小组件同尺寸的横向四环条，抬眼即看番茄钟、目标进度与今日计划。";
+"whats_new.v0_6_0.calendar_sync.title" = "Apple 日历 / iCloud 双向同步";
+"whats_new.v0_6_0.calendar_sync.summary" = "可将 iCloud 与订阅日历事件实时导入 Margin，也支持把 Margin 时间块单向/双向镜像到专属苹果日历并防止循环同步。";
+"whats_new.v0_6_0.flow_focus.title" = "心流专注引擎升级";
+"whats_new.v0_6_0.flow_focus.summary" = "新增短/长休息节奏、超时心流正计时模式、补录专注记录、菜单栏实时倒计时胶囊与快捷指令联动。";
+"whats_new.v0_6_0.recurrence_nlp.title" = "重复任务例程 & 中文自然语言识别";
+"whats_new.v0_6_0.recurrence_nlp.summary" = "支持按天/工作日/周/月循环任务与例程时间块，快速输入「明晚8点半复盘1.5小时 /工作」自动解析排程并归类清单。";
+
+"whats_new.v0_5_0.headline" = "原生在线更新动画、实时新手引导与 Agent CLI";
+"whats_new.v0_5_0.subtitle" = "更顺滑的两段式应用内升级体验、零污染的真实工作台引导，以及面向 AI 代理的本地集成能力。";
+"whats_new.v0_5_0.updater.title" = "原生下载进度动画与两段式更新";
+"whats_new.v0_5_0.updater.summary" = "在「设置 → 关于」实时展示下载进度、速度与预计剩余时间，下载完成后可保护专注会话安全重启升级。";
+"whats_new.v0_5_0.guide.title" = "真实工作台交互式引导";
+"whats_new.v0_5_0.guide.summary" = "直接在真实工作台体验捕获、排程、专注与统计闭环，不写入任何示例脏数据，随时可从设置回看。";
+"whats_new.v0_5_0.agent.title" = "本地 Agent 集成与 marginctl";
+"whats_new.v0_5_0.agent.summary" = "提供仅限本机回环的 JSON-RPC 接口与内置 marginctl CLI，自带完整操作撤销日志与独立读写/删除权限保护。";

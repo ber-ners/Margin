@@ -1517,4 +1517,51 @@ extension Strings {
     internal static let openWorkspace = Strings.tr("Localizable", "desktop_sticky.open_workspace", fallback: "Open Workspace")
     internal static let hide = Strings.tr("Localizable", "desktop_sticky.hide", fallback: "Hide Desktop Sticky")
   }
+  internal enum WhatsNew {
+    internal static let windowTitle = Strings.tr("Localizable", "whats_new.window_title", fallback: "What's New in Margin")
+    internal static let menuTitle = Strings.tr("Localizable", "whats_new.menu_title", fallback: "What's New…")
+    internal static let aboutButton = Strings.tr("Localizable", "whats_new.about_button", fallback: "What's New")
+    internal static let versionHistoryLabel = Strings.tr("Localizable", "whats_new.version_history", fallback: "Releases")
+    internal static let viewOnGitHub = Strings.tr("Localizable", "whats_new.view_on_github", fallback: "View on GitHub ↗")
+    internal static let continueButton = Strings.tr("Localizable", "whats_new.continue", fallback: "Continue")
+    internal static let showFullNotes = Strings.tr("Localizable", "whats_new.show_full_notes", fallback: "Show technical release notes")
+    internal static let hideFullNotes = Strings.tr("Localizable", "whats_new.hide_full_notes", fallback: "Hide technical release notes")
+    internal static func updatedHeadline(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "whats_new.updated_headline", String(describing: p1), fallback: "Margin has been updated to %@")
+    }
+    internal static let autoReleaseNotesSubtitle = Strings.tr("Localizable", "whats_new.auto_notes_subtitle", fallback: "Here are the latest changes included in this update.")
+    internal static let githubNotesFallbackSubtitle = Strings.tr("Localizable", "whats_new.github_fallback_subtitle", fallback: "Browse recent highlights below or open the full release notes on GitHub.")
+    internal static func fallbackCardTitle(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "whats_new.fallback_card_title", String(describing: p1), fallback: "Release Notes for %@")
+    }
+    internal static let fallbackCardSummary = Strings.tr("Localizable", "whats_new.fallback_card_summary", fallback: "Open the GitHub release page to review the complete list of changes in this version.")
+    internal static let actionOpenAppearance = Strings.tr("Localizable", "whats_new.action.appearance", fallback: "Appearance")
+    internal static let actionConfigure = Strings.tr("Localizable", "whats_new.action.configure", fallback: "Configure")
+    internal static let actionOpenWorkspace = Strings.tr("Localizable", "whats_new.action.workspace", fallback: "Open")
+    internal static let actionOpenAbout = Strings.tr("Localizable", "whats_new.action.about", fallback: "About")
+    internal enum V060 {
+      internal static let headline = Strings.tr("Localizable", "whats_new.v0_6_0.headline", fallback: "Liquid Glass Suite, Desktop Sticky & Flow Focus")
+      internal static let subtitle = Strings.tr("Localizable", "whats_new.v0_6_0.subtitle", fallback: "A major native visual refresh paired with bidirectional Apple Calendar sync, recurring routines, and desktop rings.")
+      internal static let liquidGlassTitle = Strings.tr("Localizable", "whats_new.v0_6_0.liquid_glass.title", fallback: "Native macOS Liquid Glass Suite")
+      internal static let liquidGlassSummary = Strings.tr("Localizable", "whats_new.v0_6_0.liquid_glass.summary", fallback: "Switch the Workspace window, Edge Dock Floating Island, and Quick Capture to crystal-clear Liquid Glass with adjustable opacity glaze.")
+      internal static let desktopStickyTitle = Strings.tr("Localizable", "whats_new.v0_6_0.desktop_sticky.title", fallback: "Desktop Sticky & 4-Ring Strip")
+      internal static let desktopStickySummary = Strings.tr("Localizable", "whats_new.v0_6_0.desktop_sticky.summary", fallback: "Pin a native glass card or Apple-sized 4-ring focus strip directly on your wallpaper to glance at timers, goals, and today's plan.")
+      internal static let calendarSyncTitle = Strings.tr("Localizable", "whats_new.v0_6_0.calendar_sync.title", fallback: "Bidirectional Apple Calendar Sync")
+      internal static let calendarSyncSummary = Strings.tr("Localizable", "whats_new.v0_6_0.calendar_sync.summary", fallback: "Import events from iCloud and subscribed calendars into Margin, and optionally mirror scheduled time blocks back to Apple Calendar.")
+      internal static let flowFocusTitle = Strings.tr("Localizable", "whats_new.v0_6_0.flow_focus.title", fallback: "Flow Focus Engine")
+      internal static let flowFocusSummary = Strings.tr("Localizable", "whats_new.v0_6_0.flow_focus.summary", fallback: "Short/long breaks, Overflow flow mode past 00:00, retroactive focus logging, menu bar countdown capsule, and Shortcuts hooks.")
+      internal static let recurrenceNlpTitle = Strings.tr("Localizable", "whats_new.v0_6_0.recurrence_nlp.title", fallback: "Recurring Routines & Chinese NLP")
+      internal static let recurrenceNlpSummary = Strings.tr("Localizable", "whats_new.v0_6_0.recurrence_nlp.summary", fallback: "Repeat tasks and time blocks daily, weekdays, weekly, or monthly, and capture schedules naturally with Simplified/Traditional Chinese dates.")
+    }
+    internal enum V050 {
+      internal static let headline = Strings.tr("Localizable", "whats_new.v0_5_0.headline", fallback: "Two-Stage Updater, Workspace Guide & Agent CLI")
+      internal static let subtitle = Strings.tr("Localizable", "whats_new.v0_5_0.subtitle", fallback: "Smooth in-app updates, a guided first-run flow inside your real workspace, and local automation via marginctl.")
+      internal static let updaterTitle = Strings.tr("Localizable", "whats_new.v0_5_0.updater.title", fallback: "Native Update Download Animation")
+      internal static let updaterSummary = Strings.tr("Localizable", "whats_new.v0_5_0.updater.summary", fallback: "Track real-time download progress, ETA, and release notes in Settings -> About, with focus-safe restart when ready.")
+      internal static let guideTitle = Strings.tr("Localizable", "whats_new.v0_5_0.guide.title", fallback: "Interactive Workspace Guide")
+      internal static let guideSummary = Strings.tr("Localizable", "whats_new.v0_5_0.guide.summary", fallback: "Learn capture, time-blocking, Pomodoro focus, and analytics directly inside your live Workspace with zero sample clutter.")
+      internal static let agentTitle = Strings.tr("Localizable", "whats_new.v0_5_0.agent.title", fallback: "Local Agent Integration & marginctl")
+      internal static let agentSummary = Strings.tr("Localizable", "whats_new.v0_5_0.agent.summary", fallback: "Opt-in loopback JSON-RPC endpoint and bundled marginctl CLI with full undo journal and granular write/delete controls.")
+    }
+  }
 }
