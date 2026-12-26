@@ -43,6 +43,14 @@ actor ClaudeDriver: AgentDriver {
     private var rateLimitedThisTurn = false
     private var messageCounter = 0
 
+    // Partial streaming state (`--include-partial-messages`) to avoid duplicating
+    // text/thinking when the finalized `assistant` frame arrives.
+    private var activeStreamTextKey: Int?
+    private var activeStreamThinkingKey: Int?
+    private var streamedTextThisMessage = false
+    private var streamedThinkingThisMessage = false
+    private var activeToolTitles: [String: String] = [:]
+
     private static let quietTools: Set<String> = [
         "TodoWrite", "ToolSearch", "AskUserQuestion", "ExitPlanMode"
     ]
@@ -64,6 +72,7 @@ actor ClaudeDriver: AgentDriver {
             "-p",
             "--input-format", "stream-json",
             "--output-format", "stream-json",
+            "--include-partial-messages",
             "--verbose",
             "--permission-prompt-tool=stdio"
         ]
@@ -355,6 +364,16 @@ actor ClaudeDriver: AgentDriver {
             emit(.turnPhase(phase: .running))
         }
 
+        if type == "stream_event" {
+            handleStreamEvent(msg)
+            return
+        }
+
+        if type == "user" {
+            handleUserToolResults(msg)
+            return
+        }
+
         if type == "assistant" {
             let isRateLimited = msg["error"]?.stringValue == "rate_limit"
             if isRateLimited { rateLimitedThisTurn = true }
@@ -365,21 +384,43 @@ actor ClaudeDriver: AgentDriver {
             let blocks = msg["message"]?["content"]?.arrayValue ?? []
             for block in blocks {
                 let blockType = block["type"]?.stringValue
-                if blockType == "text", let text = block["text"]?.stringValue {
+                if blockType == "thinking", let thinking = block["thinking"]?.stringValue {
+                    let trimmed = thinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && !isRateLimited && !streamedThinkingThisMessage {
+                        messageCounter += 1
+                        emit(.thinking(trimmed, append: false, messageKey: messageCounter))
+                    }
+                } else if blockType == "text", let text = block["text"]?.stringValue {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty && !isRateLimited {
+                    if !trimmed.isEmpty && !isRateLimited && !streamedTextThisMessage {
                         messageCounter += 1
                         emit(.aiText(trimmed, append: false, messageKey: messageCounter))
                     }
                 } else if blockType == "tool_use", let name = block["name"]?.stringValue {
                     let input = block["input"]?.objectValue ?? [:]
                     if !Self.quietTools.contains(name) {
-                        emit(.toolUse(label: AgentToolFormatter.label(toolName: name, input: input)))
+                        let toolID = block["id"]?.stringValue ?? UUID().uuidString
+                        let label = AgentToolFormatter.label(toolName: name, input: input)
+                        let detail = input["command"]?.stringValue
+                            ?? input["file_path"]?.stringValue
+                            ?? input["pattern"]?.stringValue
+                            ?? input["query"]?.stringValue
+                        activeToolTitles[toolID] = label
+                        emit(.toolStep(ToolStepUpdate(
+                            id: toolID,
+                            title: label,
+                            detail: detail.map { String($0.prefix(300)) },
+                            status: .running
+                        )))
                     }
                     let waitMS = Self.expectedWaitMS(toolName: name, input: input)
                     if waitMS > 0 { emit(.waitHint(milliseconds: waitMS)) }
                 }
             }
+            streamedTextThisMessage = false
+            streamedThinkingThisMessage = false
+            activeStreamTextKey = nil
+            activeStreamThinkingKey = nil
             return
         }
 
@@ -403,6 +444,11 @@ actor ClaudeDriver: AgentDriver {
 
         if type == "result" {
             isInTurn = false
+            streamedTextThisMessage = false
+            streamedThinkingThisMessage = false
+            activeStreamTextKey = nil
+            activeStreamThinkingKey = nil
+            activeToolTitles.removeAll()
             for id in Array(pendingAsks.keys) {
                 pendingAsks.removeValue(forKey: id)
                 emit(.askResolved(id: id))
@@ -416,6 +462,113 @@ actor ClaudeDriver: AgentDriver {
             } else {
                 emit(.turnPhase(phase: .done))
             }
+        }
+    }
+
+    private func handleStreamEvent(_ msg: JSONValue) {
+        if let parentID = msg["parent_tool_use_id"], !parentID.isNull {
+            emit(.alive)
+            return
+        }
+        guard let parsed = Self.parseStreamEvent(msg) else { return }
+        switch parsed {
+        case .messageStart:
+            streamedTextThisMessage = false
+            streamedThinkingThisMessage = false
+            activeStreamTextKey = nil
+            activeStreamThinkingKey = nil
+        case .textBlockStart:
+            messageCounter += 1
+            activeStreamTextKey = messageCounter
+        case .thinkingBlockStart:
+            messageCounter += 1
+            activeStreamThinkingKey = messageCounter
+        case .textDelta(let text):
+            guard !text.isEmpty else { return }
+            if activeStreamTextKey == nil {
+                messageCounter += 1
+                activeStreamTextKey = messageCounter
+            }
+            streamedTextThisMessage = true
+            emit(.aiText(text, append: true, messageKey: activeStreamTextKey!))
+        case .thinkingDelta(let thinking):
+            guard !thinking.isEmpty else { return }
+            if activeStreamThinkingKey == nil {
+                messageCounter += 1
+                activeStreamThinkingKey = messageCounter
+            }
+            streamedThinkingThisMessage = true
+            emit(.thinking(thinking, append: true, messageKey: activeStreamThinkingKey!))
+        case .other:
+            emit(.alive)
+        }
+    }
+
+    private func handleUserToolResults(_ msg: JSONValue) {
+        let blocks = msg["message"]?["content"]?.arrayValue ?? []
+        for block in blocks where block["type"]?.stringValue == "tool_result" {
+            guard let toolID = block["tool_use_id"]?.stringValue, !toolID.isEmpty else { continue }
+            guard let title = activeToolTitles.removeValue(forKey: toolID) else { continue }
+            let isError = block["is_error"]?.boolValue == true
+            let summary: String?
+            if let s = block["content"]?.stringValue {
+                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                summary = clean.isEmpty ? nil : String(clean.prefix(240))
+            } else if let arr = block["content"]?.arrayValue {
+                let joined = arr.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                summary = joined.isEmpty ? nil : String(joined.prefix(240))
+            } else {
+                summary = nil
+            }
+            emit(.toolStep(ToolStepUpdate(
+                id: toolID,
+                title: title,
+                detail: nil,
+                status: isError ? .failed : .completed,
+                outputSummary: summary
+            )))
+        }
+    }
+
+    enum ParsedStreamEvent: Equatable, Sendable {
+        case messageStart
+        case textBlockStart
+        case thinkingBlockStart
+        case textDelta(String)
+        case thinkingDelta(String)
+        case other
+    }
+
+    static func parseStreamEvent(_ msg: JSONValue) -> ParsedStreamEvent? {
+        guard msg["type"]?.stringValue == "stream_event",
+              let event = msg["event"]?.objectValue,
+              let eventType = event["type"]?.stringValue else {
+            return nil
+        }
+        switch eventType {
+        case "message_start":
+            return .messageStart
+        case "content_block_start":
+            switch event["content_block"]?["type"]?.stringValue {
+            case "text": return .textBlockStart
+            case "thinking": return .thinkingBlockStart
+            default: return .other
+            }
+        case "content_block_delta":
+            guard let delta = event["delta"]?.objectValue,
+                  let deltaType = delta["type"]?.stringValue else {
+                return .other
+            }
+            if deltaType == "text_delta", let text = delta["text"]?.stringValue {
+                return .textDelta(text)
+            }
+            if deltaType == "thinking_delta", let thinking = delta["thinking"]?.stringValue {
+                return .thinkingDelta(thinking)
+            }
+            return .other
+        default:
+            return .other
         }
     }
 

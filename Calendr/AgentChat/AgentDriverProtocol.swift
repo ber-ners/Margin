@@ -105,11 +105,54 @@ struct AskReply: Equatable, Sendable {
     }
 }
 
+enum ToolStepStatus: String, Codable, Equatable, Sendable {
+    case running
+    case completed
+    case failed
+}
+
+struct ToolStepUpdate: Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let detail: String?
+    let status: ToolStepStatus
+    let outputSummary: String?
+
+    init(
+        id: String,
+        title: String,
+        detail: String? = nil,
+        status: ToolStepStatus = .running,
+        outputSummary: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.outputSummary = outputSummary
+    }
+}
+
+struct AgentPlanStep: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let status: String
+
+    init(id: String = UUID().uuidString, title: String, status: String = "pending") {
+        self.id = id
+        self.title = title
+        self.status = status
+    }
+}
+
 enum AgentEvent: Sendable {
     case nativeSessionID(String)
     case turnPhase(phase: AgentTurnPhase, error: String? = nil, kind: AgentErrorKind? = nil)
     case aiText(String, append: Bool, messageKey: Int)
+    case thinking(String, append: Bool, messageKey: Int)
     case toolUse(label: String)
+    case toolStep(ToolStepUpdate)
+    case planUpdate([AgentPlanStep])
     case ask(AskCard)
     case askResolved(id: String)
     case waitHint(milliseconds: Int)

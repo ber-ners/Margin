@@ -27,6 +27,8 @@ actor CodexDriver: AgentDriver {
     private var messageCounter = 0
     private var streamedItemIDs = Set<String>()
     private var activeStreamMessageKey: [String: Int] = [:]
+    private var streamedReasoningIDs = Set<String>()
+    private var activeReasoningKey: [String: Int] = [:]
 
     private struct PendingAsk {
         let continuation: CheckedContinuation<JSONValue, Error>
@@ -348,12 +350,45 @@ actor CodexDriver: AgentDriver {
                 streamedItemIDs.insert(itemID)
                 emit(.aiText(delta, append: true, messageKey: key))
             }
+        case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+            if let delta = params["delta"]?.stringValue, !delta.isEmpty {
+                let itemID = params["itemId"]?.stringValue ?? "reasoning"
+                let key: Int
+                if let existing = activeReasoningKey[itemID] {
+                    key = existing
+                } else {
+                    messageCounter += 1
+                    key = messageCounter
+                    activeReasoningKey[itemID] = key
+                }
+                streamedReasoningIDs.insert(itemID)
+                emit(.thinking(delta, append: true, messageKey: key))
+            }
+        case "item/started":
+            guard let item = params["item"]?.objectValue,
+                  let type = item["type"]?.stringValue else { return }
+            let itemID = item["id"]?.stringValue ?? UUID().uuidString
+            if let startedStep = Self.toolStep(from: item, type: type, id: itemID, status: .running) {
+                emit(.toolStep(startedStep))
+            }
         case "item/completed":
             guard let item = params["item"]?.objectValue,
                   let type = item["type"]?.stringValue else { return }
+            let itemID = item["id"]?.stringValue ?? ""
             switch type {
+            case "reasoning":
+                if !itemID.isEmpty, streamedReasoningIDs.remove(itemID) != nil {
+                    activeReasoningKey.removeValue(forKey: itemID)
+                    return
+                }
+                let summaryParts = (item["summary"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue ?? $0.stringValue }
+                let text = (summaryParts.isEmpty ? (item["text"]?.stringValue ?? "") : summaryParts.joined(separator: "\n"))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    messageCounter += 1
+                    emit(.thinking(text, append: false, messageKey: messageCounter))
+                }
             case "agentMessage":
-                let itemID = item["id"]?.stringValue ?? ""
                 if !itemID.isEmpty, streamedItemIDs.remove(itemID) != nil {
                     activeStreamMessageKey.removeValue(forKey: itemID)
                     return
@@ -362,22 +397,14 @@ actor CodexDriver: AgentDriver {
                     messageCounter += 1
                     emit(.aiText(text, append: false, messageKey: messageCounter))
                 }
-            case "commandExecution":
-                let cmd = Self.shortCommand(item["command"]?.stringValue ?? "")
-                emit(.toolUse(label: "Run \(cmd)"))
-            case "fileChange":
-                let names = (item["changes"]?.arrayValue ?? [])
-                    .compactMap { $0["path"]?.stringValue }
-                    .map { ($0 as NSString).lastPathComponent }
-                    .prefix(3)
-                    .joined(separator: ", ")
-                emit(.toolUse(label: "Edit \(names.isEmpty ? "files" : names)"))
-            case "mcpToolCall":
-                let tool = item["tool"]?.stringValue ?? item["server"]?.stringValue ?? "tool"
-                emit(.toolUse(label: tool))
-            case "webSearch":
-                let query = item["query"]?.stringValue ?? ""
-                emit(.toolUse(label: "Search \(query.prefix(30))"))
+            case "commandExecution", "fileChange", "mcpToolCall", "webSearch":
+                let statusRaw = (item["status"]?.stringValue ?? "").lowercased()
+                let exitCode = item["exitCode"]?.intValue ?? 0
+                let isFailed = statusRaw == "failed" || statusRaw == "declined" || exitCode != 0
+                let stepID = itemID.isEmpty ? UUID().uuidString : itemID
+                if let doneStep = Self.toolStep(from: item, type: type, id: stepID, status: isFailed ? .failed : .completed) {
+                    emit(.toolStep(doneStep))
+                }
             default:
                 break
             }
@@ -395,6 +422,8 @@ actor CodexDriver: AgentDriver {
             activeTurnID = nil
             streamedItemIDs.removeAll()
             activeStreamMessageKey.removeAll()
+            streamedReasoningIDs.removeAll()
+            activeReasoningKey.removeAll()
             if let err = params["turn"]?["error"]?.objectValue {
                 let msg = err["message"]?.stringValue ?? JSONValue.object(err).compactJSONString
                 let isLimit = Self.isRateLimitError(err, rateLimitFull: rateLimitFull)
@@ -444,6 +473,53 @@ actor CodexDriver: AgentDriver {
         if info.stringValue == "usageLimitExceeded" { return true }
         if let obj = info.objectValue, obj["usageLimitExceeded"] != nil { return true }
         return false
+    }
+
+    private static func toolStep(
+        from item: [String: JSONValue],
+        type: String,
+        id: String,
+        status: ToolStepStatus
+    ) -> ToolStepUpdate? {
+        switch type {
+        case "commandExecution":
+            let rawCmd = item["command"]?.stringValue ?? ""
+            let cmd = shortCommand(rawCmd)
+            let output = (item["aggregatedOutput"]?.stringValue ?? item["output"]?.stringValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return ToolStepUpdate(
+                id: id,
+                title: "Run \(cmd)",
+                detail: rawCmd.isEmpty ? nil : String(rawCmd.prefix(300)),
+                status: status,
+                outputSummary: output.isEmpty ? nil : String(output.prefix(240))
+            )
+        case "fileChange":
+            let names = (item["changes"]?.arrayValue ?? [])
+                .compactMap { $0["path"]?.stringValue }
+                .map { ($0 as NSString).lastPathComponent }
+                .prefix(3)
+                .joined(separator: ", ")
+            return ToolStepUpdate(
+                id: id,
+                title: "Edit \(names.isEmpty ? "files" : names)",
+                detail: names.isEmpty ? nil : names,
+                status: status
+            )
+        case "mcpToolCall":
+            let tool = item["tool"]?.stringValue ?? item["server"]?.stringValue ?? "tool"
+            return ToolStepUpdate(id: id, title: tool, status: status)
+        case "webSearch":
+            let query = item["query"]?.stringValue ?? ""
+            return ToolStepUpdate(
+                id: id,
+                title: "Search \(query.prefix(40))",
+                detail: query.isEmpty ? nil : String(query.prefix(200)),
+                status: status
+            )
+        default:
+            return nil
+        }
     }
 
     private static func shortCommand(_ raw: String) -> String {

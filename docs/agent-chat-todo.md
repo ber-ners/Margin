@@ -17,7 +17,7 @@
 | 阶段 | 任务 | 状态 | 核心交付 |
 | :--- | :--- | :---: | :--- |
 | 阶段一｜底座修复 | T1. CLI 模型发现、登录探测与持久化缓存 | `[x]` | 彻底解决 Antigravity 模型消失与 Codex 强度不全 |
-| 阶段一｜底座修复 | T2. 三家驱动真流式、思考流与动态时间注入 | `[ ]` | Claude 真逐字流式、ACP 思考/计划/工具态完整透出 |
+| 阶段一｜底座修复 | T2. 三家驱动真流式、思考流与动态时间注入 | `[x]` | Claude 真逐字流式、ACP 思考/计划/工具态完整透出 |
 | 阶段一｜底座修复 | T3. 增量 JSONL 存储与草稿/历史持久化 | `[ ]` | 移除 400 条硬截断、支持分页加载与草稿不丢 |
 | 阶段二｜视觉与驾驶舱 | T4. 对齐 Margin `MarginTheme` 与 Liquid Glass | `[ ]` | 消除割裂边框与色带，响应深浅色与玻璃透明度 |
 | 阶段二｜视觉与驾驶舱 | T5. 一体化模型/强度/额度三栏 Popover | `[ ]` | 消灭「双箭头」原生菜单，中文强度 + 额度圆环 |
@@ -45,15 +45,15 @@
 - [x] 持久化每个 Agent 上次选择的 `(model, effort)` 偏好与全局默认 Agent，切换回来自动还原，不再每次重置成空白默认。
 - [x] **验收标准**：本机运行可立即显示 Antigravity 全部可用模型（Gemini Neon / Carbon / Helium / Hydrogen / Orchestrator / Claude 等）与 Codex 完整模型/强度；新增单元测试验证缓存命中、时间戳排序与 Codex 强度解析。
 
-### - [ ] T2. 修复三家驱动流式输出、思考流与动态时间注入
+### - [x] T2. 修复三家驱动流式输出、思考流与动态时间注入
 > 涉及文件：`Calendr/AgentChat/ClaudeDriver.swift`、`Calendr/AgentChat/AcpDriver.swift`、`Calendr/AgentChat/CodexDriver.swift`、`Calendr/AgentChat/AgentDriverProtocol.swift`、`Calendr/AgentChat/MarginToolBridge.swift`
 
-- [ ] 扩展 `AgentEvent` 事件词汇：支持思考流 `.thinking(text: String, append: Bool, key: Int)`、结构化工具生命周期 `.toolStep(id: String, title: String, detail: String?, status: ToolStepStatus, outputSummary: String?)`、计划进度 `.planUpdate([PlanStep])`。
-- [ ] 修复 `ClaudeDriver`：启动参数补充 `--include-partial-messages`，解析 `stream_event`（`content_block_start` / `content_block_delta` 中的 `text_delta` 与 `thinking_delta`），实现真正的逐字流式输出与思考过程捕获，并避免和最终 `assistant` 消息重复渲染。
-- [ ] 修复 `AcpDriver`：不再将 `agent_thought_chunk`、`plan` 和 `tool_call_update` 吞为 `.alive`，完整转发思考流、计划更新与工具状态（运行中 / 完成 / 失败）；修复未显式选择模型时切换 effort 被静默忽略的问题。
-- [ ] 增强 `CodexDriver`：透出 `reasoning` 思考事件以及 `commandExecution` / `fileChange` / `mcpToolCall` 的进行中与完成状态。
-- [ ] 修复 `MarginToolBridge`：避免只在进程启动时注入一次静态 `Current local time`，改为在每轮新消息中附带轻量实时时间锚点（或在跨小时/跨日时刷新）。
-- [ ] **验收标准**：三家驱动均有真流式输出、可区分思考流与正文、工具步骤带状态变化；补充驱动事件解析单测。
+- [x] 扩展 `AgentEvent` 事件词汇：支持思考流 `.thinking(text: String, append: Bool, key: Int)`、结构化工具生命周期 `.toolStep(id: String, title: String, detail: String?, status: ToolStepStatus, outputSummary: String?)`、计划进度 `.planUpdate([PlanStep])`。
+- [x] 修复 `ClaudeDriver`：启动参数补充 `--include-partial-messages`，解析 `stream_event`（`content_block_start` / `content_block_delta` 中的 `text_delta` 与 `thinking_delta`），实现真正的逐字流式输出与思考过程捕获，并避免和最终 `assistant` 消息重复渲染。
+- [x] 修复 `AcpDriver`：不再将 `agent_thought_chunk`、`plan` 和 `tool_call_update` 吞为 `.alive`，完整转发思考流、计划更新与工具状态（运行中 / 完成 / 失败）；修复未显式选择模型时切换 effort 被静默忽略的问题。
+- [x] 增强 `CodexDriver`：透出 `reasoning` 思考事件以及 `commandExecution` / `fileChange` / `mcpToolCall` 的进行中与完成状态。
+- [x] 修复 `MarginToolBridge`：避免只在进程启动时注入一次静态 `Current local time`，改为在每轮新消息中附带轻量实时时间锚点（或在跨小时/跨日时刷新）。
+- [x] **验收标准**：三家驱动均有真流式输出、可区分思考流与正文、工具步骤带状态变化；补充驱动事件解析单测。
 
 ### - [ ] T3. 升级本地会话存储与草稿/历史持久化
 > 涉及文件：`Calendr/AgentChat/AgentTranscriptStore.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`、`CalendrTests/AgentChatTests.swift`

@@ -38,6 +38,8 @@ actor AcpDriver: AgentDriver {
     private var promptSeq = 0
     private var promptHasAIOutput = false
     private var activeToolIDs = Set<String>()
+    private var toolTitlesByID: [String: String] = [:]
+    private var thinkingMessageKey: Int?
     private var promptSettleTask: Task<Void, Never>?
     private var pendingRetune = false
     private var messageCounter = 0
@@ -160,6 +162,8 @@ actor AcpDriver: AgentDriver {
         promptSettleTask?.cancel()
         promptSettleTask = nil
         activeToolIDs.removeAll()
+        toolTitlesByID.removeAll()
+        thinkingMessageKey = nil
         if pendingRetune {
             pendingRetune = false
             await applyTune()
@@ -329,8 +333,22 @@ actor AcpDriver: AgentDriver {
         let effort = currentEffort ?? ""
 
         if tuneMode == .levelSuffix {
-            guard !model.isEmpty else { return }
-            let modelID = effort.isEmpty ? model : "\(model)-\(effort)"
+            // Resolve base model: explicit selection first, otherwise fall back to current ACP config model if exposed.
+            var resolvedModel = model
+            if resolvedModel.isEmpty, !effort.isEmpty {
+                if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }),
+                   let currentVal = modelOpt["currentValue"]?.stringValue, !currentVal.isEmpty {
+                    let suffixes = AgentEffortDisplay.canonicalOrder
+                    var stripped = currentVal
+                    for level in suffixes where currentVal.hasSuffix("-\(level)") {
+                        stripped = String(currentVal.dropLast(level.count + 1))
+                        break
+                    }
+                    resolvedModel = stripped
+                }
+            }
+            guard !resolvedModel.isEmpty else { return }
+            let modelID = effort.isEmpty ? resolvedModel : "\(resolvedModel)-\(effort)"
             _ = try? await rpc.call(method: "session/set_model", params: [
                 "sessionId": .string(sessionID),
                 "modelId": .string(modelID)
@@ -395,31 +413,77 @@ actor AcpDriver: AgentDriver {
             captureConfigOptions(from: .object(update))
         case "agent_message_chunk":
             if let text = update["content"]?["text"]?.stringValue, !text.isEmpty, isPrompting {
+                thinkingMessageKey = nil
                 promptHasAIOutput = true
                 armPromptSettle()
                 emit(.aiText(text, append: true, messageKey: messageCounter))
             }
+        case "agent_thought_chunk":
+            let thought = update["content"]?["text"]?.stringValue ?? update["text"]?.stringValue ?? ""
+            if isPrompting {
+                promptSettleTask?.cancel()
+                if !thought.isEmpty {
+                    if thinkingMessageKey == nil {
+                        messageCounter += 1
+                        thinkingMessageKey = messageCounter
+                    }
+                    emit(.thinking(thought, append: true, messageKey: thinkingMessageKey!))
+                } else {
+                    emit(.alive)
+                }
+            }
+        case "plan":
+            if isPrompting {
+                promptSettleTask?.cancel()
+                let steps = Self.parsePlanEntries(update["entries"]?.arrayValue ?? [])
+                if !steps.isEmpty {
+                    emit(.planUpdate(steps))
+                } else {
+                    emit(.alive)
+                }
+            }
         case "tool_call":
             guard isPrompting else { return }
+            thinkingMessageKey = nil
             promptSettleTask?.cancel()
-            if let tid = update["toolCallId"]?.stringValue ?? update["id"]?.stringValue, !tid.isEmpty {
-                activeToolIDs.insert(tid)
-            }
-            let title = update["title"]?.stringValue ?? update["name"]?.stringValue ?? "Tool"
-            emit(.toolUse(label: String(title.prefix(40))))
+            let tid = update["toolCallId"]?.stringValue ?? update["id"]?.stringValue ?? UUID().uuidString
+            activeToolIDs.insert(tid)
+            let rawTitle = update["title"]?.stringValue ?? update["name"]?.stringValue ?? "Tool"
+            let title = String(rawTitle.prefix(80))
+            toolTitlesByID[tid] = title
+            let detail = Self.extractToolDetail(from: update)
+            emit(.toolStep(ToolStepUpdate(
+                id: tid,
+                title: title,
+                detail: detail,
+                status: .running
+            )))
         case "tool_call_update":
             guard isPrompting else { return }
             let tid = update["toolCallId"]?.stringValue ?? update["id"]?.stringValue ?? ""
-            let status = update["status"]?.stringValue ?? ""
-            let finished = status.range(of: "^(completed|failed|cancell?ed)$", options: [.regularExpression, .caseInsensitive]) != nil
+            let statusRaw = (update["status"]?.stringValue ?? "").lowercased()
+            let isCompleted = statusRaw == "completed"
+            let isFailed = statusRaw == "failed" || statusRaw == "cancelled" || statusRaw == "canceled"
+            let finished = isCompleted || isFailed
             if !tid.isEmpty {
                 if finished { activeToolIDs.remove(tid) } else { activeToolIDs.insert(tid) }
             }
             if finished { armPromptSettle() } else { promptSettleTask?.cancel() }
-            emit(.alive)
-        case "agent_thought_chunk", "plan":
-            if isPrompting {
-                promptSettleTask?.cancel()
+            if !tid.isEmpty {
+                let title = (update["title"]?.stringValue).map { String($0.prefix(80)) }
+                    ?? toolTitlesByID[tid]
+                    ?? "Tool"
+                toolTitlesByID[tid] = title
+                let stepStatus: ToolStepStatus = isFailed ? .failed : (isCompleted ? .completed : .running)
+                let summary = Self.extractToolOutputSummary(from: update)
+                emit(.toolStep(ToolStepUpdate(
+                    id: tid,
+                    title: title,
+                    detail: Self.extractToolDetail(from: update),
+                    status: stepStatus,
+                    outputSummary: summary
+                )))
+            } else {
                 emit(.alive)
             }
         default:
@@ -496,6 +560,48 @@ actor AcpDriver: AgentDriver {
 
     private func emit(_ event: AgentEvent) {
         continuation.yield(event)
+    }
+
+    static func parsePlanEntries(_ entries: [JSONValue]) -> [AgentPlanStep] {
+        entries.enumerated().compactMap { index, item in
+            let title = item["content"]?.stringValue
+                ?? item["title"]?.stringValue
+                ?? item["step"]?.stringValue
+                ?? ""
+            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return nil }
+            let status = item["status"]?.stringValue ?? "pending"
+            return AgentPlanStep(id: "plan-\(index)", title: clean, status: status)
+        }
+    }
+
+    private static func extractToolDetail(from update: [String: JSONValue]) -> String? {
+        if let rawInput = update["rawInput"]?.objectValue {
+            if let cmd = rawInput["command"]?.stringValue ?? rawInput["CommandLine"]?.stringValue {
+                return String(cmd.prefix(260))
+            }
+            if let path = rawInput["path"]?.stringValue ?? rawInput["file_path"]?.stringValue {
+                return String(path.prefix(260))
+            }
+        }
+        if let locs = update["locations"]?.arrayValue,
+           let firstPath = locs.first?["path"]?.stringValue, !firstPath.isEmpty {
+            return String(firstPath.prefix(260))
+        }
+        return nil
+    }
+
+    private static func extractToolOutputSummary(from update: [String: JSONValue]) -> String? {
+        if let contentArr = update["content"]?.arrayValue {
+            let texts = contentArr.compactMap { $0["content"]?["text"]?.stringValue ?? $0["text"]?.stringValue }
+            let joined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { return String(joined.prefix(240)) }
+        }
+        if let rawOut = update["rawOutput"]?.stringValue {
+            let clean = rawOut.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { return String(clean.prefix(240)) }
+        }
+        return nil
     }
 
     // MARK: - Path & Rate Limit Helpers

@@ -32,6 +32,7 @@ final class AgentChatCoordinator {
 
     private(set) var phase: AgentTurnPhase = .idle
     private(set) var statusBanner: String?
+    private(set) var activePlanSteps: [AgentPlanStep] = []
     private(set) var isStuck = false
     private(set) var authRequiredProvider: AgentProviderKind?
     private(set) var rateLimitFallbackProvider: AgentProviderKind?
@@ -68,8 +69,9 @@ final class AgentChatCoordinator {
     private var activeNativeSessionID: String?
 
     private var pendingLead: String = ""
-    private var queuedMessages: [String] = []
+    private(set) var queuedMessages: [String] = []
     private var inFlightMessage: String = ""
+    private var lastTimeAnchorSentAt: Date?
     private var recoveryAttemptedThisTurn = false
     private var lastRateLimitReset: Date?
 
@@ -80,6 +82,7 @@ final class AgentChatCoordinator {
     private var bufferedDeltaText = ""
     private var bufferedDeltaKey: Int?
     private var bufferedDeltaProvider: AgentProviderKind?
+    private var bufferedDeltaIsThinking = false
     private var deltaFlushTask: Task<Void, Never>?
 
     // Sleep-aware stuck watchdog.
@@ -200,6 +203,8 @@ final class AgentChatCoordinator {
             rateLimitFallbackProvider = nil
             pendingSwitchBanner = nil
             statusBanner = nil
+            activePlanSteps = []
+            lastTimeAnchorSentAt = nil
             isStuck = false
 
             let meta = AgentConversationMeta(
@@ -239,6 +244,8 @@ final class AgentChatCoordinator {
             rateLimitFallbackProvider = nil
             pendingSwitchBanner = nil
             statusBanner = nil
+            activePlanSteps = []
+            lastTimeAnchorSentAt = nil
             isStuck = false
             phase = .idle
         }
@@ -456,13 +463,25 @@ final class AgentChatCoordinator {
         guard let driver = activeDriver else { return }
 
         inFlightMessage = text
-        let payload: String
-        if !pendingLead.isEmpty {
-            payload = "\(pendingLead)\n\n[User message]\n\(text)"
-            pendingLead = ""
-        } else {
-            payload = text
+        var segments: [String] = []
+        let now = Date()
+        let needsTimeAnchor: Bool = {
+            guard let last = lastTimeAnchorSentAt else { return true }
+            if !Calendar.current.isDate(last, inSameDayAs: now) { return true }
+            return now.timeIntervalSince(last) >= 900
+        }()
+        if needsTimeAnchor {
+            segments.append(MarginToolBridge.dynamicTimeAnchor(now: now))
+            lastTimeAnchorSentAt = now
         }
+        if !pendingLead.isEmpty {
+            segments.append(pendingLead)
+            pendingLead = ""
+            segments.append("[User message]\n\(text)")
+        } else {
+            segments.append(text)
+        }
+        let payload = segments.joined(separator: "\n\n")
 
         do {
             try await driver.send(payload)
@@ -638,25 +657,33 @@ final class AgentChatCoordinator {
             recoveryAttemptedThisTurn = false
             statusBanner = nil
             if append {
-                bufferDelta(text, key: key, provider: selectedProvider)
+                bufferDelta(text, key: key, provider: selectedProvider, isThinking: false)
             } else {
                 flushBufferedDelta()
                 items.append(.assistant(text, key: key, provider: selectedProvider))
                 persistCurrentItems()
             }
 
-        case .toolUse(let label):
-            flushBufferedDelta()
+        case .thinking(let text, let append, let key):
             inFlightMessage = ""
             recoveryAttemptedThisTurn = false
-            if var last = items.last, last.kind == .tools {
-                last.toolLabels = Array((last.toolLabels + [label]).suffix(30))
-                last.toolCount += 1
-                items[items.count - 1] = last
+            if append {
+                bufferDelta(text, key: key, provider: selectedProvider, isThinking: true)
             } else {
-                items.append(.tools(firstLabel: label, provider: selectedProvider))
+                flushBufferedDelta()
+                items.append(.thinking(text, key: key, provider: selectedProvider))
+                persistCurrentItems()
             }
-            persistCurrentItems()
+
+        case .planUpdate(let steps):
+            activePlanSteps = steps
+
+        case .toolUse(let label):
+            let update = ToolStepUpdate(id: UUID().uuidString, title: label, status: .completed)
+            applyToolStep(update)
+
+        case .toolStep(let update):
+            applyToolStep(update)
 
         case .ask(let card):
             flushBufferedDelta()
@@ -763,12 +790,64 @@ final class AgentChatCoordinator {
 
     // MARK: - Streaming Batching (40ms)
 
-    private func bufferDelta(_ text: String, key: Int, provider: AgentProviderKind) {
-        if bufferedDeltaKey != nil && bufferedDeltaKey != key {
+    private func applyToolStep(_ update: ToolStepUpdate) {
+        flushBufferedDelta()
+        inFlightMessage = ""
+        recoveryAttemptedThisTurn = false
+        let now = Date()
+        if var last = items.last, last.kind == .tools {
+            if let existingIdx = last.toolSteps.firstIndex(where: { $0.id == update.id }) {
+                last.toolSteps[existingIdx].title = update.title
+                if let detail = update.detail, !detail.isEmpty {
+                    last.toolSteps[existingIdx].detail = detail
+                }
+                last.toolSteps[existingIdx].status = update.status
+                if let summary = update.outputSummary, !summary.isEmpty {
+                    last.toolSteps[existingIdx].outputSummary = summary
+                }
+                if update.status != .running, last.toolSteps[existingIdx].finishedAt == nil {
+                    last.toolSteps[existingIdx].finishedAt = now
+                }
+                if existingIdx < last.toolLabels.count {
+                    last.toolLabels[existingIdx] = update.title
+                }
+            } else {
+                let step = ChatToolStep(
+                    id: update.id,
+                    title: update.title,
+                    detail: update.detail,
+                    status: update.status,
+                    outputSummary: update.outputSummary,
+                    startedAt: now,
+                    finishedAt: update.status == .running ? nil : now
+                )
+                last.toolSteps = Array((last.toolSteps + [step]).suffix(40))
+                last.toolLabels = Array((last.toolLabels + [update.title]).suffix(40))
+                last.toolCount += 1
+            }
+            items[items.count - 1] = last
+        } else {
+            let step = ChatToolStep(
+                id: update.id,
+                title: update.title,
+                detail: update.detail,
+                status: update.status,
+                outputSummary: update.outputSummary,
+                startedAt: now,
+                finishedAt: update.status == .running ? nil : now
+            )
+            items.append(.tools(firstStep: step, provider: selectedProvider, at: now))
+        }
+        persistCurrentItems()
+    }
+
+    private func bufferDelta(_ text: String, key: Int, provider: AgentProviderKind, isThinking: Bool) {
+        if bufferedDeltaKey != nil && (bufferedDeltaKey != key || bufferedDeltaIsThinking != isThinking) {
             flushBufferedDelta()
         }
         bufferedDeltaKey = key
         bufferedDeltaProvider = provider
+        bufferedDeltaIsThinking = isThinking
         bufferedDeltaText += text
 
         guard deltaFlushTask == nil else { return }
@@ -786,11 +865,14 @@ final class AgentChatCoordinator {
               let key = bufferedDeltaKey,
               let provider = bufferedDeltaProvider else { return }
         let chunk = bufferedDeltaText
+        let targetKind: ChatItemKind = bufferedDeltaIsThinking ? .thinking : .assistant
         bufferedDeltaText = ""
 
-        if var last = items.last, last.kind == .assistant, last.messageKey == key {
+        if var last = items.last, last.kind == targetKind, last.messageKey == key {
             last.text += chunk
             items[items.count - 1] = last
+        } else if targetKind == .thinking {
+            items.append(.thinking(chunk, key: key, provider: provider))
         } else {
             items.append(.assistant(chunk, key: key, provider: provider))
         }

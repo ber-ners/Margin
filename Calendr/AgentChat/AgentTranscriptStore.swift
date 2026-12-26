@@ -13,9 +13,43 @@ import Foundation
 enum ChatItemKind: String, Codable, Equatable, Sendable {
     case user
     case assistant
+    case thinking
     case tools
     case ask
     case note
+}
+
+struct ChatToolStep: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    var title: String
+    var detail: String?
+    var status: ToolStepStatus
+    var outputSummary: String?
+    let startedAt: Date
+    var finishedAt: Date?
+
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        detail: String? = nil,
+        status: ToolStepStatus = .completed,
+        outputSummary: String? = nil,
+        startedAt: Date = Date(),
+        finishedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.outputSummary = outputSummary
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+    }
+
+    var durationSeconds: TimeInterval? {
+        guard let finishedAt else { return nil }
+        return max(0, finishedAt.timeIntervalSince(startedAt))
+    }
 }
 
 struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
@@ -23,23 +57,61 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     let kind: ChatItemKind
     var text: String
     var toolLabels: [String]
+    var toolSteps: [ChatToolStep]
     var toolCount: Int
     var askCard: AskCard?
     var messageKey: Int?
     let timestamp: Date
     var provider: AgentProviderKind?
 
+    init(
+        id: String,
+        kind: ChatItemKind,
+        text: String,
+        toolLabels: [String] = [],
+        toolSteps: [ChatToolStep] = [],
+        toolCount: Int = 0,
+        askCard: AskCard? = nil,
+        messageKey: Int? = nil,
+        timestamp: Date = Date(),
+        provider: AgentProviderKind? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.toolLabels = toolLabels
+        self.toolSteps = toolSteps
+        self.toolCount = toolCount
+        self.askCard = askCard
+        self.messageKey = messageKey
+        self.timestamp = timestamp
+        self.provider = provider
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(ChatItemKind.self, forKey: .kind)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        toolLabels = try c.decodeIfPresent([String].self, forKey: .toolLabels) ?? []
+        toolSteps = try c.decodeIfPresent([ChatToolStep].self, forKey: .toolSteps) ?? []
+        toolCount = try c.decodeIfPresent(Int.self, forKey: .toolCount) ?? max(toolSteps.count, toolLabels.count)
+        askCard = try c.decodeIfPresent(AskCard.self, forKey: .askCard)
+        messageKey = try c.decodeIfPresent(Int.self, forKey: .messageKey)
+        timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
+        provider = try c.decodeIfPresent(AgentProviderKind.self, forKey: .provider)
+    }
+
     static func user(_ text: String, at date: Date = Date()) -> ChatMessageItem {
         ChatMessageItem(
             id: UUID().uuidString,
             kind: .user,
             text: text,
-            toolLabels: [],
-            toolCount: 0,
-            askCard: nil,
-            messageKey: nil,
-            timestamp: date,
-            provider: nil
+            timestamp: date
         )
     }
 
@@ -48,9 +120,17 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
             id: UUID().uuidString,
             kind: .assistant,
             text: text,
-            toolLabels: [],
-            toolCount: 0,
-            askCard: nil,
+            messageKey: key,
+            timestamp: date,
+            provider: provider
+        )
+    }
+
+    static func thinking(_ text: String, key: Int, provider: AgentProviderKind, at date: Date = Date()) -> ChatMessageItem {
+        ChatMessageItem(
+            id: UUID().uuidString,
+            kind: .thinking,
+            text: text,
             messageKey: key,
             timestamp: date,
             provider: provider
@@ -58,14 +138,27 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func tools(firstLabel: String, provider: AgentProviderKind, at date: Date = Date()) -> ChatMessageItem {
-        ChatMessageItem(
+        let step = ChatToolStep(title: firstLabel, status: .completed, startedAt: date, finishedAt: date)
+        return ChatMessageItem(
             id: UUID().uuidString,
             kind: .tools,
             text: "",
             toolLabels: [firstLabel],
+            toolSteps: [step],
             toolCount: 1,
-            askCard: nil,
-            messageKey: nil,
+            timestamp: date,
+            provider: provider
+        )
+    }
+
+    static func tools(firstStep: ChatToolStep, provider: AgentProviderKind, at date: Date = Date()) -> ChatMessageItem {
+        ChatMessageItem(
+            id: UUID().uuidString,
+            kind: .tools,
+            text: "",
+            toolLabels: [firstStep.title],
+            toolSteps: [firstStep],
+            toolCount: 1,
             timestamp: date,
             provider: provider
         )
@@ -76,10 +169,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
             id: "ask-\(card.id)",
             kind: .ask,
             text: card.title,
-            toolLabels: [],
-            toolCount: 0,
             askCard: card,
-            messageKey: nil,
             timestamp: date,
             provider: provider
         )
@@ -90,12 +180,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
             id: UUID().uuidString,
             kind: .note,
             text: text,
-            toolLabels: [],
-            toolCount: 0,
-            askCard: nil,
-            messageKey: nil,
-            timestamp: date,
-            provider: nil
+            timestamp: date
         )
     }
 }

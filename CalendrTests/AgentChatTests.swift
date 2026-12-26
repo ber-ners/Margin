@@ -245,6 +245,50 @@ final class AgentChatTests: XCTestCase {
         XCTAssertNotNil(parsedReset)
     }
 
+    func testClaudeStreamEventAndAcpPlanAndTimeAnchorParsing() {
+        let textDeltaMsg: JSONValue = .object([
+            "type": .string("stream_event"),
+            "event": .object([
+                "type": .string("content_block_delta"),
+                "delta": .object([
+                    "type": .string("text_delta"),
+                    "text": .string("Hello ")
+                ])
+            ])
+        ])
+        XCTAssertEqual(ClaudeDriver.parseStreamEvent(textDeltaMsg), .textDelta("Hello "))
+
+        let thinkingDeltaMsg: JSONValue = .object([
+            "type": .string("stream_event"),
+            "event": .object([
+                "type": .string("content_block_delta"),
+                "delta": .object([
+                    "type": .string("thinking_delta"),
+                    "thinking": .string("Analyzing schedule…")
+                ])
+            ])
+        ])
+        XCTAssertEqual(ClaudeDriver.parseStreamEvent(thinkingDeltaMsg), .thinkingDelta("Analyzing schedule…"))
+
+        let planEntries: [JSONValue] = [
+            .object(["content": .string("Inspect today's events"), "status": .string("completed")]),
+            .object(["title": .string("Propose deep work block"), "status": .string("in_progress")])
+        ]
+        let steps = AcpDriver.parsePlanEntries(planEntries)
+        XCTAssertEqual(steps.count, 2)
+        XCTAssertEqual(steps[0].title, "Inspect today's events")
+        XCTAssertEqual(steps[0].status, "completed")
+        XCTAssertEqual(steps[1].title, "Propose deep work block")
+        XCTAssertEqual(steps[1].status, "in_progress")
+
+        let anchor = MarginToolBridge.dynamicTimeAnchor(
+            now: Date(timeIntervalSince1970: 1_798_265_720),
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        XCTAssertTrue(anchor.contains("Asia/Shanghai"))
+        XCTAssertTrue(anchor.hasPrefix("[Current local time: "))
+    }
+
     // MARK: - Transcript Store & Handoff
 
     func testTranscriptPersistenceAndHandoffLead() throws {

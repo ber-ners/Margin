@@ -572,6 +572,31 @@ private struct MessageRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+        case .thinking:
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { toolsExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: toolsExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(Strings.AgentChat.thinkingHeader)
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+                if toolsExpanded {
+                    Text(item.text)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .padding(.leading, 12)
+                }
+            }
+            .padding(.horizontal, 4)
+
         case .tools:
             VStack(alignment: .leading, spacing: 4) {
                 Button {

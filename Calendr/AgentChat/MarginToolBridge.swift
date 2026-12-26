@@ -144,6 +144,16 @@ final class MarginToolBridge {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Generates a lightweight local-time anchor prepended to turns when time advances
+    /// across sessions/hours/days so long-lived CLI processes never rely on stale startup time.
+    static func dynamicTimeAnchor(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm (EEEE)"
+        return "[Current local time: \(formatter.string(from: now)) \(timeZone.identifier)]"
+    }
+
     private static func buildSystemNotes(cliPath: String?, allowDelete: Bool) -> String {
         let nowText = ISO8601DateFormatter().string(from: Date())
         let tz = TimeZone.current.identifier
