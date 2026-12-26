@@ -447,6 +447,17 @@ private struct AgentChatPanelView: View {
                     coordinator.triggerLoginForAuthError()
                 }
             }
+            if let dueAt = coordinator.activeLimitWaitDueAt {
+                let countdown = AgentQuotaMath.shortResetCountdown(resetAt: dueAt)
+                let label = countdown.isEmpty ? Strings.AgentChat.errorRateLimit : Strings.AgentChat.limitWaitingBanner(countdown)
+                bannerPill(
+                    icon: "clock.arrow.2.circlepath",
+                    text: label,
+                    buttonTitle: Strings.AgentChat.limitCancelWait
+                ) {
+                    coordinator.cancelLimitWait()
+                }
+            }
             if let fallback = coordinator.rateLimitFallbackProvider {
                 bannerPill(
                     icon: "bolt.horizontal.circle",
@@ -504,6 +515,7 @@ private struct AgentChatPanelView: View {
     private var hasBanner: Bool {
         coordinator.pendingSwitchBanner != nil
             || coordinator.authRequiredProvider != nil
+            || coordinator.activeLimitWaitDueAt != nil
             || coordinator.rateLimitFallbackProvider != nil
             || coordinator.isStuck
     }

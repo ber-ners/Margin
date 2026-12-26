@@ -113,15 +113,34 @@ struct AgentChatPreferences: Codable, Equatable, Sendable {
     var defaultProvider: AgentProviderKind?
     var lastTuneByProvider: [String: AgentSavedTune]
     var askBeforeAct: Bool
+    var limitMode: AgentLimitMode
+    var limitFallbacks: [String]
 
     init(
         defaultProvider: AgentProviderKind? = nil,
         lastTuneByProvider: [String: AgentSavedTune] = [:],
-        askBeforeAct: Bool = false
+        askBeforeAct: Bool = false,
+        limitMode: AgentLimitMode = .wait,
+        limitFallbacks: [String] = []
     ) {
         self.defaultProvider = defaultProvider
         self.lastTuneByProvider = lastTuneByProvider
         self.askBeforeAct = askBeforeAct
+        self.limitMode = limitMode
+        self.limitFallbacks = limitFallbacks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultProvider, lastTuneByProvider, askBeforeAct, limitMode, limitFallbacks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultProvider = try c.decodeIfPresent(AgentProviderKind.self, forKey: .defaultProvider)
+        lastTuneByProvider = try c.decodeIfPresent([String: AgentSavedTune].self, forKey: .lastTuneByProvider) ?? [:]
+        askBeforeAct = try c.decodeIfPresent(Bool.self, forKey: .askBeforeAct) ?? false
+        limitMode = try c.decodeIfPresent(AgentLimitMode.self, forKey: .limitMode) ?? .wait
+        limitFallbacks = try c.decodeIfPresent([String].self, forKey: .limitFallbacks) ?? []
     }
 
     func savedTune(for provider: AgentProviderKind) -> AgentSavedTune {

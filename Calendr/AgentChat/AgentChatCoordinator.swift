@@ -32,6 +32,9 @@ final class AgentChatCoordinator {
     private(set) var selectedModel: String = ""
     private(set) var selectedEffort: String = ""
     private(set) var askBeforeAct: Bool = false
+    private(set) var limitMode: AgentLimitMode = .wait
+    private(set) var limitFallbacks: [String] = []
+    private(set) var activeLimitWaitDueAt: Date?
 
     private(set) var phase: AgentTurnPhase = .idle
     private(set) var statusBanner: String?
@@ -70,6 +73,8 @@ final class AgentChatCoordinator {
     private let pidRegistry: AgentPidRegistry
     private let preferencesStore: AgentPreferencesStore
     private let modelCacheStore: AgentModelCacheStore
+    private let quotaService: AgentQuotaService
+    private let limitOrchestrator: AgentLimitOrchestrator
     private var preferences: AgentChatPreferences
 
     private var activeDriver: (any AgentDriver)?
@@ -110,15 +115,21 @@ final class AgentChatCoordinator {
         store: AgentTranscriptStore = AgentTranscriptStore(),
         pidRegistry: AgentPidRegistry = .shared,
         preferencesStore: AgentPreferencesStore = .shared,
-        modelCacheStore: AgentModelCacheStore = .shared
+        modelCacheStore: AgentModelCacheStore = .shared,
+        quotaService: AgentQuotaService = AgentQuotaService(),
+        limitOrchestrator: AgentLimitOrchestrator? = nil
     ) {
         self.toolBridge = toolBridge
         self.store = store
         self.pidRegistry = pidRegistry
         self.preferencesStore = preferencesStore
         self.modelCacheStore = modelCacheStore
+        self.quotaService = quotaService
+        self.limitOrchestrator = limitOrchestrator ?? AgentLimitOrchestrator()
         self.preferences = preferencesStore.load()
         self.askBeforeAct = preferences.askBeforeAct
+        self.limitMode = preferences.limitMode
+        self.limitFallbacks = preferences.limitFallbacks
 
         self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
         self.discoveredSkills = AgentSkillDiscovery.discoverSkills()
@@ -141,6 +152,11 @@ final class AgentChatCoordinator {
         }
         installWakeObserver()
         startWatchdog()
+        self.limitOrchestrator.onResumeDue = { [weak self] convID in
+            self?.handleLimitResumeDue(conversationID: convID)
+        }
+        self.limitOrchestrator.restorePendingTimers()
+        activeLimitWaitDueAt = self.limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
         refreshInstalledCLIs(forceRefresh: false)
     }
 
@@ -188,6 +204,32 @@ final class AgentChatCoordinator {
         }
     }
 
+    func setLimitPolicy(mode: AgentLimitMode, fallbacks: [String]? = nil) {
+        limitMode = mode
+        preferences.limitMode = mode
+        if let fallbacks {
+            limitFallbacks = fallbacks
+            preferences.limitFallbacks = fallbacks
+        }
+        preferencesStore.save(preferences)
+        if mode == .stop {
+            cancelLimitWait()
+        }
+    }
+
+    func cancelLimitWait() {
+        limitOrchestrator.clearWait(for: activeConversationID)
+        activeLimitWaitDueAt = nil
+    }
+
+    private func handleLimitResumeDue(conversationID: String) {
+        guard conversationID == activeConversationID, !isBusy else { return }
+        activeLimitWaitDueAt = nil
+        rateLimitFallbackProvider = nil
+        appendNote(Strings.AgentChat.limitAutoResumed)
+        sendMessage(Strings.AgentChat.continueAfterSwitchPrompt(selectedProvider.displayName))
+    }
+
     func savedTune(for provider: AgentProviderKind) -> AgentSavedTune {
         preferences.savedTune(for: provider)
     }
@@ -197,6 +239,7 @@ final class AgentChatCoordinator {
         deltaFlushTask?.cancel()
         driverEventTask?.cancel()
         quotaFetchTask?.cancel()
+        limitOrchestrator.stopAll()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -410,6 +453,8 @@ final class AgentChatCoordinator {
         let hasSkill = cleanSkill?.isEmpty == false
         guard !text.isEmpty || !attachments.isEmpty || hasSkill else { return }
 
+        activeLimitWaitDueAt = nil
+        limitOrchestrator.clearWait(for: activeConversationID)
         authRequiredProvider = nil
         rateLimitFallbackProvider = nil
         statusBanner = nil
@@ -548,6 +593,7 @@ final class AgentChatCoordinator {
         guard quotaFetchTask == nil else { return }
         let clis = discoveredCLIs
         guard !clis.isEmpty else { return }
+        let service = quotaService
         isFetchingQuota = true
         lastQuotaRefreshAt = now
         quotaFetchTask = Task { [weak self] in
@@ -555,9 +601,10 @@ final class AgentChatCoordinator {
             await withTaskGroup(of: (AgentProviderKind, AgentProviderQuota?).self) { group in
                 for cli in clis {
                     group.addTask {
-                        let quota = await AgentQuotaQuickProbe.fetch(
+                        let quota = await service.quota(
                             for: cli.kind,
-                            executablePath: cli.executablePath
+                            executablePath: cli.executablePath,
+                            force: force
                         )
                         return (cli.kind, quota)
                     }
@@ -1005,6 +1052,39 @@ final class AgentChatCoordinator {
                 }
                 if kind == .rateLimit {
                     rateLimitFallbackProvider = discoveredCLIs.first(where: { $0.kind != selectedProvider })?.kind
+                    let convID = activeConversationID
+                    let curProvider = selectedProvider
+                    let curModel = selectedModel
+                    let resetDate = lastRateLimitReset
+                    let mode = limitMode
+                    let fallbacks = limitFallbacks
+                    let clis = discoveredCLIs
+                    let qService = quotaService
+                    Task { [weak self] in
+                        guard let self else { return }
+                        let decision = await self.limitOrchestrator.handleRateLimit(
+                            conversationID: convID,
+                            currentProvider: curProvider,
+                            currentModel: curModel,
+                            resetAt: resetDate,
+                            mode: mode,
+                            fallbacks: fallbacks,
+                            discoveredCLIs: clis,
+                            quotaService: qService
+                        )
+                        guard convID == self.activeConversationID else { return }
+                        switch decision {
+                        case .stopped:
+                            self.activeLimitWaitDueAt = nil
+                        case .waitingUntil(let dueAt):
+                            self.activeLimitWaitDueAt = dueAt
+                        case .switchTo(let spec):
+                            self.activeLimitWaitDueAt = nil
+                            let targetLabel = spec.model.isEmpty ? spec.provider.displayName : "\(spec.provider.displayName) · \(spec.model)"
+                            self.appendNote(Strings.AgentChat.limitAutoSwitched(targetLabel))
+                            self.selectProvider(spec.provider, model: spec.model, effort: spec.effort, autoContinue: true)
+                        }
+                    }
                 }
                 let friendly = AgentErrorTranslator.friendlyMessage(
                     raw: errorText,

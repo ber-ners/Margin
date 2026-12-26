@@ -613,6 +613,49 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(AgentContextMentionKind.removingTrailingQuery(from: "check @tod"), "check")
     }
 
+    // MARK: - Quota Service & Limit Orchestrator
+
+    @MainActor
+    func testLimitOrchestratorSchedulesResetBackoffAndFallbackSpecs() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Known reset timestamp adds 60s grace period.
+        let resetAt = now.addingTimeInterval(3600)
+        let known = AgentLimitOrchestrator.computeNextWait(resetAt: resetAt, previous: nil, now: now)
+        XCTAssertEqual(known.dueAt, resetAt.addingTimeInterval(60))
+        XCTAssertEqual(known.retryDelaySeconds, 0)
+
+        // Unknown reset uses exponential backoff: 30m -> 60m -> capped at 8h.
+        let first = AgentLimitOrchestrator.computeNextWait(resetAt: nil, previous: nil, now: now)
+        XCTAssertEqual(first.retryDelaySeconds, 1800)
+        let prevRecord = AgentLimitWaitRecord(
+            conversationID: "c1",
+            hitAt: now,
+            dueAt: first.dueAt,
+            retryDelaySeconds: first.retryDelaySeconds
+        )
+        let second = AgentLimitOrchestrator.computeNextWait(
+            resetAt: nil,
+            previous: prevRecord,
+            now: first.dueAt.addingTimeInterval(60)
+        )
+        XCTAssertEqual(second.retryDelaySeconds, 3600)
+
+        // Fallback spec parser handles provider:model|effort and provider:model.
+        let spec1 = AgentFallbackSpec.parse("codex:gpt-6.3-astra|high")
+        XCTAssertEqual(spec1, AgentFallbackSpec(provider: .codex, model: "gpt-6.3-astra", effort: "high"))
+        let spec2 = AgentFallbackSpec.parse("antigravity:gemini-4-neon")
+        XCTAssertEqual(spec2, AgentFallbackSpec(provider: .antigravity, model: "gemini-4-neon", effort: ""))
+
+        // Antigravity QUOTA_EXHAUSTED log parser extracts latest reset per model.
+        let logText = """
+        {"model":"gemini-4-neon","error":"QUOTA_EXHAUSTED","quotaResetTimeStamp":"2026-12-26T18:00:00Z"}
+        {"model":"gemini-4-neon","error":"QUOTA_EXHAUSTED","quotaResetTimeStamp":"2026-12-26T20:00:00Z"}
+        """
+        let exhausted = AgentQuotaService.parseAntigravityExhaustedText(logText)
+        XCTAssertEqual(exhausted["gemini-4-neon"], ISO8601DateFormatter().date(from: "2026-12-26T20:00:00Z"))
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

@@ -26,7 +26,7 @@
 | 阶段三｜Agent 基本功 | T8. 思考卡片、精细工具步骤与实时计时状态栏 | `[x]` | 折叠思考流、步骤状态与耗时、快捷回复与自由输入 |
 | 阶段三｜Agent 基本功 | T9. 附件支持（粘贴截图 / 拖拽图片与文件） | `[x]` | `⌘V` 贴图、拖拽 PDF/文件、气泡缩略图与大图预览 |
 | 阶段三｜Agent 基本功 | T10. `/` 斜杠命令、Skills 与 `@` 上下文引用 | `[x]` | `/clear` `/plan` `/today` `/undo` + `@日程/清单` |
-| 阶段三｜Agent 基本功 | T11. 实时额度监控与限流编排器 | `[ ]` | 5h/周额度拉取、速率配色、自动等待或切备用模型 |
+| 阶段三｜Agent 基本功 | T11. 实时额度监控与限流编排器 | `[x]` | 5h/周额度拉取、速率配色、自动等待或切备用模型 |
 | 阶段三｜Agent 基本功 | T12. 会话管理升级（搜索 / 重命名 / 置顶） | `[ ]` | 会话列表面板、实时搜索、时间分组、置顶归档 |
 | 阶段四｜业务融合与收口 | T13. Margin 原生日程预览 / 变更卡片与联动 | `[ ]` | 一键确认落块、一键撤销 `operationId`、跳转定位 |
 | 阶段四｜业务融合与收口 | T14. Settings 集成、本地化与全套验收 | `[ ]` | 设置页体检与策略配置、全量单测、`ci-lint` 绿灯 |
@@ -140,17 +140,17 @@
 - [x] 输入 `@` 或点击底部上下文按钮弹出 Margin 上下文选择器：支持一键附加 `@今天日程`、`@收件箱`、`@本周专注统计`、`@当前选中清单`，发送时作为结构化上下文注入提示词。
 - [x] **验收标准**：敲 `/` 与 `@` 均可全键盘流畅选定，标签可退格删除，命令执行与上下文注入生效。
 
-### - [ ] T11. 实时额度监控服务与限流编排器（QuotaMonitor & LimitOrchestrator）
+### - [x] T11. 实时额度监控服务与限流编排器（QuotaMonitor & LimitOrchestrator）
 > 涉及文件：新增 `Calendr/AgentChat/AgentQuotaService.swift`、新增 `Calendr/AgentChat/AgentLimitOrchestrator.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`
 
-- [ ] 实现原生 Swift `AgentQuotaService`（对齐 CatBox `usage.mjs`）：
+- [x] 实现原生 Swift `AgentQuotaService`（对齐 CatBox `usage.mjs`）：
   - Claude：`claude -p /usage --strict-mcp-config` 解析 5h / 周 / 模型独立周额度与重置时间；
   - Codex：短连接 `codex app-server` 调用 `account/rateLimits/read` 解析 primary/secondary 窗口（兼容令牌自动续期重试）；
   - Antigravity：`agy -p /usage` 解析分组额度 + 扫描近 24 小时日志中的 `QUOTA_EXHAUSTED` 记录；
   - 3 分钟 TTL 缓存、并发请求去重、失败保留旧缓存、超过 `resetAt` 自动失效刷新。
-- [ ] 实现原生 SwiftUI 双层额度圆环与进度条视图（外环 5 小时、内扇区每周、速率配色 + 时间刻度线 + 悬停 Tooltip）。
-- [ ] 实现 `AgentLimitOrchestrator`（对齐 CatBox `limits.mjs`）：支持三种可配置策略——`stop`（停下等待人工处理）、`wait`（按 `resetAt + 60s` 自动唤醒续跑，未知恢复时间指数退避）、`switch`（按备用模型优先级自动检查余量并无缝交接继续）；等待状态落盘持久化，重启后自动续接。
-- [ ] **验收标准**：三栏选卡与底部胶囊实时显示真实额度圆环和重置倒计时；单元测试覆盖各家额度文本解析、速率颜色计算与限流状态机。
+- [x] 实现原生 SwiftUI 双层额度圆环与进度条视图（外环 5 小时、内扇区每周、速率配色 + 时间刻度线 + 悬停 Tooltip）。
+- [x] 实现 `AgentLimitOrchestrator`（对齐 CatBox `limits.mjs`）：支持三种可配置策略——`stop`（停下等待人工处理）、`wait`（按 `resetAt + 60s` 自动唤醒续跑，未知恢复时间指数退避）、`switch`（按备用模型优先级自动检查余量并无缝交接继续）；等待状态落盘持久化，重启后自动续接。
+- [x] **验收标准**：三栏选卡与底部胶囊实时显示真实额度圆环和重置倒计时；单元测试覆盖各家额度文本解析、速率颜色计算与限流状态机。
 
 ### - [ ] T12. 会话管理升级（搜索、重命名、置顶、归档）
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、`Calendr/AgentChat/AgentTranscriptStore.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`
