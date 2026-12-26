@@ -105,6 +105,8 @@ actor ShellPathResolver {
         let front = [
             (home as NSString).appendingPathComponent(".local/bin"),
             (home as NSString).appendingPathComponent(".npm-global/bin"),
+            (home as NSString).appendingPathComponent(".gemini/antigravity/bin"),
+            (home as NSString).appendingPathComponent("Library/Application Support/Antigravity/bin"),
             "/opt/homebrew/bin",
             "/opt/homebrew/sbin",
             "/usr/local/bin"
@@ -210,6 +212,32 @@ enum AgentEnvironmentBuilder {
 }
 
 enum AgentCLIDiscovery {
+
+    /// Instant (<5ms) synchronous discovery using standard fallback PATH + local cache files.
+    /// Guarantees `discoveredCLIs` is populated immediately before async model enrichment completes.
+    static func discoverFastSync() -> [DiscoveredAgentCLI] {
+        let path = ShellPathResolver.fallbackPATH()
+        let codexModels = loadCodexCachedModels()
+        var found: [DiscoveredAgentCLI] = []
+        for kind in AgentProviderKind.allCases {
+            guard let executable = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path) else {
+                continue
+            }
+            let models: [AgentModelOption]
+            switch kind {
+            case .claude:
+                models = kind.defaultModels
+            case .codex:
+                models = codexModels.isEmpty
+                    ? kind.defaultModels
+                    : [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])] + codexModels
+            case .antigravity:
+                models = kind.defaultModels
+            }
+            found.append(DiscoveredAgentCLI(kind: kind, executablePath: executable, models: models))
+        }
+        return found
+    }
 
     static func discoverInstalled() async -> [DiscoveredAgentCLI] {
         let path = await ShellPathResolver.shared.resolvedPATH()

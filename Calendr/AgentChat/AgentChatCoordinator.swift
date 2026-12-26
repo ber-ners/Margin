@@ -96,9 +96,18 @@ final class AgentChatCoordinator {
         self.store = store
         self.pidRegistry = pidRegistry
 
+        self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync()
         loadInitialState()
+        if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }),
+           let first = discoveredCLIs.first {
+            selectedProvider = first.kind
+            selectedModel = ""
+            selectedEffort = ""
+            updateActiveConversationMeta()
+        }
         installWakeObserver()
         startWatchdog()
+        refreshInstalledCLIs()
     }
 
     // MARK: - Lifecycle
@@ -402,7 +411,17 @@ final class AgentChatCoordinator {
     }
 
     private func bootDriver() async -> Bool {
-        guard let cli = discoveredCLIs.first(where: { $0.kind == selectedProvider }) else {
+        let resolvedPATH = await ShellPathResolver.shared.resolvedPATH()
+        let executablePath: String
+        if let cli = discoveredCLIs.first(where: { $0.kind == selectedProvider }) {
+            executablePath = cli.executablePath
+        } else if let direct = AgentEnvironmentBuilder.findExecutable(
+            named: selectedProvider.executableName,
+            in: resolvedPATH
+        ) {
+            executablePath = direct
+            refreshInstalledCLIs()
+        } else {
             appendNote(Strings.AgentChat.cliNotInstalled(selectedProvider.displayName))
             phase = .error
             return false
@@ -413,7 +432,6 @@ final class AgentChatCoordinator {
         quietSeconds = 0
         holdUntil = Date.distantPast
 
-        let resolvedPATH = await ShellPathResolver.shared.resolvedPATH()
         let bridgeContext = await toolBridge.prepareContext()
         let env = AgentEnvironmentBuilder.build(
             resolvedPATH: resolvedPATH,
@@ -422,7 +440,7 @@ final class AgentChatCoordinator {
 
         let config = AgentDriverConfig(
             kind: selectedProvider,
-            executablePath: cli.executablePath,
+            executablePath: executablePath,
             workingDirectory: bridgeContext.workingDirectory,
             environment: env,
             resumeSessionID: activeNativeSessionID,
@@ -461,7 +479,7 @@ final class AgentChatCoordinator {
                 }
                 group.addTask {
                     try await Task.sleep(nanoseconds: 45_000_000_000)
-                    throw PosixProcessError.spawnFailed(cli.kind.executableName, ETIMEDOUT)
+                    throw PosixProcessError.spawnFailed(config.kind.executableName, ETIMEDOUT)
                 }
                 try await group.next()
                 group.cancelAll()
