@@ -117,6 +117,9 @@ private struct AgentChatPanelView: View {
     let theme: AgentChatThemeState
     let onClose: () -> Void
 
+    @State private var isPinnedToBottom = true
+    @State private var forceScrollToken = 0
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
@@ -296,73 +299,134 @@ private struct AgentChatPanelView: View {
 
     private var messageList: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if coordinator.hasOlderMessages {
-                        HStack {
-                            Spacer()
-                            Button {
-                                coordinator.loadOlderMessages()
-                            } label: {
-                                Text(Strings.AgentChat.loadOlderMessages)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(theme.secondaryText)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(theme.pillBackground, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if coordinator.hasOlderMessages {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    coordinator.loadOlderMessages()
+                                } label: {
+                                    Text(Strings.AgentChat.loadOlderMessages)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(theme.secondaryText)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(theme.pillBackground, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                                Spacer()
                             }
-                            .buttonStyle(.plain)
-                            Spacer()
                         }
-                    }
 
-                    ForEach(coordinator.items) { item in
-                        MessageRowView(item: item, theme: theme) { askID, reply in
-                            coordinator.answerAsk(askID: askID, reply: reply)
+                        ForEach(coordinator.items) { item in
+                            MessageRowView(
+                                item: item,
+                                theme: theme,
+                                canRegenerate: !coordinator.isBusy,
+                                onAnswer: { askID, reply in
+                                    coordinator.answerAsk(askID: askID, reply: reply)
+                                },
+                                onRegenerate: {
+                                    coordinator.regenerateFrom(assistantItemID: item.id)
+                                },
+                                onEditResend: { text in
+                                    coordinator.requestEditAndResend(text)
+                                }
+                            )
+                            .id(item.id)
                         }
-                        .id(item.id)
-                    }
 
-                    if !coordinator.activePlanSteps.isEmpty, coordinator.isBusy {
-                        PlanProgressCard(steps: coordinator.activePlanSteps, theme: theme)
-                    }
-
-                    if coordinator.isBusy {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(coordinator.statusBanner ?? Strings.AgentChat.thinking)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(theme.secondaryText)
+                        if !coordinator.activePlanSteps.isEmpty, coordinator.isBusy {
+                            PlanProgressCard(steps: coordinator.activePlanSteps, theme: theme)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.top, 2)
-                        .id("busy-indicator")
+
+                        if coordinator.isBusy {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(coordinator.statusBanner ?? Strings.AgentChat.thinking)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(theme.secondaryText)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.top, 2)
+                            .id("busy-indicator")
+                        }
+
+                        Color.clear
+                            .frame(height: 2)
+                            .id("scroll-bottom-anchor")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
+                    let distanceFromBottom = maxOffset - geo.contentOffset.y
+                    return distanceFromBottom <= 80
+                } action: { _, nearBottom in
+                    if isPinnedToBottom != nearBottom {
+                        isPinnedToBottom = nearBottom
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .onChange(of: coordinator.items.count) { _, _ in
+                    // Always scroll when a brand-new user message was just sent.
+                    if coordinator.items.last?.kind == .user {
+                        isPinnedToBottom = true
+                    }
+                    if isPinnedToBottom {
+                        scrollToBottom(proxy)
+                    }
+                }
+                .onChange(of: coordinator.items.last?.text) { _, _ in
+                    if isPinnedToBottom {
+                        scrollToBottom(proxy, animated: false)
+                    }
+                }
+                .onChange(of: coordinator.isBusy) { _, _ in
+                    if isPinnedToBottom {
+                        scrollToBottom(proxy)
+                    }
+                }
+                .onChange(of: forceScrollToken) { _, _ in
+                    isPinnedToBottom = true
+                    scrollToBottom(proxy)
+                }
+
+                if !isPinnedToBottom {
+                    Button {
+                        forceScrollToken += 1
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.primaryText)
+                            .frame(width: 28, height: 28)
+                            .background(theme.popoverSurface, in: Circle())
+                            .overlay(Circle().strokeBorder(theme.elevatedHairline, lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Strings.AgentChat.scrollToBottom)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                }
             }
-            .onChange(of: coordinator.items.count) { _, _ in
-                scrollToBottom(proxy)
-            }
-            .onChange(of: coordinator.items.last?.text) { _, _ in
-                scrollToBottom(proxy)
-            }
-            .onChange(of: coordinator.isBusy) { _, _ in
-                scrollToBottom(proxy)
-            }
+            .animation(.easeOut(duration: 0.16), value: isPinnedToBottom)
         }
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.16)) {
-            if coordinator.isBusy {
-                proxy.scrollTo("busy-indicator", anchor: .bottom)
-            } else if let lastID = coordinator.items.last?.id {
-                proxy.scrollTo(lastID, anchor: .bottom)
-            }
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        let action = {
+            proxy.scrollTo("scroll-bottom-anchor", anchor: .bottom)
+        }
+        if animated {
+            withAnimation(.easeOut(duration: 0.16), action)
+        } else {
+            action()
         }
     }
 
@@ -570,27 +634,60 @@ private struct PlanProgressCard: View {
 private struct MessageRowView: View {
     let item: ChatMessageItem
     let theme: AgentChatThemeState
+    let canRegenerate: Bool
     let onAnswer: (String, AskReply) -> Void
+    let onRegenerate: () -> Void
+    let onEditResend: (String) -> Void
 
     @State private var toolsExpanded = false
+    @State private var isHovered = false
+    @State private var copied = false
 
     var body: some View {
         switch item.kind {
         case .user:
-            HStack {
-                Spacer(minLength: 32)
-                Text(item.text)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.primaryText)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(theme.userBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(theme.userBubbleBorder, lineWidth: 1)
-                    )
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack {
+                    Spacer(minLength: 32)
+                    Text(item.text)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.primaryText)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(theme.userBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(theme.userBubbleBorder, lineWidth: 1)
+                        )
+                }
+
+                HStack(spacing: 6) {
+                    Spacer()
+                    if isHovered || copied {
+                        messageActionButton(
+                            icon: copied ? "checkmark" : "doc.on.doc",
+                            tint: copied ? theme.healthyGreen : theme.secondaryText,
+                            help: copied ? Strings.AgentChat.copiedAction : Strings.AgentChat.copyAction
+                        ) {
+                            copyToPasteboard(item.text)
+                            flashCopied()
+                        }
+                        messageActionButton(
+                            icon: "pencil",
+                            tint: theme.secondaryText,
+                            help: Strings.AgentChat.editResendAction
+                        ) {
+                            onEditResend(item.text)
+                        }
+                    }
+                    Text(Self.formatTimestamp(item.timestamp))
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundStyle(theme.subtleText)
+                }
+                .padding(.trailing, 4)
             }
+            .onHover { isHovered = $0 }
 
         case .assistant:
             VStack(alignment: .leading, spacing: 4) {
@@ -600,19 +697,45 @@ private struct MessageRowView: View {
                         .foregroundStyle(theme.subtleText)
                         .padding(.leading, 2)
                 }
-                markdownText(item.text)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.primaryText)
+                AgentMarkdownView(text: item.text, theme: theme)
                     .textSelection(.enabled)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 9)
                     .background(theme.assistantBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(theme.rimGradient(), lineWidth: 1)
                     )
+
+                HStack(spacing: 6) {
+                    Text(Self.formatTimestamp(item.timestamp))
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundStyle(theme.subtleText)
+                    if isHovered || copied {
+                        messageActionButton(
+                            icon: copied ? "checkmark" : "doc.on.doc",
+                            tint: copied ? theme.healthyGreen : theme.secondaryText,
+                            help: copied ? Strings.AgentChat.copiedAction : Strings.AgentChat.copyAction
+                        ) {
+                            copyToPasteboard(item.text)
+                            flashCopied()
+                        }
+                        if canRegenerate {
+                            messageActionButton(
+                                icon: "arrow.clockwise",
+                                tint: theme.secondaryText,
+                                help: Strings.AgentChat.regenerateAction
+                            ) {
+                                onRegenerate()
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.leading, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onHover { isHovered = $0 }
 
         case .thinking:
             VStack(alignment: .leading, spacing: 4) {
@@ -733,14 +856,36 @@ private struct MessageRowView: View {
         }
     }
 
-    private func markdownText(_ text: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attributed)
+    private func messageActionButton(icon: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 20, height: 18)
+                .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
-        return Text(text)
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func flashCopied() {
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            copied = false
+        }
+    }
+
+    private static func formatTimestamp(_ date: Date) -> String {
+        let cal = Calendar.current
+        let f = DateFormatter()
+        if cal.isDateInToday(date) {
+            f.dateFormat = "HH:mm"
+        } else if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+            f.dateFormat = "M/d HH:mm"
+        } else {
+            f.dateFormat = "yyyy/M/d HH:mm"
+        }
+        return f.string(from: date)
     }
 }
 

@@ -160,6 +160,12 @@ struct AgentChatComposerCard: View {
         .onChange(of: coordinator.activeConversationID) { _, nextID in
             syncDraftForConversation(nextID)
         }
+        .onChange(of: coordinator.composerDraftInjection?.id) { _, _ in
+            guard let injected = coordinator.composerDraftInjection else { return }
+            historyNavigator.reset()
+            draft = injected.text
+            coordinator.composerDraftInjection = nil
+        }
         .onChange(of: draft) { _, newValue in
             guard loadedConversationID == coordinator.activeConversationID else { return }
             if !isApplyingHistoryStep, historyNavigator.isBrowsing {

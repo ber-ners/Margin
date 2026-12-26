@@ -478,6 +478,69 @@ final class AgentChatTests: XCTestCase {
         XCTAssertFalse(nav.isBrowsing)
     }
 
+    // MARK: - Block-Level Markdown Parser
+
+    func testMarkdownParserExtractsHeadingsCodeTablesListsQuotesAndDividers() {
+        let md = """
+        ## Today's Plan
+
+        Here is your proposed schedule:
+
+        | Time | Block |
+        | --- | --- |
+        | 14:30 | Deep Work |
+        | 16:30 | Inbox Zero |
+
+        1. First step
+          - Nested detail
+        2. Second step
+
+        > Remember to protect focus time.
+
+        ---
+
+        ```swift
+        let block = "2h"
+        ```
+        """
+
+        let blocks = AgentMarkdownParser.parse(md)
+        XCTAssertEqual(blocks.count, 7)
+
+        if case .heading(_, let level, let title) = blocks[0] {
+            XCTAssertEqual(level, 2)
+            XCTAssertEqual(title, "Today's Plan")
+        } else { XCTFail("Expected heading") }
+
+        if case .paragraph(_, let p) = blocks[1] {
+            XCTAssertEqual(p, "Here is your proposed schedule:")
+        } else { XCTFail("Expected paragraph") }
+
+        if case .table(_, let headers, let rows) = blocks[2] {
+            XCTAssertEqual(headers, ["Time", "Block"])
+            XCTAssertEqual(rows.count, 2)
+            XCTAssertEqual(rows[0], ["14:30", "Deep Work"])
+        } else { XCTFail("Expected table") }
+
+        if case .list(_, let items) = blocks[3] {
+            XCTAssertEqual(items.count, 3)
+            XCTAssertEqual(items[0].marker, "1.")
+            XCTAssertEqual(items[1].indentLevel, 1)
+            XCTAssertEqual(items[1].marker, "•")
+        } else { XCTFail("Expected list") }
+
+        if case .blockquote(_, let q) = blocks[4] {
+            XCTAssertEqual(q, "Remember to protect focus time.")
+        } else { XCTFail("Expected blockquote") }
+
+        if case .divider = blocks[5] {} else { XCTFail("Expected divider") }
+
+        if case .codeBlock(_, let lang, let code) = blocks[6] {
+            XCTAssertEqual(lang, "swift")
+            XCTAssertEqual(code, "let block = \"2h\"")
+        } else { XCTFail("Expected codeBlock") }
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

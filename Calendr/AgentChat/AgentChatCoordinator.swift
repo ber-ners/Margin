@@ -41,6 +41,8 @@ final class AgentChatCoordinator {
     private(set) var pendingSwitchBanner: String?
     private(set) var quotaByProvider: [AgentProviderKind: AgentProviderQuota] = [:]
     private(set) var isFetchingQuota = false
+    /// When set (e.g. "Edit & Resend"), the composer adopts this draft text and clears the request.
+    var composerDraftInjection: (id: UUID, text: String)?
 
     var availableModels: [AgentModelOption] {
         discoveredCLIs.first(where: { $0.kind == selectedProvider })?.models ?? selectedProvider.defaultModels
@@ -237,6 +239,19 @@ final class AgentChatCoordinator {
     func removeQueuedMessage(at index: Int) {
         guard queuedMessages.indices.contains(index) else { return }
         queuedMessages.remove(at: index)
+    }
+
+    func requestEditAndResend(_ text: String) {
+        composerDraftInjection = (UUID(), text)
+    }
+
+    func regenerateFrom(assistantItemID: String) {
+        guard !isBusy else { return }
+        guard let idx = items.firstIndex(where: { $0.id == assistantItemID }) else { return }
+        guard let userItem = items[..<idx].last(where: { $0.kind == .user }) else { return }
+        let prompt = userItem.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        sendMessage(prompt)
     }
 
     // MARK: - Conversations
