@@ -20,7 +20,7 @@
 | 阶段一｜底座修复 | T2. 三家驱动真流式、思考流与动态时间注入 | `[x]` | Claude 真逐字流式、ACP 思考/计划/工具态完整透出 |
 | 阶段一｜底座修复 | T3. 增量 JSONL 存储与草稿/历史持久化 | `[x]` | 移除 400 条硬截断、支持分页加载与草稿不丢 |
 | 阶段二｜视觉与驾驶舱 | T4. 对齐 Margin `MarginTheme` 与 Liquid Glass | `[x]` | 消除割裂边框与色带，响应深浅色与玻璃透明度 |
-| 阶段二｜视觉与驾驶舱 | T5. 一体化模型/强度/额度三栏 Popover | `[ ]` | 消灭「双箭头」原生菜单，中文强度 + 额度圆环 |
+| 阶段二｜视觉与驾驶舱 | T5. 一体化模型/强度/额度三栏 Popover | `[x]` | 消灭「双箭头」原生菜单，中文强度 + 额度圆环 |
 | 阶段二｜视觉与驾驶舱 | T6. 原生 Composer 重做与权限模式开关 | `[ ]` | 1～6 行平滑撑高、单槽位发送/停止、权限胶囊、快捷键 |
 | 阶段三｜Agent 基本功 | T7. 完整原生 Markdown 渲染与消息交互 | `[ ]` | 代码块/表格/列表/链接、复制/重试/编辑、防抢滚动 |
 | 阶段三｜Agent 基本功 | T8. 思考卡片、精细工具步骤与实时计时状态栏 | `[ ]` | 折叠思考流、步骤状态与耗时、快捷回复与自由输入 |
@@ -75,17 +75,17 @@
 - [x] 重新打磨顶部栏（克制的图标按钮 hover 态、标题排版与对齐）及空态引导视图（更通透精致的欢迎区与可点击提示卡片）。
 - [x] **验收标准**：分别在深色 Liquid Glass、浅色 Liquid Glass、实色深色三种模式下启动 `Margin Dev` 肉眼验收，侧边栏与主画布风格一致，无色带断层或低对比度文字。
 
-### - [ ] T5. 重做一体式模型 / 强度 / 额度三栏 Popover（替换底部原生 `Menu`）
+### - [x] T5. 重做一体式模型 / 强度 / 额度三栏 Popover（替换底部原生 `Menu`）
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、新增 `Calendr/AgentChat/AgentModelPickerPopover.swift`
 
-- [ ] 彻底移除导致「双箭头」与样式剥离的 SwiftUI `Menu` + `.menuStyle(.borderlessButton)`，改用自定义胶囊按钮（带悬停态、单一下拉微标、当前 Agent 标识、模型简称、中文强度微标与紧凑额度指示环）。
-- [ ] 点击底部胶囊弹出原生 macOS 风格 Popover 三栏选卡（参考 CatBox `model-picker` 布局）：
+- [x] 彻底移除导致「双箭头」与样式剥离的 SwiftUI `Menu` + `.menuStyle(.borderlessButton)`，改用自定义胶囊按钮（带悬停态、单一下拉微标、当前 Agent 标识、模型简称、中文强度微标与紧凑额度指示环）。
+- [x] 点击底部胶囊弹出原生 macOS 风格 Popover 三栏选卡（参考 CatBox `model-picker` 布局）：
   - 左栏：**Agent 列表**（状态指示 / 额度圆环 / 未登录角标）；
   - 中栏：**模型列表**（清晰版本名 + 对应模型额度环）；
   - 右栏：**思考强度**（全中文映射：`自动 / 最小 / 低 / 中 / 高 / 超高 / 最高 / 极致 / 持久`，英文界面自动走规范英文 `Auto / Minimal / Low / Medium / High / XHigh / Max / Ultra`，彻底杜绝中英混排和 `Xhigh`）；
   - 底部：**实时额度详情条**（5 小时 / 周剩余百分比 + 重置倒计时；未登录时直接提供「去登录」按钮）。
-- [ ] 切换 Agent 或模型后即时更新底部胶囊，且在当前对话正在生成时平滑排队等待本轮结束切换并清晰提示。
-- [ ] **验收标准**：截图核验底部栏无双箭头、无样式错位；Antigravity 与 Codex 均能在同一面板顺畅选择模型和中文思考强度。
+- [x] 切换 Agent 或模型后即时更新底部胶囊，且在当前对话正在生成时平滑排队等待本轮结束切换并清晰提示。
+- [x] **验收标准**：截图核验底部栏无双箭头、无样式错位；Antigravity 与 Codex 均能在同一面板顺畅选择模型和中文思考强度。
 
 ### - [ ] T6. 重做原生 Composer 输入区与权限模式开关
 > 涉及文件：`Calendr/AgentChat/AgentChatPanelViewController.swift`、`Calendr/AgentChat/AgentChatCoordinator.swift`

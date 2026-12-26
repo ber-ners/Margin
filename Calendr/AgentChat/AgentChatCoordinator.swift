@@ -39,6 +39,8 @@ final class AgentChatCoordinator {
     private(set) var authRequiredProvider: AgentProviderKind?
     private(set) var rateLimitFallbackProvider: AgentProviderKind?
     private(set) var pendingSwitchBanner: String?
+    private(set) var quotaByProvider: [AgentProviderKind: AgentProviderQuota] = [:]
+    private(set) var isFetchingQuota = false
 
     var availableModels: [AgentModelOption] {
         discoveredCLIs.first(where: { $0.kind == selectedProvider })?.models ?? selectedProvider.defaultModels
@@ -86,6 +88,8 @@ final class AgentChatCoordinator {
     private var bufferedDeltaProvider: AgentProviderKind?
     private var bufferedDeltaIsThinking = false
     private var deltaFlushTask: Task<Void, Never>?
+    private var quotaFetchTask: Task<Void, Never>?
+    private var lastQuotaRefreshAt: Date = .distantPast
 
     // Sleep-aware stuck watchdog.
     private var watchdogTask: Task<Void, Never>?
@@ -185,6 +189,7 @@ final class AgentChatCoordinator {
         watchdogTask?.cancel()
         deltaFlushTask?.cancel()
         driverEventTask?.cancel()
+        quotaFetchTask?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -384,8 +389,50 @@ final class AgentChatCoordinator {
         }
     }
 
+    func refreshQuotaIfNeeded(force: Bool = false) {
+        let now = Date()
+        if !force, now.timeIntervalSince(lastQuotaRefreshAt) < 180, !quotaByProvider.isEmpty {
+            return
+        }
+        guard quotaFetchTask == nil else { return }
+        let clis = discoveredCLIs
+        guard !clis.isEmpty else { return }
+        isFetchingQuota = true
+        lastQuotaRefreshAt = now
+        quotaFetchTask = Task { [weak self] in
+            var results: [AgentProviderKind: AgentProviderQuota] = [:]
+            await withTaskGroup(of: (AgentProviderKind, AgentProviderQuota?).self) { group in
+                for cli in clis {
+                    group.addTask {
+                        let quota = await AgentQuotaQuickProbe.fetch(
+                            for: cli.kind,
+                            executablePath: cli.executablePath
+                        )
+                        return (cli.kind, quota)
+                    }
+                }
+                for await (kind, quota) in group {
+                    if let quota {
+                        results[kind] = quota
+                    }
+                }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                for (kind, quota) in results {
+                    self.quotaByProvider[kind] = quota
+                }
+                self.isFetchingQuota = false
+                self.quotaFetchTask = nil
+            }
+        }
+    }
+
     func triggerLoginForAuthError() {
-        let provider = authRequiredProvider ?? selectedProvider
+        triggerLogin(for: authRequiredProvider ?? selectedProvider)
+    }
+
+    func triggerLogin(for provider: AgentProviderKind) {
         Task {
             let started = await AgentCLIDiscovery.launchLogin(for: provider)
             if started {

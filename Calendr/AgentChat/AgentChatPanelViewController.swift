@@ -100,6 +100,7 @@ final class AgentChatPanelViewController: NSViewController {
         super.viewDidAppear()
         syncTheme()
         coordinator.bootstrapIfNeeded()
+        coordinator.refreshQuotaIfNeeded(force: false)
     }
 
     private func syncTheme() {
@@ -472,96 +473,7 @@ private struct AgentChatPanelView: View {
             )
 
             HStack(spacing: 6) {
-                // Provider selector
-                Menu {
-                    ForEach(coordinator.discoveredCLIs) { cli in
-                        Button {
-                            coordinator.selectProvider(cli.kind)
-                        } label: {
-                            HStack {
-                                Text(cli.kind.displayName)
-                                if cli.kind == coordinator.selectedProvider {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(coordinator.hasInstalledCLIs ? Color.green : Color.secondary)
-                            .frame(width: 6, height: 6)
-                        Text(coordinator.selectedProvider.displayName)
-                            .font(.system(size: 11.5, weight: .medium))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-                .menuStyle(.borderlessButton)
-                .disabled(!coordinator.hasInstalledCLIs)
-
-                // Model selector
-                if coordinator.availableModels.count > 1 {
-                    Menu {
-                        ForEach(coordinator.availableModels) { model in
-                            Button {
-                                coordinator.selectTune(model: model.id, effort: coordinator.selectedEffort)
-                            } label: {
-                                HStack {
-                                    Text(model.name)
-                                    if model.id == coordinator.selectedModel {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(currentModelLabel)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.05), in: Capsule())
-                    }
-                    .menuStyle(.borderlessButton)
-                }
-
-                // Effort selector
-                if !coordinator.availableEfforts.isEmpty {
-                    Menu {
-                        Button {
-                            coordinator.selectTune(model: coordinator.selectedModel, effort: "")
-                        } label: {
-                            HStack {
-                                Text(Strings.AgentChat.effortAuto)
-                                if coordinator.selectedEffort.isEmpty { Image(systemName: "checkmark") }
-                            }
-                        }
-                        ForEach(coordinator.availableEfforts, id: \.self) { level in
-                            Button {
-                                coordinator.selectTune(model: coordinator.selectedModel, effort: level)
-                            } label: {
-                                HStack {
-                                    Text(level.capitalized)
-                                    if coordinator.selectedEffort == level { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(coordinator.selectedEffort.isEmpty ? Strings.AgentChat.effortAuto : coordinator.selectedEffort)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.05), in: Capsule())
-                    }
-                    .menuStyle(.borderlessButton)
-                }
+                AgentModelTriggerPill(coordinator: coordinator, theme: theme)
 
                 Spacer(minLength: 4)
 

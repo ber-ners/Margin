@@ -402,6 +402,59 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(store.loadInputHistory(), ["second prompt", "first prompt"])
     }
 
+    // MARK: - Quota Parsing & Effort Localization
+
+    func testQuotaParsersAndPaceRatioMath() {
+        let agyRaw = """
+        Gemini\t5-hour\t82%\t2026-12-26T18:00:00Z
+        Gemini\tWeekly\t64%\t2026-12-30T00:00:00Z
+        Claude\t5-hour\t100%\t2026-12-26T18:00:00Z
+        """
+        let agyGroups = AgentQuotaMath.parseAntigravityUsage(agyRaw)
+        XCTAssertEqual(agyGroups["Gemini"]?.count, 2)
+        XCTAssertEqual(agyGroups["Gemini"]?.first?.leftPercent, 82)
+        XCTAssertEqual(agyGroups["Claude"]?.first?.leftPercent, 100)
+
+        let claudeRaw = """
+        Current session: 25% used · resets 5:30pm
+        Current week (all models): 40% used · resets Mon 9am
+        Current week (Opus): 10% used · resets Mon 9am
+        """
+        let claudeWins = AgentQuotaMath.parseClaudeUsage(claudeRaw)
+        XCTAssertEqual(claudeWins.count, 3)
+        XCTAssertEqual(claudeWins[0].key, "five")
+        XCTAssertEqual(claudeWins[0].leftPercent, 75)
+        XCTAssertEqual(claudeWins[1].key, "week")
+        XCTAssertEqual(claudeWins[1].leftPercent, 60)
+        XCTAssertEqual(claudeWins[2].key, "model")
+        XCTAssertEqual(claudeWins[2].leftPercent, 90)
+
+        let codexLimits: [String: JSONValue] = [
+            "primary": .object(["usedPercent": .double(30), "windowDurationMins": .double(300), "resetsAt": .double(1_800_000_000)]),
+            "secondary": .object(["usedPercent": .double(15), "windowDurationMins": .double(10_080), "resetsAt": .double(1_800_500_000)])
+        ]
+        let codexWins = AgentQuotaMath.parseCodexRateLimits(codexLimits)
+        XCTAssertEqual(codexWins.count, 2)
+        XCTAssertEqual(codexWins[0].leftPercent, 70)
+        XCTAssertEqual(codexWins[1].leftPercent, 85)
+
+        // Pace ratio: 80% left with 50% of 5h window remaining => ratio 1.6.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let win = AgentQuotaWindow(
+            key: "five",
+            label: "5h",
+            leftPercent: 80,
+            resetAt: now.addingTimeInterval(2.5 * 3600)
+        )
+        let ratio = AgentQuotaMath.paceRatio(window: win, now: now)
+        XCTAssertNotNil(ratio)
+        XCTAssertEqual(ratio ?? 0, 1.6, accuracy: 0.01)
+
+        // Effort display never falls back to raw "Xhigh".
+        XCTAssertFalse(AgentEffortDisplay.label(for: "xhigh").contains("Xhigh") && Locale.current.identifier.hasPrefix("zh"))
+        XCTAssertNotEqual(AgentEffortDisplay.label(for: "low"), "low")
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {
