@@ -125,15 +125,112 @@ final class AgentChatTests: XCTestCase {
         gemini-4-neon-high\tGemini Neon (High)
         gemini-4-neon-low\tGemini Neon (Low)
         gemini-4-neon-xhigh\tGemini Neon (XHigh)
+        gemini-4-carbon-high\tGemini Carbon (High)
         orchestrator\tOrchestrator
         """
         let parsed = AgentCLIDiscovery.parseAntigravityModels(raw)
-        XCTAssertEqual(parsed.count, 2)
-        XCTAssertEqual(parsed[0].id, "gemini-4-neon")
-        XCTAssertEqual(parsed[0].name, "Gemini Neon")
-        XCTAssertEqual(parsed[0].efforts, ["low", "high", "xhigh"])
-        XCTAssertEqual(parsed[1].id, "orchestrator")
-        XCTAssertEqual(parsed[1].efforts, [])
+        XCTAssertEqual(parsed.count, 3)
+        // Carbon ranks above Neon within the Gemini family.
+        XCTAssertEqual(parsed[0].id, "gemini-4-carbon")
+        XCTAssertEqual(parsed[0].name, "Gemini Carbon")
+        XCTAssertEqual(parsed[1].id, "gemini-4-neon")
+        XCTAssertEqual(parsed[1].name, "Gemini Neon")
+        XCTAssertEqual(parsed[1].efforts, ["low", "high", "xhigh"])
+        XCTAssertEqual(parsed[2].id, "orchestrator")
+        XCTAssertEqual(parsed[2].efforts, [])
+    }
+
+    func testCodexCachedModelsPreservesExtendedEfforts() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-codex-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        let cacheFile = tempRoot.appendingPathComponent("models_cache.json")
+        let json = """
+        {
+          "models": [
+            {
+              "slug": "gpt-6.3-astra",
+              "display_name": "GPT-6.3-Astra",
+              "visibility": "list",
+              "supported_reasoning_levels": [
+                {"effort": "persistent"},
+                {"effort": "ultra"},
+                {"effort": "low"},
+                {"effort": "xhigh"},
+                {"effort": "max"}
+              ]
+            },
+            {
+              "slug": "hidden-model",
+              "display_name": "Hidden",
+              "visibility": "hide",
+              "supported_reasoning_levels": []
+            }
+          ]
+        }
+        """
+        try Data(json.utf8).write(to: cacheFile)
+
+        let models = AgentCLIDiscovery.loadCodexCachedModels(fileURL: cacheFile)
+        XCTAssertEqual(models.count, 1)
+        XCTAssertEqual(models[0].id, "gpt-6.3-astra")
+        XCTAssertEqual(models[0].efforts, ["low", "xhigh", "max", "ultra", "persistent"])
+    }
+
+    func testAntigravityLoginDetectionUsesTimestampOrderAndOAuthToken() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-agy-login-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+        let logDir = tempRoot.appendingPathComponent("log", isDirectory: true)
+        try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+
+        // Create 14 older cli-* logs (alphabetically > acp-*) without auth success,
+        // and 1 newer acp-login-* log with auth success.
+        for i in 1...14 {
+            let name = String(format: "cli-20261201_%06d.log", i)
+            try Data("startup noise".utf8).write(to: logDir.appendingPathComponent(name))
+        }
+        XCTAssertFalse(AgentCLIDiscovery.isAntigravityLoggedIn(homeURL: tempRoot, fileManager: fm))
+
+        let newerAuthLog = logDir.appendingPathComponent("acp-login-20261226_140000-123.log")
+        try Data("OAuth: authenticated successfully as user@example.com".utf8).write(to: newerAuthLog)
+        XCTAssertTrue(AgentCLIDiscovery.isAntigravityLoggedIn(homeURL: tempRoot, fileManager: fm))
+
+        // OAuth token file alone also qualifies as logged in.
+        let tokenOnlyRoot = tempRoot.appendingPathComponent("token-only", isDirectory: true)
+        try fm.createDirectory(at: tokenOnlyRoot, withIntermediateDirectories: true)
+        XCTAssertFalse(AgentCLIDiscovery.isAntigravityLoggedIn(homeURL: tokenOnlyRoot, fileManager: fm))
+        try Data("opaque-token".utf8).write(to: tokenOnlyRoot.appendingPathComponent("antigravity-oauth-token"))
+        XCTAssertTrue(AgentCLIDiscovery.isAntigravityLoggedIn(homeURL: tokenOnlyRoot, fileManager: fm))
+    }
+
+    func testModelCacheAndPreferencesStoreRoundTrip() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("margin-agent-stores-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let cache = AgentModelCacheStore(fileURL: tempRoot.appendingPathComponent("models-cache.json"), fileManager: fm)
+        XCTAssertTrue(cache.loadModels(for: .antigravity).isEmpty)
+        let sample = [
+            AgentModelOption(id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "medium", "high", "xhigh"])
+        ]
+        let stamp = Date(timeIntervalSince1970: 1_798_000_000)
+        cache.saveModels(sample, for: .antigravity, now: stamp)
+        XCTAssertEqual(cache.loadModels(for: .antigravity), sample)
+        XCTAssertEqual(cache.updatedAt(for: .antigravity), stamp)
+
+        let prefsStore = AgentPreferencesStore(fileURL: tempRoot.appendingPathComponent("preferences.json"), fileManager: fm)
+        prefsStore.update { prefs in
+            prefs.defaultProvider = .antigravity
+            prefs.askBeforeAct = true
+            prefs.lastTuneByProvider[AgentProviderKind.antigravity.rawValue] = AgentSavedTune(model: "gemini-4-neon", effort: "high")
+        }
+        let reloaded = prefsStore.load()
+        XCTAssertEqual(reloaded.defaultProvider, .antigravity)
+        XCTAssertTrue(reloaded.askBeforeAct)
+        XCTAssertEqual(reloaded.savedTune(for: .antigravity), AgentSavedTune(model: "gemini-4-neon", effort: "high"))
     }
 
     func testErrorClassificationAndAcpHelpers() {

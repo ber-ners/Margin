@@ -28,7 +28,7 @@ final class AgentChatCoordinator {
     private(set) var selectedProvider: AgentProviderKind = .claude
     private(set) var selectedModel: String = ""
     private(set) var selectedEffort: String = ""
-    var askBeforeAct: Bool = false
+    private(set) var askBeforeAct: Bool = false
 
     private(set) var phase: AgentTurnPhase = .idle
     private(set) var statusBanner: String?
@@ -58,6 +58,9 @@ final class AgentChatCoordinator {
     private let store: AgentTranscriptStore
     private let toolBridge: MarginToolBridge
     private let pidRegistry: AgentPidRegistry
+    private let preferencesStore: AgentPreferencesStore
+    private let modelCacheStore: AgentModelCacheStore
+    private var preferences: AgentChatPreferences
 
     private var activeDriver: (any AgentDriver)?
     private var driverEventTask: Task<Void, Never>?
@@ -90,50 +93,86 @@ final class AgentChatCoordinator {
     init(
         toolBridge: MarginToolBridge,
         store: AgentTranscriptStore = AgentTranscriptStore(),
-        pidRegistry: AgentPidRegistry = .shared
+        pidRegistry: AgentPidRegistry = .shared,
+        preferencesStore: AgentPreferencesStore = .shared,
+        modelCacheStore: AgentModelCacheStore = .shared
     ) {
         self.toolBridge = toolBridge
         self.store = store
         self.pidRegistry = pidRegistry
+        self.preferencesStore = preferencesStore
+        self.modelCacheStore = modelCacheStore
+        self.preferences = preferencesStore.load()
+        self.askBeforeAct = preferences.askBeforeAct
 
-        self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync()
+        self.discoveredCLIs = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
         loadInitialState()
-        if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }),
-           let first = discoveredCLIs.first {
-            selectedProvider = first.kind
-            selectedModel = ""
-            selectedEffort = ""
-            updateActiveConversationMeta()
+        if !discoveredCLIs.contains(where: { $0.kind == selectedProvider }) {
+            let fallbackProvider = preferences.defaultProvider.flatMap { pref in
+                discoveredCLIs.first(where: { $0.kind == pref })?.kind
+            } ?? discoveredCLIs.first?.kind
+            if let fallbackProvider {
+                selectedProvider = fallbackProvider
+                let saved = preferences.savedTune(for: fallbackProvider)
+                selectedModel = saved.model
+                selectedEffort = saved.effort
+                normalizeSelectionForCurrentModels()
+                updateActiveConversationMeta()
+            }
+        } else {
+            normalizeSelectionForCurrentModels()
         }
         installWakeObserver()
         startWatchdog()
-        refreshInstalledCLIs()
+        refreshInstalledCLIs(forceRefresh: false)
     }
 
     // MARK: - Lifecycle
 
     func bootstrapIfNeeded() {
         guard !isDiscovering, discoveredCLIs.isEmpty else { return }
-        refreshInstalledCLIs()
+        refreshInstalledCLIs(forceRefresh: false)
     }
 
-    func refreshInstalledCLIs() {
+    func refreshInstalledCLIs(forceRefresh: Bool = true) {
         isDiscovering = true
+        let cache = modelCacheStore
         Task { [weak self] in
-            let found = await AgentCLIDiscovery.discoverInstalled()
+            let found = await AgentCLIDiscovery.discoverInstalled(
+                cacheStore: cache,
+                forceRefresh: forceRefresh
+            )
             await MainActor.run {
                 guard let self else { return }
                 self.discoveredCLIs = found
                 self.isDiscovering = false
                 if !found.contains(where: { $0.kind == self.selectedProvider }),
-                   let first = found.first {
+                   let first = self.preferences.defaultProvider.flatMap({ pref in
+                       found.first(where: { $0.kind == pref })
+                   }) ?? found.first {
                     self.selectedProvider = first.kind
-                    self.selectedModel = ""
-                    self.selectedEffort = ""
-                    self.updateActiveConversationMeta()
+                    let saved = self.preferences.savedTune(for: first.kind)
+                    self.selectedModel = saved.model
+                    self.selectedEffort = saved.effort
                 }
+                self.normalizeSelectionForCurrentModels()
+                self.updateActiveConversationMeta()
             }
         }
+    }
+
+    func setAskBeforeAct(_ enabled: Bool) {
+        guard askBeforeAct != enabled else { return }
+        askBeforeAct = enabled
+        preferences.askBeforeAct = enabled
+        preferencesStore.save(preferences)
+        if activeDriver != nil, !isBusy {
+            Task { await teardownDriver() }
+        }
+    }
+
+    func savedTune(for provider: AgentProviderKind) -> AgentSavedTune {
+        preferences.savedTune(for: provider)
     }
 
     func shutdownSync() {
@@ -303,21 +342,25 @@ final class AgentChatCoordinator {
 
     // MARK: - Switching Provider / Model / Effort
 
-    func selectProvider(_ target: AgentProviderKind, model: String = "", effort: String = "", autoContinue: Bool = false) {
+    func selectProvider(_ target: AgentProviderKind, model: String? = nil, effort: String? = nil, autoContinue: Bool = false) {
+        let saved = preferences.savedTune(for: target)
+        let targetModel = model ?? saved.model
+        let targetEffort = effort ?? saved.effort
+
         if target == selectedProvider {
-            selectTune(model: model, effort: effort)
+            selectTune(model: targetModel, effort: targetEffort)
             return
         }
 
         if isBusy {
-            pendingSwitchAfterTurn = (target, model, effort, autoContinue)
+            pendingSwitchAfterTurn = (target, targetModel, targetEffort, autoContinue)
             pendingSwitchBanner = Strings.AgentChat.pendingSwitchNote(target.displayName)
             appendNote(Strings.AgentChat.pendingSwitchNote(target.displayName))
             return
         }
 
         Task {
-            await performProviderSwitch(to: target, model: model, effort: effort, autoContinue: autoContinue)
+            await performProviderSwitch(to: target, model: targetModel, effort: targetEffort, autoContinue: autoContinue)
         }
     }
 
@@ -333,6 +376,7 @@ final class AgentChatCoordinator {
 
         selectedModel = model
         selectedEffort = resolvedEffort
+        persistSelectedPreferences()
         updateActiveConversationMeta()
 
         guard let driver = activeDriver else { return }
@@ -347,7 +391,8 @@ final class AgentChatCoordinator {
             } else {
                 await teardownDriver()
                 if hasConversationTurns {
-                    appendNote(Strings.AgentChat.switchedModelNote(model.isEmpty ? Strings.AgentChat.modelDefault : model))
+                    let display = modelOption?.name ?? (model.isEmpty ? Strings.AgentChat.modelDefault : model)
+                    appendNote(Strings.AgentChat.switchedModelNote(display))
                 }
             }
         }
@@ -388,8 +433,10 @@ final class AgentChatCoordinator {
         selectedProvider = target
         selectedModel = model
         selectedEffort = effort
+        normalizeSelectionForCurrentModels()
         activeNativeSessionID = nil
         pendingLead = handoff
+        persistSelectedPreferences()
         updateActiveConversationMeta()
 
         if hadTurns {
@@ -790,18 +837,49 @@ final class AgentChatCoordinator {
             activeNativeSessionID = first.nativeSessionID
             items = store.loadItems(conversationID: first.id)
         } else {
+            let defaultProvider = preferences.defaultProvider ?? discoveredCLIs.first?.kind ?? .claude
+            let saved = preferences.savedTune(for: defaultProvider)
             let initial = AgentConversationMeta(
                 id: UUID().uuidString,
                 title: Strings.AgentChat.newConversation,
-                provider: .claude,
-                model: "",
-                effort: "",
+                provider: defaultProvider,
+                model: saved.model,
+                effort: saved.effort,
                 nativeSessionID: nil,
                 updatedAt: Date()
             )
             conversations = [initial]
             activeConversationID = initial.id
+            selectedProvider = initial.provider
+            selectedModel = initial.model
+            selectedEffort = initial.effort
             store.saveConversations(conversations)
+        }
+    }
+
+    private func persistSelectedPreferences() {
+        preferences.defaultProvider = selectedProvider
+        preferences.lastTuneByProvider[selectedProvider.rawValue] = AgentSavedTune(
+            model: selectedModel,
+            effort: selectedEffort
+        )
+        preferencesStore.save(preferences)
+    }
+
+    private func normalizeSelectionForCurrentModels() {
+        let models = availableModels
+        if !selectedModel.isEmpty, !models.contains(where: { $0.id == selectedModel }) {
+            // Keep saved model only if the catalog is still empty/default-only (still discovering).
+            if models.count > 1 {
+                selectedModel = ""
+            }
+        }
+        let supported = models.first(where: { $0.id == selectedModel })?.efforts ?? []
+        if !selectedEffort.isEmpty, !supported.contains(selectedEffort) {
+            selectedEffort = ""
+        }
+        if selectedProvider == .antigravity, !selectedModel.isEmpty, !supported.isEmpty, selectedEffort.isEmpty {
+            selectedEffort = supported.contains("high") ? "high" : (supported.first ?? "")
         }
     }
 

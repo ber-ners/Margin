@@ -45,19 +45,50 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .claude:
             return [
-                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "max"]),
-                AgentModelOption(id: "sonnet", name: "Sonnet", efforts: ["low", "medium", "high", "max"]),
-                AgentModelOption(id: "opus", name: "Opus", efforts: ["low", "medium", "high", "max"]),
+                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh", "max"]),
+                AgentModelOption(id: "opus", name: "Opus", efforts: ["low", "medium", "high", "xhigh", "max"]),
+                AgentModelOption(id: "sonnet", name: "Sonnet", efforts: ["low", "medium", "high", "xhigh", "max"]),
                 AgentModelOption(id: "haiku", name: "Haiku", efforts: ["low", "medium", "high"])
             ]
         case .codex:
             return [
-                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])
+                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"])
             ]
         case .antigravity:
             return [
-                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])
+                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: [])
             ]
+        }
+    }
+}
+
+enum AgentEffortDisplay {
+    static let canonicalOrder: [String] = [
+        "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"
+    ]
+
+    static let validSet: Set<String> = Set(canonicalOrder)
+
+    static func sort(_ efforts: [String]) -> [String] {
+        var seen = Set<String>()
+        let unique = efforts.filter { seen.insert($0).inserted }
+        return unique.sorted {
+            (canonicalOrder.firstIndex(of: $0) ?? 99) < (canonicalOrder.firstIndex(of: $1) ?? 99)
+        }
+    }
+
+    static func label(for rawEffort: String) -> String {
+        switch rawEffort.lowercased() {
+        case "": return Strings.AgentChat.effortAuto
+        case "minimal": return Strings.AgentChat.effortMinimal
+        case "low": return Strings.AgentChat.effortLow
+        case "medium": return Strings.AgentChat.effortMedium
+        case "high": return Strings.AgentChat.effortHigh
+        case "xhigh": return Strings.AgentChat.effortXHigh
+        case "max": return Strings.AgentChat.effortMax
+        case "ultra": return Strings.AgentChat.effortUltra
+        case "persistent": return Strings.AgentChat.effortPersistent
+        default: return rawEffort
         }
     }
 }
@@ -66,6 +97,152 @@ struct AgentModelOption: Equatable, Hashable, Codable, Identifiable, Sendable {
     let id: String
     let name: String
     let efforts: [String]
+}
+
+struct AgentSavedTune: Codable, Equatable, Sendable {
+    var model: String
+    var effort: String
+
+    init(model: String = "", effort: String = "") {
+        self.model = model
+        self.effort = effort
+    }
+}
+
+struct AgentChatPreferences: Codable, Equatable, Sendable {
+    var defaultProvider: AgentProviderKind?
+    var lastTuneByProvider: [String: AgentSavedTune]
+    var askBeforeAct: Bool
+
+    init(
+        defaultProvider: AgentProviderKind? = nil,
+        lastTuneByProvider: [String: AgentSavedTune] = [:],
+        askBeforeAct: Bool = false
+    ) {
+        self.defaultProvider = defaultProvider
+        self.lastTuneByProvider = lastTuneByProvider
+        self.askBeforeAct = askBeforeAct
+    }
+
+    func savedTune(for provider: AgentProviderKind) -> AgentSavedTune {
+        lastTuneByProvider[provider.rawValue] ?? AgentSavedTune()
+    }
+}
+
+final class AgentPreferencesStore: @unchecked Sendable {
+    static let shared = AgentPreferencesStore(
+        fileURL: BuildConfig.dataRootURL
+            .appendingPathComponent("agent-chat", isDirectory: true)
+            .appendingPathComponent("preferences.json")
+    )
+
+    private let fileURL: URL
+    private let fileManager: FileManager
+    private let lock = NSLock()
+
+    init(fileURL: URL, fileManager: FileManager = .default) {
+        self.fileURL = fileURL
+        self.fileManager = fileManager
+    }
+
+    func load() -> AgentChatPreferences {
+        lock.withLock {
+            guard let data = try? Data(contentsOf: fileURL),
+                  let prefs = try? JSONDecoder().decode(AgentChatPreferences.self, from: data) else {
+                return AgentChatPreferences()
+            }
+            return prefs
+        }
+    }
+
+    func save(_ preferences: AgentChatPreferences) {
+        lock.withLock {
+            let dir = fileURL.deletingLastPathComponent()
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(preferences) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+
+    func update(_ mutate: (inout AgentChatPreferences) -> Void) {
+        lock.withLock {
+            var current: AgentChatPreferences
+            if let data = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode(AgentChatPreferences.self, from: data) {
+                current = decoded
+            } else {
+                current = AgentChatPreferences()
+            }
+            mutate(&current)
+            let dir = fileURL.deletingLastPathComponent()
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(current) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+}
+
+final class AgentModelCacheStore: @unchecked Sendable {
+    static let shared = AgentModelCacheStore(
+        fileURL: BuildConfig.dataRootURL
+            .appendingPathComponent("agent-chat", isDirectory: true)
+            .appendingPathComponent("models-cache.json")
+    )
+
+    private struct CachePayload: Codable {
+        var modelsByProvider: [String: [AgentModelOption]]
+        var updatedAtByProvider: [String: TimeInterval]
+    }
+
+    private let fileURL: URL
+    private let fileManager: FileManager
+    private let lock = NSLock()
+
+    init(fileURL: URL, fileManager: FileManager = .default) {
+        self.fileURL = fileURL
+        self.fileManager = fileManager
+    }
+
+    func loadModels(for provider: AgentProviderKind) -> [AgentModelOption] {
+        lock.withLock {
+            guard let payload = readLocked() else { return [] }
+            return payload.modelsByProvider[provider.rawValue] ?? []
+        }
+    }
+
+    func updatedAt(for provider: AgentProviderKind) -> Date? {
+        lock.withLock {
+            guard let ts = readLocked()?.updatedAtByProvider[provider.rawValue], ts > 0 else { return nil }
+            return Date(timeIntervalSince1970: ts)
+        }
+    }
+
+    func saveModels(_ models: [AgentModelOption], for provider: AgentProviderKind, now: Date = Date()) {
+        guard !models.isEmpty else { return }
+        lock.withLock {
+            var payload = readLocked() ?? CachePayload(modelsByProvider: [:], updatedAtByProvider: [:])
+            payload.modelsByProvider[provider.rawValue] = models
+            payload.updatedAtByProvider[provider.rawValue] = now.timeIntervalSince1970
+            let dir = fileURL.deletingLastPathComponent()
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let data = try? encoder.encode(payload) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+
+    private func readLocked() -> CachePayload? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return try? JSONDecoder().decode(CachePayload.self, from: data)
+    }
 }
 
 struct DiscoveredAgentCLI: Equatable, Identifiable, Sendable {
@@ -213,54 +390,115 @@ enum AgentEnvironmentBuilder {
 
 enum AgentCLIDiscovery {
 
+    private final class AgyBackoffState: @unchecked Sendable {
+        static let shared = AgyBackoffState()
+        private let lock = NSLock()
+        private var holdUntil: Date = .distantPast
+        private var consecutiveFailures: Int = 0
+
+        func isHolding(now: Date = Date()) -> Bool {
+            lock.withLock { now < holdUntil }
+        }
+
+        func recordSuccess() {
+            lock.withLock {
+                consecutiveFailures = 0
+                holdUntil = .distantPast
+            }
+        }
+
+        func recordFailure(now: Date = Date()) {
+            lock.withLock {
+                consecutiveFailures += 1
+                // Exponential backoff: 60s -> 180s -> 600s -> 1800s max.
+                let seconds = min(1800.0, 60.0 * pow(3.0, Double(consecutiveFailures - 1)))
+                holdUntil = now.addingTimeInterval(seconds)
+            }
+        }
+
+        func reset() {
+            lock.withLock {
+                consecutiveFailures = 0
+                holdUntil = .distantPast
+            }
+        }
+    }
+
     /// Instant (<5ms) synchronous discovery using standard fallback PATH + local cache files.
-    /// Guarantees `discoveredCLIs` is populated immediately before async model enrichment completes.
-    static func discoverFastSync() -> [DiscoveredAgentCLI] {
+    /// Guarantees `discoveredCLIs` (and previously cached Antigravity models) are populated
+    /// immediately before async model enrichment completes.
+    static func discoverFastSync(
+        cacheStore: AgentModelCacheStore = .shared
+    ) -> [DiscoveredAgentCLI] {
         let path = ShellPathResolver.fallbackPATH()
         let codexModels = loadCodexCachedModels()
+        let cachedAgy = cacheStore.loadModels(for: .antigravity)
         var found: [DiscoveredAgentCLI] = []
         for kind in AgentProviderKind.allCases {
             guard let executable = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path) else {
                 continue
             }
-            let models: [AgentModelOption]
-            switch kind {
-            case .claude:
-                models = kind.defaultModels
-            case .codex:
-                models = codexModels.isEmpty
-                    ? kind.defaultModels
-                    : [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])] + codexModels
-            case .antigravity:
-                models = kind.defaultModels
-            }
+            let models = buildModelList(
+                for: kind,
+                codexModels: codexModels,
+                agyModels: cachedAgy
+            )
             found.append(DiscoveredAgentCLI(kind: kind, executablePath: executable, models: models))
         }
         return found
     }
 
-    static func discoverInstalled() async -> [DiscoveredAgentCLI] {
+    static func discoverInstalled(
+        cacheStore: AgentModelCacheStore = .shared,
+        forceRefresh: Bool = false
+    ) async -> [DiscoveredAgentCLI] {
+        if forceRefresh {
+            AgyBackoffState.shared.reset()
+        }
         let path = await ShellPathResolver.shared.resolvedPATH()
         let codexModels = loadCodexCachedModels()
-        let agyModels = await loadAntigravityModelsIfLoggedIn(path: path)
+        if !codexModels.isEmpty {
+            cacheStore.saveModels(codexModels, for: .codex)
+        }
+        let agyModels = await loadAntigravityModelsIfLoggedIn(
+            path: path,
+            cacheStore: cacheStore,
+            forceRefresh: forceRefresh
+        )
 
         var found: [DiscoveredAgentCLI] = []
         for kind in AgentProviderKind.allCases {
             guard let executable = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path) else {
                 continue
             }
-            let models: [AgentModelOption]
-            switch kind {
-            case .claude:
-                models = kind.defaultModels
-            case .codex:
-                models = codexModels.isEmpty ? kind.defaultModels : [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])] + codexModels
-            case .antigravity:
-                models = agyModels.isEmpty ? kind.defaultModels : [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["low", "medium", "high", "xhigh"])] + agyModels
-            }
+            let resolvedCodex = codexModels.isEmpty ? cacheStore.loadModels(for: .codex) : codexModels
+            let models = buildModelList(
+                for: kind,
+                codexModels: resolvedCodex,
+                agyModels: agyModels
+            )
             found.append(DiscoveredAgentCLI(kind: kind, executablePath: executable, models: models))
         }
         return found
+    }
+
+    private static func buildModelList(
+        for kind: AgentProviderKind,
+        codexModels: [AgentModelOption],
+        agyModels: [AgentModelOption]
+    ) -> [AgentModelOption] {
+        switch kind {
+        case .claude:
+            return kind.defaultModels
+        case .codex:
+            guard !codexModels.isEmpty else { return kind.defaultModels }
+            let defaultEfforts = codexModels.first?.efforts ?? ["low", "medium", "high", "xhigh", "max", "ultra"]
+            return [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: defaultEfforts)] + codexModels
+        case .antigravity:
+            guard !agyModels.isEmpty else { return kind.defaultModels }
+            // Default ("") lets agy pick its configured model without attaching an invalid effort suffix.
+            return [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: [])] + agyModels
+        }
     }
 
     /// Reads Codex's locally cached model catalog (~/.codex/models_cache.json) without spawning a process.
@@ -273,33 +511,70 @@ enum AgentCLIDiscovery {
               let rawModels = root["models"]?.arrayValue else {
             return []
         }
-        let validEfforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
         var out: [AgentModelOption] = []
         for item in rawModels {
             guard item["visibility"]?.stringValue == "list",
                   let slug = item["slug"]?.stringValue, !slug.isEmpty else { continue }
-            let name = item["display_name"]?.stringValue ?? slug
-            let efforts = (item["supported_reasoning_levels"]?.arrayValue ?? [])
-                .compactMap { $0["effort"]?.stringValue }
-                .filter { validEfforts.contains($0) }
+            let rawName = item["display_name"]?.stringValue ?? slug
+            let name = normalizeModelName(id: slug, name: rawName)
+            let efforts = AgentEffortDisplay.sort(
+                (item["supported_reasoning_levels"]?.arrayValue ?? [])
+                    .compactMap { $0["effort"]?.stringValue?.lowercased() }
+                    .filter { AgentEffortDisplay.validSet.contains($0) }
+            )
             out.append(AgentModelOption(id: slug, name: name, efforts: efforts))
         }
-        return out
+        return sortModelsByFamilyAndCapability(out)
     }
 
-    /// Only probes `agy models` if Antigravity logs show a prior successful login,
-    /// avoiding triggering an unexpected browser OAuth popup for logged-out users.
+    /// Detects whether Antigravity has an active local sign-in without triggering an OAuth browser popup.
+    /// Checks oauth token file, auth state cache, and the most recent logs sorted by embedded timestamp.
     static func isAntigravityLoggedIn(
         homeURL: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity-cli")
+            .appendingPathComponent(".gemini/antigravity-cli"),
+        fileManager: FileManager = .default
     ) -> Bool {
+        let tokenURL = homeURL.appendingPathComponent("antigravity-oauth-token")
+        if let attrs = try? fileManager.attributesOfItem(atPath: tokenURL.path),
+           let size = attrs[.size] as? NSNumber,
+           size.intValue > 0 {
+            return true
+        }
+
+        let authStateURL = homeURL.appendingPathComponent("cache/acp-auth-state.json")
+        if let stateText = try? String(contentsOf: authStateURL, encoding: .utf8) {
+            let lowered = stateText.lowercased()
+            if lowered.contains("\"authenticated\":true")
+                || lowered.contains("\"authenticated\": true")
+                || lowered.contains("\"loggedin\":true")
+                || lowered.contains("\"logged_in\":true") {
+                return true
+            }
+        }
+
         let logDir = homeURL.appendingPathComponent("log")
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: logDir.path) else {
+        guard let files = try? fileManager.contentsOfDirectory(atPath: logDir.path) else {
             return false
         }
-        let sorted = files.filter { $0.hasSuffix(".log") }.sorted(by: >).prefix(8)
-        for name in sorted {
-            let fileURL = logDir.appendingPathComponent(name)
+        let timestampRegex = try? NSRegularExpression(pattern: #"\d{8}_\d{6}"#)
+        let timestamped: [(name: String, stamp: String)] = files.compactMap { name in
+            guard name.hasSuffix(".log") else { return nil }
+            let range = NSRange(name.startIndex..<name.endIndex, in: name)
+            if let match = timestampRegex?.firstMatch(in: name, range: range),
+               let r = Range(match.range, in: name) {
+                return (name, String(name[r]))
+            }
+            return (name, "")
+        }
+        let sorted = timestamped
+            .sorted { lhs, rhs in
+                if lhs.stamp != rhs.stamp { return lhs.stamp > rhs.stamp }
+                return lhs.name > rhs.name
+            }
+            .prefix(12)
+
+        for entry in sorted {
+            let fileURL = logDir.appendingPathComponent(entry.name)
             if let text = try? String(contentsOf: fileURL, encoding: .utf8),
                text.contains("authenticated successfully") {
                 return true
@@ -308,12 +583,28 @@ enum AgentCLIDiscovery {
         return false
     }
 
-    private static func loadAntigravityModelsIfLoggedIn(path: String) async -> [AgentModelOption] {
+    static func loadAntigravityModelsIfLoggedIn(
+        path: String,
+        cacheStore: AgentModelCacheStore = .shared,
+        forceRefresh: Bool = false,
+        timeoutSeconds: TimeInterval = 20.0
+    ) async -> [AgentModelOption] {
+        let cached = cacheStore.loadModels(for: .antigravity)
         guard isAntigravityLoggedIn(),
               let agyPath = AgentEnvironmentBuilder.findExecutable(named: "agy", in: path) else {
-            return []
+            return cached
         }
-        return await Task.detached(priority: .utility) {
+        if !forceRefresh, AgyBackoffState.shared.isHolding() {
+            return cached
+        }
+        if !forceRefresh,
+           !cached.isEmpty,
+           let updatedAt = cacheStore.updatedAt(for: .antigravity),
+           Date().timeIntervalSince(updatedAt) < 600 {
+            return cached
+        }
+
+        let probed: [AgentModelOption]? = await Task.detached(priority: .utility) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: agyPath)
             process.arguments = ["models"]
@@ -323,21 +614,54 @@ enum AgentCLIDiscovery {
             process.standardError = FileHandle.nullDevice
             process.standardInput = FileHandle.nullDevice
 
-            let sem = DispatchSemaphore(value: 0)
-            process.terminationHandler = { _ in sem.signal() }
-            do { try process.run() } catch { return [] }
-            if sem.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                process.terminate()
-                return []
+            // Continuously drain stdout in the background so large output never deadlocks.
+            let bufferLock = NSLock()
+            var stdoutData = Data()
+            let readDone = DispatchGroup()
+            readDone.enter()
+            DispatchQueue.global(qos: .utility).async {
+                let handle = pipe.fileHandleForReading
+                while true {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { break }
+                    bufferLock.withLock { stdoutData.append(chunk) }
+                }
+                readDone.leave()
             }
-            guard process.terminationStatus == 0 else { return [] }
-            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            return Self.parseAntigravityModels(output)
+
+            let exitSem = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in exitSem.signal() }
+            do {
+                try process.run()
+            } catch {
+                try? pipe.fileHandleForWriting.close()
+                return nil
+            }
+
+            let waitResult = exitSem.wait(timeout: .now() + timeoutSeconds)
+            if waitResult == .timedOut {
+                process.terminate()
+                _ = exitSem.wait(timeout: .now() + .seconds(1))
+                return nil
+            }
+            _ = readDone.wait(timeout: .now() + .seconds(2))
+            guard process.terminationStatus == 0 else { return nil }
+            let raw = bufferLock.withLock { String(decoding: stdoutData, as: UTF8.self) }
+            let parsed = Self.parseAntigravityModels(raw)
+            return parsed.isEmpty ? nil : parsed
         }.value
+
+        if let probed, !probed.isEmpty {
+            AgyBackoffState.shared.recordSuccess()
+            cacheStore.saveModels(probed, for: .antigravity)
+            return probed
+        }
+        AgyBackoffState.shared.recordFailure()
+        return cached
     }
 
     static func parseAntigravityModels(_ output: String) -> [AgentModelOption] {
-        let effortOrder = ["low", "medium", "high", "xhigh", "max"]
+        let effortSuffixes = AgentEffortDisplay.canonicalOrder
         var orderedIDs: [String] = []
         var byBase: [String: (name: String, efforts: [String])] = [:]
 
@@ -348,7 +672,7 @@ enum AgentCLIDiscovery {
             let label = cols[1]
             var base = id
             var effort: String?
-            for level in effortOrder {
+            for level in effortSuffixes {
                 if id.hasSuffix("-\(level)") {
                     base = String(id.dropLast(level.count + 1))
                     effort = level
@@ -365,17 +689,90 @@ enum AgentCLIDiscovery {
                     ? label.replacingOccurrences(of: #"\s*\([^)]*\)\s*$"#, with: "", options: .regularExpression)
                     : label
                 orderedIDs.append(base)
-                byBase[base] = (cleanName, effort.map { [$0] } ?? [])
+                byBase[base] = (normalizeModelName(id: base, name: cleanName), effort.map { [$0] } ?? [])
             }
         }
 
-        return orderedIDs.compactMap { id in
+        let parsed: [AgentModelOption] = orderedIDs.compactMap { id in
             guard let entry = byBase[id] else { return nil }
-            let sortedEfforts = entry.efforts.sorted {
-                (effortOrder.firstIndex(of: $0) ?? 99) < (effortOrder.firstIndex(of: $1) ?? 99)
-            }
-            return AgentModelOption(id: id, name: entry.name, efforts: sortedEfforts)
+            return AgentModelOption(
+                id: id,
+                name: entry.name,
+                efforts: AgentEffortDisplay.sort(entry.efforts)
+            )
         }
+        return sortModelsByFamilyAndCapability(parsed)
+    }
+
+    /// Preserves vendor-provided display names; supplements numeric version only when
+    /// the display name is generic and lacks the version encoded in the model ID.
+    static func normalizeModelName(id: String, name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return id }
+        let versionRegex = try? NSRegularExpression(
+            pattern: #"^(?:(?:claude-(?:fable|opus|sonnet|haiku)|gpt|step|glm)-|(?:deepseek|kimi|mimo|minimax)-[vkm])(\d+(?:[.-]\d{1,2})?)(?=$|[-_:])"#,
+            options: [.caseInsensitive]
+        )
+        let idRange = NSRange(id.startIndex..<id.endIndex, in: id)
+        guard let match = versionRegex?.firstMatch(in: id, range: idRange),
+              let r = Range(match.range(at: 1), in: id) else {
+            return trimmed
+        }
+        let version = String(id[r]).replacingOccurrences(of: "-", with: ".")
+        let shownVersions = (try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#))?
+            .matches(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed))
+            .compactMap { Range($0.range, in: trimmed).map { String(trimmed[$0]) } } ?? []
+        if shownVersions.contains(version) {
+            return trimmed
+        }
+        return "\(trimmed) \(version)"
+    }
+
+    /// Groups models by family in first-seen order, ranking higher-tier models first
+    /// within each family (aligned with CatBox `byPrice`).
+    static func sortModelsByFamilyAndCapability(_ models: [AgentModelOption]) -> [AgentModelOption] {
+        guard models.count > 1 else { return models }
+        func family(of id: String) -> String {
+            let lower = id.lowercased()
+            return lower.split(whereSeparator: { "-_.:".contains($0) }).first.map(String.init) ?? lower
+        }
+        func tierRank(of id: String) -> Double {
+            let lower = id.lowercased()
+            let tiers: [(String, Double)] = [
+                ("fable|mythos", 40),
+                ("carbon|^gemini-pro-orchestrator$", 22),
+                ("opus", 20),
+                ("orchestrator", 18),
+                ("neon", 15),
+                ("sonnet", 10),
+                ("helium", 9),
+                ("hydrogen", 7.5),
+                ("mini|flash", 3),
+                ("haiku", 1)
+            ]
+            for (pattern, score) in tiers {
+                if lower.range(of: pattern, options: .regularExpression) != nil {
+                    return score
+                }
+            }
+            return -1
+        }
+        var familyOrder: [String] = []
+        for m in models {
+            let f = family(of: m.id)
+            if !familyOrder.contains(f) { familyOrder.append(f) }
+        }
+        return models.enumerated()
+            .sorted { a, b in
+                let fa = familyOrder.firstIndex(of: family(of: a.element.id)) ?? 999
+                let fb = familyOrder.firstIndex(of: family(of: b.element.id)) ?? 999
+                if fa != fb { return fa < fb }
+                let ra = tierRank(of: a.element.id)
+                let rb = tierRank(of: b.element.id)
+                if ra != rb { return ra > rb }
+                return a.offset < b.offset
+            }
+            .map(\.element)
     }
 
     /// Launches the official CLI login command (e.g. `claude auth login` or `codex login`)
