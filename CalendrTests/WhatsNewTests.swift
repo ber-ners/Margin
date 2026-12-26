@@ -175,29 +175,35 @@ struct WhatsNewTests {
         controller.window?.layoutIfNeeded()
         #expect(controller.contentVC.selectedVersion == "0.7.0")
 
-        // Switch to curated 0.6.0 and verify feature cards + deep-link button work.
+        // Switch to curated 0.6.0 and verify borderless feature rows span full width + deep-link button works.
         controller.contentVC.selectRelease(version: "0.6.0")
         controller.window?.layoutIfNeeded()
         #expect(controller.contentVC.selectedVersion == "0.6.0")
 
-        func findControl(in view: NSView, identifier: String) -> NSControl? {
-            if let control = view as? NSControl, control.accessibilityIdentifier() == identifier {
-                return control
-            }
+        func findView(in view: NSView, identifier: String) -> NSView? {
+            if view.accessibilityIdentifier() == identifier { return view }
             for sub in view.subviews {
-                if let hit = findControl(in: sub, identifier: identifier) { return hit }
+                if let hit = findView(in: sub, identifier: identifier) { return hit }
             }
             return nil
         }
 
+        let row = try #require(
+            findView(in: controller.contentVC.view, identifier: "whatsNew.row.0.6.0.liquidGlass")
+        )
+        // Borderless editorial row: no boxed border, and summary spans full reading width (> 360pt).
+        #expect((row.layer?.borderWidth ?? 0) == 0)
+        let widestSummary = row.subviews.compactMap { $0 as? NSTextField }.map(\.frame.width).max() ?? 0
+        #expect(widestSummary > 360)
+
         let actionButton = try #require(
-            findControl(in: controller.contentVC.view, identifier: "whatsNew.action.0.6.0.liquidGlass")
+            findView(in: controller.contentVC.view, identifier: "whatsNew.action.0.6.0.liquidGlass") as? NSControl
         )
         actionButton.performClick(nil)
         #expect(receivedActions == [.openAppearanceSettings])
 
         let githubButton = try #require(
-            findControl(in: controller.contentVC.view, identifier: "whatsNew.githubButton")
+            findView(in: controller.contentVC.view, identifier: "whatsNew.githubButton") as? NSControl
         )
         githubButton.performClick(nil)
         #expect(receivedActions.last == .openReleaseURL(WhatsNewCatalog.releaseURL(for: "0.6.0")))

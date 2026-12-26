@@ -21,8 +21,6 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
     private var unifiedLiquidGlassView: NSView?
     private let unifiedTintView = NSView()
     private var workspaceAppearance: WorkspaceAppearance = .glass
-    private var workspaceGlassBlur: Int = 80
-    private var workspaceGlassOpacity: Int = 35
     private var localKeyMonitor: Any?
     private let disposeBag = DisposeBag()
 
@@ -146,66 +144,47 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
             })
             .disposed(by: disposeBag)
 
-        appearanceSettings.workspaceGlassBlur
-            .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
-            .subscribe(onNext: { [weak self] blur in
-                self?.workspaceGlassBlur = blur
-                self?.applyBackground()
-            })
-            .disposed(by: disposeBag)
-
-        appearanceSettings.workspaceGlassOpacity
-            .distinctUntilChanged()
-            .observe(on: MainScheduler.instance)
-            .subscribe(onNext: { [weak self] opacity in
-                self?.workspaceGlassOpacity = opacity
-                self?.applyBackground()
-            })
-            .disposed(by: disposeBag)
-
         applyBackground()
     }
 
     private func applyBackground() {
         guard let window else { return }
         let isDark = MarginTheme.isDark(window.effectiveAppearance)
-        let blurAlpha = MarginTheme.glassBlurAlpha(workspaceGlassBlur)
-        let opacity = workspaceGlassOpacity
-
         let tint: NSColor
+
         switch workspaceAppearance {
         case .liquidGlass:
             #if compiler(>=6.2)
             if #available(macOS 26.0, *), let glass = unifiedLiquidGlassView as? NSGlassEffectView {
                 glass.isHidden = false
-                glass.style = .clear
-                // Keep a readable glaze in Liquid Glass mode for crisp marketing typography.
-                glass.tintColor = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: max(opacity, 45))
+                // Use `.regular` glass + high-contrast Margin veil so reading copy stays
+                // razor sharp and behind-window text never bleeds through.
+                glass.style = .regular
+                glass.tintColor = MarginTheme.canvasGlassTint(isDark: isDark, opacity: isDark ? 82 : 88)
                 unifiedBackgroundView.isHidden = true
                 unifiedBackgroundView.alphaValue = 0
                 tint = .clear
             } else {
                 unifiedLiquidGlassView?.isHidden = true
                 unifiedBackgroundView.isHidden = false
-                unifiedBackgroundView.alphaValue = 0.90
-                unifiedBackgroundView.material = .underWindowBackground
-                tint = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: max(opacity, 45)) ?? .clear
+                unifiedBackgroundView.alphaValue = 1
+                unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
+                tint = MarginTheme.canvasGlassTint(isDark: isDark, opacity: isDark ? 86 : 90)
             }
             #else
             unifiedLiquidGlassView?.isHidden = true
             unifiedBackgroundView.isHidden = false
-            unifiedBackgroundView.alphaValue = 0.90
-            unifiedBackgroundView.material = .underWindowBackground
-            tint = MarginTheme.workspaceLiquidGlassTint(isDark: isDark, opacity: max(opacity, 45)) ?? .clear
+            unifiedBackgroundView.alphaValue = 1
+            unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
+            tint = MarginTheme.canvasGlassTint(isDark: isDark, opacity: isDark ? 86 : 90)
             #endif
 
         case .glass:
             unifiedLiquidGlassView?.isHidden = true
-            unifiedBackgroundView.isHidden = blurAlpha <= 0 || opacity >= 100
-            unifiedBackgroundView.alphaValue = max(0.75, blurAlpha)
+            unifiedBackgroundView.isHidden = false
+            unifiedBackgroundView.alphaValue = 1
             unifiedBackgroundView.material = MarginTheme.workspaceMaterial(isDark: isDark)
-            tint = MarginTheme.canvasGlassTint(isDark: isDark, opacity: max(opacity, 60))
+            tint = MarginTheme.canvasGlassTint(isDark: isDark, opacity: isDark ? 88 : 92)
 
         case .opaque:
             unifiedLiquidGlassView?.isHidden = true

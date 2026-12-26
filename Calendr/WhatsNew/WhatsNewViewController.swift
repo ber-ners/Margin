@@ -2,18 +2,18 @@
 //  WhatsNewViewController.swift
 //  Calendr
 //
-//  Native AppKit What's New view showing curated bilingual highlights,
-//  one-click feature deep links, version switcher pills, and native Markdown
-//  release notes via `UpdateReleaseNotesFormatter` (zero WebView).
+//  Native AppKit What's New view following Apple's macOS HIG editorial style:
+//  borderless feature rows with crisp bare SF Symbols, full-width typography,
+//  subtle inline action links on the title baseline, version history switcher,
+//  and native Markdown release notes via `UpdateReleaseNotesFormatter` (zero WebView).
 //  Public macOS APIs only.
 //
 
 import AppKit
-import QuartzCore
 
 final class WhatsNewViewController: NSViewController {
 
-    static let preferredSize = NSSize(width: 540, height: 610)
+    static let preferredSize = NSSize(width: 520, height: 590)
 
     var onAction: ((WhatsNewAction) -> Void)?
     var onContinue: (() -> Void)?
@@ -22,30 +22,31 @@ final class WhatsNewViewController: NSViewController {
     private(set) var selectedVersion: String
     private var showTechnicalNotes = false
 
-    // Chrome & Layout
+    // Header
     private let rootView = AppearanceObservingView()
     private let headerContainer = NSView()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: Strings.WhatsNew.windowTitle)
-    private let versionPill = WhatsNewBadgeView()
-    private let headlineLabel = NSTextField(labelWithString: "")
+    private let versionLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
     private let versionSwitcherStack = NSStackView(.horizontal)
-    private var versionButtons: [String: WhatsNewVersionButton] = [:]
+    private var versionButtons: [String: WhatsNewVersionTabButton] = [:]
 
-    private let topDivider = NSView()
+    // Scrollable editorial body
     private let scrollView = NSScrollView()
     private let documentView = WhatsNewFlippedView()
     private let contentStack = NSStackView(.vertical)
 
+    // Footer
     private let bottomDivider = NSView()
     private let footerContainer = NSView()
     private let githubButton = CursorButton(cursor: .pointingHand)
     private let continueButton = CursorButton(cursor: .pointingHand)
 
-    private var featureCardViews: [WhatsNewFeatureCardView] = []
+    private var featureRowViews: [WhatsNewFeatureRowView] = []
+    private var rowDividers: [NSView] = []
     private var notesToggleButton: CursorButton?
-    private var markdownCardView: WhatsNewMarkdownCardView?
+    private var markdownNotesView: WhatsNewMarkdownNotesView?
 
     init(releases: [WhatsNewRelease], initialVersion: String) {
         self.releases = releases
@@ -117,61 +118,41 @@ final class WhatsNewViewController: NSViewController {
 
         iconView.image = NSApp.applicationIconImage
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.wantsLayer = true
-        iconView.layer?.shadowColor = NSColor.black.withAlphaComponent(0.24).cgColor
-        iconView.layer?.shadowOpacity = 1
-        iconView.layer?.shadowRadius = 8
-        iconView.layer?.shadowOffset = CGSize(width: 0, height: -2)
-        iconView.size(equalTo: CGSize(width: 52, height: 52))
+        iconView.size(equalTo: CGSize(width: 56, height: 56))
 
-        titleLabel.font = .systemFont(ofSize: 19, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        titleLabel.alignment = .center
         titleLabel.setAccessibilityIdentifier("whatsNew.title")
 
-        versionPill.setAccessibilityIdentifier("whatsNew.versionBadge")
+        versionLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        versionLabel.alignment = .center
+        versionLabel.setAccessibilityIdentifier("whatsNew.versionBadge")
 
-        headlineLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        headlineLabel.lineBreakMode = .byWordWrapping
-        headlineLabel.maximumNumberOfLines = 2
-        headlineLabel.setAccessibilityIdentifier("whatsNew.headline")
-
-        subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        subtitleLabel.maximumNumberOfLines = 3
+        subtitleLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        subtitleLabel.alignment = .center
+        subtitleLabel.maximumNumberOfLines = 2
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleLabel.setAccessibilityIdentifier("whatsNew.subtitle")
 
-        let titleRow = NSStackView(views: [titleLabel, versionPill, .spacer])
-            .with(alignment: .centerY)
-            .with(spacing: 8)
-
-        let textColumn = NSStackView(views: [titleRow, headlineLabel, subtitleLabel])
-            .with(orientation: .vertical)
-            .with(alignment: .leading)
-            .with(spacing: 4)
-        titleRow.width(equalTo: textColumn)
-        headlineLabel.width(equalTo: textColumn)
-        subtitleLabel.width(equalTo: textColumn)
-
-        let heroRow = NSStackView(views: [iconView, textColumn])
-            .with(alignment: .top)
-            .with(spacing: 14)
-
         versionSwitcherStack.alignment = .centerY
-        versionSwitcherStack.spacing = 6
+        versionSwitcherStack.spacing = 12
 
-        let headerStack = NSStackView(views: [heroRow, versionSwitcherStack])
+        let headerStack = NSStackView(views: [iconView, titleLabel, versionLabel, subtitleLabel, versionSwitcherStack])
             .with(orientation: .vertical)
-            .with(alignment: .leading)
-            .with(spacing: 12)
-        heroRow.width(equalTo: headerStack)
+            .with(alignment: .centerX)
+            .with(spacing: 5)
+        headerStack.setCustomSpacing(10, after: iconView)
+        headerStack.setCustomSpacing(2, after: titleLabel)
+        headerStack.setCustomSpacing(8, after: versionLabel)
+        headerStack.setCustomSpacing(12, after: subtitleLabel)
+
+        subtitleLabel.width(equalTo: headerStack, constant: -24)
 
         headerContainer.addSubview(headerStack)
-        headerStack.edges(equalTo: headerContainer, margins: NSEdgeInsets(top: 30, left: 24, bottom: 16, right: 24))
+        headerStack.edges(equalTo: headerContainer, margins: NSEdgeInsets(top: 30, left: 32, bottom: 16, right: 32))
     }
 
     private func setupScrollBody() {
-        topDivider.wantsLayer = true
-        topDivider.height(equalTo: 1)
-
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -183,7 +164,7 @@ final class WhatsNewViewController: NSViewController {
 
         contentStack.alignment = .leading
         contentStack.distribution = .fill
-        contentStack.spacing = 10
+        contentStack.spacing = 0
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         documentView.addSubview(contentStack)
 
@@ -193,9 +174,9 @@ final class WhatsNewViewController: NSViewController {
             documentView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
             documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
 
-            contentStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 16),
-            contentStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: 24),
-            contentStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -24),
+            contentStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 6),
+            contentStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: 34),
+            contentStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -34),
             contentStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -18)
         ])
     }
@@ -215,7 +196,7 @@ final class WhatsNewViewController: NSViewController {
 
         continueButton.isBordered = false
         continueButton.wantsLayer = true
-        continueButton.layer?.cornerRadius = 9
+        continueButton.layer?.cornerRadius = 8
         continueButton.layer?.cornerCurve = .continuous
         continueButton.title = Strings.WhatsNew.continueButton
         continueButton.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -229,11 +210,11 @@ final class WhatsNewViewController: NSViewController {
             .with(alignment: .centerY)
             .with(spacing: 12)
         footerContainer.addSubview(row)
-        row.edges(equalTo: footerContainer, margins: NSEdgeInsets(top: 14, left: 24, bottom: 16, right: 24))
+        row.edges(equalTo: footerContainer, margins: NSEdgeInsets(top: 14, left: 32, bottom: 16, right: 32))
     }
 
     private func layoutRoot() {
-        for subview in [headerContainer, topDivider, scrollView, bottomDivider, footerContainer] {
+        for subview in [headerContainer, scrollView, bottomDivider, footerContainer] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             rootView.addSubview(subview)
         }
@@ -243,11 +224,7 @@ final class WhatsNewViewController: NSViewController {
             headerContainer.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             headerContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
 
-            topDivider.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-            topDivider.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            topDivider.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-
-            scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
@@ -277,13 +254,8 @@ final class WhatsNewViewController: NSViewController {
         }
 
         versionSwitcherStack.isHidden = false
-        let prefixLabel = NSTextField(labelWithString: Strings.WhatsNew.versionHistoryLabel)
-        prefixLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        prefixLabel.textColor = .secondaryLabelColor
-        versionSwitcherStack.addArrangedSubview(prefixLabel)
-
         for release in releases {
-            let btn = WhatsNewVersionButton(title: release.displayVersion)
+            let btn = WhatsNewVersionTabButton(title: release.displayVersion)
             btn.setAccessibilityIdentifier("whatsNew.version.\(release.version)")
             btn.onTap = { [weak self] in
                 self?.selectRelease(version: release.version)
@@ -296,35 +268,57 @@ final class WhatsNewViewController: NSViewController {
     private func renderSelectedRelease() {
         guard let release = currentRelease else { return }
 
-        versionPill.text = release.displayVersion
-        headlineLabel.stringValue = release.headline
+        versionLabel.stringValue = "\(release.displayVersion) · \(release.headline)"
         subtitleLabel.stringValue = release.subtitle
 
         contentStack.arrangedSubviews.forEach {
             contentStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        featureCardViews.removeAll()
+        featureRowViews.removeAll()
+        rowDividers.removeAll()
         notesToggleButton = nil
-        markdownCardView = nil
+        markdownNotesView = nil
 
-        for feature in release.features {
-            let card = WhatsNewFeatureCardView(feature: feature)
-            card.onAction = { [weak self] action in
+        for (index, feature) in release.features.enumerated() {
+            let row = WhatsNewFeatureRowView(feature: feature)
+            row.onAction = { [weak self] action in
                 self?.onAction?(action)
             }
-            contentStack.addArrangedSubview(card)
-            card.width(equalTo: contentStack)
-            featureCardViews.append(card)
+            contentStack.addArrangedSubview(row)
+            row.width(equalTo: contentStack)
+            featureRowViews.append(row)
+
+            if index < release.features.count - 1 {
+                let dividerHolder = NSView()
+                let line = NSView()
+                line.wantsLayer = true
+                line.translatesAutoresizingMaskIntoConstraints = false
+                dividerHolder.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.leadingAnchor.constraint(equalTo: dividerHolder.leadingAnchor, constant: 44),
+                    line.trailingAnchor.constraint(equalTo: dividerHolder.trailingAnchor),
+                    line.topAnchor.constraint(equalTo: dividerHolder.topAnchor),
+                    line.bottomAnchor.constraint(equalTo: dividerHolder.bottomAnchor),
+                    line.heightAnchor.constraint(equalToConstant: 1)
+                ])
+                contentStack.addArrangedSubview(dividerHolder)
+                dividerHolder.width(equalTo: contentStack)
+                rowDividers.append(line)
+            }
         }
 
         if let markdown = release.releaseNotesMarkdown, !markdown.isEmpty {
             if release.features.isEmpty {
-                let notesCard = WhatsNewMarkdownCardView(markdown: markdown)
-                contentStack.addArrangedSubview(notesCard)
-                notesCard.width(equalTo: contentStack)
-                markdownCardView = notesCard
+                let notesView = WhatsNewMarkdownNotesView(markdown: markdown)
+                contentStack.addArrangedSubview(notesView)
+                notesView.width(equalTo: contentStack)
+                markdownNotesView = notesView
             } else {
+                let spacer = NSView()
+                spacer.height(equalTo: 12)
+                contentStack.addArrangedSubview(spacer)
+
                 let toggle = CursorButton(cursor: .pointingHand)
                 toggle.isBordered = false
                 toggle.font = .systemFont(ofSize: 11.5, weight: .medium)
@@ -334,15 +328,15 @@ final class WhatsNewViewController: NSViewController {
                 contentStack.addArrangedSubview(toggle)
                 notesToggleButton = toggle
 
-                let notesCard = WhatsNewMarkdownCardView(markdown: markdown)
-                notesCard.isHidden = !showTechnicalNotes
-                contentStack.addArrangedSubview(notesCard)
-                notesCard.width(equalTo: contentStack)
-                markdownCardView = notesCard
+                let notesView = WhatsNewMarkdownNotesView(markdown: markdown)
+                notesView.isHidden = !showTechnicalNotes
+                contentStack.addArrangedSubview(notesView)
+                notesView.width(equalTo: contentStack)
+                markdownNotesView = notesView
                 updateTechnicalNotesToggleTitle()
             }
         } else if release.features.isEmpty {
-            let fallbackCard = WhatsNewFeatureCardView(
+            let fallbackRow = WhatsNewFeatureRowView(
                 feature: WhatsNewFeature(
                     id: "\(release.version).fallback",
                     symbolName: "doc.text.magnifyingglass",
@@ -353,12 +347,12 @@ final class WhatsNewViewController: NSViewController {
                     actionTitle: Strings.WhatsNew.viewOnGitHub
                 )
             )
-            fallbackCard.onAction = { [weak self] action in
+            fallbackRow.onAction = { [weak self] action in
                 self?.onAction?(action)
             }
-            contentStack.addArrangedSubview(fallbackCard)
-            fallbackCard.width(equalTo: contentStack)
-            featureCardViews.append(fallbackCard)
+            contentStack.addArrangedSubview(fallbackRow)
+            fallbackRow.width(equalTo: contentStack)
+            featureRowViews.append(fallbackRow)
         }
     }
 
@@ -375,19 +369,19 @@ final class WhatsNewViewController: NSViewController {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
 
         titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
-        headlineLabel.textColor = MarginTheme.primaryText(isDark: isDark)
+        versionLabel.textColor = MarginTheme.readableAccent(MarginTheme.pomodoroGreen, isDark: isDark)
         subtitleLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
-        versionPill.applyTheme(isDark: isDark)
 
-        topDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         bottomDivider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+        let rowDividerColor = MarginTheme.hairlineColor(isDark: isDark).withAlphaComponent(isDark ? 0.08 : 0.07).cgColor
+        rowDividers.forEach { $0.layer?.backgroundColor = rowDividerColor }
 
         for (version, button) in versionButtons {
             button.applyTheme(isDark: isDark, isSelected: version == selectedVersion)
         }
 
-        featureCardViews.forEach { $0.applyTheme(isDark: isDark) }
-        markdownCardView?.applyTheme(isDark: isDark)
+        featureRowViews.forEach { $0.applyTheme(isDark: isDark) }
+        markdownNotesView?.applyTheme(isDark: isDark)
 
         if let toggle = notesToggleButton {
             toggle.attributedTitle = NSAttributedString(
@@ -421,7 +415,7 @@ final class WhatsNewViewController: NSViewController {
 
     @objc private func handleToggleTechnicalNotes() {
         showTechnicalNotes.toggle()
-        markdownCardView?.isHidden = !showTechnicalNotes
+        markdownNotesView?.isHidden = !showTechnicalNotes
         updateTechnicalNotesToggleTitle()
         applyTheme()
     }
@@ -442,73 +436,42 @@ private final class WhatsNewFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class WhatsNewBadgeView: NSView {
-    private let label = NSTextField(labelWithString: "")
-
-    var text: String {
-        get { label.stringValue }
-        set { label.stringValue = newValue }
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
-
-        label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        label.alignment = .center
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        addSubview(label)
-        label.edges(equalTo: self, margins: NSEdgeInsets(top: 2.5, left: 8, bottom: 2.5, right: 8))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func applyTheme(isDark: Bool) {
-        let accent = MarginTheme.pomodoroGreen
-        label.textColor = MarginTheme.readableAccent(accent, isDark: isDark)
-        layer?.backgroundColor = accent.withAlphaComponent(isDark ? 0.18 : 0.14).cgColor
-        layer?.borderColor = accent.withAlphaComponent(isDark ? 0.36 : 0.28).cgColor
-    }
-}
-
-private final class WhatsNewVersionButton: CursorButton {
+/// Clean underline-style version selector (no boxed pill chrome).
+private final class WhatsNewVersionTabButton: CursorButton {
     var onTap: (() -> Void)?
+    private let underline = NSView()
 
     init(title: String) {
         super.init(cursor: .pointingHand)
         isBordered = false
-        wantsLayer = true
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
         self.title = title
-        font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
         target = self
         action = #selector(handleTap)
+
+        underline.wantsLayer = true
+        underline.layer?.cornerRadius = 1
+        underline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(underline)
+        NSLayoutConstraint.activate([
+            underline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            underline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            underline.bottomAnchor.constraint(equalTo: bottomAnchor),
+            underline.heightAnchor.constraint(equalToConstant: 2)
+        ])
         height(equalTo: 22)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 14, height: 22)
-    }
-
     func applyTheme(isDark: Bool, isSelected: Bool) {
-        layer?.backgroundColor = isSelected
-            ? MarginTheme.activeSegmentBackground(isDark: isDark).cgColor
-            : MarginTheme.nestedOverlay(isDark: isDark, alpha: 0.04).cgColor
-        layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: isSelected).cgColor
+        underline.isHidden = !isSelected
+        underline.layer?.backgroundColor = MarginTheme.pomodoroGreen.cgColor
         attributedTitle = NSAttributedString(
             string: title,
             attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: isSelected ? .semibold : .medium),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: isSelected ? .semibold : .regular),
                 .foregroundColor: isSelected
                     ? MarginTheme.primaryText(isDark: isDark)
                     : MarginTheme.secondaryText(isDark: isDark)
@@ -519,28 +482,26 @@ private final class WhatsNewVersionButton: CursorButton {
     @objc private func handleTap() { onTap?() }
 }
 
-private final class WhatsNewFeatureCardView: NSView {
+/// Borderless Apple HIG What's New row:
+/// bare tinted SF Symbol on the left + full-width title/description on the right +
+/// sleek inline action link aligned with the title baseline.
+private final class WhatsNewFeatureRowView: NSView {
     var onAction: ((WhatsNewAction) -> Void)?
 
     private let feature: WhatsNewFeature
-    private let iconBadge = NSView()
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let summaryLabel = NSTextField(wrappingLabelWithString: "")
     private let actionButton: CursorButton?
-    private var isHovered = false
-    private var hoverTrackingArea: NSTrackingArea?
+    private var isActionHovered = false
+    private var actionTrackingArea: NSTrackingArea?
 
     init(feature: WhatsNewFeature) {
         self.feature = feature
         if let actionTitle = feature.actionTitle, feature.action != nil {
             let btn = CursorButton(cursor: .pointingHand)
             btn.isBordered = false
-            btn.wantsLayer = true
-            btn.layer?.cornerRadius = 7
-            btn.layer?.cornerCurve = .continuous
-            btn.layer?.borderWidth = 1
-            btn.title = actionTitle
+            btn.title = "\(actionTitle) ›"
             btn.setContentHuggingPriority(.required, for: .horizontal)
             btn.setContentCompressionResistancePriority(.required, for: .horizontal)
             btn.setAccessibilityIdentifier("whatsNew.action.\(feature.id)")
@@ -550,54 +511,58 @@ private final class WhatsNewFeatureCardView: NSView {
         }
 
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 13
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
 
-        iconBadge.wantsLayer = true
-        iconBadge.layer?.cornerRadius = 10
-        iconBadge.layer?.cornerCurve = .continuous
-        iconBadge.layer?.borderWidth = 1
-        iconBadge.size(equalTo: CGSize(width: 40, height: 40))
-
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 24, weight: .regular)
         iconView.image = NSImage(systemSymbolName: feature.symbolName, accessibilityDescription: feature.title)?
-            .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))
+            .withSymbolConfiguration(symbolConfig)
         iconView.imageScaling = .scaleProportionallyDown
-        iconBadge.addSubview(iconView)
-        iconView.center(in: iconBadge)
-        iconView.size(equalTo: CGSize(width: 22, height: 22))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.stringValue = feature.title
         titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        summaryLabel.stringValue = feature.summary
-        summaryLabel.font = .systemFont(ofSize: 12, weight: .regular)
         summaryLabel.maximumNumberOfLines = 0
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let textColumn = NSStackView(views: [titleLabel, summaryLabel])
-            .with(orientation: .vertical)
-            .with(alignment: .leading)
-            .with(spacing: 3)
-        titleLabel.width(equalTo: textColumn)
-        summaryLabel.width(equalTo: textColumn)
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(summaryLabel)
 
-        var rowViews: [NSView] = [iconBadge, textColumn]
+        var constraints: [NSLayoutConstraint] = [
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            iconView.widthAnchor.constraint(equalToConstant: 30),
+            iconView.heightAnchor.constraint(equalToConstant: 30),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 13),
+
+            summaryLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            summaryLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+            summaryLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
+        ]
+
         if let actionButton {
             actionButton.target = self
             actionButton.action = #selector(handleAction)
-            actionButton.height(equalTo: 26)
-            rowViews.append(actionButton)
+            actionButton.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(actionButton)
+            constraints += [
+                actionButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+                actionButton.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+                titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -10)
+            ]
+        } else {
+            constraints.append(titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor))
         }
 
-        let row = NSStackView(views: rowViews)
-            .with(alignment: .centerY)
-            .with(spacing: 12)
-        addSubview(row)
-        row.edges(equalTo: self, margins: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
-        setAccessibilityIdentifier("whatsNew.card.\(feature.id)")
+        NSLayoutConstraint.activate(constraints)
+        setAccessibilityIdentifier("whatsNew.row.\(feature.id)")
     }
 
     @available(*, unavailable)
@@ -605,52 +570,57 @@ private final class WhatsNewFeatureCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = hoverTrackingArea {
+        if let existing = actionTrackingArea {
             removeTrackingArea(existing)
+            actionTrackingArea = nil
         }
+        guard let actionButton else { return }
+        let rect = convert(actionButton.bounds, from: actionButton).insetBy(dx: -4, dy: -4)
         let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            rect: rect,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow],
             owner: self,
             userInfo: nil
         )
         addTrackingArea(area)
-        hoverTrackingArea = area
+        actionTrackingArea = area
     }
 
     override func mouseEntered(with event: NSEvent) {
-        isHovered = true
+        isActionHovered = true
         applyTheme(isDark: MarginTheme.isDark(effectiveAppearance))
     }
 
     override func mouseExited(with event: NSEvent) {
-        isHovered = false
+        isActionHovered = false
         applyTheme(isDark: MarginTheme.isDark(effectiveAppearance))
     }
 
     func applyTheme(isDark: Bool) {
         let accent = MarginTheme.color(fromHex: feature.accentHex) ?? MarginTheme.pomodoroGreen
-        let bgAlpha: CGFloat = isHovered ? (isDark ? 0.085 : 0.065) : (isDark ? 0.05 : 0.04)
+        let readableAccent = MarginTheme.readableAccent(accent, isDark: isDark)
 
-        layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: bgAlpha).cgColor
-        layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: isHovered).cgColor
-
-        iconBadge.layer?.backgroundColor = accent.withAlphaComponent(isDark ? 0.16 : 0.13).cgColor
-        iconBadge.layer?.borderColor = accent.withAlphaComponent(isDark ? 0.30 : 0.24).cgColor
-        iconView.contentTintColor = MarginTheme.readableAccent(accent, isDark: isDark)
-
+        iconView.contentTintColor = readableAccent
         titleLabel.textColor = MarginTheme.primaryText(isDark: isDark)
-        summaryLabel.textColor = MarginTheme.secondaryText(isDark: isDark)
 
-        if let actionButton {
-            actionButton.layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: isHovered ? 0.11 : 0.07).cgColor
-            actionButton.layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark, elevated: isHovered).cgColor
-            let paddedTitle = "  \(feature.actionTitle ?? "")  "
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2.5
+        summaryLabel.attributedStringValue = NSAttributedString(
+            string: feature.summary,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12.2, weight: .regular),
+                .foregroundColor: MarginTheme.secondaryText(isDark: isDark),
+                .paragraphStyle: paragraph
+            ]
+        )
+
+        if let actionButton, let actionTitle = feature.actionTitle {
+            let linkColor = isActionHovered ? MarginTheme.primaryText(isDark: isDark) : readableAccent
             actionButton.attributedTitle = NSAttributedString(
-                string: paddedTitle,
+                string: "\(actionTitle) ›",
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-                    .foregroundColor: MarginTheme.primaryText(isDark: isDark)
+                    .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: linkColor
                 ]
             )
         }
@@ -662,17 +632,13 @@ private final class WhatsNewFeatureCardView: NSView {
     }
 }
 
-private final class WhatsNewMarkdownCardView: NSView {
+private final class WhatsNewMarkdownNotesView: NSView {
     private let markdown: String
     private let textLabel = NSTextField(wrappingLabelWithString: "")
 
     init(markdown: String) {
         self.markdown = markdown
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 12
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
 
         textLabel.isSelectable = true
         textLabel.maximumNumberOfLines = 0
@@ -680,15 +646,13 @@ private final class WhatsNewMarkdownCardView: NSView {
         textLabel.setAccessibilityIdentifier("whatsNew.markdownNotes")
 
         addSubview(textLabel)
-        textLabel.edges(equalTo: self, margins: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+        textLabel.edges(equalTo: self, margins: NSEdgeInsets(top: 10, left: 0, bottom: 6, right: 0))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func applyTheme(isDark: Bool) {
-        layer?.backgroundColor = MarginTheme.nestedOverlay(isDark: isDark, alpha: isDark ? 0.045 : 0.035).cgColor
-        layer?.borderColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
         textLabel.attributedStringValue = UpdateReleaseNotesFormatter.attributedString(from: markdown, isDark: isDark)
     }
 }
