@@ -844,6 +844,7 @@ class MainViewController: NSViewController {
             notificationCenter: notificationCenter,
             autoUpdater: autoUpdater,
             agentIntegration: agentIntegration,
+            agentChatCoordinator: agentChatCoordinator,
             calendarMirror: calendarMirror,
             onboarding: onboardingWiring,
             isFocusSessionActive: pomodoroTimer.state.map(\.hasSession).distinctUntilChanged(),

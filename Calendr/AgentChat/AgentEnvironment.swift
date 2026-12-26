@@ -272,6 +272,16 @@ struct DiscoveredAgentCLI: Equatable, Identifiable, Sendable {
     var id: AgentProviderKind { kind }
 }
 
+struct AgentCLIHealthInfo: Equatable, Identifiable, Sendable {
+    let kind: AgentProviderKind
+    let executablePath: String?
+    let version: String?
+    let isSignedIn: Bool?
+
+    var id: AgentProviderKind { kind }
+    var isInstalled: Bool { executablePath != nil }
+}
+
 actor ShellPathResolver {
     static let shared = ShellPathResolver()
 
@@ -820,6 +830,117 @@ enum AgentCLIDiscovery {
                     continuation.resume(returning: false)
                 }
             }
+        }
+    }
+
+    static func parseVersionOutput(_ raw: String) -> String? {
+        for line in raw.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.count <= 42 {
+                return trimmed
+            }
+            return String(trimmed.prefix(42)) + "…"
+        }
+        return nil
+    }
+
+    static func probeVersion(
+        executablePath: String,
+        path: String,
+        timeoutSeconds: TimeInterval = 3.0
+    ) async -> String? {
+        await Task.detached(priority: .utility) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executablePath)
+            process.arguments = ["--version"]
+            process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            process.standardInput = FileHandle.nullDevice
+
+            let bufferLock = NSLock()
+            var outData = Data()
+            var errData = Data()
+            let readGroup = DispatchGroup()
+            for (pipe, isErr) in [(outPipe, false), (errPipe, true)] {
+                readGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    let handle = pipe.fileHandleForReading
+                    while true {
+                        let chunk = handle.availableData
+                        if chunk.isEmpty { break }
+                        bufferLock.withLock {
+                            if isErr { errData.append(chunk) } else { outData.append(chunk) }
+                        }
+                    }
+                    readGroup.leave()
+                }
+            }
+
+            let exitSem = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in exitSem.signal() }
+            do {
+                try process.run()
+            } catch {
+                try? outPipe.fileHandleForWriting.close()
+                try? errPipe.fileHandleForWriting.close()
+                return nil
+            }
+
+            if exitSem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+                process.terminate()
+                _ = exitSem.wait(timeout: .now() + .seconds(1))
+                return nil
+            }
+            _ = readGroup.wait(timeout: .now() + .seconds(1))
+            let combined = bufferLock.withLock {
+                let primary = String(decoding: outData, as: UTF8.self)
+                return primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? String(decoding: errData, as: UTF8.self)
+                    : primary
+            }
+            return Self.parseVersionOutput(combined)
+        }.value
+    }
+
+    static func inspectCLIHealthSync() -> [AgentCLIHealthInfo] {
+        let path = ShellPathResolver.fallbackPATH()
+        return AgentProviderKind.allCases.map { kind in
+            let exec = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path)
+            let signedIn: Bool? = (kind == .antigravity && exec != nil) ? isAntigravityLoggedIn() : nil
+            return AgentCLIHealthInfo(kind: kind, executablePath: exec, version: nil, isSignedIn: signedIn)
+        }
+    }
+
+    static func inspectCLIHealth() async -> [AgentCLIHealthInfo] {
+        let path = await ShellPathResolver.shared.resolvedPATH()
+        return await withTaskGroup(of: AgentCLIHealthInfo.self) { group in
+            for kind in AgentProviderKind.allCases {
+                group.addTask {
+                    let exec = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path)
+                    let version: String?
+                    if let exec {
+                        version = await probeVersion(executablePath: exec, path: path)
+                    } else {
+                        version = nil
+                    }
+                    let signedIn: Bool? = (kind == .antigravity && exec != nil) ? isAntigravityLoggedIn() : nil
+                    return AgentCLIHealthInfo(
+                        kind: kind,
+                        executablePath: exec,
+                        version: version,
+                        isSignedIn: signedIn
+                    )
+                }
+            }
+            var byKind: [AgentProviderKind: AgentCLIHealthInfo] = [:]
+            for await info in group {
+                byKind[info.kind] = info
+            }
+            return AgentProviderKind.allCases.compactMap { byKind[$0] }
         }
     }
 }

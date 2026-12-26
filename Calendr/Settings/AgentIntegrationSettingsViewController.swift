@@ -43,6 +43,32 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     private let disposeBag = DisposeBag()
     private let viewModel: SettingsViewModel
     private let controller: AgentIntegrationControlling?
+    private let agentChatCoordinator: AgentChatCoordinator?
+    private let preferencesStore: AgentPreferencesStore
+    private let modelCacheStore: AgentModelCacheStore
+
+    // Built-in AI Assistant controls
+    private let cliSectionLabel = Label(text: Strings.AgentChat.settingsCLIStatus)
+    private let rescanCLIsButton: NSButton
+    private let cliHealthStack = NSStackView()
+    private let defaultProviderLabel = Label(text: Strings.AgentChat.pickerAgent)
+    private let defaultProviderDropdown = Dropdown()
+    private let defaultModelLabel = Label(text: Strings.AgentChat.pickerModel)
+    private let defaultModelDropdown = Dropdown()
+    private let permissionPolicyLabel = Label(text: Strings.AgentChat.settingsPermissionPolicy)
+    private let permissionPolicyDropdown = Dropdown()
+    private let limitModeLabel = Label(text: Strings.AgentChat.settingsLimitPolicy)
+    private let limitModeDropdown = Dropdown()
+    private let fallbacksLabel = Label(text: Strings.AgentChat.settingsFallbacksLabel)
+    private let fallbacksStack = NSStackView()
+    private var fallbacksContainer: NSStackView?
+
+    private var builtinPrefs: AgentChatPreferences = AgentChatPreferences()
+    private var discoveredHealth: [AgentCLIHealthInfo] = []
+    private var currentModelOptions: [AgentModelOption] = []
+    private var fallbackOrder: [AgentProviderKind] = AgentProviderKind.allCases
+    private var enabledFallbacks: Set<AgentProviderKind> = []
+    private var cliHealthTask: Task<Void, Never>?
 
     private let enabledCheckbox = Checkbox(title: Strings.Settings.Agent.enable)
     private let statusLabel = Label(text: Strings.Settings.Agent.statusStopped)
@@ -70,9 +96,19 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     private var displayedOperationID: UUID?
     private var integrationEnabled = false
 
-    init(viewModel: SettingsViewModel, controller: AgentIntegrationControlling? = nil) {
+    init(
+        viewModel: SettingsViewModel,
+        controller: AgentIntegrationControlling? = nil,
+        agentChatCoordinator: AgentChatCoordinator? = nil,
+        preferencesStore: AgentPreferencesStore = .shared,
+        modelCacheStore: AgentModelCacheStore = .shared
+    ) {
         self.viewModel = viewModel
         self.controller = controller
+        self.agentChatCoordinator = agentChatCoordinator
+        self.preferencesStore = preferencesStore
+        self.modelCacheStore = modelCacheStore
+        rescanCLIsButton = NSButton(title: Strings.AgentChat.rescanCLIs, target: nil, action: nil)
         applyButton = NSButton(title: Strings.Settings.Agent.apply, target: nil, action: nil)
         copyTokenButton = NSButton(title: Strings.Settings.Agent.copyToken, target: nil, action: nil)
         copyAuthCommandButton = NSButton(title: Strings.Settings.Agent.copyAuthCommand, target: nil, action: nil)
@@ -86,6 +122,10 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
         setUpBindings()
     }
 
+    deinit {
+        cliHealthTask?.cancel()
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -94,15 +134,65 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     override func viewDidLoad() {
         super.viewDidLoad()
         installSections([
+            makeSection(title: Strings.AgentChat.settingsBuiltinSection, content: builtinAssistantContent),
             makeSection(title: Strings.Settings.Agent.localIpc, content: serviceContent),
             makeSection(title: Strings.Settings.Agent.permissions, content: permissionsContent),
             makeSection(title: Strings.Settings.Agent.authCli, content: authenticationContent),
             makeSection(title: Strings.Settings.Agent.recentOperations, content: operationsContent)
         ])
         configureAccessibility()
+        reloadBuiltinAssistantState(triggerAsyncProbe: true)
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reloadBuiltinAssistantState(triggerAsyncProbe: true)
     }
 
     // MARK: - Content
+
+    private lazy var builtinAssistantContent: NSView = {
+        cliSectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        cliSectionLabel.textColor = .secondaryLabelColor
+        let cliHeaderRow = makeSettingRow([cliSectionLabel, .spacer, rescanCLIsButton])
+
+        cliHealthStack.orientation = .vertical
+        cliHealthStack.alignment = .leading
+        cliHealthStack.spacing = 8
+
+        let divider = NSBox()
+        divider.boxType = .separator
+
+        for dropdown in [defaultProviderDropdown, defaultModelDropdown, permissionPolicyDropdown, limitModeDropdown] {
+            dropdown.isBordered = false
+            dropdown.setContentHuggingPriority(.required, for: .horizontal)
+        }
+
+        let providerRow = makeSettingRow([defaultProviderLabel, .spacer, defaultProviderDropdown])
+        let modelRow = makeSettingRow([defaultModelLabel, .spacer, defaultModelDropdown])
+        let permissionRow = makeSettingRow([permissionPolicyLabel, .spacer, permissionPolicyDropdown])
+        let limitRow = makeSettingRow([limitModeLabel, .spacer, limitModeDropdown])
+
+        fallbacksLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        fallbacksLabel.textColor = .secondaryLabelColor
+        fallbacksStack.orientation = .vertical
+        fallbacksStack.alignment = .leading
+        fallbacksStack.spacing = 6
+
+        let fbBox = makeFullWidthStack([fallbacksLabel, fallbacksStack], spacing: 6)
+        fallbacksContainer = fbBox
+
+        return makeFullWidthStack([
+            cliHeaderRow,
+            cliHealthStack,
+            divider,
+            providerRow,
+            modelRow,
+            permissionRow,
+            limitRow,
+            fbBox
+        ], spacing: 10)
+    }()
 
     private lazy var serviceContent: NSView = {
         let statusRow = makeSettingRow([
@@ -181,12 +271,13 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     }()
 
     private func configureControls() {
-        for button in [applyButton, copyTokenButton, copyAuthCommandButton, regenerateTokenButton,
-                       installCLIButton, copyCLIPathButton, undoButton] {
+        for button in [rescanCLIsButton, applyButton, copyTokenButton, copyAuthCommandButton,
+                       regenerateTokenButton, installCLIButton, copyCLIPathButton, undoButton] {
             button.bezelStyle = .rounded
             button.controlSize = .small
             button.target = self
         }
+        rescanCLIsButton.action = #selector(rescanBuiltinCLIs)
         applyButton.action = #selector(applyPort)
         copyTokenButton.action = #selector(copyToken)
         copyAuthCommandButton.action = #selector(copyAuthCommand)
@@ -194,6 +285,24 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
         installCLIButton.action = #selector(installCLI)
         copyCLIPathButton.action = #selector(copyCLIPath)
         undoButton.action = #selector(undoLastOperation)
+
+        defaultProviderDropdown.addItems(withTitles: AgentProviderKind.allCases.map(\.displayName))
+        defaultProviderDropdown.target = self
+        defaultProviderDropdown.action = #selector(defaultProviderChanged)
+
+        defaultModelDropdown.target = self
+        defaultModelDropdown.action = #selector(defaultModelChanged)
+
+        permissionPolicyDropdown.addItems(withTitles: [
+            Strings.AgentChat.permissionAuto,
+            Strings.AgentChat.permissionAsk
+        ])
+        permissionPolicyDropdown.target = self
+        permissionPolicyDropdown.action = #selector(permissionPolicyChanged)
+
+        limitModeDropdown.addItems(withTitles: AgentLimitMode.allCases.map(\.displayTitle))
+        limitModeDropdown.target = self
+        limitModeDropdown.action = #selector(limitModeChanged)
 
         portField.font = .systemFont(ofSize: NSFont.systemFontSize)
         portField.stringValue = String(Self.defaultPort)
@@ -208,6 +317,14 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     }
 
     private func configureAccessibility() {
+        rescanCLIsButton.setAccessibilityIdentifier("settings.agent.builtin.rescan")
+        cliHealthStack.setAccessibilityIdentifier("settings.agent.builtin.cliHealth")
+        defaultProviderDropdown.setAccessibilityIdentifier("settings.agent.builtin.defaultProvider")
+        defaultModelDropdown.setAccessibilityIdentifier("settings.agent.builtin.defaultModel")
+        permissionPolicyDropdown.setAccessibilityIdentifier("settings.agent.builtin.permissionPolicy")
+        limitModeDropdown.setAccessibilityIdentifier("settings.agent.builtin.limitMode")
+        fallbacksStack.setAccessibilityIdentifier("settings.agent.builtin.fallbacks")
+
         enabledCheckbox.setAccessibilityIdentifier("settings.agent.enabled")
         statusLabel.setAccessibilityIdentifier("settings.agent.status")
         portField.setAccessibilityLabel(Strings.Settings.Agent.port)
@@ -446,5 +563,268 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
     private func copyToPasteboard(_ value: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
+    }
+
+    // MARK: - Built-in AI Assistant
+
+    private func reloadBuiltinAssistantState(triggerAsyncProbe: Bool) {
+        builtinPrefs = preferencesStore.load()
+
+        let parsedSpecs = builtinPrefs.limitFallbacks.compactMap(AgentFallbackSpec.parse)
+        let parsedProviders = parsedSpecs.map(\.provider)
+        var ordered: [AgentProviderKind] = []
+        for p in parsedProviders where !ordered.contains(p) {
+            ordered.append(p)
+        }
+        for p in AgentProviderKind.allCases where !ordered.contains(p) {
+            ordered.append(p)
+        }
+        fallbackOrder = ordered
+        enabledFallbacks = Set(parsedProviders)
+
+        let activeProvider = builtinPrefs.defaultProvider
+            ?? agentChatCoordinator?.selectedProvider
+            ?? .claude
+        if let idx = AgentProviderKind.allCases.firstIndex(of: activeProvider) {
+            defaultProviderDropdown.selectItem(at: idx)
+        }
+        refreshModelDropdown(for: activeProvider)
+
+        permissionPolicyDropdown.selectItem(at: builtinPrefs.askBeforeAct ? 1 : 0)
+        if let modeIdx = AgentLimitMode.allCases.firstIndex(of: builtinPrefs.limitMode) {
+            limitModeDropdown.selectItem(at: modeIdx)
+        }
+        renderFallbackOrder()
+
+        if discoveredHealth.isEmpty {
+            discoveredHealth = AgentCLIDiscovery.inspectCLIHealthSync()
+            renderCLIHealthRows()
+        }
+
+        guard triggerAsyncProbe else { return }
+        startCLIHealthProbe()
+    }
+
+    private func startCLIHealthProbe() {
+        cliHealthTask?.cancel()
+        cliHealthTask = Task { [weak self] in
+            let health = await AgentCLIDiscovery.inspectCLIHealth()
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.discoveredHealth = health
+                self.renderCLIHealthRows()
+                let activeProvider = self.selectedDefaultProvider()
+                self.refreshModelDropdown(for: activeProvider)
+            }
+        }
+    }
+
+    private func selectedDefaultProvider() -> AgentProviderKind {
+        let idx = defaultProviderDropdown.indexOfSelectedItem
+        return AgentProviderKind.allCases[safe: idx] ?? .claude
+    }
+
+    private func availableModels(for provider: AgentProviderKind) -> [AgentModelOption] {
+        if let live = agentChatCoordinator?.discoveredCLIs.first(where: { $0.kind == provider })?.models,
+           !live.isEmpty {
+            return live
+        }
+        let fast = AgentCLIDiscovery.discoverFastSync(cacheStore: modelCacheStore)
+        if let found = fast.first(where: { $0.kind == provider })?.models, !found.isEmpty {
+            return found
+        }
+        return provider.defaultModels
+    }
+
+    private func refreshModelDropdown(for provider: AgentProviderKind) {
+        let models = availableModels(for: provider)
+        currentModelOptions = models
+        defaultModelDropdown.removeAllItems()
+        defaultModelDropdown.addItems(withTitles: models.map(\.name))
+        let savedModelID = builtinPrefs.savedTune(for: provider).model
+        if let idx = models.firstIndex(where: { $0.id == savedModelID }) {
+            defaultModelDropdown.selectItem(at: idx)
+        } else if !models.isEmpty {
+            defaultModelDropdown.selectItem(at: 0)
+        }
+    }
+
+    private func renderCLIHealthRows() {
+        cliHealthStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, info) in discoveredHealth.enumerated() {
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 4
+            dot.size(equalTo: 8)
+            let statusText: String
+            if !info.isInstalled {
+                dot.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+                statusText = Strings.AgentChat.settingsCLINotInstalled
+            } else if info.isSignedIn == false {
+                dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+                statusText = Strings.AgentChat.pickerNotSignedIn
+            } else {
+                dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+                statusText = Strings.AgentChat.settingsCLIReady
+            }
+
+            let nameLabel = Label(text: info.kind.displayName, font: .systemFont(ofSize: 12.5, weight: .semibold))
+            var titleViews: [NSView] = [dot, nameLabel]
+            if let ver = info.version, !ver.isEmpty {
+                let versionLabel = Label(text: ver)
+                versionLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+                versionLabel.textColor = .secondaryLabelColor
+                titleViews.append(versionLabel)
+            }
+            let titleLine = NSStackView(views: titleViews)
+                .with(alignment: .centerY)
+                .with(spacing: 6)
+
+            let pathLabel = Label(text: info.executablePath ?? Strings.AgentChat.settingsCLINotInstalled)
+            pathLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+            pathLabel.textColor = .tertiaryLabelColor
+            pathLabel.lineBreakMode = .byTruncatingMiddle
+            pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let leftColumn = NSStackView(views: [titleLine, pathLabel])
+                .with(orientation: .vertical)
+                .with(alignment: .leading)
+                .with(spacing: 2)
+            leftColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let badgeLabel = Label(text: statusText)
+            badgeLabel.font = .systemFont(ofSize: 11, weight: .medium)
+            badgeLabel.textColor = !info.isInstalled
+                ? .tertiaryLabelColor
+                : (info.isSignedIn == false ? .systemOrange : .secondaryLabelColor)
+
+            var rowViews: [NSView] = [leftColumn, .spacer, badgeLabel]
+            if info.isInstalled, info.kind.loginCommand != nil {
+                let signInButton = NSButton(title: Strings.AgentChat.signInAction, target: self, action: #selector(launchCLILogin(_:)))
+                signInButton.bezelStyle = .rounded
+                signInButton.controlSize = .mini
+                signInButton.tag = index
+                rowViews.append(signInButton)
+            }
+            let row = makeSettingRow(rowViews, spacing: 8)
+            row.setAccessibilityIdentifier("settings.agent.builtin.cli.\(info.kind.rawValue)")
+            cliHealthStack.addArrangedSubview(row)
+        }
+        stretchArrangedSubviews(in: cliHealthStack)
+    }
+
+    private func renderFallbackOrder() {
+        fallbacksStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, provider) in fallbackOrder.enumerated() {
+            let checkbox = Checkbox(title: provider.displayName)
+            checkbox.state = enabledFallbacks.contains(provider) ? .on : .off
+            checkbox.tag = index
+            checkbox.target = self
+            checkbox.action = #selector(toggleFallbackProvider(_:))
+
+            let upButton = NSButton(title: "↑", target: self, action: #selector(moveFallbackUp(_:)))
+            upButton.bezelStyle = .rounded
+            upButton.controlSize = .mini
+            upButton.tag = index
+            upButton.isEnabled = index > 0
+
+            let downButton = NSButton(title: "↓", target: self, action: #selector(moveFallbackDown(_:)))
+            downButton.bezelStyle = .rounded
+            downButton.controlSize = .mini
+            downButton.tag = index
+            downButton.isEnabled = index < fallbackOrder.count - 1
+
+            let row = makeSettingRow([checkbox, .spacer, upButton, downButton], spacing: 6)
+            fallbacksStack.addArrangedSubview(row)
+        }
+        stretchArrangedSubviews(in: fallbacksStack)
+        fallbacksContainer?.isHidden = (builtinPrefs.limitMode != .switchFallback)
+    }
+
+    private func persistBuiltinPreferences() {
+        let specs: [String] = fallbackOrder.compactMap { provider in
+            guard enabledFallbacks.contains(provider) else { return nil }
+            let tune = builtinPrefs.savedTune(for: provider)
+            return AgentFallbackSpec(provider: provider, model: tune.model, effort: tune.effort).serialized
+        }
+        builtinPrefs.limitFallbacks = specs
+        preferencesStore.save(builtinPrefs)
+        agentChatCoordinator?.applySettingsPreferences(builtinPrefs)
+    }
+
+    @objc private func rescanBuiltinCLIs() {
+        agentChatCoordinator?.refreshInstalledCLIs(forceRefresh: true)
+        startCLIHealthProbe()
+    }
+
+    @objc private func launchCLILogin(_ sender: NSButton) {
+        guard let info = discoveredHealth[safe: sender.tag] else { return }
+        Task {
+            _ = await AgentCLIDiscovery.launchLogin(for: info.kind)
+        }
+    }
+
+    @objc private func defaultProviderChanged() {
+        let provider = selectedDefaultProvider()
+        builtinPrefs.defaultProvider = provider
+        refreshModelDropdown(for: provider)
+        persistBuiltinPreferences()
+    }
+
+    @objc private func defaultModelChanged() {
+        let provider = selectedDefaultProvider()
+        let idx = defaultModelDropdown.indexOfSelectedItem
+        guard let model = currentModelOptions[safe: idx] else { return }
+        var tune = builtinPrefs.savedTune(for: provider)
+        tune.model = model.id
+        if !tune.effort.isEmpty && !model.efforts.contains(tune.effort) {
+            tune.effort = ""
+        }
+        builtinPrefs.lastTuneByProvider[provider.rawValue] = tune
+        persistBuiltinPreferences()
+    }
+
+    @objc private func permissionPolicyChanged() {
+        builtinPrefs.askBeforeAct = (permissionPolicyDropdown.indexOfSelectedItem == 1)
+        persistBuiltinPreferences()
+    }
+
+    @objc private func limitModeChanged() {
+        let idx = limitModeDropdown.indexOfSelectedItem
+        guard let mode = AgentLimitMode.allCases[safe: idx] else { return }
+        builtinPrefs.limitMode = mode
+        if mode == .switchFallback && enabledFallbacks.isEmpty {
+            let current = selectedDefaultProvider()
+            enabledFallbacks = Set(AgentProviderKind.allCases.filter { $0 != current })
+        }
+        renderFallbackOrder()
+        persistBuiltinPreferences()
+    }
+
+    @objc private func toggleFallbackProvider(_ sender: NSButton) {
+        guard let provider = fallbackOrder[safe: sender.tag] else { return }
+        if sender.state == .on {
+            enabledFallbacks.insert(provider)
+        } else {
+            enabledFallbacks.remove(provider)
+        }
+        persistBuiltinPreferences()
+    }
+
+    @objc private func moveFallbackUp(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx > 0, idx < fallbackOrder.count else { return }
+        fallbackOrder.swapAt(idx, idx - 1)
+        renderFallbackOrder()
+        persistBuiltinPreferences()
+    }
+
+    @objc private func moveFallbackDown(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx >= 0, idx + 1 < fallbackOrder.count else { return }
+        fallbackOrder.swapAt(idx, idx + 1)
+        renderFallbackOrder()
+        persistBuiltinPreferences()
     }
 }

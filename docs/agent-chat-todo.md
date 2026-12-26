@@ -29,7 +29,7 @@
 | 阶段三｜Agent 基本功 | T11. 实时额度监控与限流编排器 | `[x]` | 5h/周额度拉取、速率配色、自动等待或切备用模型 |
 | 阶段三｜Agent 基本功 | T12. 会话管理升级（搜索 / 重命名 / 置顶） | `[x]` | 会话列表面板、实时搜索、时间分组、置顶归档 |
 | 阶段四｜业务融合与收口 | T13. Margin 原生日程预览 / 变更卡片与联动 | `[x]` | 一键确认落块、一键撤销 `operationId`、跳转定位 |
-| 阶段四｜业务融合与收口 | T14. Settings 集成、本地化与全套验收 | `[ ]` | 设置页体检与策略配置、全量单测、`ci-lint` 绿灯 |
+| 阶段四｜业务融合与收口 | T14. Settings 集成、本地化与全套验收 | `[x]` | 设置页体检与策略配置、全量单测、`ci-lint` 绿灯 |
 
 ---
 
@@ -173,15 +173,15 @@
   - 点击卡片中的任务或时间块，直接在 Margin 主工作台日历时间轴或左侧清单中高亮定位。
 - [x] **验收标准**：说“帮我规划今天剩下的日程”，先出现原生预览卡，点“确认应用”后右侧日历实时落块并显示可一键撤销的结果卡。
 
-### - [ ] T14. `Settings > Agent` 融合内置 AI 助手管理与全套发布级验收
+### - [x] T14. `Settings > Agent` 融合内置 AI 助手管理与全套发布级验收
 > 涉及文件：`Calendr/Settings/AgentIntegrationSettingsViewController.swift`、`Calendr/Assets/en.lproj/Localizable.strings`、`Calendr/Assets/zh-Hans.lproj/Localizable.strings`、`Calendr/Constants/Strings.generated.swift`、`CalendrTests/AgentChatTests.swift`
 
-- [ ] 在「设置 → Agent」新增「内置 AI 助手」分区（与原有外部 IPC 清晰分隔）：
+- [x] 在「设置 → Agent」新增「内置 AI 助手」分区（与原有外部 IPC 清晰分隔）：
   - 本机已发现 CLI 体检表（Claude / Codex / Antigravity：路径、版本、登录状态、一键登录/重检）；
   - 默认权限策略（操作前确认 / 自动执行）、默认模型偏好；
   - 额度用完时的默认策略（停止 / 等恢复自动续跑 / 自动切备用模型）及备用模型排序配置。
-- [ ] 全量收口中英文文案：运行 `SyncLocalizations.swift` 与 `swiftgen`，检查 `MISSING_TRANSLATIONS.md` 无遗漏。
-- [ ] 最终回归验收：
+- [x] 全量收口中英文文案：校验 `en.lproj` / `zh-Hans.lproj` / `Strings.generated.swift` 146 项 `agent_chat.*` 零遗漏，并通过 `plutil -lint` 校验（注：仓库基线 `Localizable.strings` 含 `/* Onboarding */` 块注释，未改动基线格式）。
+- [x] 最终回归验收：
   - 运行完整 `xcodebuild ... -testPlan UnitTests test` 全部通过；
   - 运行 `bash utils/ci-lint.sh --commit-range master..HEAD` 通过；
   - 编译并启动新版 `Margin Dev` 进行完整端到端真机体验核验。

@@ -220,6 +220,35 @@ final class AgentChatCoordinator {
         }
     }
 
+    func applySettingsPreferences(_ updated: AgentChatPreferences) {
+        let previousAskBeforeAct = askBeforeAct
+        preferences = updated
+        askBeforeAct = updated.askBeforeAct
+        limitMode = updated.limitMode
+        limitFallbacks = updated.limitFallbacks
+        preferencesStore.save(updated)
+        if updated.limitMode == .stop {
+            cancelLimitWait()
+        }
+        guard !isBusy else { return }
+        var needsTeardown = (previousAskBeforeAct != updated.askBeforeAct)
+        if let preferred = updated.defaultProvider,
+           discoveredCLIs.contains(where: { $0.kind == preferred }) {
+            let tune = updated.savedTune(for: preferred)
+            if selectedProvider != preferred || selectedModel != tune.model || selectedEffort != tune.effort {
+                selectedProvider = preferred
+                selectedModel = tune.model
+                selectedEffort = tune.effort
+                normalizeSelectionForCurrentModels()
+                updateActiveConversationMeta()
+                needsTeardown = true
+            }
+        }
+        if needsTeardown, activeDriver != nil {
+            Task { await teardownDriver() }
+        }
+    }
+
     func cancelLimitWait() {
         limitOrchestrator.clearWait(for: activeConversationID)
         activeLimitWaitDueAt = nil

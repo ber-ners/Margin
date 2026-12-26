@@ -745,6 +745,30 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(writeCard.entries.first?.targetKind, "block")
     }
 
+    func testCLIVersionOutputParsingAndFallbackPreferenceRoundTrip() {
+        XCTAssertEqual(AgentCLIDiscovery.parseVersionOutput("  2.1.4 (Claude Code)\nmore details"), "2.1.4 (Claude Code)")
+        XCTAssertEqual(AgentCLIDiscovery.parseVersionOutput("\n\ncodex-cli 0.42.1\n"), "codex-cli 0.42.1")
+        XCTAssertNil(AgentCLIDiscovery.parseVersionOutput("   \n  "))
+
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-settings-prefs-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        let store = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        var prefs = AgentChatPreferences(
+            defaultProvider: .codex,
+            lastTuneByProvider: ["codex": AgentSavedTune(model: "gpt-5.4", effort: "high")],
+            askBeforeAct: true,
+            limitMode: .switchFallback,
+            limitFallbacks: ["antigravity:gemini-neon|medium", "claude:sonnet"]
+        )
+        store.save(prefs)
+        let loaded = store.load()
+        XCTAssertEqual(loaded, prefs)
+        prefs.limitMode = .wait
+        store.save(prefs)
+        XCTAssertEqual(store.load().limitMode, .wait)
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {
