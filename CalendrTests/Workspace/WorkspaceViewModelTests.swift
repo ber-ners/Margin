@@ -1162,13 +1162,13 @@ struct WorkspaceViewModelTests {
         let (_, dateProvider, _) = makeTestContext()
         let database = try LocalDatabase(path: ":memory:")
         let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
-        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: MainScheduler.instance)
-        let focusStore = FocusStore(store: store)
+        let adapter = LocalWorkspaceDataAdapter(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let focusStore = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
         let vm = WorkspaceViewModel(
             dataProvider: adapter,
             dateProvider: dateProvider,
             undoManager: UndoManager(),
-            scheduler: MainScheduler.instance,
+            scheduler: ConcurrentMainScheduler.instance,
             focusStore: focusStore
         )
 

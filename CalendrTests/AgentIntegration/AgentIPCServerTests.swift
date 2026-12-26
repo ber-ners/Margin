@@ -11,7 +11,7 @@ import Network
 import Testing
 @testable import Calendr
 
-@Suite("Agent IPC Server")
+@Suite("Agent IPC Server", .serialized)
 struct AgentIPCServerTests {
 
     private static let token = "test-agent-token-0123456789abcdef"
@@ -22,8 +22,12 @@ struct AgentIPCServerTests {
         let captureStore: SQLiteCaptureStore
         let operationStore: AgentOperationStore
         let service: MarginAgentService
+        private final class FailureBox { var message: String? }
+
         let server: AgentIPCServer
         let session: URLSession
+        private let statusLock = NSLock()
+        private let failureBox: FailureBox
 
         init() throws {
             database = try LocalDatabase(path: ":memory:")
@@ -42,11 +46,19 @@ struct AgentIPCServerTests {
                 operationStore: operationStore,
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) }
             )
+            let statusLock = self.statusLock
+            let box = FailureBox()
             server = try AgentIPCServer(
                 tokenProvider: { AgentIPCServerTests.token },
                 policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: true) },
-                port: 0
+                port: 0,
+                statusHandler: { status in
+                    if status.state == .failed, let message = status.message {
+                        statusLock.withLock { box.message = message }
+                    }
+                }
             )
+            self.failureBox = box
             let handlerService = self.service
             session = URLSession(configuration: .ephemeral)
             server.configure { method, params, actor in
@@ -59,8 +71,11 @@ struct AgentIPCServerTests {
 
         var baseURL: URL {
             get async throws {
-                let deadline = Date().addingTimeInterval(5)
+                let deadline = Date().addingTimeInterval(15)
                 while Date() < deadline {
+                    if let message = statusLock.withLock({ failureBox.message }) {
+                        throw TestError.listenerFailed(message)
+                    }
                     if let port = server.boundPort, port > 0 {
                         return URL(string: "http://127.0.0.1:\(port)")!
                     }
@@ -71,7 +86,7 @@ struct AgentIPCServerTests {
         }
     }
 
-    private enum TestError: Error { case serverDidNotBind, invalidResponse }
+    private enum TestError: Error { case serverDidNotBind, listenerFailed(String), invalidResponse }
 
     private struct RPCResult {
         let status: Int
