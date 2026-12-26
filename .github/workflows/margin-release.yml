@@ -302,10 +302,17 @@ jobs:
             }
             codesign --verify --deep --strict "$bundle"
             entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
-            [[ "$entitlements" == *"com.apple.security.app-sandbox"* ]] || {
-              echo "$bundle is missing app-sandbox entitlement" >&2
-              exit 1
-            }
+            if [[ "$bundle" == "$launcher" ]]; then
+              [[ "$entitlements" == *"com.apple.security.app-sandbox"* ]] || {
+                echo "$bundle is missing app-sandbox entitlement" >&2
+                exit 1
+              }
+            else
+              [[ "$entitlements" == *"com.apple.security.personal-information.calendars"* ]] || {
+                echo "$bundle is missing calendars entitlement" >&2
+                exit 1
+              }
+            fi
           done
           hdiutil attach "dist/Margin-$VERSION.dmg" -nobrowse -readonly -mountpoint "$archive_check/dmg" >/dev/null
           dmg_app="$archive_check/dmg/Margin.app"
