@@ -10,17 +10,23 @@ import RxSwift
 
 class Dropdown: NSPopUpButton {
 
-    private var baseFont = BehaviorSubject<NSFont>(value: .systemFont(ofSize: NSFont.systemFontSize))
+    private var baseFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    private var currentScaling: Double = 1
+    private var hasAppliedScaling = false
+    private var scalingDisposable: Disposable?
 
     override var font: NSFont? {
         get { super.font }
         set {
             guard let newValue else { return }
-            baseFont.onNext(newValue)
+            baseFont = newValue
+            applyScaledFont()
         }
     }
 
-    private let disposeBag = DisposeBag()
+    deinit {
+        scalingDisposable?.dispose()
+    }
 
     convenience init() {
         self.init(scaling: Scaling.observable)
@@ -34,26 +40,29 @@ class Dropdown: NSPopUpButton {
         setUpLayout()
         setUpBindings(scaling)
     }
-    
+
     private func setUpLayout() {
         setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
         refusesFirstResponder = true
     }
 
-    private func setFont(_ font: NSFont) {
-        super.font = font
+    private func applyScaledFont() {
+        let target = currentScaling == 1
+            ? baseFont
+            : baseFont.withSize(baseFont.pointSize * currentScaling)
+        if super.font != target {
+            super.font = target
+        }
     }
 
     private func setUpBindings(_ scaling: Observable<Double>) {
-
-        Observable
-            .combineLatest(baseFont, scaling)
-            .map { font, scaling in
-                font.withSize(font.pointSize * scaling)
-            }
-            .bind { [weak self] in
-                self?.setFont($0)
-            }
-            .disposed(by: disposeBag)
+        scalingDisposable?.dispose()
+        scalingDisposable = scaling.subscribe(onNext: { [weak self] scale in
+            guard let self else { return }
+            guard !self.hasAppliedScaling || self.currentScaling != scale else { return }
+            self.hasAppliedScaling = true
+            self.currentScaling = scale
+            self.applyScaledFont()
+        })
     }
 }

@@ -33,9 +33,11 @@ extension TimelineCanvasView {
             columnFrames.indices.contains($0) && columnFrames[$0].width > 1 && calendar.isDate(days[$0], inSameDayAs: now)
         }
         if let todayIndex, columnFrames.indices.contains(todayIndex) {
-            MarginTheme.todayColumnBackground(isDark: isDark).setFill()
             let frame = columnFrames[todayIndex]
-            NSRect(x: frame.minX, y: 0, width: frame.width, height: bounds.height).fill()
+            if frame.maxX > dirtyRect.minX && frame.minX < dirtyRect.maxX {
+                MarginTheme.todayColumnBackground(isDark: isDark).setFill()
+                NSRect(x: frame.minX, y: max(0, dirtyRect.minY), width: frame.width, height: dirtyRect.height).fill()
+            }
         }
 
         let nowY = TimelineLayout.yOffset(for: now, dayStart: calendar.startOfDay(for: now), hourHeight: hourHeight, calendar: calendar)
@@ -54,22 +56,24 @@ extension TimelineCanvasView {
            dirtyRect.minY <= nowY + 16, dirtyRect.maxY >= nowY - 16 {
             drawCurrentTimeLine(now: now, y: nowY, x: columnFrames[todayIndex].minX, colWidth: columnFrames[todayIndex].width)
         }
-        let context = NSGraphicsContext.current?.cgContext
-        context?.saveGState()
-        context?.clip(to: CGRect(x: TimelineLayout.rulerWidth, y: 0,
-                                 width: max(0, bounds.width - TimelineLayout.rulerWidth), height: bounds.height))
-        context?.translateBy(x: contentOffsetX, y: 0)
-        context?.setAlpha(contentAlpha)
+        if dirtyRect.maxX > TimelineLayout.rulerWidth {
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            context?.clip(to: CGRect(x: TimelineLayout.rulerWidth, y: 0,
+                                     width: max(0, bounds.width - TimelineLayout.rulerWidth), height: bounds.height))
+            context?.translateBy(x: contentOffsetX, y: 0)
+            context?.setAlpha(contentAlpha)
 
-        drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0),
-                  now: now, columnFrames: columnFrames)
-        if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
-            drawDragTime(preview, isDark: isDark)
-        }
-        context?.restoreGState()
+            drawItems(isDark: isDark, dirtyRect: dirtyRect.offsetBy(dx: -contentOffsetX, dy: 0),
+                      now: now, columnFrames: columnFrames)
+            if let preview = dragPreview ?? dropPlan.first.map(WorkspaceCalendarItem.timeBlock) {
+                drawDragTime(preview, isDark: isDark)
+            }
+            context?.restoreGState()
 
-        if let preview = selectionPreview {
-            drawPreview(preview, isDark: isDark, hourHeight: hourHeight, columnFrames: columnFrames)
+            if let preview = selectionPreview {
+                drawPreview(preview, isDark: isDark, hourHeight: hourHeight, columnFrames: columnFrames)
+            }
         }
     }
 

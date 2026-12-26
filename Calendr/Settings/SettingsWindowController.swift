@@ -10,6 +10,7 @@ import AppKit
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     let settingsViewController: SettingsViewController
+    var onClose: (() -> Void)?
 
     var visibleWindow: NSWindow? {
         window?.isVisible == true ? window : nil
@@ -60,6 +61,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func showOrFocus() {
         guard let window else { return }
+        if settingsViewController.displayedPage == nil {
+            settingsViewController.select(settingsViewController.selectedTab)
+        }
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
@@ -74,9 +78,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func dismissForWorkspaceGuide() {
         window?.orderOut(nil)
         settingsViewController.setPresented(false)
+        settingsViewController.releaseDisplayedPage()
+        onClose?()
     }
 
     func windowWillClose(_ notification: Notification) {
         settingsViewController.setPresented(false)
+        settingsViewController.releaseDisplayedPage()
+        onClose?()
     }
 }

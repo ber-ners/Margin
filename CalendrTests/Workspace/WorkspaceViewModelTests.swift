@@ -1308,6 +1308,49 @@ struct WorkspaceViewModelTests {
         #expect(weekdayVM.showWeekend.take(1).lastValue() == false)
     }
 
+    @Test @MainActor func scaledComponentsTrackFontAndScalingWithoutCombineLatestChains() {
+        let scaling = BehaviorSubject<Double>(value: 1.0)
+        let label = Label(text: "Hello", font: .systemFont(ofSize: 12), scaling: scaling)
+        #expect(abs((label.font?.pointSize ?? 0) - 12.0) < 0.01)
+
+        scaling.onNext(1.5)
+        #expect(abs((label.font?.pointSize ?? 0) - 18.0) < 0.01)
+
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        #expect(abs((label.font?.pointSize ?? 0) - 15.0) < 0.01)
+
+        scaling.onNext(1.0)
+        #expect(abs((label.font?.pointSize ?? 0) - 10.0) < 0.01)
+
+        let dropdown = Dropdown(scaling: scaling)
+        dropdown.font = .systemFont(ofSize: 11)
+        scaling.onNext(1.2)
+        #expect(abs((dropdown.font?.pointSize ?? 0) - 13.2) < 0.01)
+
+        let button = TitleButton(scaling: scaling)
+        button.font = .systemFont(ofSize: 14)
+        #expect(abs((button.font?.pointSize ?? 0) - 16.8) < 0.01)
+    }
+
+    @Test @MainActor func timelineCanvasTimerStaysStoppedWhenNotVisibleOrNotShowingToday() {
+        let (_, dates, _) = makeTestContext()
+        let canvas = TimelineCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 1440))
+        canvas.nowProvider = { dates.now }
+        canvas.configure(days: [dates.now], items: [], calendar: dates.calendar, weights: [1])
+        // Not in any visible window -> timer must stay inactive (zero idle wakeups).
+        #expect(!canvas.isCurrentTimeTimerActive)
+
+        let hiddenWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 480),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        hiddenWindow.contentView = canvas
+        canvas.syncCurrentTimeTimer()
+        #expect(!canvas.isCurrentTimeTimerActive)
+    }
+
     private func singleValue<T>(_ single: Single<T>) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             var disposable: Disposable?

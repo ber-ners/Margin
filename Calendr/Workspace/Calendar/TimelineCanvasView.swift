@@ -138,6 +138,7 @@ final class TimelineCanvasView: NSView {
         self.calendar = calendar
         columnWeights = weights
         relayout(immediate: geometryChanged)
+        syncCurrentTimeTimer()
     }
 
     /// Async counterpart of `prepareNoteImages` for live UI navigation: fetches attachment
@@ -479,6 +480,10 @@ final class TimelineCanvasView: NSView {
     var pendingEdgeDirection: Int = 0
     private var currentTimeRefreshTimer: Timer?
     private var lastCurrentTimeDay: Date?
+    private var lastCurrentTimeLineY: CGFloat?
+    private var windowVisibilityObservers: [NSObjectProtocol] = []
+
+    var isCurrentTimeTimerActive: Bool { currentTimeRefreshTimer != nil }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -496,21 +501,25 @@ final class TimelineCanvasView: NSView {
 
     deinit {
         edgeTurnTimer?.invalidate()
-        currentTimeRefreshTimer?.invalidate()
+        stopCurrentTimeTimer()
+        removeWindowVisibilityObservers()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        currentTimeRefreshTimer?.invalidate()
-        currentTimeRefreshTimer = nil
-        guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
-        scheduleCurrentTimeTimer()
+        removeWindowVisibilityObservers()
+        if let window {
+            installWindowVisibilityObservers(for: window)
+        }
+        syncCurrentTimeTimer(refreshIfStarting: true)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             clearHoverCardTilt()
             if sidebarDragID != nil { cancelOperation(nil) }
+            stopCurrentTimeTimer()
+            removeWindowVisibilityObservers()
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -524,8 +533,7 @@ final class TimelineCanvasView: NSView {
         clearHoverCardTilt()
         if sidebarDragID != nil { cancelOperation(nil) }
         super.viewDidHide()
-        currentTimeRefreshTimer?.invalidate()
-        currentTimeRefreshTimer = nil
+        stopCurrentTimeTimer()
         motionRunner.cancelAll()
         settling.removeAll()
         selectionStrength = selectedItemId.map { [$0: 1] } ?? [:]
@@ -536,11 +544,77 @@ final class TimelineCanvasView: NSView {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        if window != nil, currentTimeRefreshTimer == nil { scheduleCurrentTimeTimer() }
+        lastCurrentTimeLineY = nil
+        syncCurrentTimeTimer()
         needsDisplay = true
     }
 
+    private var shouldRunCurrentTimeTimer: Bool {
+        guard let window,
+              window.isVisible,
+              !window.isMiniaturized,
+              window.occlusionState.contains(.visible),
+              !isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        let now = nowProvider()
+        if days.contains(where: { calendar.isDate($0, inSameDayAs: now) }) {
+            return true
+        }
+        return items.contains(where: \.isActiveFocus) || renderedItems.values.contains(where: \.isActiveFocus)
+    }
+
+    private func installWindowVisibilityObservers(for window: NSWindow) {
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.didBecomeKeyNotification
+        ]
+        windowVisibilityObservers = names.map { name in
+            nc.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
+                guard let self else { return }
+                if note.name == NSWindow.willCloseNotification || note.name == NSWindow.didMiniaturizeNotification {
+                    self.stopCurrentTimeTimer()
+                } else {
+                    self.syncCurrentTimeTimer(refreshIfStarting: true)
+                }
+            }
+        }
+    }
+
+    private func removeWindowVisibilityObservers() {
+        guard !windowVisibilityObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        for observer in windowVisibilityObservers {
+            nc.removeObserver(observer)
+        }
+        windowVisibilityObservers.removeAll()
+    }
+
+    private func stopCurrentTimeTimer() {
+        currentTimeRefreshTimer?.invalidate()
+        currentTimeRefreshTimer = nil
+    }
+
+    func syncCurrentTimeTimer(refreshIfStarting: Bool = false) {
+        guard shouldRunCurrentTimeTimer else {
+            stopCurrentTimeTimer()
+            return
+        }
+        let wasStopped = currentTimeRefreshTimer == nil
+        if wasStopped {
+            scheduleCurrentTimeTimer()
+            if refreshIfStarting {
+                refreshCurrentTimeIndicator(forceLineRedraw: true)
+            }
+        }
+    }
+
     private func scheduleCurrentTimeTimer() {
+        stopCurrentTimeTimer()
         let now = Date()
         let nextSecond = floor(now.timeIntervalSinceReferenceDate) + 1
         let timer = Timer(
@@ -555,20 +629,40 @@ final class TimelineCanvasView: NSView {
         currentTimeRefreshTimer = timer
     }
 
-    private func refreshCurrentTimeIndicator() {
-        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }
+    private func refreshCurrentTimeIndicator(forceLineRedraw: Bool = false) {
+        guard shouldRunCurrentTimeTimer else {
+            stopCurrentTimeTimer()
+            return
+        }
         let now = nowProvider()
         let todayStart = calendar.startOfDay(for: now)
         if let lastDay = lastCurrentTimeDay, !calendar.isDate(lastDay, inSameDayAs: todayStart) {
             lastCurrentTimeDay = todayStart
+            lastCurrentTimeLineY = nil
             needsDisplay = true
             return
         }
         lastCurrentTimeDay = todayStart
-        guard days.contains(where: { calendar.isDate($0, inSameDayAs: now) }) else { return }
-        let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
-        let band = NSRect(x: 0, y: max(0, nowY - 22), width: bounds.width, height: 44)
-        setNeedsDisplay(band)
+        if days.contains(where: { calendar.isDate($0, inSameDayAs: now) }) {
+            let nowY = TimelineLayout.yOffset(for: now, dayStart: todayStart, hourHeight: TimelineLayout.defaultHourHeight, calendar: calendar)
+            // At 60 pt/h the horizontal red line moves 0.5 pt every 30 s. Redraw the full-width
+            // band only when the line advances by >= 0.5 pt; on intermediate seconds repaint only
+            // the narrow ruler timestamp (`HH:mm:ss`) so cards and grid lines are untouched.
+            let quantizedY = (nowY * 2).rounded() / 2
+            let dirtyTarget: NSRect
+            if forceLineRedraw || lastCurrentTimeLineY != quantizedY {
+                let minY = min(lastCurrentTimeLineY ?? nowY, nowY)
+                let maxY = max(lastCurrentTimeLineY ?? nowY, nowY)
+                lastCurrentTimeLineY = quantizedY
+                dirtyTarget = NSRect(x: 0, y: max(0, minY - 22), width: bounds.width, height: (maxY - minY) + 44)
+            } else {
+                dirtyTarget = NSRect(x: 0, y: max(0, nowY - 14), width: TimelineLayout.rulerWidth, height: 28)
+            }
+            let clipped = dirtyTarget.intersection(visibleRect)
+            if !clipped.isNull && !clipped.isEmpty {
+                setNeedsDisplay(clipped)
+            }
+        }
         // The live clock is near the actual start; at long durations the
         // moving now-line no longer invalidates that part of its card.
         for (id, item) in renderedItems where item.isActiveFocus {
@@ -576,7 +670,10 @@ final class TimelineCanvasView: NSView {
                 clearHoverCardTilt()
             }
             if let frame = displayedFrames[id] {
-                setNeedsDisplay(frame.offsetBy(dx: contentOffsetX, dy: 0))
+                let clipped = frame.offsetBy(dx: contentOffsetX, dy: 0).intersection(visibleRect)
+                if !clipped.isNull && !clipped.isEmpty {
+                    setNeedsDisplay(clipped)
+                }
             }
         }
     }

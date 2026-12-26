@@ -10,17 +10,23 @@ import RxSwift
 
 class Checkbox: CursorButton {
 
-    private let baseFont = BehaviorSubject<NSFont>(value: .systemFont(ofSize: NSFont.systemFontSize))
+    private var baseFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    private var currentScaling: Double = 1
+    private var hasAppliedScaling = false
+    private var scalingDisposable: Disposable?
 
     override var font: NSFont? {
         get { super.font }
         set {
             guard let newValue else { return }
-            baseFont.onNext(newValue)
+            baseFont = newValue
+            applyScaledFont()
         }
     }
 
-    private let disposeBag = DisposeBag()
+    deinit {
+        scalingDisposable?.dispose()
+    }
 
     init(title: String = "", cursor: NSCursor? = .pointingHand) {
         super.init(cursor: cursor)
@@ -37,20 +43,23 @@ class Checkbox: CursorButton {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func setFont(_ font: NSFont) {
-        super.font = font
+    private func applyScaledFont() {
+        let target = currentScaling == 1
+            ? baseFont
+            : baseFont.withSize(baseFont.pointSize * currentScaling)
+        if super.font != target {
+            super.font = target
+        }
     }
 
     private func setUpBindings() {
-
-        Observable
-            .combineLatest(baseFont, Scaling.observable)
-            .map { font, scaling in
-                font.withSize(font.pointSize * scaling)
-            }
-            .bind { [weak self] in
-                self?.setFont($0)
-            }
-            .disposed(by: disposeBag)
+        scalingDisposable?.dispose()
+        scalingDisposable = Scaling.observable.subscribe(onNext: { [weak self] scale in
+            guard let self else { return }
+            guard !self.hasAppliedScaling || self.currentScaling != scale else { return }
+            self.hasAppliedScaling = true
+            self.currentScaling = scale
+            self.applyScaledFont()
+        })
     }
 }

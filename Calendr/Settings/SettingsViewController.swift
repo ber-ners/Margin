@@ -126,12 +126,12 @@ final class SettingsViewController: NSViewController {
     private let heading = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
     private let document = SettingsDocumentView()
-    private var pages: [SettingsTab: NSViewController] = [:]
     private var buttons: [SettingsTab: SidebarTabButton] = [:]
     private var selection: SettingsTab = .general
     private var displayed: NSViewController?
 
     var selectedTab: SettingsTab { selection }
+    var displayedPage: NSViewController? { displayed }
 
     init(
         settingsViewModel: SettingsViewModel,
@@ -166,9 +166,8 @@ final class SettingsViewController: NSViewController {
         preferredContentSize = NSSize(width: 780, height: 560)
     }
 
-    private func page(for tab: SettingsTab) -> NSViewController {
-        if let existing = pages[tab] { return existing }
-        let created: NSViewController = switch tab {
+    private func makePage(for tab: SettingsTab) -> NSViewController {
+        switch tab {
         case .general:
             GeneralSettingsViewController(viewModel: settingsViewModel)
         case .appearance:
@@ -204,8 +203,10 @@ final class SettingsViewController: NSViewController {
                 onShowWhatsNew: onShowWhatsNew
             )
         }
-        pages[tab] = created
-        return created
+    }
+
+    deinit {
+        notificationCenter.removeObserver(self)
     }
 
     @available(*, unavailable)
@@ -325,14 +326,16 @@ final class SettingsViewController: NSViewController {
     }
 
     func select(_ tab: SettingsTab) {
+        if isViewLoaded, displayed != nil, selection == tab { return }
         selection = tab
         guard isViewLoaded else { return }
-        let page = self.page(for: tab)
-        guard displayed !== page else { return }
         let hadDisplayed = displayed != nil
         view.window?.makeFirstResponder(nil)
         displayed?.view.removeFromSuperview()
         displayed?.removeFromParent()
+        displayed = nil
+
+        let page = makePage(for: tab)
         displayed = page
         addChild(page)
         heading.stringValue = tab.label
@@ -349,6 +352,13 @@ final class SettingsViewController: NSViewController {
         view.layoutSubtreeIfNeeded()
         scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    func releaseDisplayedPage() {
+        view.window?.makeFirstResponder(nil)
+        displayed?.view.removeFromSuperview()
+        displayed?.removeFromParent()
+        displayed = nil
     }
 
     private func updateColors() {

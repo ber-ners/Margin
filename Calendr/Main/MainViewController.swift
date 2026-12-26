@@ -874,6 +874,13 @@ class MainViewController: NSViewController {
         controller.onAction = { [weak self] action in
             self?.handleWhatsNewAction(action)
         }
+        controller.onClose = { [weak self, weak controller] in
+            DispatchQueue.main.async {
+                guard let self, let controller, self.whatsNewWindowController === controller,
+                      controller.window?.isVisible != true else { return }
+                self.whatsNewWindowController = nil
+            }
+        }
         whatsNewWindowController = controller
         controller.showOrFocus(releases: resolved.releases, selectVersion: selected)
     }
@@ -891,10 +898,10 @@ class MainViewController: NSViewController {
         case .openAboutSettings:
             openSettingsWindow(tab: .about)
         case .openWorkspace:
-            whatsNewWindowController?.window?.orderOut(nil)
+            whatsNewWindowController?.dismiss()
             openWorkspaceWindow()
         case .openQuickCapture:
-            whatsNewWindowController?.window?.orderOut(nil)
+            whatsNewWindowController?.dismiss()
             edgeDockController?.openQuickCapture()
         case .openReleaseURL(let url):
             workspace.open(url)
@@ -940,6 +947,13 @@ class MainViewController: NSViewController {
             onShowWhatsNew: { [weak self] in self?.openWhatsNew() }
         )
         let controller = SettingsWindowController(contentViewController: viewController)
+        controller.onClose = { [weak self, weak controller] in
+            DispatchQueue.main.async {
+                guard let self, let controller, self.settingsWindowController === controller,
+                      controller.visibleWindow == nil else { return }
+                self.settingsWindowController = nil
+            }
+        }
         settingsWindowController = controller
         return controller
     }

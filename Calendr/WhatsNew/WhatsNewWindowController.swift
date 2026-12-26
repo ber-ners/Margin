@@ -16,6 +16,7 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
     let contentVC: WhatsNewViewController
 
     var onAction: ((WhatsNewAction) -> Void)?
+    var onClose: (() -> Void)?
 
     private let unifiedBackgroundView = NSVisualEffectView()
     private var unifiedLiquidGlassView: NSView?
@@ -99,6 +100,15 @@ final class WhatsNewWindowController: NSWindowController, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func dismiss() {
+        window?.orderOut(nil)
+        onClose?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
     }
 
     private func wireCallbacks() {

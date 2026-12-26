@@ -80,19 +80,26 @@ final class AnalyticsWorkspaceViewController: NSViewController {
         root.onAppearanceChanged = { [weak self] in self?.render(animated: false) }
     }
 
+    private var windowVisibilityObservers: [NSObjectProtocol] = []
+    private var isPaneCurrentlyVisible = false
+
     deinit {
-        timer?.invalidate()
+        stopTimer()
+        removeWindowVisibilityObservers()
     }
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        startTimer()
+        if let window = view.window {
+            installWindowVisibilityObservers(for: window)
+        }
+        syncTimer()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
-        timer?.invalidate()
-        timer = nil
+        stopTimer()
+        removeWindowVisibilityObservers()
     }
 
     // MARK: - Layout
@@ -267,21 +274,90 @@ final class AnalyticsWorkspaceViewController: NSViewController {
             .disposed(by: disposeBag)
 
         if !view.isHiddenOrHasHiddenAncestor {
+            isPaneCurrentlyVisible = true
             paneVisible.onNext(true)
+            syncTimer()
+        }
+    }
+
+    private var shouldRunTimer: Bool {
+        guard isPaneCurrentlyVisible,
+              !view.isHiddenOrHasHiddenAncestor,
+              let window = view.window,
+              window.isVisible,
+              !window.isMiniaturized,
+              window.occlusionState.contains(.visible) else {
+            return false
+        }
+        return true
+    }
+
+    private func installWindowVisibilityObservers(for window: NSWindow) {
+        removeWindowVisibilityObservers()
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.didBecomeKeyNotification
+        ]
+        windowVisibilityObservers = names.map { name in
+            nc.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
+                guard let self else { return }
+                if note.name == NSWindow.willCloseNotification || note.name == NSWindow.didMiniaturizeNotification {
+                    self.stopTimer()
+                } else {
+                    self.syncTimer(refreshIfStarting: true)
+                }
+            }
+        }
+    }
+
+    private func removeWindowVisibilityObservers() {
+        guard !windowVisibilityObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        for observer in windowVisibilityObservers {
+            nc.removeObserver(observer)
+        }
+        windowVisibilityObservers.removeAll()
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func syncTimer(refreshIfStarting: Bool = false) {
+        guard shouldRunTimer else {
+            stopTimer()
+            return
+        }
+        let wasStopped = timer == nil
+        if wasStopped {
             startTimer()
+            if refreshIfStarting {
+                refreshTime()
+            }
         }
     }
 
     private func startTimer() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            guard let self, !self.view.isHiddenOrHasHiddenAncestor else { return }
+        let created = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.shouldRunTimer else {
+                self.stopTimer()
+                return
+            }
             self.provider.refreshTime()
             if self.currentMode == .dailyLine {
                 self.bottom.dailyLineView.updateNow(self.dateProvider.now)
             }
         }
-        RunLoop.main.add(timer!, forMode: .common)
+        created.tolerance = 3.0
+        RunLoop.main.add(created, forMode: .common)
+        timer = created
     }
 
     func openFocus(period: AnalyticsPeriod) {
@@ -294,14 +370,17 @@ final class AnalyticsWorkspaceViewController: NSViewController {
     }
 
     func setPaneVisible(_ visible: Bool) {
+        isPaneCurrentlyVisible = visible
         if visible {
             paneVisible.onNext(true)
-            startTimer()
+            if let window = view.window, windowVisibilityObservers.isEmpty {
+                installWindowVisibilityObservers(for: window)
+            }
+            syncTimer()
             refreshTime()
         } else {
             paneVisible.onNext(false)
-            timer?.invalidate()
-            timer = nil
+            stopTimer()
         }
     }
 

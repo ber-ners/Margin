@@ -246,4 +246,20 @@ struct WhatsNewTests {
         )
         #expect(decision == .present(version: WhatsNewSemVer.normalized(BuildConfig.shortVersion)))
     }
+
+    @Test @MainActor func windowController_invokesOnCloseWhenDismissedOrClosed() {
+        _ = NSApplication.shared
+        let resolved = WhatsNewReleaseResolver.resolve(currentVersion: "0.7.1", cachedReleaseData: nil)
+        let controller = WhatsNewWindowController(
+            releases: resolved.releases,
+            initialVersion: resolved.selectedVersion,
+            appearanceSettings: MockAppearanceSettings(workspaceAppearance: .just(.opaque))
+        )
+        var closeCount = 0
+        controller.onClose = { closeCount += 1 }
+        controller.dismiss()
+        #expect(closeCount == 1)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        #expect(closeCount == 2)
+    }
 }
