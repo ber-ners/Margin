@@ -324,6 +324,8 @@ private struct AgentChatPanelView: View {
                         ForEach(coordinator.items) { item in
                             MessageRowView(
                                 item: item,
+                                isLastItem: item.id == coordinator.items.last?.id,
+                                isTurnBusy: coordinator.isBusy,
                                 theme: theme,
                                 canRegenerate: !coordinator.isBusy,
                                 onAnswer: { askID, reply in
@@ -339,21 +341,19 @@ private struct AgentChatPanelView: View {
                             .id(item.id)
                         }
 
-                        if !coordinator.activePlanSteps.isEmpty, coordinator.isBusy {
-                            PlanProgressCard(steps: coordinator.activePlanSteps, theme: theme)
+                        if !coordinator.isBusy,
+                           let last = coordinator.items.last,
+                           last.kind == .assistant {
+                            let chips = AgentQuickReplyExtractor.extract(from: last.text)
+                            if !chips.isEmpty {
+                                QuickRepliesBar(options: chips, theme: theme) { replyText in
+                                    coordinator.sendMessage(replyText)
+                                }
+                            }
                         }
 
-                        if coordinator.isBusy {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text(coordinator.statusBanner ?? Strings.AgentChat.thinking)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(theme.secondaryText)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.top, 2)
-                            .id("busy-indicator")
+                        if !coordinator.activePlanSteps.isEmpty, coordinator.isBusy {
+                            PlanProgressCard(steps: coordinator.activePlanSteps, theme: theme)
                         }
 
                         Color.clear
@@ -457,17 +457,48 @@ private struct AgentChatPanelView: View {
                 }
             }
             if coordinator.isStuck {
-                bannerPill(
-                    icon: "exclamationmark.triangle",
-                    text: Strings.AgentChat.stuckNotice,
-                    buttonTitle: Strings.AgentChat.resetSession
-                ) {
-                    coordinator.stopCurrentTurn()
-                }
+                stuckBanner
+            }
+            if coordinator.isBusy {
+                ActiveTurnStatusBar(
+                    startedAt: coordinator.turnStartedAt ?? Date(),
+                    label: coordinator.activeStepSummary ?? coordinator.statusBanner ?? Strings.AgentChat.thinking,
+                    theme: theme
+                )
             }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, hasBanner ? 6 : 0)
+        .padding(.bottom, hasBanner || coordinator.isBusy ? 6 : 0)
+    }
+
+    private var stuckBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.warningAccent)
+            Text(Strings.AgentChat.stuckNotice)
+                .font(.system(size: 11.5))
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(Strings.AgentChat.gracefulStop) {
+                coordinator.stopCurrentTurn()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            Button(Strings.AgentChat.resetSession) {
+                coordinator.forceResetSession()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(theme.warningFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(theme.warningBorder, lineWidth: 1)
+        )
     }
 
     private var hasBanner: Bool {
@@ -633,13 +664,14 @@ private struct PlanProgressCard: View {
 
 private struct MessageRowView: View {
     let item: ChatMessageItem
+    let isLastItem: Bool
+    let isTurnBusy: Bool
     let theme: AgentChatThemeState
     let canRegenerate: Bool
     let onAnswer: (String, AskReply) -> Void
     let onRegenerate: () -> Void
     let onEditResend: (String) -> Void
 
-    @State private var toolsExpanded = false
     @State private var isHovered = false
     @State private var copied = false
 
@@ -738,81 +770,14 @@ private struct MessageRowView: View {
             .onHover { isHovered = $0 }
 
         case .thinking:
-            VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { toolsExpanded.toggle() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: toolsExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                        Image(systemName: "brain")
-                            .font(.system(size: 10))
-                        Text(Strings.AgentChat.thinkingHeader)
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(theme.secondaryText)
-                }
-                .buttonStyle(.plain)
-
-                if toolsExpanded {
-                    Text(item.text)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.secondaryText)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(theme.hairline, lineWidth: 1)
-                        )
-                }
-            }
-            .padding(.horizontal, 2)
+            ThinkingCardView(
+                item: item,
+                isActiveStreaming: isLastItem && isTurnBusy,
+                theme: theme
+            )
 
         case .tools:
-            VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { toolsExpanded.toggle() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: toolsExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text(Strings.AgentChat.toolsSummary(item.toolCount))
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(theme.secondaryText)
-                }
-                .buttonStyle(.plain)
-
-                if toolsExpanded {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !item.toolSteps.isEmpty {
-                            ForEach(item.toolSteps) { step in
-                                HStack(spacing: 5) {
-                                    toolStatusIcon(step.status)
-                                    Text(step.title)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(theme.secondaryText)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-                            }
-                        } else {
-                            ForEach(Array(item.toolLabels.enumerated()), id: \.offset) { _, label in
-                                Text("• \(label)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(theme.secondaryText)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-                    }
-                    .padding(.leading, 12)
-                }
-            }
-            .padding(.horizontal, 2)
+            ToolStepsCardView(item: item, theme: theme)
 
         case .note:
             HStack {
@@ -897,20 +862,26 @@ private struct AskCardView: View {
     let onSubmit: (AskReply) -> Void
 
     @State private var selectedByQuestion: [Int: Set<String>] = [:]
+    @State private var otherTextByQuestion: [Int: String] = [:]
+
+    private var isSingleOneTapQuestion: Bool {
+        card.questions.count == 1 && card.questions[0].multiSelect == false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: iconName)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(card.isResolved ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(card.isResolved ? theme.subtleText : Color.accentColor)
                 Text(card.title.isEmpty ? Strings.AgentChat.permissionTitle : card.title)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
                 Spacer()
                 if card.isResolved {
                     Text(Strings.AgentChat.resolvedBadge)
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.subtleText)
                 }
             }
 
@@ -918,7 +889,7 @@ private struct AskCardView: View {
                 ScrollView {
                     Text(card.detail)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 110)
@@ -929,21 +900,28 @@ private struct AskCardView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(q.question)
                             .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.primaryText)
                         ForEach(q.options) { opt in
                             let chosen = selectedByQuestion[index]?.contains(opt.label) == true
                             Button {
-                                toggleOption(opt.label, forQuestion: index, multi: q.multiSelect)
+                                if isSingleOneTapQuestion {
+                                    onSubmit(AskReply(answers: [[opt.label]]))
+                                } else {
+                                    toggleOption(opt.label, forQuestion: index, multi: q.multiSelect)
+                                }
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 12))
-                                        .foregroundStyle(chosen ? Color.accentColor : .secondary)
+                                        .foregroundStyle(chosen ? Color.accentColor : theme.subtleText)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(opt.label).font(.system(size: 11.5))
+                                        Text(opt.label)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(theme.primaryText)
                                         if !opt.description.isEmpty {
                                             Text(opt.description)
                                                 .font(.system(size: 10.5))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(theme.secondaryText)
                                         }
                                     }
                                     Spacer()
@@ -951,25 +929,73 @@ private struct AskCardView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                                 .background(
-                                    (chosen ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04)),
+                                    (chosen ? Color.accentColor.opacity(0.14) : theme.surfaceCard),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 )
                             }
                             .buttonStyle(.plain)
                             .disabled(card.isResolved)
                         }
+
+                        if !card.isResolved {
+                            HStack(spacing: 6) {
+                                TextField(
+                                    Strings.AgentChat.otherOptionPlaceholder,
+                                    text: Binding(
+                                        get: { otherTextByQuestion[index] ?? "" },
+                                        set: { newVal in
+                                            otherTextByQuestion[index] = newVal
+                                            if !q.multiSelect && !newVal.trimmingCharacters(in: .whitespaces).isEmpty {
+                                                selectedByQuestion[index] = []
+                                            }
+                                        }
+                                    )
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11.5))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(theme.composerSurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(theme.hairline, lineWidth: 1)
+                                )
+                                .onSubmit {
+                                    if isSingleOneTapQuestion {
+                                        let custom = (otherTextByQuestion[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !custom.isEmpty {
+                                            onSubmit(AskReply(answers: [[custom]]))
+                                        }
+                                    } else if canSubmitAllQuestions {
+                                        submitAllQuestions()
+                                    }
+                                }
+
+                                if isSingleOneTapQuestion {
+                                    let custom = (otherTextByQuestion[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Button {
+                                        guard !custom.isEmpty else { return }
+                                        onSubmit(AskReply(answers: [[custom]]))
+                                    } label: {
+                                        Image(systemName: "arrow.up.circle.fill")
+                                            .font(.system(size: 17))
+                                            .foregroundStyle(custom.isEmpty ? theme.subtleText : Color.accentColor)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(custom.isEmpty)
+                                }
+                            }
+                        }
                     }
                 }
 
-                if !card.isResolved {
+                if !card.isResolved && !isSingleOneTapQuestion {
                     Button(Strings.AgentChat.submitAnswers) {
-                        let answers = card.questions.indices.map { idx in
-                            Array(selectedByQuestion[idx] ?? [])
-                        }
-                        onSubmit(AskReply(answers: answers))
+                        submitAllQuestions()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                    .disabled(!canSubmitAllQuestions)
                 }
             } else if !card.isResolved {
                 HStack(spacing: 8) {
@@ -1015,7 +1041,26 @@ private struct AskCardView: View {
             if set.contains(label) { set.remove(label) } else { set.insert(label) }
         } else {
             set = [label]
+            otherTextByQuestion[index] = ""
         }
         selectedByQuestion[index] = set
+    }
+
+    private func answersForQuestion(_ index: Int) -> [String] {
+        var result = Array(selectedByQuestion[index] ?? [])
+        let custom = (otherTextByQuestion[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty {
+            result.append(custom)
+        }
+        return result
+    }
+
+    private var canSubmitAllQuestions: Bool {
+        card.questions.indices.allSatisfy { !answersForQuestion($0).isEmpty }
+    }
+
+    private func submitAllQuestions() {
+        let answers = card.questions.indices.map { answersForQuestion($0) }
+        onSubmit(AskReply(answers: answers))
     }
 }

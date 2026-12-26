@@ -541,6 +541,25 @@ final class AgentChatTests: XCTestCase {
         } else { XCTFail("Expected codeBlock") }
     }
 
+    func testQuickReplyExtractorHandlesConfirmationsAndBoldChoices() {
+        let confirmReply = "我已经生成了今天下午 14:30-16:30 深度工作块预览，确认应用吗？"
+        let confirmChips = AgentQuickReplyExtractor.extract(from: confirmReply)
+        XCTAssertEqual(confirmChips.count, 2)
+
+        let choiceReply = """
+        我整理了两种安排方案：
+        - **深度工作优先**：下午 2 点连续专注 2 小时
+        - **碎片任务优先**：先清完收件箱再开深度工作
+
+        你选哪一种？
+        """
+        let choiceChips = AgentQuickReplyExtractor.extract(from: choiceReply)
+        XCTAssertEqual(choiceChips.map(\.label), ["深度工作优先", "碎片任务优先"])
+
+        XCTAssertEqual(ToolStepsCardView.formatDuration(2.34), "2.3s")
+        XCTAssertEqual(ToolStepsCardView.formatDuration(75), "1:15")
+    }
+
     // MARK: - POSIX Process Group & Bidirectional JSON-RPC
 
     func testJsonRpcClientHandlesCallAndServerRequest() async throws {

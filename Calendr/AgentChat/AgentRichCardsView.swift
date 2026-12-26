@@ -1,0 +1,450 @@
+//
+//  AgentRichCardsView.swift
+//  Calendr
+//
+//  Rich interactive message cards for Margin's built-in AI assistant:
+//  collapsible thinking card with duration, expandable tool steps with per-step
+//  status/duration/command/output details, live elapsed timer bar, quick-reply
+//  suggestion chips, and upgraded Ask/Approval cards with free-text "Other" input.
+//  Public macOS APIs only.
+//
+
+import SwiftUI
+
+// MARK: - Collapsible Thinking Card
+
+struct ThinkingCardView: View {
+    let item: ChatMessageItem
+    let isActiveStreaming: Bool
+    let theme: AgentChatThemeState
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.subtleText)
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isActiveStreaming ? Color.accentColor : theme.secondaryText)
+                    Text(headerTitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isActiveStreaming ? theme.primaryText : theme.secondaryText)
+                    if isActiveStreaming {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.6)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isActiveStreaming ? Color.accentColor.opacity(0.32) : theme.hairline, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded || isActiveStreaming {
+                let display = isExpanded ? item.text : livePreviewTail(item.text)
+                if !display.isEmpty {
+                    Text(display)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .lineLimit(isExpanded ? nil : 3)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.surfaceCard.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(theme.hairline.opacity(0.8), lineWidth: 1)
+                        )
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var headerTitle: String {
+        if isActiveStreaming {
+            return Strings.AgentChat.thinking
+        }
+        if let secs = item.thinkingDurationSeconds, secs >= 1 {
+            return "\(Strings.AgentChat.thinkingHeader) · \(Strings.AgentChat.thoughtForSeconds(Int(secs.rounded())))"
+        }
+        return Strings.AgentChat.thinkingHeader
+    }
+
+    private func livePreviewTail(_ raw: String) -> String {
+        let lines = raw
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.suffix(2).joined(separator: "\n")
+    }
+}
+
+// MARK: - Expandable Tool Steps Card
+
+struct ToolStepsCardView: View {
+    let item: ChatMessageItem
+    let theme: AgentChatThemeState
+
+    @State private var isExpanded = false
+    @State private var expandedStepIDs: Set<String> = []
+
+    var body: some View {
+        let runningStep = item.toolSteps.last(where: { $0.status == .running })
+        let totalDuration = item.toolSteps.compactMap(\.durationSeconds).reduce(0, +)
+
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.subtleText)
+
+                    if runningStep != nil {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.62)
+                            .frame(width: 12, height: 12)
+                    } else if item.toolSteps.contains(where: { $0.status == .failed }) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.warningAccent)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.healthyGreen)
+                    }
+
+                    Text(runningStep.map { Strings.AgentChat.runningStepPrefix($0.title) }
+                         ?? Strings.AgentChat.toolsSummary(item.toolCount))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(runningStep != nil ? theme.primaryText : theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+
+                    if runningStep == nil, totalDuration >= 0.1 {
+                        Text(Self.formatDuration(totalDuration))
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(theme.subtleText)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(runningStep != nil ? Color.accentColor.opacity(0.28) : theme.hairline, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !item.toolSteps.isEmpty {
+                        ForEach(item.toolSteps) { step in
+                            stepRow(step)
+                        }
+                    } else {
+                        ForEach(Array(item.toolLabels.enumerated()), id: \.offset) { _, label in
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(theme.healthyGreen)
+                                Text(label)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+                .padding(.vertical, 5)
+                .padding(.horizontal, 4)
+                .background(theme.surfaceCard.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(theme.hairline.opacity(0.8), lineWidth: 1)
+                )
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func stepRow(_ step: ChatToolStep) -> some View {
+        let hasExtra = (step.detail?.isEmpty == false) || (step.outputSummary?.isEmpty == false)
+        let isOpen = expandedStepIDs.contains(step.id)
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                guard hasExtra else { return }
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    if isOpen { expandedStepIDs.remove(step.id) } else { expandedStepIDs.insert(step.id) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    statusGlyph(step.status)
+                    Text(step.title)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(step.status == .running ? theme.primaryText : theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if let dur = step.durationSeconds, dur >= 0.05 {
+                        Text(Self.formatDuration(dur))
+                            .font(.system(size: 9.5).monospacedDigit())
+                            .foregroundStyle(theme.subtleText)
+                    }
+                    if hasExtra {
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8))
+                            .foregroundStyle(theme.subtleText)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isOpen, hasExtra {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let detail = step.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.primaryText.opacity(0.85))
+                            .textSelection(.enabled)
+                    }
+                    if let out = step.outputSummary, !out.isEmpty {
+                        Text(out)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                            .textSelection(.enabled)
+                            .lineLimit(6)
+                    }
+                }
+                .padding(7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.horizontal, 8)
+                .padding(.bottom, 3)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusGlyph(_ status: ToolStepStatus) -> some View {
+        switch status {
+        case .running:
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.6)
+                .frame(width: 11, height: 11)
+        case .completed:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.healthyGreen)
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(theme.stopButtonFill)
+        }
+    }
+
+    static func formatDuration(_ seconds: TimeInterval) -> String {
+        if seconds < 10 {
+            return String(format: "%.1fs", seconds)
+        }
+        if seconds < 60 {
+            return "\(Int(seconds.rounded()))s"
+        }
+        let mins = Int(seconds) / 60
+        let rem = Int(seconds) % 60
+        return String(format: "%d:%02d", mins, rem)
+    }
+}
+
+// MARK: - Live Elapsed Status Bar
+
+struct ActiveTurnStatusBar: View {
+    let startedAt: Date
+    let label: String
+    let theme: AgentChatThemeState
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+            let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+            let clockText = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
+
+            HStack(spacing: 7) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.68)
+                    .frame(width: 12, height: 12)
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(clockText)
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.subtleText)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.hairline, lineWidth: 1)
+            )
+        }
+    }
+}
+
+// MARK: - Quick Reply Extraction & Chips
+
+struct QuickReplyChipOption: Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let prompt: String
+}
+
+enum AgentQuickReplyExtractor {
+    static func extract(from assistantText: String) -> [QuickReplyChipOption] {
+        let lines = assistantText
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let last = lines.last else { return [] }
+
+        // Look at last line (or penultimate if last is a short trailing remark).
+        let askIdx: Int
+        if !last.contains("?") && !last.contains("？") && last.count <= 40 && lines.count >= 2,
+           lines[lines.count - 2].contains("?") || lines[lines.count - 2].contains("？") {
+            askIdx = lines.count - 2
+        } else {
+            askIdx = lines.count - 1
+        }
+        let askLine = lines[askIdx]
+        guard askLine.contains("?") || askLine.contains("？") else { return [] }
+
+        // Pattern 1: Bold option list right before a choice question ("- **Option A**: ...").
+        let choicePattern = #"你选哪|选哪个|选哪|哪一种|倾向哪|which option|which one|prefer"#
+        if askLine.range(of: choicePattern, options: [.regularExpression, .caseInsensitive]) != nil {
+            let boldItemRegex = try? NSRegularExpression(pattern: #"^(?:[-*•]|\d+[.)])\s+\*\*([^*]{1,36})\*\*"#)
+            var picks: [String] = []
+            for idx in stride(from: askIdx - 1, through: max(0, askIdx - 8), by: -1) {
+                let candidate = lines[idx]
+                let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
+                if let m = boldItemRegex?.firstMatch(in: candidate, range: range),
+                   let r = Range(m.range(at: 1), in: candidate) {
+                    picks.insert(String(candidate[r]).trimmingCharacters(in: .whitespaces), at: 0)
+                } else if !picks.isEmpty {
+                    break
+                }
+            }
+            if (2...5).contains(picks.count) {
+                return picks.enumerated().map { idx, text in
+                    QuickReplyChipOption(id: "opt-\(idx)", label: text, prompt: text)
+                }
+            }
+        }
+
+        // Pattern 2: Yes/No confirmation prompt (plan apply, continue, proceed).
+        let confirmPattern = #"确认.*吗|要应用吗|可以应用吗|要继续吗|可以继续吗|行吗|可以吗|需要我.*吗|apply this|shall i|would you like me to|ready to apply|proceed\?"#
+        if askLine.range(of: confirmPattern, options: [.regularExpression, .caseInsensitive]) != nil {
+            return [
+                QuickReplyChipOption(id: "yes", label: Strings.AgentChat.quickReplyYes, prompt: Strings.AgentChat.quickReplyYes),
+                QuickReplyChipOption(id: "wait", label: Strings.AgentChat.quickReplyWait, prompt: Strings.AgentChat.quickReplyWait)
+            ]
+        }
+
+        return []
+    }
+}
+
+struct QuickRepliesBar: View {
+    let options: [QuickReplyChipOption]
+    let theme: AgentChatThemeState
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        FlowWrapHStack(spacing: 6) {
+            ForEach(options) { opt in
+                Button {
+                    onSelect(opt.prompt)
+                } label: {
+                    Text(opt.label)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.primaryText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(theme.pillBackground, in: Capsule())
+                        .overlay(Capsule().strokeBorder(theme.elevatedHairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 2)
+    }
+}
+
+/// Compact wrapping horizontal layout for quick-reply chips and context tags.
+struct FlowWrapHStack: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 320
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: maxWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}

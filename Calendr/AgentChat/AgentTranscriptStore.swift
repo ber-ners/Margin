@@ -79,6 +79,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     var provider: AgentProviderKind?
     var attachments: [ChatAttachmentMeta]
     var operationID: String?
+    var thinkingDurationSeconds: Double?
 
     init(
         id: String,
@@ -92,7 +93,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         timestamp: Date = Date(),
         provider: AgentProviderKind? = nil,
         attachments: [ChatAttachmentMeta] = [],
-        operationID: String? = nil
+        operationID: String? = nil,
+        thinkingDurationSeconds: Double? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -106,10 +108,11 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         self.provider = provider
         self.attachments = attachments
         self.operationID = operationID
+        self.thinkingDurationSeconds = thinkingDurationSeconds
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID
+        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID, thinkingDurationSeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -126,6 +129,7 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         provider = try c.decodeIfPresent(AgentProviderKind.self, forKey: .provider)
         attachments = try c.decodeIfPresent([ChatAttachmentMeta].self, forKey: .attachments) ?? []
         operationID = try c.decodeIfPresent(String.self, forKey: .operationID)
+        thinkingDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingDurationSeconds)
     }
 
     static func user(_ text: String, at date: Date = Date()) -> ChatMessageItem {

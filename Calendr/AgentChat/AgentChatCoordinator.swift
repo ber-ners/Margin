@@ -34,6 +34,8 @@ final class AgentChatCoordinator {
 
     private(set) var phase: AgentTurnPhase = .idle
     private(set) var statusBanner: String?
+    private(set) var activeStepSummary: String?
+    private(set) var turnStartedAt: Date?
     private(set) var activePlanSteps: [AgentPlanStep] = []
     private(set) var isStuck = false
     private(set) var authRequiredProvider: AgentProviderKind?
@@ -78,6 +80,7 @@ final class AgentChatCoordinator {
     private(set) var queuedMessages: [String] = []
     private var inFlightMessage: String = ""
     private var lastTimeAnchorSentAt: Date?
+    private var thinkingStartedAt: Date?
     private var recoveryAttemptedThisTurn = false
     private var lastRateLimitReset: Date?
 
@@ -394,13 +397,19 @@ final class AgentChatCoordinator {
                 await driver.interrupt()
             }
         }
-        if isStuck {
-            Task {
-                await teardownDriver()
-                phase = .idle
-                isStuck = false
-                appendNote(Strings.AgentChat.stoppedAndReset)
-            }
+    }
+
+    func forceResetSession() {
+        queuedMessages.removeAll()
+        Task {
+            await teardownDriver()
+            phase = .idle
+            turnStartedAt = nil
+            activeStepSummary = nil
+            thinkingStartedAt = nil
+            activePlanSteps = []
+            isStuck = false
+            appendNote(Strings.AgentChat.stoppedAndReset)
         }
     }
 
@@ -625,7 +634,9 @@ final class AgentChatCoordinator {
         }
 
         phase = .warming
+        turnStartedAt = turnStartedAt ?? Date()
         statusBanner = Strings.AgentChat.startingAgent(selectedProvider.displayName)
+        activeStepSummary = statusBanner
         quietSeconds = 0
         holdUntil = Date.distantPast
 
@@ -772,6 +783,8 @@ final class AgentChatCoordinator {
             inFlightMessage = ""
             recoveryAttemptedThisTurn = false
             statusBanner = nil
+            activeStepSummary = nil
+            finalizeActiveThinkingDuration()
             if append {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: false)
             } else {
@@ -784,6 +797,10 @@ final class AgentChatCoordinator {
         case .thinking(let text, let append, let key):
             inFlightMessage = ""
             recoveryAttemptedThisTurn = false
+            if thinkingStartedAt == nil {
+                thinkingStartedAt = Date()
+            }
+            activeStepSummary = Strings.AgentChat.thinking
             if append {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: true)
             } else {
@@ -838,13 +855,19 @@ final class AgentChatCoordinator {
                 return
             }
 
-            if nextPhase != .running {
+            if nextPhase == .running {
+                if turnStartedAt == nil { turnStartedAt = Date() }
+            } else {
                 statusBanner = nil
+                activeStepSummary = nil
+                turnStartedAt = nil
+                finalizeActiveThinkingDuration()
                 holdUntil = Date.distantPast
                 resolveAllOpenAsks()
                 if nextPhase == .done {
                     inFlightMessage = ""
                     recoveryAttemptedThisTurn = false
+                    activePlanSteps = []
                 }
             }
 
@@ -895,8 +918,11 @@ final class AgentChatCoordinator {
 
         case .exited(let errorText):
             flushBufferedDelta()
+            finalizeActiveThinkingDuration()
             activeDriver = nil
             statusBanner = nil
+            activeStepSummary = nil
+            turnStartedAt = nil
             resolveAllOpenAsks()
             if let errorText, !errorText.isEmpty {
                 let kind = AgentErrorTranslator.classify(errorText)
@@ -915,10 +941,26 @@ final class AgentChatCoordinator {
 
     // MARK: - Streaming Batching (40ms)
 
+    private func finalizeActiveThinkingDuration() {
+        guard let started = thinkingStartedAt else { return }
+        thinkingStartedAt = nil
+        let elapsed = max(0, Date().timeIntervalSince(started))
+        if let idx = items.lastIndex(where: { $0.kind == .thinking && $0.thinkingDurationSeconds == nil }) {
+            items[idx].thinkingDurationSeconds = elapsed
+            persistItem(items[idx])
+        }
+    }
+
     private func applyToolStep(_ update: ToolStepUpdate) {
         flushBufferedDelta()
+        finalizeActiveThinkingDuration()
         inFlightMessage = ""
         recoveryAttemptedThisTurn = false
+        if update.status == .running {
+            activeStepSummary = Strings.AgentChat.runningStepPrefix(update.title)
+        } else {
+            activeStepSummary = nil
+        }
         let now = Date()
         if var last = items.last, last.kind == .tools {
             if let existingIdx = last.toolSteps.firstIndex(where: { $0.id == update.id }) {
