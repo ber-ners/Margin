@@ -14,9 +14,16 @@ actor ClaudeDriver: AgentDriver {
     nonisolated let kind: AgentProviderKind = .claude
     nonisolated let events: AsyncStream<AgentEvent>
 
+    private enum IncomingFrame: Sendable {
+        case json(JSONValue)
+        case exited(ProcessExitInfo)
+    }
+
     private let continuation: AsyncStream<AgentEvent>.Continuation
     private let config: AgentDriverConfig
     private var process: PosixLineProcess?
+    private var incomingContinuation: AsyncStream<IncomingFrame>.Continuation?
+    private var incomingTask: Task<Void, Never>?
     private(set) var nativeSessionID: String?
 
     private struct PendingAsk {
@@ -76,19 +83,36 @@ actor ClaudeDriver: AgentDriver {
             args += ["--resume", resume]
         }
 
+        var inCont: AsyncStream<IncomingFrame>.Continuation!
+        let stream = AsyncStream<IncomingFrame> { inCont = $0 }
+        self.incomingContinuation = inCont
+
+        self.incomingTask = Task { [weak self] in
+            for await frame in stream {
+                guard let self else { break }
+                switch frame {
+                case .json(let msg):
+                    await self.handleMessage(msg)
+                case .exited(let info):
+                    await self.handleExit(info)
+                }
+            }
+        }
+
         let proc = try PosixLineProcess(
             executablePath: config.executablePath,
             arguments: args,
             workingDirectory: config.workingDirectory,
             environment: config.environment,
-            onJSON: { [weak self] msg in
-                Task { await self?.handleMessage(msg) }
+            onJSON: { msg in
+                inCont.yield(.json(msg))
             },
             onNonJSON: { [weak self] line in
                 Task { await self?.emit(.log("Claude non-JSON: \(line.prefix(240))")) }
             },
-            onExit: { [weak self] info in
-                Task { await self?.handleExit(info) }
+            onExit: { info in
+                inCont.yield(.exited(info))
+                inCont.finish()
             }
         )
         self.process = proc
@@ -288,6 +312,8 @@ actor ClaudeDriver: AgentDriver {
 
     func close() async {
         process?.terminate()
+        incomingContinuation?.finish()
+        incomingTask?.cancel()
     }
 
     // MARK: - Message Handling

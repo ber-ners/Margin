@@ -223,4 +223,47 @@ final class AgentChatTests: XCTestCase {
 
         await client.close()
     }
+
+    func testJsonRpcClientPreservesStrictFIFONotificationOrder() async throws {
+        let script = """
+        import json, sys
+        for raw in sys.stdin:
+            msg = json.loads(raw)
+            if msg.get("method") == "burst":
+                for i in range(60):
+                    sys.stdout.write(json.dumps({"jsonrpc":"2.0","method":"chunk","params":{"seq":i}}) + "\\n")
+                sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"ok":True}}) + "\\n")
+                sys.stdout.flush()
+        """
+
+        actor Collector {
+            var received: [Int] = []
+            func append(_ n: Int) { received.append(n) }
+            func snapshot() -> [Int] { received }
+        }
+        let collector = Collector()
+
+        let client = JsonRpcClient(
+            includeJsonRpcField: true,
+            onNotify: { method, params in
+                if method == "chunk", let seq = params["seq"]?.intValue {
+                    await collector.append(seq)
+                }
+            }
+        )
+
+        try await client.start(
+            executablePath: "/usr/bin/python3",
+            arguments: ["-u", "-c", script],
+            workingDirectory: FileManager.default.temporaryDirectory.path,
+            environment: ["PATH": "/usr/bin:/bin"]
+        )
+
+        let res = try await client.call(method: "burst", params: [:])
+        XCTAssertEqual(res["ok"]?.boolValue, true)
+        let received = await collector.snapshot()
+        XCTAssertEqual(received, Array(0..<60))
+
+        await client.close()
+    }
 }

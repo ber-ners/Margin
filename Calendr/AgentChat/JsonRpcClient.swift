@@ -39,7 +39,14 @@ actor JsonRpcClient {
     private let onNonJSON: @Sendable (String) -> Void
     private let onExit: @Sendable (ProcessExitInfo) -> Void
 
+    private enum IncomingFrame: Sendable {
+        case json(JSONValue)
+        case exited(ProcessExitInfo)
+    }
+
     private var process: PosixLineProcess?
+    private var incomingContinuation: AsyncStream<IncomingFrame>.Continuation?
+    private var incomingTask: Task<Void, Never>?
     private var nextID: Int = 0
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
 
@@ -63,17 +70,36 @@ actor JsonRpcClient {
         workingDirectory: String,
         environment: [String: String]
     ) throws {
+        var cont: AsyncStream<IncomingFrame>.Continuation!
+        let stream = AsyncStream<IncomingFrame> { cont = $0 }
+        self.incomingContinuation = cont
+
+        // Single FIFO consumer loop guarantees stdout lines and exit events are
+        // processed in exact emission order (never scrambled by unstructured Tasks).
+        self.incomingTask = Task { [weak self] in
+            for await frame in stream {
+                guard let self else { break }
+                switch frame {
+                case .json(let msg):
+                    await self.handleIncoming(msg)
+                case .exited(let info):
+                    await self.handleExit(info)
+                }
+            }
+        }
+
         let proc = try PosixLineProcess(
             executablePath: executablePath,
             arguments: arguments,
             workingDirectory: workingDirectory,
             environment: environment,
-            onJSON: { [weak self] message in
-                Task { await self?.handleIncoming(message) }
+            onJSON: { message in
+                cont.yield(.json(message))
             },
             onNonJSON: onNonJSON,
-            onExit: { [weak self] info in
-                Task { await self?.handleExit(info) }
+            onExit: { info in
+                cont.yield(.exited(info))
+                cont.finish()
             }
         )
         self.process = proc
@@ -125,6 +151,8 @@ actor JsonRpcClient {
 
     func close() {
         process?.terminate()
+        incomingContinuation?.finish()
+        incomingTask?.cancel()
     }
 
     // MARK: - Incoming Dispatch

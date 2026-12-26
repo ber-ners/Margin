@@ -322,14 +322,22 @@ final class AgentChatCoordinator {
     }
 
     func selectTune(model: String, effort: String) {
-        let validEffort = availableModels.first(where: { $0.id == model })?.efforts.contains(effort) == true ? effort : ""
+        let modelOption = availableModels.first(where: { $0.id == model })
+        let supported = modelOption?.efforts ?? []
+        var resolvedEffort = supported.contains(effort) ? effort : ""
+        // Antigravity (`agy`) requires an explicit effort suffix on multi-tier models
+        // (e.g. `gemini-4-neon-high`); pick a valid default when the user chose a model with Auto effort.
+        if selectedProvider == .antigravity, !model.isEmpty, !supported.isEmpty, resolvedEffort.isEmpty {
+            resolvedEffort = supported.contains("high") ? "high" : (supported.first ?? "")
+        }
+
         selectedModel = model
-        selectedEffort = validEffort
+        selectedEffort = resolvedEffort
         updateActiveConversationMeta()
 
         guard let driver = activeDriver else { return }
         Task {
-            let liveUpdated = await driver.retune(model: model, effort: validEffort)
+            let liveUpdated = await driver.retune(model: model, effort: resolvedEffort)
             if liveUpdated {
                 return
             }
@@ -338,7 +346,9 @@ final class AgentChatCoordinator {
                 pendingSwitchBanner = Strings.AgentChat.pendingRetuneNote
             } else {
                 await teardownDriver()
-                appendNote(Strings.AgentChat.switchedModelNote(model.isEmpty ? Strings.AgentChat.modelDefault : model))
+                if hasConversationTurns {
+                    appendNote(Strings.AgentChat.switchedModelNote(model.isEmpty ? Strings.AgentChat.modelDefault : model))
+                }
             }
         }
     }
@@ -363,12 +373,15 @@ final class AgentChatCoordinator {
         rateLimitFallbackProvider = nil
         authRequiredProvider = nil
 
-        let handoff = store.buildHandoffLead(
-            conversationID: activeConversationID,
-            items: items,
-            from: previous,
-            to: target
-        )
+        let hadTurns = hasConversationTurns
+        let handoff = hadTurns
+            ? store.buildHandoffLead(
+                conversationID: activeConversationID,
+                items: items,
+                from: previous,
+                to: target
+            )
+            : ""
 
         await teardownDriver()
 
@@ -379,7 +392,9 @@ final class AgentChatCoordinator {
         pendingLead = handoff
         updateActiveConversationMeta()
 
-        appendNote(Strings.AgentChat.switchedProviderNote(target.displayName))
+        if hadTurns {
+            appendNote(Strings.AgentChat.switchedProviderNote(target.displayName))
+        }
 
         if autoContinue {
             sendMessage(Strings.AgentChat.continueAfterSwitchPrompt(target.displayName))
@@ -438,6 +453,18 @@ final class AgentChatCoordinator {
             extra: bridgeContext.environmentExtras
         )
 
+        let effectiveEffort: String?
+        if selectedProvider == .antigravity, !selectedModel.isEmpty {
+            let supported = availableModels.first(where: { $0.id == selectedModel })?.efforts ?? []
+            if !supported.isEmpty && selectedEffort.isEmpty {
+                effectiveEffort = supported.contains("high") ? "high" : supported.first
+            } else {
+                effectiveEffort = selectedEffort.isEmpty ? nil : selectedEffort
+            }
+        } else {
+            effectiveEffort = selectedEffort.isEmpty ? nil : selectedEffort
+        }
+
         let config = AgentDriverConfig(
             kind: selectedProvider,
             executablePath: executablePath,
@@ -445,7 +472,7 @@ final class AgentChatCoordinator {
             environment: env,
             resumeSessionID: activeNativeSessionID,
             model: selectedModel.isEmpty ? nil : selectedModel,
-            effort: selectedEffort.isEmpty ? nil : selectedEffort,
+            effort: effectiveEffort,
             askBeforeAct: askBeforeAct,
             systemNotes: bridgeContext.systemNotes
         )
@@ -726,6 +753,10 @@ final class AgentChatCoordinator {
 
     private var hasPendingAsks: Bool {
         items.contains { $0.kind == .ask && $0.askCard?.isResolved == false }
+    }
+
+    private var hasConversationTurns: Bool {
+        items.contains { $0.kind == .user || $0.kind == .assistant }
     }
 
     private func markAskResolved(id: String) {
