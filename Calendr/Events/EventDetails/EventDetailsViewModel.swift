@@ -252,7 +252,10 @@ class EventDetailsViewModel {
         optimisticLoadTime = .milliseconds(canShowMap && !event.location.isNilOrEmpty ? 50 : 0)
 
         func distance(to date: Date) -> Int {
-            Int(dateProvider.now.distance(to: date).rounded(.up))
+            let maxSpan: TimeInterval = 86_400 * 365
+            let raw = dateProvider.now.distance(to: date)
+            let clamped = max(-maxSpan, min(maxSpan, raw))
+            return Int(clamped.rounded(.up))
         }
 
         let secondsToStart = distance(to: event.start)

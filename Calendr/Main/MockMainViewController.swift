@@ -41,6 +41,7 @@ class MockMainViewController: MainViewController {
             autoUpdater: MockAutoUpdater(),
             workspace: MockWorkspaceServiceProvider(),
             calendarService: MockCalendarServiceProvider(dateProvider: dateProvider),
+            workspaceDataProvider: InMemoryWorkspaceDataProvider(),
             focusStore: focusStore,
             timeAnalyticsService: timeAnalyticsService,
             pomodoroTimer: pomodoroTimer,

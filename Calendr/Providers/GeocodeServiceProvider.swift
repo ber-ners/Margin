@@ -79,9 +79,9 @@ where LocationCache.Key == String, LocationCache.Value == Coordinates? {
             cache.set(location, coordinates)
             return coordinates
         } catch {
-            // Preserve a valid geocoder result even if the local search fails.
+            // Preserve a valid geocoder result even if local search fails, and do not
+            // negative-cache transient network/rate-limit errors so retries can succeed.
             guard let geocoderLocation else {
-                cache.set(location, nil)
                 return nil
             }
             let coordinates = Coordinates(geocoderLocation)

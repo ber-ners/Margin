@@ -42,6 +42,10 @@ class Popover: NSObject, PopoverWindowDelegate {
     weak var delegate: PopoverDelegate?
     var behavior: Behavior = .transient
 
+    func resignKey() {
+        window?.resignKey()
+    }
+
     func show(from view: NSView, spacing: CGFloat = 0) {
         cancelPendingShow()
         present(from: view, edge: .maxY, spacing: spacing, single: true)
@@ -162,12 +166,12 @@ class Popover: NSObject, PopoverWindowDelegate {
         return NSMouseInRect(NSEvent.mouseLocation, window.frame, false)
     }
 
-    static func closeAll() {
+    static func closeAll(force: Bool = false) {
         guard !BuildConfig.isTesting else {
             return
         }
         guard Thread.isMainThread else {
-            DispatchQueue.main.sync { closeAll() }
+            DispatchQueue.main.sync { closeAll(force: force) }
             return
         }
         let pending = pendingPopovers
@@ -176,7 +180,11 @@ class Popover: NSObject, PopoverWindowDelegate {
             popover.cancelPendingShow()
         }
         for popover in popovers {
-            popover.window?.performClose(nil)
+            if force {
+                popover.window?.close()
+            } else {
+                popover.window?.performClose(nil)
+            }
         }
     }
 

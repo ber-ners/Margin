@@ -7,7 +7,6 @@
 
 import Cocoa
 import MapKit
-import WeatherKit
 import RxSwift
 
 class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDelegate, NSTextViewDelegate {
@@ -434,10 +433,12 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
                 imageBtn.image = image
                 imageContainer.isHidden = false
-                imageBtn.height(
-                    equalTo: imageBtn.widthAnchor,
-                    multiplier: image.size.height / image.size.width
-                )
+                if image.size.width > 0, image.size.height > 0 {
+                    imageBtn.height(
+                        equalTo: imageBtn.widthAnchor,
+                        multiplier: image.size.height / image.size.width
+                    )
+                }
             })
             .disposed(by: disposeBag)
     }

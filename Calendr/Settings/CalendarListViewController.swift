@@ -242,17 +242,45 @@ class CalendarListViewController: NSViewController, SettingsUI {
     }
 
     private func bindCalendarMirror(_ mirror: CalendarMirrorControlling) {
+        // Refresh EventKit calendar lists only when configuration or authorization changes,
+        // avoiding synchronous EventKit queries on every `.syncing`/`.synced` status emission.
+        let authTransition = mirror.status
+            .map { status -> Bool in
+                switch status {
+                case .disabled, .needsPermission, .permissionDenied:
+                    return false
+                case .needsCalendar, .syncing, .synced, .failed:
+                    return true
+                }
+            }
+            .distinctUntilChanged()
+
+        Observable
+            .combineLatest(
+                mirror.isEnabled,
+                mirror.targetCalendarId,
+                mirror.isImportEnabled,
+                mirror.importSourceIds,
+                authTransition
+            )
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] _, targetId, importEnabled, importIds, _ in
+                guard let self else { return }
+                refreshImportCalendarChoices(enabled: importEnabled, selectedIds: Set(importIds), mirror: mirror)
+                refreshMirrorCalendarChoices(selectedId: targetId, mirror: mirror)
+            }
+            .disposed(by: pickerDisposeBag)
+
         Observable
             .combineLatest(
                 mirror.isEnabled,
                 mirror.targetCalendarId,
                 mirror.includeLocalEvents,
                 mirror.isImportEnabled,
-                mirror.importSourceIds,
                 mirror.status
             )
             .observe(on: MainScheduler.instance)
-            .bind { [weak self] enabled, targetId, includeEvents, importEnabled, importIds, status in
+            .bind { [weak self] enabled, targetId, includeEvents, importEnabled, status in
                 guard let self else { return }
                 importEnabledCheckbox.state = importEnabled ? .on : .off
                 mirrorEnabledCheckbox.state = enabled ? .on : .off
@@ -263,9 +291,6 @@ class CalendarListViewController: NSViewController, SettingsUI {
                 let canSync = (importEnabled || (enabled && targetId != nil)) && status != .syncing
                 mirrorSyncButton.isEnabled = canSync
                 mirrorPrivacyButton.isHidden = status != .permissionDenied
-
-                refreshImportCalendarChoices(enabled: importEnabled, selectedIds: Set(importIds), mirror: mirror)
-                refreshMirrorCalendarChoices(selectedId: targetId, mirror: mirror)
                 mirrorStatusLabel.stringValue = Self.statusText(for: status)
             }
             .disposed(by: pickerDisposeBag)
@@ -315,21 +340,29 @@ class CalendarListViewController: NSViewController, SettingsUI {
         mirrorTargetDropdown.removeAllItems()
 
         if mirrorCalendarChoices.isEmpty {
-            mirrorTargetDropdown.addItem(withTitle: Strings.Settings.CalendarMirror.noCalendars)
+            let emptyItem = NSMenuItem(title: Strings.Settings.CalendarMirror.noCalendars, action: nil, keyEquivalent: "")
+            mirrorTargetDropdown.menu?.addItem(emptyItem)
             mirrorTargetDropdown.selectItem(at: 0)
             return
         }
 
-        mirrorTargetDropdown.addItem(withTitle: Strings.Settings.CalendarMirror.chooseCalendar)
+        let chooseItem = NSMenuItem(title: Strings.Settings.CalendarMirror.chooseCalendar, action: nil, keyEquivalent: "")
+        mirrorTargetDropdown.menu?.addItem(chooseItem)
+        var selectedItem: NSMenuItem?
         for calendar in mirrorCalendarChoices {
             let label = calendar.sourceTitle.isEmpty
                 ? calendar.title
                 : "\(calendar.title) (\(calendar.sourceTitle))"
-            mirrorTargetDropdown.addItem(withTitle: label)
+            let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+            item.representedObject = calendar.id
+            mirrorTargetDropdown.menu?.addItem(item)
+            if calendar.id == selectedId {
+                selectedItem = item
+            }
         }
 
-        if let selectedId, let idx = mirrorCalendarChoices.firstIndex(where: { $0.id == selectedId }) {
-            mirrorTargetDropdown.selectItem(at: idx + 1)
+        if let selectedItem {
+            mirrorTargetDropdown.select(selectedItem)
         } else {
             mirrorTargetDropdown.selectItem(at: 0)
         }
@@ -389,12 +422,8 @@ class CalendarListViewController: NSViewController, SettingsUI {
     }
 
     @objc private func handleMirrorTargetSelected() {
-        let index = mirrorTargetDropdown.indexOfSelectedItem
-        guard index > 0, mirrorCalendarChoices.indices.contains(index - 1) else {
-            calendarMirror?.selectTargetCalendar(nil)
-            return
-        }
-        calendarMirror?.selectTargetCalendar(mirrorCalendarChoices[index - 1].id)
+        let selectedId = mirrorTargetDropdown.selectedItem?.representedObject as? String
+        calendarMirror?.selectTargetCalendar(selectedId)
     }
 
     @objc private func handleCreateMirrorCalendar() {

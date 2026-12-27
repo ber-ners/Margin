@@ -23,9 +23,10 @@ final class SystemFocusShortcutRunner: FocusShortcutRunning {
         DispatchQueue.global(qos: .utility).async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-            process.arguments = ["run", trimmed]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
+            process.arguments = ["run", "--", trimmed]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
             do {
                 try process.run()
             } catch {

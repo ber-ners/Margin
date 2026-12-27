@@ -191,7 +191,10 @@ class EventListViewModel {
                         !$0.isAllDay && !$0.type.isReminder && $0.range(using: dateProvider).endsToday
                     }
                     .map {
-                        Int(dateProvider.now.distance(to: $0.end).rounded(.up)) + 1
+                        let maxSpan: TimeInterval = 86_400 * 365
+                        let raw = dateProvider.now.distance(to: $0.end)
+                        let clamped = max(-maxSpan, min(maxSpan, raw))
+                        return Int(clamped.rounded(.up)) + 1
                     }
                     .filter { $0 >= 0 }
                     .map {
@@ -418,7 +421,9 @@ class EventListViewModel {
                     interval = Observable.just(dateComponentsFormatter.string(from: prev.end, to: curr.start))
                         .compactMap { $0 }
                 } else {
-                    let waitUntilGap = max(0, Int(now.distance(to: prev.end).rounded(.up)))
+                    let maxSpan: TimeInterval = 86_400 * 365
+                    let rawGap = now.distance(to: prev.end)
+                    let waitUntilGap = max(0, Int(min(maxSpan, rawGap).rounded(.up)))
                     let futureTicks = Observable<Int>.timer(
                         .seconds(waitUntilGap),
                         scheduler: scheduler

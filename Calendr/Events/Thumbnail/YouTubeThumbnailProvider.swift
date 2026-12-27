@@ -39,17 +39,21 @@ final class YouTubeThumbnailProvider: ThumbnailProviding {
 private func videoId(from url: URL) -> String? {
     guard let host = url.host?.lowercased() else { return nil }
 
+    let candidate: String?
     if host == "youtu.be" {
-        return url.pathComponents.dropFirst().first
+        candidate = url.pathComponents.dropFirst().first
+    } else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host), url.path == "/watch" {
+        candidate = URLComponents(
+            url: url,
+            resolvingAgainstBaseURL: false
+        )?.queryItems?.first(where: { $0.name == "v" })?.value
+    } else {
+        candidate = nil
     }
 
-    guard
-        ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host),
-        url.path == "/watch"
-    else { return nil }
-
-    return URLComponents(
-        url: url,
-        resolvingAgainstBaseURL: false
-    )?.queryItems?.first(where: { $0.name == "v" })?.value
+    guard let id = candidate,
+          id.range(of: #"^[A-Za-z0-9_-]{1,64}$"#, options: .regularExpression) != nil else {
+        return nil
+    }
+    return id
 }

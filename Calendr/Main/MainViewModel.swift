@@ -378,7 +378,7 @@ class MainViewModel {
                 .rounded(toNext: .hour, using: dateProvider)
         }
         else {
-            dateProvider.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: currentSelectedDate)!
+            dateProvider.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: currentSelectedDate) ?? currentSelectedDate
         }
     }
 
@@ -396,7 +396,7 @@ class MainViewModel {
                 .rounded(toNext: .hour, using: dateProvider)
         }
         else {
-            dateProvider.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: currentSelectedDate)!
+            dateProvider.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: currentSelectedDate) ?? currentSelectedDate
         }
     }
 

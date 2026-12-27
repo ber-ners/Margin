@@ -26,8 +26,11 @@ struct FocusReliabilityTests {
         let clock = Clock(now)
         let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { clock.now })
         let focus = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let suite = "FocusReliabilityTests.ephemeral"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
         let timer = PomodoroTimer(recorder: focus, focusDuration: duration, now: { clock.now },
-                                  defaults: UserDefaults(suiteName: "FocusReliabilityTests.\(UUID())")!,
+                                  defaults: defaults,
                                   notificationCenter: notifications, workspaceNotificationCenter: notifications,
                                   timerScheduler: ManualScheduler())
         return (clock, store, focus, timer)

@@ -232,8 +232,9 @@ class EventViewModel {
 
         let range = event.range(using: dateProvider)
         let total = event.start.distance(to: event.end)
-        let secondsToStart = Int(dateProvider.now.distance(to: event.start))
-        let secondsToEnd = Int(dateProvider.now.distance(to: event.end).rounded(.up)) + 1
+        let maxSpan: TimeInterval = 86_400 * 365
+        let secondsToStart = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.start))))
+        let secondsToEnd = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.end))).rounded(.up)) + 1
 
         let isPast: Observable<Bool>
         let clock: Observable<Void>

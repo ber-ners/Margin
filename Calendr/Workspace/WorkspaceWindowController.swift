@@ -241,7 +241,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
+        splitViewController.setWorkspaceWindowVisible(false)
         onWorkspaceStarterHidden?()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        splitViewController.setWorkspaceWindowVisible(true)
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

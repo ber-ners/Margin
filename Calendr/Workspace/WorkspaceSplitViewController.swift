@@ -117,12 +117,12 @@ final class WorkspaceSplitViewController: NSSplitViewController {
                 if entry.targetKind == "task",
                    let rawID = entry.targetUUID,
                    let uuid = UUID(uuidString: rawID) {
-                    self.sidebarViewController.revealWorkspaceStarterTask(uuid)
+                    self.sidebarViewController.revealTask(uuid)
                 } else {
                     self.showCalendar()
                     let itemId: String? = entry.targetUUID.flatMap { raw in
-                        if entry.targetKind == "block" { return "block:\(raw)" }
-                        if entry.targetKind == "event" { return "event:\(raw)" }
+                        if entry.targetKind == "block" { return "tb:\(raw)" }
+                        if entry.targetKind == "event" { return "ev:\(raw)" }
                         return raw
                     }
                     self.calendarViewController.revealAgentTarget(id: itemId, date: entry.targetDate)

@@ -20,14 +20,16 @@ extension AppDelegate {
     }
 
     private func resignFocus(event: NSEvent) {
+        let activePopovers = NSApp.popovers
         guard
+            !activePopovers.isEmpty,
             event.windowNumber > 0,
             NSApp.keyWindow != nil,
             isDesktop(event.windowNumber)
         else { return }
 
-        for window in NSApp.windows {
-            window.resignKey()
+        for popover in activePopovers {
+            popover.resignKey()
         }
     }
 

@@ -288,7 +288,7 @@ private final class ResumableDownloadBridge: NSObject, URLSessionDownloadDelegat
             guard let response = task.response else {
                 throw URLError(.badServerResponse)
             }
-            try assertSuccess(response)
+            try assertSuccess(response, allowPartialContent: true)
             finish(with: .success(fileURL))
         } catch {
             try? FileManager.default.removeItem(at: fileURL)
@@ -335,15 +335,18 @@ private final class ResumableDownloadBridge: NSObject, URLSessionDownloadDelegat
     }
 }
 
-private func assertSuccess(_ response: URLResponse) throws {
+private func assertSuccess(_ response: URLResponse, allowPartialContent: Bool = false) throws {
     guard let http = response as? HTTPURLResponse else {
         throw URLError(.badServerResponse)
     }
-    if http.statusCode == 200 { return }
-    if http.statusCode == 403, http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" {
-        let resetDate = http.value(forHTTPHeaderField: "X-RateLimit-Reset")
+    if http.statusCode == 200 || (allowPartialContent && http.statusCode == 206) { return }
+    if http.statusCode == 429 || (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+        let resetDate: Date? = http.value(forHTTPHeaderField: "X-RateLimit-Reset")
             .flatMap(TimeInterval.init)
             .map(Date.init(timeIntervalSince1970:))
+            ?? http.value(forHTTPHeaderField: "Retry-After")
+                .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+                .map { Date().addingTimeInterval(max(0, $0)) }
         throw NetworkServiceError.rateLimited(resetDate: resetDate)
     }
     throw NetworkServiceError.badStatusCode(http.statusCode)

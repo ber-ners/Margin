@@ -230,10 +230,19 @@ final class WorkspaceViewModel {
         let closedFocusObs: Observable<[FocusSession]> = focusStore?.sessions ?? .just([])
         let liveFocusObs: Observable<WorkspaceFocusBlockItem?> = pomodoroTimer?
             .state
-            .map { state -> WorkspaceFocusBlockItem? in
+            .map { (state: PomodoroSnapshot) -> WorkspaceFocusBlockItem? in
                 guard state.isRunning,
-                      let start = state.segmentStartDate,
-                      let end = state.plannedEndDate else { return nil }
+                      state.phase == .focus,
+                      let start = state.segmentStartDate else { return nil }
+                let end: Date
+                if let plannedEnd = state.plannedEndDate {
+                    end = plannedEnd
+                } else if state.isOverflowing {
+                    let elapsed = max(60, TimeInterval(state.totalSeconds + state.overflowSeconds))
+                    end = start.addingTimeInterval(elapsed)
+                } else {
+                    return nil
+                }
                 return WorkspaceFocusBlockItem(
                     id: state.sessionId ?? UUID(),
                     listId: state.listId,

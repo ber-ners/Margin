@@ -38,9 +38,11 @@ final class DesktopStickyViewModel {
         self.pomodoroTimer = pomodoroTimer
         self.dateProvider = dateProvider
 
-        let minuteTick = Observable<Int>.interval(.seconds(30), scheduler: scheduler)
-            .map { _ in () }
-            .startWith(())
+        let minuteTick = Observable.merge(
+            Observable<Int>.interval(.seconds(30), scheduler: scheduler).map { _ in () },
+            dateProvider.calendarUpdated.void()
+        )
+        .startWith(())
 
         let sharedBlocks = dataProvider.timeBlocks
             .catch { _ in .just([]) }
@@ -85,10 +87,13 @@ final class DesktopStickyViewModel {
 
         let combined = Observable.combineLatest(baseProjection, pomodoroTimer.state)
             .map { base, pomodoro -> DesktopStickySnapshot in
-                // Include live running focus segment seconds smoothly in the daily focus ring.
+                // Include live running focus segment seconds smoothly in the daily focus ring,
+                // clamped to today's start so cross-midnight sessions never overcount yesterday's minutes.
                 var liveSeconds = base.todayFocusSeconds
                 if pomodoro.phase == .focus, pomodoro.isRunning, let segStart = pomodoro.segmentStartDate {
-                    let liveElapsed = max(0, dateProvider.now.timeIntervalSince(segStart))
+                    let todayStart = dateProvider.calendar.startOfDay(for: dateProvider.now)
+                    let clampedStart = max(segStart, todayStart)
+                    let liveElapsed = max(0, dateProvider.now.timeIntervalSince(clampedStart))
                     liveSeconds += liveElapsed
                 }
                 let goalSeconds = Double(base.dailyGoalMinutes * 60)

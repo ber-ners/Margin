@@ -1122,11 +1122,14 @@ struct WorkspaceViewModelTests {
         let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
         let focusStore = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
         let clock = dateProvider.now
+        let suiteName = "WorkspaceViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
         let timer = PomodoroTimer(
             recorder: focusStore,
             focusDuration: 25 * 60,
             now: { clock },
-            defaults: UserDefaults(suiteName: "WorkspaceViewModelTests.\(UUID())")!
+            defaults: defaults
         )
         defer { timer.reset() }
         let vm = WorkspaceViewModel(
@@ -1140,12 +1143,16 @@ struct WorkspaceViewModelTests {
 
         var timelineItems: [WorkspaceCalendarItem] = []
         let loaded = expectation(description: "live focus published")
-        let token = vm.calendarItems.subscribe(onNext: { items in
-            let focusCards = items.filter(\.isFocusSession)
-            guard focusCards.count == 1, focusCards.first?.isActiveFocus == true else { return }
-            timelineItems = items
-            loaded.fulfill()
-        })
+        let token = vm.calendarItems
+            .filter { items in
+                let focusCards = items.filter(\.isFocusSession)
+                return focusCards.count == 1 && focusCards.first?.isActiveFocus == true
+            }
+            .take(1)
+            .subscribe(onNext: { items in
+                timelineItems = items
+                loaded.fulfill()
+            })
         defer { token.dispose() }
 
         timer.start()
@@ -1182,6 +1189,18 @@ struct WorkspaceViewModelTests {
             start: dateProvider.now.addingTimeInterval(-1500),
             end: dateProvider.now.addingTimeInterval(-300)
         )
+
+        var timelineItems: [WorkspaceCalendarItem] = []
+        let loaded = expectation(description: "focus items loaded")
+        let token = vm.calendarItems
+            .filter { items in items.contains(where: { $0.rawUUID == validSession.id }) }
+            .take(1)
+            .subscribe(onNext: { items in
+                timelineItems = items
+                loaded.fulfill()
+            })
+        defer { token.dispose() }
+
         try focusStore.create(shortSession)
         try focusStore.create(validSession)
         let future = try focusStore.create(.make(
@@ -1189,15 +1208,6 @@ struct WorkspaceViewModelTests {
             end: dateProvider.now.addingTimeInterval(180)
         ))
 
-        var timelineItems: [WorkspaceCalendarItem] = []
-        let loaded = expectation(description: "focus items loaded")
-        let token = vm.calendarItems.subscribe(onNext: { items in
-            timelineItems = items
-            if items.contains(where: { $0.rawUUID == validSession.id }) {
-                loaded.fulfill()
-            }
-        })
-        defer { token.dispose() }
         await fulfillment(of: [loaded])
 
         #expect(!timelineItems.contains(where: { $0.rawUUID == shortSession.id }))

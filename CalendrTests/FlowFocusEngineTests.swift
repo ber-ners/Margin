@@ -36,12 +36,15 @@ struct FlowFocusEngineTests {
         let store = try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { clock.now })
         let focus = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
         let notifications = NotificationCenter()
+        let suite = "FlowFocusEngineTests.ephemeral"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
         let timer = PomodoroTimer(
             recorder: focus,
             focusDuration: duration,
             engineSettings: engineSettings,
             now: { clock.now },
-            defaults: UserDefaults(suiteName: "FlowFocusEngineTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: notifications,
             workspaceNotificationCenter: notifications,
             timerScheduler: ManualScheduler()

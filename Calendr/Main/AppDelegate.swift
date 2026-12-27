@@ -31,6 +31,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard !BuildConfig.isTesting, !BuildConfig.isPreview else { return }
 
+        // Prevent SIGPIPE from terminating Margin when writing to a closed CLI/helper pipe.
+        signal(SIGPIPE, SIG_IGN)
+
         #if DEBUG
         guard !BuildConfig.isUITesting else {
             viewController = MockMainViewController()
@@ -38,10 +41,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
 
-        let appLaunch = startSentry()
-        defer { appLaunch?.finish() }
+        #if DEBUG
+        let debugDBPath = ProcessInfo.processInfo.environment["MARGIN_DEBUG_DB_PATH"].flatMap { $0.isEmpty ? nil : $0 }
+        #else
+        let debugDBPath: String? = nil
+        #endif
 
-        SandboxDataMigrator.migrateCurrentAppIfNeeded()
+        if debugDBPath == nil {
+            SandboxDataMigrator.migrateCurrentAppIfNeeded()
+        }
 
         let localStorage = LocalStorageProvider.shared
         let notificationCenter = NotificationCenter.default
@@ -65,10 +73,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let localWorkspaceStore: LocalWorkspaceStore
         let captureStore: SQLiteCaptureStore
         #if DEBUG
-        let debugDBPath = ProcessInfo.processInfo.environment["MARGIN_DEBUG_DB_PATH"].flatMap { $0.isEmpty ? nil : $0 }
         let legacyInboxURL: URL? = debugDBPath == nil ? CaptureStore.defaultStorageURL : nil
         #else
-        let debugDBPath: String? = nil
         let legacyInboxURL: URL? = CaptureStore.defaultStorageURL
         #endif
         let databaseURL = debugDBPath.map { URL(fileURLWithPath: $0) }
@@ -179,6 +185,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return {
                 restoreTimer()
                 restoreAgent()
+                Task { @MainActor in
+                    chatCoordinator?.resumeAfterAbortedRelaunch()
+                }
             }
         }
 

@@ -8,7 +8,6 @@
 import AppKit
 import UserNotifications
 import RxSwift
-import Sentry
 
 enum UpdateStatus: Equatable {
     case initial
@@ -441,27 +440,38 @@ class AutoUpdater: AutoUpdating {
     func checkRelease(userInitiated: Bool) async {
         guard updatesEnabled, updateState.begin(.check) else { return }
         defer { updateState.end() }
-        // A notification may still refer to a withdrawn or superseded release.
-        if let stale = releaseState.set(nil) {
-            try? fileProvider.removeItem(at: stale)
+
+        let existingStaged = releaseState.getStagedArchive()
+        // If a release is not already staged, clear any stale un-staged metadata before checking.
+        if existingStaged == nil {
+            if let stale = releaseState.set(nil) {
+                try? fileProvider.removeItem(at: stale)
+            }
+            releaseDetailsObserver.onNext(nil)
         }
-        releaseDetailsObserver.onNext(nil)
 
         do {
-            try await checkReleaseImpl(userInitiated: userInitiated)
+            try await checkReleaseImpl(userInitiated: userInitiated, existingStaged: existingStaged)
         } catch {
             if userInitiated {
                 errorObserver.onNext(.check(.error(Self.userFacingErrorMessage(for: error))))
             }
-            statusObserver.onNext(.initial)
+            if let existingStaged, FileManager.default.fileExists(atPath: existingStaged.archiveURL.path) {
+                releaseDetailsObserver.onNext(existingStaged.release.details)
+                statusObserver.onNext(.readyToInstall(existingStaged.release.name))
+            } else {
+                statusObserver.onNext(.initial)
+            }
         }
     }
 
     @MainActor
     func downloadAndInstall() {
         guard updatesEnabled else { return }
-        activeDownloadTask?.cancel()
+        let previous = activeDownloadTask
+        previous?.cancel()
         activeDownloadTask = Task { [weak self] in
+            await previous?.value
             await self?.downloadAndInstallAsync()
         }
     }
@@ -469,8 +479,10 @@ class AutoUpdater: AutoUpdating {
     @MainActor
     func downloadUpdate() {
         guard updatesEnabled else { return }
-        activeDownloadTask?.cancel()
+        let previous = activeDownloadTask
+        previous?.cancel()
         activeDownloadTask = Task { [weak self] in
+            await previous?.value
             await self?.downloadUpdateAsync()
         }
     }
@@ -554,7 +566,7 @@ class AutoUpdater: AutoUpdating {
             )
         } catch {
             downloadProgressObserver.onNext(nil)
-            SentrySDK.capture(error: error)
+            NSLog("AutoUpdater install failed: %@", String(describing: error))
             errorObserver.onNext(.install(Self.userFacingErrorMessage(for: error)))
             statusObserver.onNext(.initial)
         }
@@ -625,6 +637,10 @@ class AutoUpdater: AutoUpdating {
         statusObserver.onNext(.downloading(staged.release.name))
 
         do {
+            // Re-verify archive SHA-256 right before extraction to protect against TOCTOU or temp cleanup.
+            guard try FileProvider.sha256Hex(of: staged.archiveURL) == staged.release.expectedSHA256 else {
+                throw .unexpected("Release archive checksum mismatch")
+            }
             let installed = try await install(
                 version: staged.release.name,
                 archiveUrl: staged.archiveURL,
@@ -639,7 +655,7 @@ class AutoUpdater: AutoUpdating {
                 try? fileProvider.removeItem(at: stale)
             }
             downloadProgressObserver.onNext(nil)
-            SentrySDK.capture(error: error)
+            NSLog("AutoUpdater staged install failed: %@", String(describing: error))
             errorObserver.onNext(.install(Self.userFacingErrorMessage(for: error)))
             statusObserver.onNext(.newVersion(staged.release.name))
         }
@@ -810,16 +826,22 @@ class AutoUpdater: AutoUpdating {
         return EnvParser.parse(text: contents)
     }
 
-    private func checkReleaseImpl(userInitiated: Bool) async throws {
+    private func checkReleaseImpl(userInitiated: Bool, existingStaged: StagedArchive? = nil) async throws {
 
         guard !BuildConfig.isUITesting else { return }
 
-        statusObserver.onNext(.fetching)
+        if existingStaged == nil || userInitiated {
+            statusObserver.onNext(.fetching)
+        }
 
         let release = try await fetchRelease()
         try Task.checkCancellation()
 
         guard isNewerVersion(release.version, than: BuildConfig.shortVersion) else {
+            if let stale = releaseState.set(nil) {
+                try? fileProvider.removeItem(at: stale)
+            }
+            releaseDetailsObserver.onNext(nil)
             localStorage.lastCheckedVersion = release.name
             statusObserver.onNext(.initial)
             if userInitiated {
@@ -829,6 +851,10 @@ class AutoUpdater: AutoUpdating {
         }
 
         if !userInitiated, localStorage.skippedUpdateVersion == release.name {
+            if let stale = releaseState.set(nil) {
+                try? fileProvider.removeItem(at: stale)
+            }
+            releaseDetailsObserver.onNext(nil)
             statusObserver.onNext(.initial)
             return
         }
@@ -841,7 +867,7 @@ class AutoUpdater: AutoUpdating {
             marketingVersion == release.version
         else {
             // env file is outdated, re-check later
-            statusObserver.onNext(.initial)
+            if existingStaged == nil { statusObserver.onNext(.initial) }
             return
         }
 
@@ -849,6 +875,10 @@ class AutoUpdater: AutoUpdating {
             let targetOS = env[.MACOSX_DEPLOYMENT_TARGET],
             isOperatingSystemAtLeast(targetOS)
         else {
+            if let stale = releaseState.set(nil) {
+                try? fileProvider.removeItem(at: stale)
+            }
+            releaseDetailsObserver.onNext(nil)
             localStorage.lastCheckedVersion = release.name
             statusObserver.onNext(.initial)
             if userInitiated {
@@ -860,7 +890,7 @@ class AutoUpdater: AutoUpdating {
         guard let expectedSHA256 = env[.ARCHIVE_SHA256]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               expectedSHA256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
         else {
-            statusObserver.onNext(.initial)
+            if existingStaged == nil { statusObserver.onNext(.initial) }
             return
         }
 
@@ -874,21 +904,32 @@ class AutoUpdater: AutoUpdating {
                     publicKeyBase64: publicKey
                 )
             else {
-                statusObserver.onNext(.initial)
+                if existingStaged == nil { statusObserver.onNext(.initial) }
                 return
             }
         }
 
-        if let stale = releaseState.set(
-            Release(
-                tag: release.tag,
-                version: release.version,
-                name: release.name,
-                downloadURL: release.downloadURL,
-                expectedSHA256: expectedSHA256,
-                details: release.details
-            )
-        ) {
+        let nextRelease = Release(
+            tag: release.tag,
+            version: release.version,
+            name: release.name,
+            downloadURL: release.downloadURL,
+            expectedSHA256: expectedSHA256,
+            details: release.details
+        )
+
+        // Preserve an already-staged & verified archive for the exact same version & checksum.
+        if let existingStaged,
+           existingStaged.release.name == nextRelease.name,
+           existingStaged.release.expectedSHA256 == nextRelease.expectedSHA256,
+           FileManager.default.fileExists(atPath: existingStaged.archiveURL.path) {
+            _ = releaseState.set(nextRelease)
+            releaseDetailsObserver.onNext(nextRelease.details)
+            statusObserver.onNext(.readyToInstall(nextRelease.name))
+            return
+        }
+
+        if let stale = releaseState.set(nextRelease) {
             try? fileProvider.removeItem(at: stale)
         }
         releaseDetailsObserver.onNext(release.details)
@@ -1021,8 +1062,7 @@ class AutoUpdater: AutoUpdating {
         do {
             localStorage.installationBookmark = try fileProvider.bookmarkData(for: secureURL)
         } catch {
-            SentrySDK.capture(error: error)
-            print("Failed to create bookmark: \(error)")
+            NSLog("AutoUpdater failed to create installation bookmark: %@", String(describing: error))
         }
 
         let didStartAccess = fileProvider.startAccessingSecurityScopedResource(secureURL)

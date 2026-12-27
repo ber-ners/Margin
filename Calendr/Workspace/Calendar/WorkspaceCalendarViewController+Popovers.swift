@@ -173,9 +173,8 @@ final class CalendarItemInspectorViewController: NSViewController {
 
         // Focus sessions can be uncategorized. Keep an explicit uncategorized
         // choice so saving never silently reassigns them to the first list.
-        // Events use collections; time blocks and focus sessions use task lists.
-        let isEvent = !item.isTimeBlock && !item.isFocusSession
-        let availableLists = isEvent ? lists : lists.filter { $0.id == item.listId || !item.isTimeBlock }
+        // Events use calendar collections; time blocks and focus sessions use task lists.
+        let availableLists = lists
         var choices: [UUID?] = availableLists.map(\.id)
         if item.isFocusSession {
             choices.insert(nil, at: 0)

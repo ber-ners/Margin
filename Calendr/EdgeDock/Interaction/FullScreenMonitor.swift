@@ -55,15 +55,29 @@ final class FullScreenMonitor {
     private func installWorkspaceObserversIfNeeded() {
         guard workspaceObservers.isEmpty else { return }
         let wsCenter = NSWorkspace.shared.notificationCenter
-        let names: [NSNotification.Name] = [
+        let refreshNames: [NSNotification.Name] = [
             NSWorkspace.didActivateApplicationNotification,
             NSWorkspace.activeSpaceDidChangeNotification
         ]
-        workspaceObservers = names.map { name in
+        var observers = refreshNames.map { name in
             wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.refresh()
             }
         }
+        observers.append(
+            wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.timer?.invalidate()
+                self?.timer = nil
+            }
+        )
+        observers.append(
+            wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isPolling else { return }
+                self.scheduleTimer()
+                self.refresh()
+            }
+        )
+        workspaceObservers = observers
     }
 
     private func removeWorkspaceObservers() {

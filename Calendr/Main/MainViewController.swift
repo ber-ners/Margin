@@ -135,7 +135,7 @@ class MainViewController: NSViewController {
         autoUpdater: AutoUpdating,
         workspace: WorkspaceServiceProviding,
         calendarService: CalendarServiceProviding,
-        workspaceDataProvider: WorkspaceDataProviding = InMemoryWorkspaceDataProvider(),
+        workspaceDataProvider: WorkspaceDataProviding,
         focusStore: FocusStoring,
         timeAnalyticsService: TimeAnalyticsProviding,
         pomodoroTimer: PomodoroTimer,
@@ -435,14 +435,6 @@ class MainViewController: NSViewController {
                 openReminderEditor(at: dateProvider.now, editingEvent: item)
             } else {
                 openEventEditor(at: item.start, editingEvent: item)
-            }
-        }
-        controller.onOpenFullEditor = { [weak self] entity, date, title in
-            switch entity {
-            case .event:
-                self?.openEventEditor(at: date, title: title)
-            case .reminder:
-                self?.openReminderEditor(at: date, title: title)
             }
         }
         controller.onOpenRetroactiveLog = { [weak self] in
@@ -808,7 +800,16 @@ class MainViewController: NSViewController {
 
                 case .installUpdate:
                     mainViewModel.openSettingsObserver.onNext(.about)
-                    autoUpdater.downloadAndInstall()
+                    if case .readyToInstall = latestUpdateStatus {
+                        // Never interrupt an active focus session without confirmation in Settings -> About.
+                        if !pomodoroTimer.hasActiveSession {
+                            autoUpdater.installReadyUpdate()
+                        }
+                    } else if pomodoroTimer.hasActiveSession {
+                        autoUpdater.downloadUpdate()
+                    } else {
+                        autoUpdater.downloadAndInstall()
+                    }
 
                 case .openReleasePage:
                     openWhatsNew()

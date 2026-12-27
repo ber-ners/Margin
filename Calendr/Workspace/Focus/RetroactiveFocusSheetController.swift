@@ -219,16 +219,24 @@ final class RetroactiveFocusSheetController: NSWindowController {
         availableTasks = tasksProvider().filter { !$0.isCompleted }
 
         taskPopup.removeAllItems()
-        taskPopup.addItem(withTitle: Strings.edgeDockPomodoroFreeFocus)
+        let freeItem = NSMenuItem(title: Strings.edgeDockPomodoroFreeFocus, action: nil, keyEquivalent: "")
+        taskPopup.menu?.addItem(freeItem)
         for task in availableTasks.prefix(30) {
-            taskPopup.addItem(withTitle: task.title)
+            let item = NSMenuItem(title: task.title, action: nil, keyEquivalent: "")
+            item.representedObject = task.id
+            taskPopup.menu?.addItem(item)
         }
+        taskPopup.selectItem(at: 0)
 
         listPopup.removeAllItems()
-        listPopup.addItem(withTitle: Strings.FocusEngine.retroactiveNoList)
+        let noListItem = NSMenuItem(title: Strings.FocusEngine.retroactiveNoList, action: nil, keyEquivalent: "")
+        listPopup.menu?.addItem(noListItem)
         for list in availableLists {
-            listPopup.addItem(withTitle: list.title)
+            let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
+            item.representedObject = list.id
+            listPopup.menu?.addItem(item)
         }
+        listPopup.selectItem(at: 0)
     }
 
     private func updateDurationSummary() {
@@ -248,14 +256,13 @@ final class RetroactiveFocusSheetController: NSWindowController {
     }
 
     @objc private func handleTaskSelected() {
-        let idx = taskPopup.indexOfSelectedItem
-        guard idx > 0, availableTasks.indices.contains(idx - 1) else { return }
-        let task = availableTasks[idx - 1]
+        guard let selectedTaskId = taskPopup.selectedItem?.representedObject as? UUID,
+              let task = availableTasks.first(where: { $0.id == selectedTaskId }) else { return }
         if titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             titleField.stringValue = task.title
         }
-        if let listIdx = availableLists.firstIndex(where: { $0.id == task.listId }) {
-            listPopup.selectItem(at: listIdx + 1)
+        if let listItem = listPopup.itemArray.first(where: { ($0.representedObject as? UUID) == task.listId }) {
+            listPopup.select(listItem)
         }
     }
 
@@ -288,14 +295,12 @@ final class RetroactiveFocusSheetController: NSWindowController {
         }
 
         let selectedTask: WorkspaceTaskItem? = {
-            let idx = taskPopup.indexOfSelectedItem
-            guard idx > 0, availableTasks.indices.contains(idx - 1) else { return nil }
-            return availableTasks[idx - 1]
+            guard let id = taskPopup.selectedItem?.representedObject as? UUID else { return nil }
+            return availableTasks.first(where: { $0.id == id })
         }()
         let selectedListId: UUID? = {
-            let idx = listPopup.indexOfSelectedItem
-            guard idx > 0, availableLists.indices.contains(idx - 1) else { return selectedTask?.listId }
-            return availableLists[idx - 1].id
+            guard let id = listPopup.selectedItem?.representedObject as? UUID else { return selectedTask?.listId }
+            return id
         }()
         let typedTitle = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = typedTitle.isEmpty ? selectedTask?.title : typedTitle

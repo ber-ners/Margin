@@ -206,6 +206,14 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
         }
     }
 
+    func revealTask(_ id: UUID) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            viewModel.linkedTaskID.onNext(id)
+            selectLinkedTask(id)
+        }
+    }
+
     private func selectLinkedTask(_ id: UUID) {
         guard tableView.editedRow == -1, let row = currentTasks.firstIndex(where: { $0.id == id }) else { return }
         if !tableView.selectedRowIndexes.contains(row) {

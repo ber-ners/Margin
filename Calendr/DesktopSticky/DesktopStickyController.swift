@@ -131,14 +131,15 @@ final class DesktopStickyController: NSObject {
         )
 
         let targetSize = size.frameSize
-        let screen = targetScreen(for: stickyPanel.frame.origin)
+        guard let screen = targetScreen(for: stickyPanel.frame.origin) else { return }
         let currentOrigin = loadSavedOrigin(for: targetSize, on: screen)
-        // Preserve top-left anchor when toggling between card sizes.
+        // Preserve top-left anchor when toggling between card sizes and persist the adjusted origin.
         let adjustedOrigin: CGPoint
         if stickyPanel.isVisible && stickyPanel.frame.size != targetSize {
             let oldTop = stickyPanel.frame.maxY
             let proposed = CGPoint(x: stickyPanel.frame.minX, y: oldTop - targetSize.height)
             adjustedOrigin = DesktopStickyPlacement.clampedOrigin(proposed, size: targetSize, in: screen.visibleFrame)
+            saveOrigin(adjustedOrigin)
         } else {
             adjustedOrigin = DesktopStickyPlacement.clampedOrigin(currentOrigin, size: targetSize, in: screen.visibleFrame)
         }
@@ -198,11 +199,11 @@ final class DesktopStickyController: NSObject {
         return newPanel
     }
 
-    private func targetScreen(for origin: CGPoint) -> NSScreen {
+    private func targetScreen(for origin: CGPoint) -> NSScreen? {
         if let match = NSScreen.screens.first(where: { $0.frame.contains(origin) }) {
             return match
         }
-        return NSScreen.main ?? NSScreen.screens.first ?? NSScreen()
+        return NSScreen.main ?? NSScreen.screens.first
     }
 
     private func loadSavedOrigin(for size: CGSize, on screen: NSScreen) -> CGPoint {
@@ -221,8 +222,7 @@ final class DesktopStickyController: NSObject {
     }
 
     @objc private func handleScreensChanged() {
-        guard let panel, panel.isVisible else { return }
-        let screen = targetScreen(for: panel.frame.origin)
+        guard let panel, panel.isVisible, let screen = targetScreen(for: panel.frame.origin) else { return }
         let clamped = DesktopStickyPlacement.clampedOrigin(panel.frame.origin, size: panel.frame.size, in: screen.visibleFrame)
         panel.setFrameOrigin(clamped)
     }

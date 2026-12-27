@@ -45,11 +45,14 @@ struct PomodoroAndFocusStoreTests {
         var clock = start
         let center = NotificationCenter()
         let scheduler = TestPomodoroScheduler()
+        let suite = "PomodoroAndFocusStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: focus,
             focusDuration: 900,
             now: { clock },
-            defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: center,
             workspace: .shared,
             workspaceNotificationCenter: center,
@@ -81,10 +84,13 @@ struct PomodoroAndFocusStoreTests {
         let store = try makeStore()
         let focus = FocusStore(store: store)
         let scheduler = TestPomodoroScheduler()
+        let suite = "PomodoroAndFocusStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: focus,
             now: { self.start },
-            defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: NotificationCenter(),
             timerScheduler: scheduler
         )
@@ -109,11 +115,14 @@ struct PomodoroAndFocusStoreTests {
         var clock = start
         let center = NotificationCenter()
         let scheduler = TestPomodoroScheduler()
+        let suite = "PomodoroAndFocusStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: focus,
             focusDuration: 360,
             now: { clock },
-            defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: center,
             workspace: .shared,
             workspaceNotificationCenter: center,
@@ -192,13 +201,13 @@ struct PomodoroAndFocusStoreTests {
         await Task.yield()
         #expect(emissions.count == 2)
 
-        try focus.create(.make(start: start, end: start.addingTimeInterval(60)))
         let expectation = expectation(description: "focus stream published")
         let token = focus.sessions
             .filter { $0.count == 1 }
             .take(1)
             .subscribe(onNext: { _ in expectation.fulfill() })
         defer { token.dispose() }
+        try focus.create(.make(start: start, end: start.addingTimeInterval(60)))
         await fulfillment(of: [expectation])
         #expect(emissions.count >= 4)
         #expect(emissions.allSatisfy { $0.isEmpty || $0.count == 1 })
@@ -206,11 +215,14 @@ struct PomodoroAndFocusStoreTests {
 
     @Test @MainActor func failedStartDoesNotRunUnrecordedSessionAndEmitsError() throws {
         let recorder = FailingFocusRecorder()
+        let suite = "PomodoroAndFocusStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: recorder,
             focusDuration: 600,
             now: { self.start },
-            defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: NotificationCenter(),
             timerScheduler: TestPomodoroScheduler()
         )
@@ -237,11 +249,14 @@ struct PomodoroAndFocusStoreTests {
         let store = try makeStore()
         let focus = FocusStore(store: store)
         let recorder = SelectiveFailingRecorder(wrapped: focus, failsOn: .resume)
+        let suite = "PomodoroAndFocusStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: recorder,
             focusDuration: 600,
             now: { self.start },
-            defaults: UserDefaults(suiteName: "PomodoroAndFocusStoreTests.\(UUID())")!,
+            defaults: defaults,
             notificationCenter: NotificationCenter(),
             timerScheduler: TestPomodoroScheduler()
         )

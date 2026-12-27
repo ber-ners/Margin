@@ -109,11 +109,14 @@ struct DesktopStickyTests {
         let database = try LocalDatabase(path: ":memory:")
         let store = try LocalWorkspaceStore(database: database, now: { dateProvider.now })
         let focusStore = FocusStore(store: store, scheduler: ConcurrentMainScheduler.instance)
+        let suite = "DesktopStickyTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let timer = PomodoroTimer(
             recorder: focusStore,
             focusDuration: 1500,
             now: { dateProvider.now },
-            defaults: UserDefaults(suiteName: "DesktopStickyTests.\(UUID())")!
+            defaults: defaults
         )
 
         // Record 60m of focus already completed today (goal = 120m -> 50% ring)
