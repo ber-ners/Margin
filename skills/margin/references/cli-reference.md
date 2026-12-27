@@ -111,7 +111,7 @@ Agents must branch on `error.code`, not on message text or the numeric `rpcCode`
 | `lists list` | `--kind taskList\|calendar\|all` | `lists.list` |
 | `lists get <id>` | — | `lists.get` |
 | `tasks list` | `--bucket inbox\|today\|scheduled\|completed\|all`, `--list <id>`, `--include-completed`, `--query <text>`, `--due-before <date>`, `--due-after <date>`, `--limit <n>` | `tasks.list` |
-| `tasks get <id>` | — | `tasks.get` |
+| `tasks get <id>` | `--include-blocks` | `tasks.get` |
 | `events list` | `--from <date>`, `--to <date>`, `--list <id>`, `--query <text>`, `--limit <n>` | `events.list` |
 | `events get <id>` | — | `events.get` |
 | `blocks list` | `--from <date>`, `--to <date>`, `--task <id>`, `--list <id>`, `--include-completed true\|false` | `blocks.list` |
@@ -130,10 +130,10 @@ Mutating commands require `accessMode=readWrite`; deletes and all CLI undo opera
 | Command | Exact flags | JSON-RPC method |
 | :--- | :--- | :--- |
 | `lists create` | `--title <title>`, `--kind taskList\|calendar`, `--color #RRGGBB` | `lists.create` |
-| `lists update <id>` | `--title`, `--color`, `--pinned true\|false`, `--if-match <rev>` | `lists.update` |
+| `lists update <id>` | `--title`, `--color`, `--pinned true\|false`, `--visible true\|false`, `--if-match <rev>` | `lists.update` |
 | `lists delete <id>` | `--reassign-to <id>`, `--if-match <rev>` | `lists.delete` |
 | `tasks create` | `--title <title>`, `--list <id>`, `--notes <text>`, `--due <date>`, `--all-day` | `tasks.create` |
-| `tasks update <id>` | `--title`, `--notes`, `--clear-notes`, `--list`, `--due`, `--clear-due`, `--if-match <rev>` | `tasks.update` |
+| `tasks update <id>` | `--title`, `--notes`, `--clear-notes`, `--list`, `--due`, `--clear-due`, `--all-day true\|false`, `--if-match <rev>` | `tasks.update` |
 | `tasks complete <id>` / `tasks reopen <id>` | `--if-match <rev>` | `tasks.setCompleted` |
 | `tasks delete <id>` | `--if-match <rev>` | `tasks.delete` |
 | `events create` | `--title`, `--start`, `--end`, `--list`, `--all-day`, `--location`, `--url`, `--notes`, `--alert <seconds>`, `--conflict fail\|warn\|allow`, `--dry-run` | `events.create` |
@@ -154,6 +154,8 @@ Mutating commands require `accessMode=readWrite`; deletes and all CLI undo opera
 
 When `--conflict` / `conflictPolicy` is omitted, the app server defaults to `warn`. Agents should explicitly pass `--conflict fail` (or set `"conflictPolicy": "fail"` in JSON) for scheduling commands, inspect overlaps with `preview` or `--dry-run`, and only use `warn`/`allow` after user confirmation.
 
+`--alert <seconds>` accepts either a positive lead duration (e.g. `300` for 5 minutes before start) or an already-negative relative offset (`-300`); `marginctl` normalizes positive values to negative `alertOffset` seconds before sending (`0` means at start time).
+
 ## `plan.apply` payload
 
 Send parameters via `--input <file|->`. A plan is one atomic transaction: either all operations commit under a single `operationId`, or none do. `preview` validates and simulates without writing; `apply` commits. CLI flags (e.g. `--conflict`) are merged over values from `--input`.
@@ -173,7 +175,7 @@ A retry with the same request ID and the same JSON parameters returns the origin
 Supported `operations[].type` values (all parameters sit directly on the operation object, flat, not nested under `params`):
 
 - `createTask`: `title` (required), `ref`, `listId`, `notes`, `dueDate`, `isAllDayDue`
-- `updateTask`: `id` (required), `ifMatch`, `title`, `notes`, `clearNotes`, `listId`, `dueDate`, `clearDueDate`
+- `updateTask`: `id` (required), `ifMatch`, `title`, `notes`, `clearNotes`, `listId`, `dueDate`, `clearDueDate`, `isAllDayDue`
 - `setTaskCompleted`: `id` (required), `ifMatch`, `isCompleted`
 - `createTimeBlock`: `taskId` or `taskRef` (required), `startDate` (required), `endDate` (required, ≥ 5 min), `ref`, `alertOffset`
 - `moveTimeBlock`: `id` (required), `ifMatch`, `startDate` (required), `endDate` (required, ≥ 5 min)

@@ -22,8 +22,6 @@ internal enum Strings {
     internal static func calendrCredit(_ p1: Any) -> String {
       return Strings.tr("Localizable", "about.calendr_credit", String(describing: p1), fallback: "Based on Calendr — © 2021 - %@ Carlos César Neves Enumo (MIT License)")
     }
-    /// Calendr GitHub Repository
-    internal static let calendrRepository = Strings.tr("Localizable", "about.calendr_repository", fallback: "Calendr GitHub Repository")
     /// Close
     internal static let close = Strings.tr("Localizable", "about.close", fallback: "Close")
     /// Open Source Licenses & Acknowledgments
@@ -44,14 +42,10 @@ internal enum Strings {
     internal static let tokenMonitorCredit = Strings.tr("Localizable", "about.token_monitor_credit", fallback: "Edge Dock inspired by Token Monitor — © 2026 Javis (MIT License)")
   }
   internal enum AccessRequired {
-    /// Calendar pending 'Full access' authorization
-    internal static let calendars = Strings.tr("Localizable", "access_required.calendars", fallback: "Calendar pending 'Full access' authorization")
     /// Cancel
     internal static let cancel = Strings.tr("Localizable", "access_required.cancel", fallback: "Cancel")
     /// Open Settings
     internal static let openSettings = Strings.tr("Localizable", "access_required.open_settings", fallback: "Open Settings")
-    /// Reminders pending authorization
-    internal static let reminders = Strings.tr("Localizable", "access_required.reminders", fallback: "Reminders pending authorization")
   }
   internal enum Attachments {
     internal enum Open {
@@ -185,8 +179,6 @@ internal enum Strings {
     internal enum Action {
       /// Accept
       internal static let accept = Strings.tr("Localizable", "event.action.accept", fallback: "Accept")
-      /// Decline
-      internal static let decline = Strings.tr("Localizable", "event.action.decline", fallback: "Decline")
       /// Delete
       internal static let delete = Strings.tr("Localizable", "event.action.delete", fallback: "Delete")
       /// Join
@@ -295,28 +287,8 @@ internal enum Strings {
       internal static let title = Strings.tr("Localizable", "edge_dock.tasks.title", fallback: "Tasks & Ideas")
       /// Clear
       internal static let clear = Strings.tr("Localizable", "edge_dock.tasks.clear", fallback: "Clear")
-      /// All done
-      internal static let allDone = Strings.tr("Localizable", "edge_dock.tasks.all_done", fallback: "All done")
-      /// %ld overdue
-      internal static func overdueCount(_ p1: Int) -> String {
-        return Strings.tr("Localizable", "edge_dock.tasks.overdue_count", p1, fallback: "%ld overdue")
-      }
-      /// %ld left
-      internal static func leftCount(_ p1: Int) -> String {
-        return Strings.tr("Localizable", "edge_dock.tasks.left_count", p1, fallback: "%ld left")
-      }
-      /// Undated
-      internal static let undated = Strings.tr("Localizable", "edge_dock.tasks.undated", fallback: "Undated")
-      /// No reminders for today
-      internal static let noRemindersToday = Strings.tr("Localizable", "edge_dock.tasks.no_reminders_today", fallback: "No reminders for today")
-      /// Add reminder for today...
-      internal static let addPlaceholder = Strings.tr("Localizable", "edge_dock.tasks.add_placeholder", fallback: "Add reminder for today...")
-      /// Grant Reminders Access
-      internal static let grantAccess = Strings.tr("Localizable", "edge_dock.tasks.grant_access", fallback: "Grant Reminders Access")
       /// Local tasks are ready. Grant Reminders access to include system reminders.
       internal static let accessMessage = Strings.tr("Localizable", "edge_dock.tasks.access_message", fallback: "Local tasks are ready. Grant Reminders access to include system reminders.")
-      /// Tomorrow
-      internal static let tomorrow = Strings.tr("Localizable", "edge_dock.tasks.tomorrow", fallback: "Tomorrow")
       /// Add task or idea, press Return...
       internal static let capturePlaceholder = Strings.tr("Localizable", "edge_dock.tasks.capture_placeholder", fallback: "Add task or idea, press Return...")
       /// Add task or note
@@ -327,8 +299,6 @@ internal enum Strings {
       internal static let todaySection = Strings.tr("Localizable", "edge_dock.tasks.today_section", fallback: "Today")
       /// Unscheduled
       internal static let unscheduledSection = Strings.tr("Localizable", "edge_dock.tasks.unscheduled_section", fallback: "Unscheduled")
-      /// Move to Unscheduled
-      internal static let unschedule = Strings.tr("Localizable", "edge_dock.tasks.unschedule", fallback: "Move to Unscheduled")
       /// Delete
       internal static let delete = Strings.tr("Localizable", "edge_dock.tasks.delete", fallback: "Delete")
       /// No tasks for today
@@ -341,10 +311,6 @@ internal enum Strings {
       internal static let accessMessage = Strings.tr("Localizable", "edge_dock.events.access_message", fallback: "Local calendar is ready. Grant Calendar access to include system events.")
       /// IN PROGRESS
       internal static let inProgress = Strings.tr("Localizable", "edge_dock.events.in_progress", fallback: "IN PROGRESS")
-      /// %@ left
-      internal static func remainingShort(_ p1: Any) -> String {
-        return Strings.tr("Localizable", "edge_dock.events.remaining_short", String(describing: p1), fallback: "%@ left")
-      }
     }
     internal enum Pomodoro {
       /// Focusing
@@ -371,8 +337,6 @@ internal enum Strings {
       internal static let start = Strings.tr("Localizable", "edge_dock.pomodoro.start", fallback: "Start")
       /// Reset
       internal static let reset = Strings.tr("Localizable", "edge_dock.pomodoro.reset", fallback: "Reset")
-      /// Mock timer & focus stats preview
-      internal static let previewNote = Strings.tr("Localizable", "edge_dock.pomodoro.preview_note", fallback: "Mock timer & focus stats preview")
       /// Pomodoro
       internal static let title = Strings.tr("Localizable", "edge_dock.pomodoro.title", fallback: "Pomodoro")
     }
@@ -385,25 +349,11 @@ internal enum Strings {
       internal static let reminder = Strings.tr("Localizable", "edge_dock.quick_add.reminder", fallback: "Reminder")
       /// Event
       internal static let event = Strings.tr("Localizable", "edge_dock.quick_add.event", fallback: "Event")
-      /// Open Full Editor…
-      internal static let openFullEditor = Strings.tr("Localizable", "edge_dock.quick_add.open_full_editor", fallback: "Open Full Editor…")
-      /// New reminder title…
-      internal static let reminderPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.reminder_placeholder", fallback: "New reminder title…")
-      /// New event title…
-      internal static let eventPlaceholder = Strings.tr("Localizable", "edge_dock.quick_add.event_placeholder", fallback: "New event title…")
     }
   }
   internal enum Events {
-    /// Edit
-    internal static let edit = Strings.tr("Localizable", "events.edit", fallback: "Edit")
-    /// Edit %@
-    internal static func editItem(_ p1: Any) -> String {
-      return Strings.tr("Localizable", "events.edit_item", String(describing: p1), fallback: "Edit %@")
-    }
     /// Free
     internal static let free = Strings.tr("Localizable", "events.free", fallback: "Free")
-    /// Grant Calendar Access
-    internal static let grantCalendarAccess = Strings.tr("Localizable", "events.grant_calendar_access", fallback: "Grant Calendar Access")
     /// No events remaining today
     internal static let noEventsRemainingToday = Strings.tr("Localizable", "events.no_events_remaining_today", fallback: "No events remaining today")
     /// Opens event details
@@ -460,8 +410,6 @@ internal enum Strings {
   internal enum Inbox {
     /// Archive
     internal static let archive = Strings.tr("Localizable", "inbox.archive", fallback: "Archive")
-    /// Archive
-    internal static let archiveAction = Strings.tr("Localizable", "inbox.archive_action", fallback: "Archive")
     /// Archive capture
     internal static let archiveCapture = Strings.tr("Localizable", "inbox.archive_capture", fallback: "Archive capture")
     /// Enter to save to Inbox · Esc to close
@@ -470,48 +418,20 @@ internal enum Strings {
     internal static let capturePlaceholder = Strings.tr("Localizable", "inbox.capture_placeholder", fallback: "Capture a thought, URL, or #tag...")
     /// Convert to Event
     internal static let convertToEvent = Strings.tr("Localizable", "inbox.convert_to_event", fallback: "Convert to Event")
-    /// Converts this capture to a calendar event
-    internal static let convertToEventHelp = Strings.tr("Localizable", "inbox.convert_to_event_help", fallback: "Converts this capture to a calendar event")
-    /// Convert to Task
-    internal static let convertToTask = Strings.tr("Localizable", "inbox.convert_to_task", fallback: "Convert to Task")
-    /// Converts this capture to a reminder
-    internal static let convertToTaskHelp = Strings.tr("Localizable", "inbox.convert_to_task_help", fallback: "Converts this capture to a reminder")
     /// Delete
     internal static let delete = Strings.tr("Localizable", "inbox.delete", fallback: "Delete")
     /// Delete capture
     internal static let deleteCapture = Strings.tr("Localizable", "inbox.delete_capture", fallback: "Delete capture")
-    /// Edit
-    internal static let edit = Strings.tr("Localizable", "inbox.edit", fallback: "Edit")
-    /// Edit capture
-    internal static let editCapture = Strings.tr("Localizable", "inbox.edit_capture", fallback: "Edit capture")
     /// Empty
     internal static let empty = Strings.tr("Localizable", "inbox.empty", fallback: "Empty")
     /// %ld items
     internal static func itemCount(_ p1: Int) -> String {
       return Strings.tr("Localizable", "inbox.item_count", p1, fallback: "%ld items")
     }
-    /// No archived captures yet.
-    internal static let noArchived = Strings.tr("Localizable", "inbox.no_archived", fallback: "No archived captures yet.")
-    /// No captures yet. Type below to add one.
-    internal static let noCaptures = Strings.tr("Localizable", "inbox.no_captures", fallback: "No captures yet. Type below to add one.")
-    /// No captures match your search.
-    internal static let noMatches = Strings.tr("Localizable", "inbox.no_matches", fallback: "No captures match your search.")
     /// 1 item
     internal static let oneItem = Strings.tr("Localizable", "inbox.one_item", fallback: "1 item")
-    /// Open link %@
-    internal static func openLink(_ p1: Any) -> String {
-      return Strings.tr("Localizable", "inbox.open_link", String(describing: p1), fallback: "Open link %@")
-    }
     /// Pending
     internal static let pending = Strings.tr("Localizable", "inbox.pending", fallback: "Pending")
-    /// Pending captures
-    internal static let pendingCaptures = Strings.tr("Localizable", "inbox.pending_captures", fallback: "Pending captures")
-    /// Quick capture to Inbox...
-    internal static let quickAddPlaceholder = Strings.tr("Localizable", "inbox.quick_add_placeholder", fallback: "Quick capture to Inbox...")
-    /// Quick capture to Inbox
-    internal static let quickAddLabel = Strings.tr("Localizable", "inbox.quick_add_label", fallback: "Quick capture to Inbox")
-    /// Type a note, URL, or #tag and press Return to save
-    internal static let quickAddHelp = Strings.tr("Localizable", "inbox.quick_add_help", fallback: "Type a note, URL, or #tag and press Return to save")
     /// Quick Capture
     internal static let quickCapture = Strings.tr("Localizable", "inbox.quick_capture", fallback: "Quick Capture")
     /// Restore
@@ -522,22 +442,8 @@ internal enum Strings {
     internal static let saveCaptureHelp = Strings.tr("Localizable", "inbox.save_capture_help", fallback: "Saves the note to your Margin Inbox")
     /// Couldn’t save to Inbox.
     internal static let saveFailed = Strings.tr("Localizable", "inbox.save_failed", fallback: "Couldn’t save to Inbox.")
-    /// Filter inbox captures by keyword
-    internal static let searchHelp = Strings.tr("Localizable", "inbox.search_help", fallback: "Filter inbox captures by keyword")
-    /// Search Inbox
-    internal static let searchLabel = Strings.tr("Localizable", "inbox.search_label", fallback: "Search Inbox")
-    /// Search Inbox...
-    internal static let searchPlaceholder = Strings.tr("Localizable", "inbox.search_placeholder", fallback: "Search Inbox...")
     /// Inbox
     internal static let title = Strings.tr("Localizable", "inbox.title", fallback: "Inbox")
-    /// -> Event
-    internal static let toEvent = Strings.tr("Localizable", "inbox.to_event", fallback: "-> Event")
-    /// -> Task
-    internal static let toTask = Strings.tr("Localizable", "inbox.to_task", fallback: "-> Task")
-    /// Unarchive
-    internal static let unarchiveAction = Strings.tr("Localizable", "inbox.unarchive_action", fallback: "Unarchive")
-    /// Unarchive capture
-    internal static let unarchiveCapture = Strings.tr("Localizable", "inbox.unarchive_capture", fallback: "Unarchive capture")
     internal enum Converted {
       /// Event
       internal static let event = Strings.tr("Localizable", "inbox.converted.event", fallback: "Event")
@@ -660,8 +566,6 @@ internal enum Strings {
       internal static let apply = Strings.tr("Localizable", "settings.agent.apply", fallback: "Apply")
       /// Authentication & CLI (marginctl)
       internal static let authCli = Strings.tr("Localizable", "settings.agent.auth_cli", fallback: "Authentication & CLI (marginctl)")
-      /// Could not install marginctl to the selected folder.
-      internal static let cliInstallFailed = Strings.tr("Localizable", "settings.agent.cli_install_failed", fallback: "Could not install marginctl to the selected folder.")
       /// CLI path
       internal static let cliPath = Strings.tr("Localizable", "settings.agent.cli_path", fallback: "CLI path")
       /// Not installed
@@ -712,8 +616,6 @@ internal enum Strings {
       internal static let tokenMasked = Strings.tr("Localizable", "settings.agent.token_masked", fallback: "Token configured (hidden)")
       /// No token available
       internal static let tokenMissing = Strings.tr("Localizable", "settings.agent.token_missing", fallback: "No token available")
-      /// Could not undo the last agent operation.
-      internal static let undoFailed = Strings.tr("Localizable", "settings.agent.undo_failed", fallback: "Could not undo the last agent operation.")
       /// Undo Last Operation
       internal static let undoLast = Strings.tr("Localizable", "settings.agent.undo_last", fallback: "Undo Last Operation")
       /// Undone
@@ -750,12 +652,8 @@ internal enum Strings {
       internal static let edgeDockOpacity = Strings.tr("Localizable", "settings.appearance.edge_dock_opacity", fallback: "Edge Dock Opacity")
     }
     internal enum Calendar {
-      /// Calendar app view
-      internal static let calendarAppViewMode = Strings.tr("Localizable", "settings.calendar.calendar_app_view_mode", fallback: "Calendar app view")
       /// Hold ⌥ to peek at hovered dates
       internal static let dateHoverOption = Strings.tr("Localizable", "settings.calendar.date_hover_option", fallback: "Hold ⌥ to peek at hovered dates")
-      /// Default calendar app
-      internal static let defaultCalendarApp = Strings.tr("Localizable", "settings.calendar.default_calendar_app", fallback: "Default calendar app")
       /// Event dots
       internal static let eventDots = Strings.tr("Localizable", "settings.calendar.event_dots", fallback: "Event dots")
       /// Holiday calendar
@@ -766,8 +664,6 @@ internal enum Strings {
       internal static let preserveSelectedDate = Strings.tr("Localizable", "settings.calendar.preserve_selected_date", fallback: "Preserve selected date on hide")
       /// Show declined events
       internal static let showDeclinedEvents = Strings.tr("Localizable", "settings.calendar.show_declined_events", fallback: "Show declined events")
-      /// This only works if it is also enabled in the native Calendar app.
-      internal static let showDeclinedEventsTooltip = Strings.tr("Localizable", "settings.calendar.show_declined_events_tooltip", fallback: "This only works if it is also enabled in the native Calendar app.")
       /// Show lunar calendar
       internal static let showLunarCalendar = Strings.tr("Localizable", "settings.calendar.show_lunar_calendar", fallback: "Show lunar calendar")
       /// Show month outline
@@ -834,8 +730,6 @@ internal enum Strings {
       internal static let styleLiquidGlass = Strings.tr("Localizable", "settings.edge_dock.style_liquid_glass", fallback: "Liquid Glass")
       /// Classic Frosted
       internal static let styleFrosted = Strings.tr("Localizable", "settings.edge_dock.style_frosted", fallback: "Classic Frosted")
-      /// Show Undated Reminders
-      internal static let showUndatedReminders = Strings.tr("Localizable", "settings.edge_dock.show_undated_reminders", fallback: "Show Undated Reminders")
       /// Modules
       internal static let modules = Strings.tr("Localizable", "settings.edge_dock.modules", fallback: "Modules")
       /// Toggle Edge Dock
@@ -942,12 +836,8 @@ internal enum Strings {
       }
     }
     internal enum NextEvent {
-      /// Shorten if 'notch' is present
-      internal static let detectNotch = Strings.tr("Localizable", "settings.next_event.detect_notch", fallback: "Shorten if 'notch' is present")
       /// Grab attention when event is close
       internal static let grabAttention = Strings.tr("Localizable", "settings.next_event.grab_attention", fallback: "Grab attention when event is close")
-      /// Ignore "maybe" status
-      internal static let ignoreMaybe = Strings.tr("Localizable", "settings.next_event.ignore_maybe", fallback: "Ignore \"maybe\" status")
       /// Show full screen alert
       internal static let showFullScreenAlert = Strings.tr("Localizable", "settings.next_event.show_full_screen_alert", fallback: "Show full screen alert")
       /// Show next event
@@ -996,10 +886,6 @@ internal enum Strings {
       internal static let invites = Strings.tr("Localizable", "tooltips.toolbar.invites", fallback: "Invites")
       /// Open Calendar
       internal static let openCalendar = Strings.tr("Localizable", "tooltips.toolbar.open_calendar", fallback: "Open Calendar")
-      /// Open menu
-      internal static let openMenu = Strings.tr("Localizable", "tooltips.toolbar.open_menu", fallback: "Open menu")
-      /// Open Reminders
-      internal static let openReminders = Strings.tr("Localizable", "tooltips.toolbar.open_reminders", fallback: "Open Reminders")
       /// Stay open
       internal static let stayOpen = Strings.tr("Localizable", "tooltips.toolbar.stay_open", fallback: "Stay open")
     }
@@ -1021,18 +907,10 @@ internal enum Strings {
     internal static let multipleDays = Strings.tr("Localizable", "workspace.multiple_days", fallback: "Schedule across days…")
     /// Remove this session
     internal static let removeSlot = Strings.tr("Localizable", "workspace.remove_slot", fallback: "Remove this session")
-    /// Custom duration (5–1440 min)…
-    internal static let customDuration = Strings.tr("Localizable", "workspace.custom_duration", fallback: "Custom duration (5–1440 min)…")
     /// Duration per task
     internal static let dropDuration = Strings.tr("Localizable", "workspace.drop_duration", fallback: "Duration per task")
     /// Task scheduling
     internal static let dropMode = Strings.tr("Localizable", "workspace.drop_mode", fallback: "Task scheduling")
-    /// Hold ⌥ while dragging to switch modes
-    internal static let optionHint = Strings.tr("Localizable", "workspace.option_hint", fallback: "Hold ⌥ while dragging to switch modes")
-    /// Same start time
-    internal static let parallel = Strings.tr("Localizable", "workspace.parallel", fallback: "Same start time")
-    /// Back to back
-    internal static let sequential = Strings.tr("Localizable", "workspace.sequential", fallback: "Back to back")
     /// + Capture thought or task...
     internal static let capturePlaceholder = Strings.tr("Localizable", "workspace.capture_placeholder", fallback: "+ Capture thought or task...")
     /// Inbox
@@ -1049,8 +927,6 @@ internal enum Strings {
     internal static let unscheduled = Strings.tr("Localizable", "workspace.unscheduled", fallback: "Unscheduled")
     /// Lists
     internal static let lists = Strings.tr("Localizable", "workspace.lists", fallback: "Lists")
-    /// New List
-    internal static let newList = Strings.tr("Localizable", "workspace.new_list", fallback: "New List")
     /// Scheduled hours
     internal static let scheduledHours = Strings.tr("Localizable", "workspace.scheduled_hours", fallback: "Scheduled hours")
     /// No reminder
@@ -1504,8 +1380,6 @@ extension Strings {
     internal static let sizeRings = Strings.tr("Localizable", "desktop_sticky.size_rings", fallback: "Horizontal Rings")
     internal static let sizeCompact = Strings.tr("Localizable", "desktop_sticky.size_compact", fallback: "Compact (Focus Ring)")
     internal static let sizeMedium = Strings.tr("Localizable", "desktop_sticky.size_medium", fallback: "Medium (Focus + Timeline)")
-    internal static let switchToCompact = Strings.tr("Localizable", "desktop_sticky.switch_to_compact", fallback: "Switch to Compact")
-    internal static let switchToMedium = Strings.tr("Localizable", "desktop_sticky.switch_to_medium", fallback: "Switch to Medium")
     internal static let switchToFloating = Strings.tr("Localizable", "desktop_sticky.switch_to_floating", fallback: "Float Above Windows")
     internal static let switchToDesktop = Strings.tr("Localizable", "desktop_sticky.switch_to_desktop", fallback: "Pin to Wallpaper")
     internal static let lockPosition = Strings.tr("Localizable", "desktop_sticky.lock_position", fallback: "Lock card position")
@@ -1521,7 +1395,6 @@ extension Strings {
     internal static let windowTitle = Strings.tr("Localizable", "whats_new.window_title", fallback: "What's New in Margin")
     internal static let menuTitle = Strings.tr("Localizable", "whats_new.menu_title", fallback: "What's New…")
     internal static let aboutButton = Strings.tr("Localizable", "whats_new.about_button", fallback: "What's New")
-    internal static let versionHistoryLabel = Strings.tr("Localizable", "whats_new.version_history", fallback: "Releases")
     internal static let viewOnGitHub = Strings.tr("Localizable", "whats_new.view_on_github", fallback: "View on GitHub ↗")
     internal static let continueButton = Strings.tr("Localizable", "whats_new.continue", fallback: "Continue")
     internal static let showFullNotes = Strings.tr("Localizable", "whats_new.show_full_notes", fallback: "Show technical release notes")
@@ -1603,7 +1476,6 @@ extension Strings {
     internal static let pickerAgent = Strings.tr("Localizable", "agent_chat.picker_agent", fallback: "Agent")
     internal static let pickerModel = Strings.tr("Localizable", "agent_chat.picker_model", fallback: "Model")
     internal static let pickerEffort = Strings.tr("Localizable", "agent_chat.picker_effort", fallback: "Reasoning")
-    internal static let pickerLoadingModels = Strings.tr("Localizable", "agent_chat.picker_loading_models", fallback: "Refreshing models…")
     internal static let pickerNotSignedIn = Strings.tr("Localizable", "agent_chat.picker_not_signed_in", fallback: "Not signed in")
     internal static let pickerQuotaLoading = Strings.tr("Localizable", "agent_chat.picker_quota_loading", fallback: "Checking usage…")
     internal static let pickerQuotaUnavailable = Strings.tr("Localizable", "agent_chat.picker_quota_unavailable", fallback: "Usage unavailable")
@@ -1611,9 +1483,6 @@ extension Strings {
     internal static let quotaWeekly = Strings.tr("Localizable", "agent_chat.quota_weekly", fallback: "Weekly")
     internal static func quotaRemaining(_ p1: Int) -> String {
       return Strings.tr("Localizable", "agent_chat.quota_remaining", p1, fallback: "%d%% left")
-    }
-    internal static func quotaResetsAt(_ p1: Any) -> String {
-      return Strings.tr("Localizable", "agent_chat.quota_resets_at", String(describing: p1), fallback: "resets %@")
     }
     internal static let quotaRefresh = Strings.tr("Localizable", "agent_chat.quota_refresh", fallback: "Refresh usage")
     internal static let permissionAsk = Strings.tr("Localizable", "agent_chat.permission_ask", fallback: "Ask before act")
@@ -1625,7 +1494,6 @@ extension Strings {
     }
     internal static let queueCancel = Strings.tr("Localizable", "agent_chat.queue_cancel", fallback: "Remove queued message")
     internal static let queueSendAction = Strings.tr("Localizable", "agent_chat.queue_send_action", fallback: "Queue message")
-    internal static let composerHint = Strings.tr("Localizable", "agent_chat.composer_hint", fallback: "Enter to send · Shift+Enter newline · Esc to stop")
     internal static let thinkingHeader = Strings.tr("Localizable", "agent_chat.thinking_header", fallback: "Thought process")
     internal static let planHeader = Strings.tr("Localizable", "agent_chat.plan_header", fallback: "Plan")
     internal static let loadOlderMessages = Strings.tr("Localizable", "agent_chat.load_older_messages", fallback: "Load earlier messages")

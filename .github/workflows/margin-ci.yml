@@ -3,15 +3,21 @@ on:
   push:
     branches: [master]
     paths-ignore:
-      - '**.md'
       - 'docs/**'
-      - 'skills/**'
+      - 'README*.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'MISSING_TRANSLATIONS.md'
+      - 'skills/**/*.md'
   pull_request:
     branches: [master]
     paths-ignore:
-      - '**.md'
       - 'docs/**'
-      - 'skills/**'
+      - 'README*.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'MISSING_TRANSLATIONS.md'
+      - 'skills/**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -55,3 +61,10 @@ jobs:
           xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
             -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
             -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
+      - name: Build and smoke-test MarginCLI
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          xcrun swiftc MarginCLI/*.swift -o "$scratch/marginctl"
+          python3 utils/test-margin-cli.py "$scratch/marginctl"

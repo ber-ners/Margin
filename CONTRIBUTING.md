@@ -21,7 +21,7 @@ To verify the installed CLI contract and Skill installer without starting the ap
 
 ```sh
 scratch="$(mktemp -d)"
-xcrun swiftc MarginCLI/*.swift -o "$scratch/marginctl"
+xcrun swiftc -swift-version 6 MarginCLI/*.swift -o "$scratch/marginctl"
 python3 utils/test-margin-cli.py "$scratch/marginctl"
 ```
 
@@ -42,7 +42,7 @@ Run **Margin Release** on master with the default dry run first. Leave the versi
 
 Formal releases are driven by a pushed `margin-vX.Y.Z` tag on a verified master commit. For an Agent-assisted release, the user's instruction **“发布新版本” / “publish a new release”** means: fetch latest `origin/master` and all tags, verify the target commit's Margin CI is green, run `utils/release.py` to compute the next SemVer version and notes, stop if there is no releasable change (`BUMP=none`), verify the version exceeds the latest stable tag and no tag/Release conflicts exist, then create and push the annotated `margin-vX.Y.Z` tag. Do not create the GitHub Release manually: the tag-triggered **Margin Release** workflow uploads the existing Release notes and packages to GitHub Releases.
 
-**Margin Release** uses the fixed project-owned `Margin Code Signing` certificate by default for both manual `workflow_dispatch` and `margin-vX.Y.Z` tag releases. It keeps App Sandbox + security-scoped bookmark entitlements, omits restricted provisioning capabilities such as WeatherKit, and requires `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets. The packaging script re-signs the nested launcher before the app bundle; a missing secret or identity fails closed and never falls back to an ad-hoc package. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256`) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, and bundle code signature.
+**Margin Release** uses the fixed project-owned `Margin Code Signing` certificate by default for both manual `workflow_dispatch` and `margin-vX.Y.Z` tag releases. `Margin.app` runs unsandboxed with Hardened Runtime (so local CLI tools and the built-in AI assistant can launch user-installed agents, storing workspace data in `~/Library/Application Support/Margin/`), while the nested `MarginLauncher.app` keeps its sandboxed login-item entitlements. Restricted provisioning capabilities such as WeatherKit are omitted in fixed/ad-hoc builds, and `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` are required in GitHub Actions Secrets (with optional `MARGIN_ED25519_PRIVATE_KEY_BASE64` for signed `update.txt` metadata). The packaging script signs inside-out (Frameworks, `marginctl`, `MarginLauncher.app`, then `Margin.app`); a missing secret or identity fails closed and never falls back to an ad-hoc package. Disable `dry_run` (or push an authorized `margin-vX.Y.Z` tag) to publish the versioned `.zip`, `.dmg`, `.sha256` files, and `update.txt` (including `ARCHIVE_SHA256` and optional Ed25519 signature) directly to GitHub Releases. The in-app updater checks the exact version, minimum OS, `ARCHIVE_SHA256`, optional Ed25519 signature, and bundle code signature.
 
 ### Fixed self-signed certificate
 
@@ -53,7 +53,7 @@ mkdir -p "$HOME/Library/Application Support/MarginSigning"
 bash utils/create-macos-signing-cert.sh "$HOME/Library/Application Support/MarginSigning/margin-code-signing.p12"
 ```
 
-Store the `.p12` and password as `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets, and make a separate encrypted backup of both values. Never commit, paste, or upload the private key or password. **Margin Release** imports the certificate into a temporary Keychain in the ephemeral runner, looks up the untrusted `Margin Code Signing` identity by name without trusting it on the runner, re-signs the nested launcher before the app bundle, and verifies the packaged ZIP/DMG signatures and sandbox entitlements. Fixed signing is the default for both manual dispatch and tag releases; set `sign_mode: adhoc` only for an explicit local/ad-hoc dry run, or `sign_mode: developerid` when using Apple notarization.
+Store the `.p12` and password as `MACOS_SIGN_P12_BASE64` and `MACOS_SIGN_P12_PASSWORD` in GitHub Actions Secrets, and make a separate encrypted backup of both values. Never commit, paste, or upload the private key or password. **Margin Release** imports the certificate into a temporary Keychain in the ephemeral runner, looks up the untrusted `Margin Code Signing` identity by name without trusting it on the runner, signs Frameworks, `marginctl`, and the nested launcher before the app bundle, and verifies the packaged ZIP/DMG signatures and entitlements. Fixed signing is the default for both manual dispatch and tag releases; set `sign_mode: adhoc` only for an explicit local/ad-hoc dry run, or `sign_mode: developerid` when using Apple notarization.
 
 Releases signed this way are **not notarized**: first launch needs the System Settings approval documented in the README. The updater verifies the archive SHA-256 and bundle signature, so an ad-hoc v0.1.1 build can update to a fixed-certificate build and fixed builds can update to each other.
 

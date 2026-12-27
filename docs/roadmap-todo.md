@@ -2,7 +2,7 @@
 
 > 基于 **Margin v0.5.0** 代码盘点与成熟 macOS 效率软件（Sunsama、Akiflow、Morgen、Amie、Things 3、滴答清单 TickTick、Structured、Sorted³、Fantastical、Dato、Session、Raycast Focus、Timing 及本地 MCP 生态）真实用户需求调研整理。
 >
-> **产品定力（守住边界）**：坚持 **100% 原生 AppKit + 120Hz 动效 + Local-First SQLite + 零 WebView + 零强制云账号/订阅**；不做重型团队项目管理（看板/甘特图），不做噱头内置聊天 AI，专注于成为 **macOS 原生心流时间块工作台 + Agent 友好个人时间操作系统**。
+> **产品定力（守住边界）**：坚持 **100% 原生 AppKit + 120Hz 动效 + Local-First SQLite + 零 WebView + 零强制云账号/订阅**；不做重型团队项目管理（看板/甘特图），不做依赖云端代理/额外付费订阅的聊天 AI（内置 AI 助手侧栏直接驱动用户本机已登录的 Claude Code / Codex / Antigravity CLI），专注于成为 **macOS 原生心流时间块工作台 + Agent 友好个人时间操作系统**。
 
 ---
 
@@ -66,9 +66,9 @@
   - [x] 原生桌面贴纸卡片（Desktop Sticky：壁纸层/悬浮层切换、紧凑专注环与中等今日时间轴、直接勾选与实时番茄钟，零签名门槛开箱即用；后续接入 Apple Developer ID 后可平滑扩展 WidgetKit 通知中心组件）
   - [ ] 会议链接一键入会增强（补齐腾讯会议、飞书会议、钉钉会议与 Edge Dock 快捷入会）
 - [ ] **11. 工程质量与更新分发收口**
-  - [ ] 修复 `WorkspaceViewModelTests.shortFocusMistapIsHiddenAndFocusDeletionSupportsUndo()` 先写后订阅 CI 竞态
-  - [ ] `.github/workflows/margin-release.yml` 补充 SwiftPM 缓存与 `MARGIN_ED25519_PRIVATE_KEY_BASE64` 密钥透传
-  - [ ] 修复 `Calendr/Tools/SyncLocalizations.swift` 跳过正文 `/* ... */` 块注释
+  - [x] 修复 `WorkspaceViewModelTests.shortFocusMistapIsHiddenAndFocusDeletionSupportsUndo()` 先写后订阅 CI 竞态
+  - [x] `.github/workflows/margin-release.yml` 补充 SwiftPM 缓存与 `MARGIN_ED25519_PRIVATE_KEY_BASE64` 密钥透传
+  - [x] 修复 `Calendr/Tools/SyncLocalizations.swift` 跳过正文 `/* ... */` 块注释
   - [ ] 更新器增加 GitHub Releases 静态重定向降级（免疫 API 403 限流）与可选「后台静默下载 + 退出时自动安装」
   - [ ] 补齐 `README.md` 真实首次启动截图；按需启用 Apple Developer ID 公证消除 Gatekeeper 首次拦截
 
@@ -77,6 +77,6 @@
 ## 刻意不做（Anti-Goals）
 
 - ❌ 重型团队协作、多人权限、看板/甘特图
-- ❌ 应用内嵌噱头聊天机器人 AI（坚持标准 MCP + 确定性本地排程）
+- ❌ 依赖云端代理、自建 LLM 账号或 WebView 套壳的聊天机器人（内置侧栏仅作为本机 CLI Agent 与 `marginctl` 的原生壳层）
 - ❌ 放弃原生 AppKit 转向 Electron / WebView
 - ❌ 过早自研复杂多端实时云同步后端（优先 SQLite 本地主权 + iCloud 日历镜像）

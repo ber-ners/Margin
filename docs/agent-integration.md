@@ -16,7 +16,7 @@ This document covers the architecture, the security model, `marginctl` installat
 │    │ Service         │◀──│  revisions)      │◀──│ 127.0.0.1:<port> │  │
 │    └────────┬────────┘   └──────────────────┘   └────────┬─────────┘  │
 │             │                                            │            │
-│    EventKit / Quick Capture / Time Blocks / Analytics    │ Bearer     │
+│    LocalWorkspaceStore (SQLite) / Calendar Mirror / Analytics│ Bearer │
 │             └────────────── RxSwift state ───────────────┘ token      │
 │                                                                       │
 │  marginctl  ──HTTP/JSON-RPC──▶ loopback server; JSON envelope on stdout│

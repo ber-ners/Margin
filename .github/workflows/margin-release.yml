@@ -51,11 +51,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Cache SwiftPM repositories
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Calendr.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-
+
       - name: Xcode unit tests
         run: |
           xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
             -destination platform=macOS -xcconfig utils/AdHoc.xcconfig \
             -onlyUsePackageVersionsFromResolvedFile -testPlan UnitTests test
+
+      - name: Smoke-test MarginCLI
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          xcrun swiftc MarginCLI/*.swift -o "$scratch/marginctl"
+          python3 utils/test-margin-cli.py "$scratch/marginctl"
 
       - name: Compute and validate release version
         id: version
@@ -71,9 +87,18 @@ jobs:
           if [[ "$EVENT_NAME" == push ]]; then
             VERSION=${REF_NAME#margin-v}
           elif [[ -z "$VERSION" ]]; then
-            VERSION=$(python3 utils/release.py | sed -n 's/^NEXT_VERSION=//p')
+            release_plan=$(python3 utils/release.py)
+            BUMP=$(printf '%s\n' "$release_plan" | sed -n 's/^BUMP=//p')
+            VERSION=$(printf '%s\n' "$release_plan" | sed -n 's/^NEXT_VERSION=//p')
+            if [[ "$BUMP" == none ]]; then
+              echo "error: no releasable changes since the latest tag (BUMP=none)" >&2
+              exit 1
+            fi
           fi
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "error: invalid release version '$VERSION'" >&2
+            exit 1
+          fi
           TAG="margin-v$VERSION"
           PUBLISH=false
           if [[ "$EVENT_NAME" == push || "$DRY_RUN" == false ]]; then
@@ -98,7 +123,10 @@ jobs:
             fi
           fi
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
-            [[ $(git rev-list -n 1 "$TAG") == "$GIT_SHA" ]] || exit 1
+            if [[ $(git rev-list -n 1 "$TAG") != "$GIT_SHA" ]]; then
+              echo "error: tag '$TAG' already exists on a different commit" >&2
+              exit 1
+            fi
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -132,6 +160,7 @@ jobs:
             "${P12_PASSWORD:?missing MACOS_SIGN_P12_PASSWORD secret}"
           KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
           KEYCHAIN_PATH="$RUNNER_TEMP/margin-fixed-signing.keychain-db"
+          trap 'rm -f "$RUNNER_TEMP/margin-code-signing.p12" "$RUNNER_TEMP/margin-code-signing-cert.pem"' EXIT
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -165,6 +194,7 @@ jobs:
           : "${P12_BASE64:?missing Developer ID certificate}" "${P12_PASSWORD:?missing certificate password}"
           KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
           KEYCHAIN_PATH="$RUNNER_TEMP/margin-signing.keychain-db"
+          trap 'rm -f "$RUNNER_TEMP/developer-id-application.p12"' EXIT
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -231,6 +261,7 @@ jobs:
           TEAM_ID: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_NOTARY_TEAM_ID || '' }}
           PROFILE_BASE64: ${{ steps.signmode.outputs.mode == 'developerid' && secrets.MARGIN_DEVELOPER_ID_PROFILE_BASE64 || '' }}
           MARGIN_REQUIRE_NOTARIZED: ${{ steps.signmode.outputs.mode == 'developerid' && '1' || '0' }}
+          MARGIN_ED25519_PRIVATE_KEY_BASE64: ${{ secrets.MARGIN_ED25519_PRIVATE_KEY_BASE64 }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/Margin.xcarchive"
@@ -245,7 +276,9 @@ jobs:
               profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
               mkdir -p "$profiles"
               cp "$profile" "$profiles/$uuid.provisionprofile"
-              signing=("CODE_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY" "DEVELOPMENT_TEAM=$TEAM_ID"
+              signing=("CODE_SIGN_IDENTITY=$MARGIN_SIGN_IDENTITY"
+                "CODE_SIGN_IDENTITY[sdk=macosx*]=$MARGIN_SIGN_IDENTITY"
+                "DEVELOPMENT_TEAM=$TEAM_ID"
                 "MARGIN_APP_PROFILE=$uuid")
               ;;
             fixed)
@@ -290,16 +323,26 @@ jobs:
           archive_check="$RUNNER_TEMP/margin-release-check-$VERSION"
           rm -rf "$archive_check"
           mkdir -p "$archive_check/unzip" "$archive_check/dmg"
+          cleanup_check() {
+            if mount | grep -Fq "on $archive_check/dmg "; then
+              hdiutil detach "$archive_check/dmg" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$archive_check"
+          }
+          trap cleanup_check EXIT
           ditto -x -k "dist/Margin-$VERSION.zip" "$archive_check/unzip"
           app="$archive_check/unzip/Margin.app"
           launcher="$app/Contents/MacOS/MarginLauncher.app"
-          [[ -d "$app" && -d "$launcher" ]] || { echo "missing Margin.app or nested launcher in ZIP" >&2; exit 1; }
-          for bundle in "$launcher" "$app"; do
-            signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
+          cli="$app/Contents/MacOS/marginctl"
+          [[ -d "$app" && -d "$launcher" && -x "$cli" ]] || { echo "missing Margin.app, nested launcher, or marginctl in ZIP" >&2; exit 1; }
+          for binary in "$cli" "$launcher" "$app"; do
+            signature=$(codesign -dv --verbose=4 "$binary" 2>&1)
             [[ "$signature" == *"Authority=$IDENTITY"* ]] || {
-              echo "$bundle in ZIP is not signed by the fixed identity" >&2
+              echo "$binary in ZIP is not signed by the fixed identity" >&2
               exit 1
             }
+          done
+          for bundle in "$launcher" "$app"; do
             codesign --verify --deep --strict "$bundle"
             entitlements=$(codesign -d --entitlements - "$bundle" 2>/dev/null || true)
             if [[ "$bundle" == "$launcher" ]]; then
@@ -316,11 +359,12 @@ jobs:
           done
           hdiutil attach "dist/Margin-$VERSION.dmg" -nobrowse -readonly -mountpoint "$archive_check/dmg" >/dev/null
           dmg_app="$archive_check/dmg/Margin.app"
-          [[ -d "$dmg_app/Contents/MacOS/MarginLauncher.app" ]] || { echo "missing Margin.app or launcher in DMG" >&2; exit 1; }
+          [[ -d "$dmg_app/Contents/MacOS/MarginLauncher.app" && -x "$dmg_app/Contents/MacOS/marginctl" ]] || {
+            echo "missing Margin.app, launcher, or marginctl in DMG" >&2
+            exit 1
+          }
           codesign --verify --deep --strict "$dmg_app"
-          hdiutil detach "$archive_check/dmg" >/dev/null
-          rm -rf "$archive_check"
-          echo "real Margin.app and nested launcher verified in ZIP and DMG by fixed identity: $IDENTITY"
+          echo "real Margin.app, marginctl, and nested launcher verified in ZIP and DMG by fixed identity: $IDENTITY"
 
       - name: Verify release archive compatibility
         run: |

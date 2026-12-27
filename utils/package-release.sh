@@ -20,6 +20,7 @@ if [[ $public == 1 ]]; then
     signature=$(codesign -dv --verbose=4 "$app" 2>&1)
     [[ "$signature" == *"Authority=Developer ID Application:"* ]] || die "ad-hoc signature is not eligible"
     : "${MARGIN_NOTARY_KEYCHAIN_PROFILE:?missing notary credentials}"
+    : "${MARGIN_SIGN_IDENTITY:?missing signing identity for DMG}"
 fi
 plist="$app/Contents/Info.plist"
 id=io.github.ber-ners.Margin
@@ -33,36 +34,45 @@ program=$(plutil -extract BundleProgram raw "$agent")
 [[ -x "$app/Contents/MacOS/marginctl" ]] || die "missing bundled marginctl"
 launcher="$app/Contents/MacOS/MarginLauncher.app"
 
-# Fixed self-signed mode: re-sign the nested launcher BEFORE the outer bundle so
-# the outer seal covers the launcher's final signature. The identity is supplied
-# by the caller from the CI secret; there is no ad-hoc fallback.
+sign_tmp=''
+stage=''
+cleanup_packaging() {
+    [[ -n "$sign_tmp" ]] && rm -rf "$sign_tmp"
+    [[ -n "$stage" ]] && rm -rf "$stage"
+}
+trap cleanup_packaging EXIT
+
+# Fixed self-signed mode: sign inside-out (embedded dylibs/frameworks -> marginctl ->
+# nested launcher -> outer Margin.app) so every nested Mach-O matches the outer identity
+# under Hardened Runtime. The identity is supplied by the caller from CI; no ad-hoc fallback.
 if [[ -n "$identity" ]]; then
     [[ $public == 0 ]] || die "--fixed-identity and --require-notarized are mutually exclusive"
     # Use a private temporary directory: the output directory may not exist yet,
     # and entitlements must never leak into release artifacts.
     sign_tmp=$(mktemp -d "${TMPDIR:-/tmp}/margin-sign.XXXXXX")
-    trap 'rm -rf "$sign_tmp"' EXIT
-    app_entitlements="$sign_tmp/Margin.entitlements.xml"
-    cat > "$app_entitlements" <<'PLIST'
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    repo_entitlements="$script_dir/../Calendr/Config/Calendr.AdHoc.entitlements"
+    if [[ -f "$repo_entitlements" ]]; then
+        app_entitlements="$repo_entitlements"
+    else
+        app_entitlements="$sign_tmp/Margin.entitlements.xml"
+        cat > "$app_entitlements" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>com.apple.security.network.server</key>
+    <true/>
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
     <key>com.apple.security.files.user-selected.executable</key>
-    <true/>
-    <key>com.apple.security.files.user-selected.read-write</key>
-    <true/>
-    <key>com.apple.security.network.client</key>
-    <true/>
-    <key>com.apple.security.network.server</key>
     <true/>
     <key>com.apple.security.personal-information.calendars</key>
     <true/>
 </dict>
 </plist>
 PLIST
+    fi
     launcher_entitlements="$sign_tmp/MarginLauncher.entitlements.xml"
     cat > "$launcher_entitlements" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,16 +80,27 @@ PLIST
 <plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>
 PLIST
     sign_with_identity() {
-        local bundle=$1
-        local entitlements=$2
-        codesign --force --sign "$identity" --options runtime \
-            --entitlements "$entitlements" "$bundle"
+        local target=$1
+        local entitlements=${2:-}
+        if [[ -n "$entitlements" ]]; then
+            codesign --force --sign "$identity" --options runtime \
+                --entitlements "$entitlements" "$target"
+        else
+            codesign --force --sign "$identity" --options runtime "$target"
+        fi
     }
+    if [[ -d "$app/Contents/Frameworks" ]]; then
+        while IFS= read -r -d '' fw_bin; do
+            sign_with_identity "$fw_bin"
+        done < <(find "$app/Contents/Frameworks" -maxdepth 2 \( -name '*.dylib' -o -name '*.framework' \) -print0)
+    fi
+    cli="$app/Contents/MacOS/marginctl"
+    sign_with_identity "$cli"
     sign_with_identity "$launcher" "$launcher_entitlements"
     sign_with_identity "$app" "$app_entitlements"
-    for bundle in "$launcher" "$app"; do
-        signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
-        [[ "$signature" == *"Authority=$identity"* ]] || die "$bundle is not signed by the fixed identity"
+    for binary in "$cli" "$launcher" "$app"; do
+        signature=$(codesign -dv --verbose=4 "$binary" 2>&1)
+        [[ "$signature" == *"Authority=$identity"* ]] || die "$binary is not signed by the fixed identity"
     done
     check="$sign_tmp/$(basename "$launcher").check.entitlements"
     codesign -d --entitlements "$check" "$launcher" >/dev/null 2>&1 || true
@@ -90,7 +111,7 @@ PLIST
     grep -Fq 'com.apple.security.personal-information.calendars' "$app_check" ||
         die "$app is missing calendars entitlement"
     codesign --verify --deep --strict "$app"
-    echo "nested launcher and app signed by fixed identity: $identity"
+    echo "nested binaries, launcher, and app signed by fixed identity: $identity"
 fi
 
 mkdir -p "$out"

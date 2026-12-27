@@ -55,9 +55,11 @@ Requires **macOS 15 or later**.
 
 A two-column planner with **Day**, **Week** (5-day or 7-day) and **Month** views.
 
-- Task buckets for **Unscheduled**, **Today**, **Scheduled** and **Completed**.
+- Task buckets for **Unscheduled**, **Today**, **Scheduled** and **Completed**, plus **recurring tasks and routine time-block series** (Daily, Weekdays, Weekly, Monthly with *Only This* / *This & Future* edit scopes).
 - **12-colour custom lists** — pin and drag to reorder.
 - Drag-and-drop **time blocking**; multi-day and batch scheduling with `⌘Z` undo and redo.
+- **Bidirectional Apple Calendar / iCloud sync** (opt-in): import events from selected Apple Calendars and optionally mirror Margin time blocks and events back to a dedicated `Margin` calendar.
+- **Built-in Local AI Assistant** (`⌘⇧A`): collapsible native sidebar that drives your locally installed **Claude Code**, **Codex**, or **Antigravity** CLI directly — zero WebView, zero cloud proxy, with live `@today`/`@inbox`/`@focus`/`@lists` context injection, quota rings, and one-click apply/undo schedule cards.
 - Inline **image, file and link notes** (up to 20 MB each).
 - **Quick Command** palette (`⌘K`) with instant search.
 - **Time Analytics** — compare planned hours with recorded Pomodoro focus and completed scheduled tasks across Day, Week and Month, break the result down by list, and switch between a 7-day heatmap and a daily trend line.
@@ -71,21 +73,20 @@ A non-activating panel that sits on the screen edge, with four modules:
 | **Date** | Shows the date, with an optional lunar calendar and list-colour dots. |
 | **Tasks & Ideas** | Today and Unscheduled sections with inline quick add. |
 | **Events** | Live countdowns for upcoming events; click to reveal the card in Workspace. |
-| **Pomodoro** | Flip clock, a focus target picker (planned or free focus) and today / week / month stats that open the matching Time Analytics period. |
+| **Pomodoro & Flow Focus** | Flip clock, focus target picker (planned or free focus), short/long breaks, Overflow mode (counts up past `00:00`), retroactive focus logging, and today / week / month stats that open the matching Time Analytics period. |
 
 The dock can auto-hide or stay visible, hide in full screen, and be dragged to either the left or right edge; each display remembers its own position.
 
-### Menu Bar & Quick Capture
+### Menu Bar, Desktop Sticky & Quick Capture
 
-- Menu-bar date and agenda popover.
-- Upcoming event and reminder status items.
-- Optional full-screen meeting alerts.
-- Multi-timezone status-bar formatting.
-- A global **Quick Capture** panel that sends a thought straight to Workspace's Unscheduled tasks.
+- Menu-bar date and agenda popover, plus a live **Focus countdown capsule** while a Pomodoro or break is running.
+- Upcoming event and reminder status items, optional full-screen meeting alerts, and multi-timezone status-bar formatting.
+- **Desktop Sticky** card pinned to the desktop wallpaper layer or floating above windows, with Horizontal 4-Ring Strip, Compact, and Medium layouts.
+- A global **Quick Capture** panel with live natural-language preview chips (Chinese, English, and Czech) that matches `/list` and schedules tasks directly onto your timeline.
 
 ### Appearance
 
-Light, Dark and System themes, Translucent or Solid Workspace backgrounds, and independent blur and tint-opacity sliders for Workspace and Edge Dock.
+Light, Dark and System themes, macOS 26 **Liquid Glass** (`NSGlassEffectView` with macOS 15 frosted fallback) or Solid Workspace backgrounds, Floating Island Edge Dock, and independent blur and tint-opacity sliders for Workspace and Edge Dock.
 
 Everything — modules, appearance sliders, shortcuts and behaviour — is configured in **Preferences** (`⌘,`).
 
@@ -126,24 +127,15 @@ Then open Margin normally. The in-app updater never runs this command for you.
 > [!CAUTION]
 > Only run the `xattr` command for software you downloaded from this official repository and trust. It removes macOS's download quarantine for the whole app bundle.
 
-### Screenshots
-
-1. **Gatekeeper warning** — the dialog shown when you first try to open Margin (_placeholder: `docs/images/first-launch/gatekeeper-warning.png`_).
-2. **Open Anyway** — System Settings → Privacy & Security after the warning (_placeholder: `docs/images/first-launch/open-anyway.png`_).
-
-> [!NOTE]
-> Real macOS screenshots still need to be added at the paths above. Placeholders are used for now — no mockups.
-
 ## Updating
 
 Margin can update itself, so you don't need to download a new DMG every time a release is published.
 
 - Open **Preferences → About** and click **Check for Updates**.
-- If a newer release is available, the button changes to show the new version — click it to download and install.
-- The first time you install an update, macOS asks you to confirm Margin's folder so the app is allowed to replace itself. Keep the location unchanged and confirm.
-- Turn on **Automatically check for updates** to check in the background about every three hours; when something new is found, Margin posts a notification.
+- If a newer release is available, click to download in the background (resumable, with live speed/ETA and release notes). Active focus sessions are preserved until you choose **Restart to Update**.
+- Turn on **Automatically check for updates** to check in the background about every 12 hours (using GitHub ETag caching); when something new is found, Margin posts a notification and shows a **What's New** summary after upgrading.
 
-Before replacing **Margin.app**, the updater checks the release version, the minimum macOS requirement and the archive's `ARCHIVE_SHA256` checksum. After installing, Margin relaunches itself. Auto-checks are off in Debug builds.
+Before replacing **Margin.app**, the updater verifies the release version, minimum macOS requirement, archive `ARCHIVE_SHA256` checksum, optional Ed25519 metadata signature, and bundle code signature. After installing, Margin relaunches itself. Auto-checks are off in Debug builds.
 
 ## Agent Integration & CLI
 
@@ -158,10 +150,10 @@ Full setup, commands and security model: **[Agent Integration Guide](docs/agent-
 
 ## Data & Privacy
 
-- **Local-first.** Lists, tasks, time blocks, events, notes, attachments, focus segments and captures live in a single `margin.sqlite` file inside Margin's container — no WebView, no Electron, no external backend.
-- **Sandboxed.** Release builds run in the App Sandbox. System calendar and reminder access is optional; local-first data stays available either way.
-- **Works offline.** Planning does not need a network connection or an account. Features such as update checks and weather use the network.
-- **You are in control of agent access.** Agent Integration stays off until you enable it, and then only accepts connections from this Mac.
+- **Local-first.** Lists, tasks, time blocks, events, notes, attachments, focus segments and captures live in a single `margin.sqlite` file under `~/Library/Application Support/Margin/` — no WebView, no Electron, no external backend.
+- **Hardened Runtime & explicit permissions.** Release builds run with Hardened Runtime (with a sandboxed nested login-item helper) so the optional built-in AI assistant can invoke your local CLIs. System calendar and reminder access is opt-in; local-first data stays available either way.
+- **Works offline.** Planning does not need a network connection or an account. Features such as update checks, weather, and optional CLI assistants use the network only when invoked.
+- **You are in control of agent access.** External Agent Integration stays off until you enable it, and only accepts loopback (`127.0.0.1`) connections with bearer authentication.
 
 ## Guides & Reference
 
@@ -198,7 +190,7 @@ Example: `Pickleball with Tom next Friday from 10 to 12 /sport`
 - **All-day:** `all day` or `full day`
 - **Calendars:** add `/` plus part of a calendar name (e.g. `/sport`) to fuzzy-match and select it
 
-English and Czech parsers are built in. The parser follows Margin's preferred language automatically; other localizations can opt in to the English parser in **Preferences → General**. Numeric dates follow the active locale's date order, and the first word is always kept as title text.
+English, Chinese (Simplified & Traditional), and Czech parsers are built in. The parser follows Margin's preferred language automatically; other localizations can opt in to the English parser in **Preferences → General**. Numeric dates follow the active locale's date order, and the first word is always kept as title text.
 
 </details>
 
@@ -223,13 +215,16 @@ Limited relative dates are supported (`today`, `yesterday`, `tomorrow`), but not
 </details>
 
 <details>
-<summary><b>Moving from an earlier Margin build</b></summary>
+<summary><b>Moving from an earlier sandboxed Margin build</b></summary>
 
-Older builds shared the Calendr bundle identity. Install the first independent release manually — the new sandbox cannot silently read the old one. Quit both apps and disable the old login item before copying anything.
+Current Margin releases store data in `~/Library/Application Support/Margin/`. When upgrading from an earlier sandboxed `io.github.ber-ners.Margin` build, Margin's built-in one-time migrator automatically copies your existing `margin.sqlite` (including WAL), `inbox.json`, and preferences into `~/Library/Application Support/Margin/` while leaving the original container untouched as a backup.
 
-1. In Finder, use **Go to Folder** to locate `~/Library/Containers/br.paker.Calendr/Data/Library/Application Support/Margin/`. For an unsandboxed development build, check `~/Library/Application Support/Margin/`. Confirm this is your Margin workspace, then back up the entire folder — including `margin.sqlite`, any SQLite sidecars (`-wal`, `-shm`) and `inbox.json` if present.
-2. Launch Margin once to create its container, then quit. Open `~/Library/Containers/io.github.ber-ners.Margin/Data/Library/Application Support/`. If the new Margin folder contains work you want to keep, stop and retain both copies — there is no automatic merge. Otherwise rename the fresh folder as a backup and **copy** the old Margin folder here.
-3. Reopen Margin and verify events, tasks, notes and focus records before retiring the old installation. Reconfigure preferences, shortcuts, login items and permissions in the new app, and keep the original container intact for rollback.
+If you are moving from a very old `br.paker.Calendr` build:
+
+1. Quit both apps and disable the old login item.
+2. In Finder, open `~/Library/Containers/br.paker.Calendr/Data/Library/Application Support/Margin/` and back up the entire folder (`margin.sqlite`, `-wal`, `-shm`, and `inbox.json`).
+3. Copy the backed-up `Margin` folder to `~/Library/Application Support/Margin/` (back up any existing folder there first).
+4. Reopen Margin and verify events, tasks, notes and focus records before retiring the old installation.
 
 </details>
 

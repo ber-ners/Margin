@@ -8,8 +8,6 @@
 "quit" = "Quit";
 "search" = "Search";
 
-"access_required.calendars" = "Calendar pending 'Full access' authorization";
-"access_required.reminders" = "Reminders pending authorization";
 "access_required.open_settings" = "Open Settings";
 "access_required.cancel" = "Cancel";
 
@@ -97,13 +95,11 @@
 "settings.agent.cli_unavailable" = "Not installed";
 "settings.agent.install_cli" = "Install CLI…";
 "settings.agent.copy_cli_path" = "Copy CLI Path";
-"settings.agent.cli_install_failed" = "Could not install marginctl to the selected folder.";
 
 "settings.agent.recent_operations" = "Recent Operations & Undo";
 "settings.agent.no_operations" = "No recent agent operations";
 "settings.agent.undone" = "Undone";
 "settings.agent.undo_last" = "Undo Last Operation";
-"settings.agent.undo_failed" = "Could not undo the last agent operation.";
 "settings.edge_dock.no_writable_calendar" = "No calendar or reminder list is available for writing.";
 "settings.edge_dock.auto_hide" = "Auto-Hide";
 "settings.edge_dock.always_visible" = "Always Visible";
@@ -121,7 +117,6 @@
 "settings.edge_dock.style" = "Surface Style";
 "settings.edge_dock.style_liquid_glass" = "Liquid Glass";
 "settings.edge_dock.style_frosted" = "Classic Frosted";
-"settings.edge_dock.show_undated_reminders" = "Show Undated Reminders";
 "settings.edge_dock.modules" = "Modules";
 "settings.edge_dock.toggle_shortcut" = "Toggle Edge Dock";
 "settings.edge_dock.quick_add_shortcut" = "Edge Dock Quick Add";
@@ -133,21 +128,10 @@
 "edge_dock.date.next_day" = "Next Day";
 "edge_dock.tasks.title" = "Tasks & Ideas";
 "edge_dock.tasks.clear" = "Clear";
-"edge_dock.tasks.all_done" = "All done";
-"edge_dock.tasks.overdue_count" = "%ld overdue";
-"edge_dock.tasks.left_count" = "%ld left";
-"edge_dock.tasks.undated" = "Undated";
-"edge_dock.tasks.no_reminders_today" = "No reminders for today";
-"edge_dock.tasks.add_placeholder" = "Add reminder for today...";
-"edge_dock.tasks.grant_access" = "Grant Reminders Access";
-"edge_dock.tasks.tomorrow" = "Tomorrow";
 "edge_dock.quick_add.title" = "Quick Add";
 "edge_dock.quick_add.short" = "Add";
 "edge_dock.quick_add.reminder" = "Reminder";
 "edge_dock.quick_add.event" = "Event";
-"edge_dock.quick_add.open_full_editor" = "Open Full Editor…";
-"edge_dock.quick_add.reminder_placeholder" = "New reminder title…";
-"edge_dock.quick_add.event_placeholder" = "New event title…";
 
 // MARK: - Edge Dock v2 (Tasks, Events & Pomodoro)
 "edge_dock.tasks.capture_placeholder" = "Add task or idea, press Return...";
@@ -155,12 +139,10 @@
 "edge_dock.tasks.quick_add_placeholder" = "Task or note, press Return...";
 "edge_dock.tasks.today_section" = "Today";
 "edge_dock.tasks.unscheduled_section" = "Unscheduled";
-"edge_dock.tasks.unschedule" = "Move to Unscheduled";
 "edge_dock.tasks.delete" = "Delete";
 "edge_dock.tasks.empty_today" = "No tasks for today";
 "edge_dock.tasks.empty_unscheduled" = "No unscheduled items";
 "edge_dock.events.in_progress" = "IN PROGRESS";
-"edge_dock.events.remaining_short" = "%@ left";
 "edge_dock.pomodoro.title" = "Pomodoro";
 "edge_dock.pomodoro.focusing" = "Focusing";
 "edge_dock.pomodoro.paused" = "Paused";
@@ -170,7 +152,6 @@
 "edge_dock.pomodoro.today_focus" = "Today";
 "edge_dock.pomodoro.week_focus" = "This Week";
 "edge_dock.pomodoro.month_focus" = "This Month";
-"edge_dock.pomodoro.preview_note" = "Mock timer & focus stats preview";
 "edge_dock.pomodoro.pause" = "Pause";
 "edge_dock.pomodoro.resume" = "Resume";
 "edge_dock.pomodoro.start" = "Start";
@@ -182,40 +163,19 @@
 "inbox.item_count" = "%ld items";
 "inbox.quick_capture" = "Quick Capture";
 "inbox.capture_hint" = "Enter to save to Inbox · Esc to close";
-"inbox.no_captures" = "No captures yet. Type below to add one.";
-"inbox.no_matches" = "No captures match your search.";
 "inbox.save_failed" = "Couldn’t save to Inbox.";
 "inbox.pending" = "Pending";
 "inbox.archive" = "Archive";
 "inbox.restore" = "Restore";
-"inbox.no_archived" = "No archived captures yet.";
 "inbox.converted.reminder" = "Reminder";
 "inbox.converted.event" = "Event";
 "inbox.capture_placeholder" = "Capture a thought, URL, or #tag...";
 "inbox.save_capture" = "Save capture";
 "inbox.save_capture_help" = "Saves the note to your Margin Inbox";
-"inbox.search_placeholder" = "Search Inbox...";
-"inbox.search_label" = "Search Inbox";
-"inbox.search_help" = "Filter inbox captures by keyword";
-"inbox.quick_add_placeholder" = "Quick capture to Inbox...";
-"inbox.quick_add_label" = "Quick capture to Inbox";
-"inbox.quick_add_help" = "Type a note, URL, or #tag and press Return to save";
-"inbox.pending_captures" = "Pending captures";
-"inbox.edit" = "Edit";
-"inbox.edit_capture" = "Edit capture";
-"inbox.to_task" = "-> Task";
-"inbox.convert_to_task" = "Convert to Task";
-"inbox.convert_to_task_help" = "Converts this capture to a reminder";
-"inbox.to_event" = "-> Event";
 "inbox.convert_to_event" = "Convert to Event";
-"inbox.convert_to_event_help" = "Converts this capture to a calendar event";
-"inbox.archive_action" = "Archive";
-"inbox.unarchive_action" = "Unarchive";
 "inbox.archive_capture" = "Archive capture";
-"inbox.unarchive_capture" = "Unarchive capture";
 "inbox.delete" = "Delete";
 "inbox.delete_capture" = "Delete capture";
-"inbox.open_link" = "Open link %@";
 
 "events.up_next" = "UP NEXT";
 "events.remaining_count" = "%ld left";
@@ -224,14 +184,10 @@
 "events.up_next_label" = "Up Next: %@";
 "events.opens_event_details" = "Opens event details";
 "events.no_events_remaining_today" = "No events remaining today";
-"events.grant_calendar_access" = "Grant Calendar Access";
-"events.edit" = "Edit";
-"events.edit_item" = "Edit %@";
 
 "about.subtitle" = "Calendar, Tasks & Quick Capture";
 "about.calendr_credit" = "Based on Calendr — © 2021 - %@ Carlos César Neves Enumo (MIT License)";
 "about.token_monitor_credit" = "Edge Dock inspired by Token Monitor — © 2026 Javis (MIT License)";
-"about.calendr_repository" = "Calendr GitHub Repository";
 "about.licenses_button" = "Licenses & Acknowledgments…";
 "about.licenses_label" = "Licenses and Acknowledgments";
 "about.licenses_help" = "View full MIT License attributions for Calendr and Token Monitor";
@@ -264,13 +220,11 @@
 "settings.next_event" = "Next Event";
 "settings.next_event.show_next_event" = "Show next event";
 "settings.next_event.show_next_event_title" = "Show next event title";
-"settings.next_event.ignore_maybe" = "Ignore \"maybe\" status";
 "settings.next_event.grab_attention" = "Grab attention when event is close";
 "settings.next_event.grab_attention.flashing" = "Flashing";
 "settings.next_event.grab_attention.sound" = "Play sound";
 "settings.next_event.grab_attention.start_at_5min" = "Start at 5 min";
 "settings.next_event.show_full_screen_alert" = "Show full screen alert";
-"settings.next_event.detect_notch" = "Shorten if 'notch' is present";
 
 "settings.calendar" = "Calendar";
 "settings.calendar.show_month_outline" = "Show month outline";
@@ -278,11 +232,8 @@
 "settings.calendar.show_lunar_calendar" = "Show lunar calendar";
 "settings.calendar.preserve_selected_date" = "Preserve selected date on hide";
 "settings.calendar.show_declined_events" = "Show declined events";
-"settings.calendar.show_declined_events_tooltip" = "This only works if it is also enabled in the native Calendar app.";
 "settings.calendar.date_hover_option" = "Hold ⌥ to peek at hovered dates";
 "settings.calendar.week_count" = "Visible weeks";
-"settings.calendar.calendar_app_view_mode" = "Calendar app view";
-"settings.calendar.default_calendar_app" = "Default calendar app";
 "settings.calendar.preferred_browser" = "Preferred browser";
 "settings.calendar.holiday_calendar" = "Holiday calendar";
 
@@ -404,7 +355,6 @@
 "event.action.skip" = "Skip";
 "event.action.accept" = "Accept";
 "event.action.maybe" = "Maybe";
-"event.action.decline" = "Decline";
 "event.action.delete" = "Delete";
 
 "event.delete.title" = "Delete Event";
@@ -424,8 +374,6 @@
 "tooltips.toolbar.create" = "Create";
 "tooltips.toolbar.invites" = "Invites";
 "tooltips.toolbar.open_calendar" = "Open Calendar";
-"tooltips.toolbar.open_reminders" = "Open Reminders";
-"tooltips.toolbar.open_menu" = "Open menu";
 
 "calendars.source.others" = "Others";
 
@@ -444,7 +392,6 @@
 "workspace.scheduled" = "Scheduled";
 "workspace.unscheduled" = "Unscheduled";
 "workspace.lists" = "Lists";
-"workspace.new_list" = "New List";
 "workspace.view.day" = "Day";
 "workspace.view.week" = "Week";
 "workspace.view.month" = "Month";
@@ -505,11 +452,7 @@
 "workspace.day_failed" = "Could not save the schedule. Please try again.";
 "workspace.toggle_sessions" = "Show or hide scheduled sessions";
 "workspace.drop_mode" = "Task scheduling";
-"workspace.parallel" = "Same start time";
-"workspace.sequential" = "Back to back";
-"workspace.option_hint" = "Hold ⌥ while dragging to switch modes";
 "workspace.drop_duration" = "Duration per task";
-"workspace.custom_duration" = "Custom duration (5–1440 min)…";
 "workspace.snap_title" = "Snap interval";
 "workspace.snap_off" = "No snapping";
 "workspace.snap_minutes" = "%d minutes";
@@ -626,40 +569,9 @@
 "edge_dock.events.remaining_zh" = "剩 %@";
 
 /* Onboarding */
-"onboarding.step.title.accessibility" = "Onboarding step title";
-"onboarding.step.message.accessibility" = "Onboarding step message";
 
-"onboarding.action.skip" = "Skip guide";
 "onboarding.action.back" = "Back";
 "onboarding.action.next" = "Next";
-"onboarding.action.finish" = "Finish";
-"onboarding.action.restart" = "Restart";
-"onboarding.action.start" = "Start";
-
-"onboarding.step.status_item.title" = "Your menu bar icon";
-"onboarding.step.status_item.message" = "Click the Margin icon in the menu bar to open your calendar and tasks.";
-"onboarding.step.popover.title" = "Your day at a glance";
-"onboarding.step.popover.message" = "The Margin popover shows today's events and tasks. Keep it open to continue.";
-"onboarding.step.workspace.title" = "The Workspace";
-"onboarding.step.workspace.message" = "Open the main window to plan your day with events, tasks and time blocks side by side.";
-"onboarding.step.task_input.title" = "Capture a task";
-"onboarding.step.task_input.message" = "Type a task in the input and press Return to add it to today's list.";
-"onboarding.step.timeline.title" = "Block your time";
-"onboarding.step.timeline.message" = "Drag a task or event onto the timeline to reserve time for it.";
-"onboarding.step.edge_dock.title" = "The Edge Dock";
-"onboarding.step.edge_dock.message" = "Move the pointer to the screen edge to peek at the Edge Dock without leaving what you are doing.";
-"onboarding.step.quick_capture.title" = "Quick Capture";
-"onboarding.step.quick_capture.message" = "Open Quick Capture from the menu bar or a shortcut to jot down a thought instantly.";
-"onboarding.step.quick_capture_saved.title" = "Captured";
-"onboarding.step.quick_capture_saved.message" = "Your note is saved. Try starting a focused session next.";
-"onboarding.step.pomodoro.title" = "Focus with tasks";
-"onboarding.step.pomodoro.message" = "Start a focus session from the Edge Dock to work on one task at a time.";
-"onboarding.step.time_analytics.title" = "See where your time goes";
-"onboarding.step.time_analytics.message" = "Open Time Analytics to review how your focus time was spent.";
-
-"onboarding.pause.target_closed" = "The window for this step was closed. Reopen it to continue.";
-"onboarding.pause.target_unavailable" = "This control isn't available right now. It will resume as soon as it appears.";
-"onboarding.pause.app_inactive" = "Guide paused. Come back to Margin to continue.";
 
 "onboarding.settings.title" = "Guide";
 
@@ -703,28 +615,6 @@
 "onboarding.guide.open_pomodoro" = "Open Pomodoro";
 "onboarding.guide.reviewed" = "This step is complete. You do not need to repeat it.";
 "onboarding.guide.exit" = "Exit guide";
-"onboarding.guide.open_title" = "Open the feature first";
-"onboarding.guide.unavailable" = "This guide isn't available right now";
-"onboarding.guide.open" = "Open Feature";
-
-"onboarding.settings.status_item.title" = "Menu bar icon";
-"onboarding.settings.status_item.message" = "Your entry point to Margin, in the menu bar.";
-"onboarding.settings.popover.title" = "Popover";
-"onboarding.settings.popover.message" = "Click the menu bar icon to open the calendar popover.";
-"onboarding.settings.workspace_window.title" = "Workspace";
-"onboarding.settings.workspace_window.message" = "Open the Workspace to plan your day.";
-"onboarding.settings.task_input.title" = "Task input";
-"onboarding.settings.task_input.message" = "Add a task in the Workspace to get started.";
-"onboarding.settings.timeline.title" = "Timeline";
-"onboarding.settings.timeline.message" = "Drop a time block onto the timeline.";
-"onboarding.settings.edge_dock.title" = "Edge Dock";
-"onboarding.settings.edge_dock.message" = "Reveal the Edge Dock on the screen edge.";
-"onboarding.settings.quick_capture.title" = "Quick Capture";
-"onboarding.settings.quick_capture.message" = "Capture a thought with Quick Capture.";
-"onboarding.settings.pomodoro.title" = "Focus";
-"onboarding.settings.pomodoro.message" = "Start a Pomodoro to focus on a task.";
-"onboarding.settings.time_analytics.title" = "Time Analytics";
-"onboarding.settings.time_analytics.message" = "See where your time went in Time analytics.";
 
 "recurrence.repeat_title" = "Repeat";
 "recurrence.never" = "Never";
@@ -819,8 +709,6 @@
 "desktop_sticky.size_rings" = "Horizontal Rings";
 "desktop_sticky.size_compact" = "Compact (Focus Ring)";
 "desktop_sticky.size_medium" = "Medium (Focus + Timeline)";
-"desktop_sticky.switch_to_compact" = "Switch to Compact";
-"desktop_sticky.switch_to_medium" = "Switch to Medium";
 "desktop_sticky.switch_to_floating" = "Float Above Windows";
 "desktop_sticky.switch_to_desktop" = "Pin to Wallpaper";
 "desktop_sticky.lock_position" = "Lock card position";
@@ -833,7 +721,6 @@
 "whats_new.window_title" = "What's New in Margin";
 "whats_new.menu_title" = "What's New…";
 "whats_new.about_button" = "What's New";
-"whats_new.version_history" = "Releases";
 "whats_new.view_on_github" = "View on GitHub ↗";
 "whats_new.continue" = "Continue";
 "whats_new.show_full_notes" = "Show technical release notes";
@@ -907,14 +794,12 @@
 "agent_chat.picker_agent" = "Agent";
 "agent_chat.picker_model" = "Model";
 "agent_chat.picker_effort" = "Reasoning";
-"agent_chat.picker_loading_models" = "Refreshing models…";
 "agent_chat.picker_not_signed_in" = "Not signed in";
 "agent_chat.picker_quota_loading" = "Checking usage…";
 "agent_chat.picker_quota_unavailable" = "Usage unavailable";
 "agent_chat.quota_five_hour" = "5h";
 "agent_chat.quota_weekly" = "Weekly";
 "agent_chat.quota_remaining" = "%d%% left";
-"agent_chat.quota_resets_at" = "resets %@";
 "agent_chat.quota_refresh" = "Refresh usage";
 "agent_chat.permission_ask" = "Ask before act";
 "agent_chat.permission_auto" = "Auto-approve";
@@ -923,7 +808,6 @@
 "agent_chat.queued_count" = "%d queued";
 "agent_chat.queue_cancel" = "Remove queued message";
 "agent_chat.queue_send_action" = "Queue message";
-"agent_chat.composer_hint" = "Enter to send · Shift+Enter newline · Esc to stop";
 "agent_chat.thinking_header" = "Thought process";
 "agent_chat.plan_header" = "Plan";
 "agent_chat.load_older_messages" = "Load earlier messages";

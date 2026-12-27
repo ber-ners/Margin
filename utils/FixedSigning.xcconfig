@@ -9,7 +9,7 @@ DEVELOPMENT_TEAM[sdk=macosx*] =
 PROVISIONING_PROFILE_SPECIFIER =
 PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*] =
 // Apple-only capabilities (e.g. WeatherKit) are unavailable to a self-signed
-// identity; keep the same App Sandbox + security-scoped bookmark entitlements
-// used by ad-hoc releases.
+// identity; keep the same Hardened Runtime entitlements used by ad-hoc releases
+// (unsandboxed Margin.app + sandboxed nested MarginLauncher.app).
 MARGIN_ADHOC_ENTITLEMENTS_Calendr = Calendr/Config/Calendr.AdHoc.entitlements
 CODE_SIGN_ENTITLEMENTS = $(MARGIN_ADHOC_ENTITLEMENTS_$(TARGET_NAME))

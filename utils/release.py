@@ -43,9 +43,12 @@ for message in history.split("\0"):
     count += 1
     header = message.splitlines()[0]
     match = re.match(r"^(\w+)(?:\([^)]+\))?(!)?: .+", header)
-    if not match:
+    if match:
+        kind, breaking = match.groups()
+    elif re.match(r'^Revert\s+".+"$', header):
+        kind, breaking = "revert", None
+    else:
         continue
-    kind, breaking = match.groups()
     group = {"feat": "Added", "fix": "Fixed", "perf": "Changed", "style": "Changed",
              "refactor": "Changed", "revert": "Reverted"}.get(kind, "Engineering")
     if breaking or re.search(r"^BREAKING[ -]CHANGE:\s*\S", message, re.M):

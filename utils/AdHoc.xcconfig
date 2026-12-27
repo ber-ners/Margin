@@ -1,6 +1,6 @@
 // Credential-free builds for CI tests, ad-hoc releases, and local verification.
 // Omits restricted provisioning capabilities (such as WeatherKit) while preserving
-// App Sandbox security-scoped bookmarks for in-app updates.
+// Hardened Runtime calendar access and app-scoped bookmark entitlements for Margin.app.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 CODE_SIGN_IDENTITY[sdk=macosx*] = -

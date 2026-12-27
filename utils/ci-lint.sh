@@ -82,23 +82,29 @@ else
     info "validated $VALIDATED commit(s) in range '$RANGE_LABEL' ($SKIPPED legacy skipped)"
 fi
 
-# 2. Guard the new Margin modules against private APIs and WebView/Electron stack.
-FORBIDDEN_PATTERN='safeValue\(forKey:|setValue\([^)]*forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|dlopen|dlsym|NSClassFromString'
+# 2. Guard Margin source targets against private APIs and WebView/Electron stack.
+FORBIDDEN_PATTERN='safeValue\(forKey:|setValue\([^)]*forKey:|SkyLight|ReminderKit|WKWebView|SLSSpace|SLSCopyManagedDisplaySpaces|CGSCopyManagedDisplaySpaces|_setPreventsActivation|Selector\("_|NSSelectorFromString|objc_getClass|objc_lookUpClass|dlopen|dlsym|NSClassFromString'
 while IFS= read -r file; do
     if grep -nE "$FORBIDDEN_PATTERN" "$file"; then
         error "forbidden private API or WebView reference in $file"
     fi
-done < <(find Calendr -type f -name '*.swift' ! -path 'Calendr/Utils/Inspect.swift' ! -path 'Calendr/Mocks/*')
+done < <(find Calendr MarginCLI CalendrLauncher -type f \( -name '*.swift' -o -name '*.m' -o -name '*.h' \) ! -path 'Calendr/Mocks/*' 2>/dev/null)
 if git ls-files | grep -E '(^|/)(\.DS_Store|Config\.local\.xcconfig|sbxenv\.local\.yaml|\.env(\..*)?)$|\.(p12|key|pem|cer|mobileprovision|provisionprofile|xcuserstate)$|(^|/)xcuserdata/|^(\.build|\.swiftpm|dist)/'; then
     error "forbidden local artifact"
 fi
 if git grep -n -I -E '^(<<<<<<< |=======$|>>>>>>> )'; then
     error "merge conflict markers"
 fi
-for script in .githooks/* utils/*.sh; do
+for script in .githooks/* utils/*.sh skills/margin/scripts/*.sh; do
     [[ -f "$script" ]] || continue
     bash -n "$script" || error "bash syntax error in $script"
 done
+if command -v python3 >/dev/null 2>&1; then
+    for pyscript in utils/*.py; do
+        [[ -f "$pyscript" ]] || continue
+        python3 -m py_compile "$pyscript" || error "python syntax error in $pyscript"
+    done
+fi
 if command -v ruby >/dev/null 2>&1; then
     for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
         [[ -f "$wf" ]] || continue

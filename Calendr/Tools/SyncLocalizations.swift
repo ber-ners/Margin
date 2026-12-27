@@ -62,33 +62,55 @@ struct SyncLocalizations {
             var error: Error?
 
             var parsingHeader = true
+            var inBlockComment = false
 
             contents.enumerateLines { rawLine, stop in
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
                 guard !parsingHeader else {
                     header.append(rawLine + "\n")
-                    parsingHeader = !rawLine.hasSuffix("*/")
+                    parsingHeader = !trimmed.hasSuffix("*/")
                     return
                 }
 
-                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if inBlockComment {
+                    if trimmed.contains("*/") {
+                        inBlockComment = false
+                    }
+                    return
+                }
 
-                guard !line.isEmpty else {
+                guard !trimmed.isEmpty else {
                     keys.append("")
                     return
                 }
 
-                guard !line.hasPrefix("//") else {
+                if trimmed.hasPrefix("/*") {
+                    if !trimmed.contains("*/") {
+                        inBlockComment = true
+                    }
                     return
                 }
 
-                let components = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard components.count == 2, line.hasSuffix("\";") else {
-                    error = Error("Corrupted localization file at path: \(path)\nLine: \(line)")
+                guard !trimmed.hasPrefix("//") else {
+                    return
+                }
+
+                let components = trimmed.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                guard components.count == 2,
+                      components[0].hasPrefix("\""), components[0].hasSuffix("\""), components[0].count >= 2,
+                      components[1].hasPrefix("\""), components[1].hasSuffix("\";"), components[1].count >= 3 else {
+                    error = Error("Corrupted localization file at path: \(path)\nLine: \(trimmed)")
                     stop = true
                     return
                 }
                 let key = String(components[0].dropFirst().dropLast())
                 let value = String(components[1].dropFirst().dropLast(2))
+                if result[key] != nil {
+                    error = Error("Duplicate localization key '\(key)' at path: \(path)")
+                    stop = true
+                    return
+                }
                 keys.append(key)
                 result[key] = value
             }
