@@ -302,6 +302,106 @@ struct CalendarMirrorServiceTests {
         #expect(observedStatuses.last == .permissionDenied)
         #expect(!localStorage.calendarImportEnabled)
     }
+
+    @Test func outboundAllDayEvent_convertsInclusiveEventKitEndDateIdempotently() {
+        let start = Date.make(year: 2026, month: 12, day: 25, hour: 0, minute: 0)
+        let exclusiveEnd = Date.make(year: 2026, month: 12, day: 26, hour: 0, minute: 0)
+
+        let inclusiveEnd = EventKitCalendarMirrorStore.eventKitAllDayEndDate(
+            start: start,
+            exclusiveEnd: exclusiveEnd,
+            calendar: utcCalendar
+        )
+        #expect(utcCalendar.isDate(inclusiveEnd, inSameDayAs: start))
+
+        let roundTripped = ManagedMirrorEvent.normalizedAllDayExclusiveEnd(
+            start: start,
+            end: inclusiveEnd,
+            calendar: utcCalendar
+        )
+        #expect(roundTripped == exclusiveEnd)
+
+        let payload = MirrorEventPayload(
+            mirrorKey: "ev:test",
+            title: "Holiday",
+            startDate: start,
+            endDate: exclusiveEnd,
+            isAllDay: true,
+            notes: "Note",
+            alertOffset: nil,
+            url: nil
+        )
+        let existingFromEventKit = ManagedMirrorEvent(
+            eventIdentifier: "ek-1",
+            mirrorKey: "ev:test",
+            title: "Holiday",
+            startDate: start,
+            endDate: inclusiveEnd,
+            isAllDay: true,
+            notes: "Note",
+            alertOffset: -900 // Calendar server default alarm should not trigger perpetual rewrite
+        )
+        #expect(existingFromEventKit.matches(payload, calendar: utcCalendar))
+    }
+
+    @Test func agedOutMirroredHistory_isPreservedInAppleCalendarWhileDeletedItemsAreRemoved() throws {
+        let now = Date.make(year: 2026, month: 12, day: 25, hour: 10, minute: 0)
+        let dateProvider = MockDateProvider(calendar: utcCalendar, now: now)
+        let localStorage = MockLocalStorageProvider()
+        localStorage.calendarMirrorEnabled = true
+        localStorage.calendarMirrorTargetId = "cal-icloud-margin"
+
+        let database = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: database, now: { now })
+        let mockMirror = MockSystemCalendarMirrorStore(authStatus: .authorized)
+
+        // Create an older block 15 days in the past (outside the -7d..+60d outbound window)
+        let task = try store.createTask(title: "Old Sprint Review")
+        let oldStart = Date.make(year: 2026, month: 12, day: 10, hour: 14, minute: 0)
+        let oldEnd = Date.make(year: 2026, month: 12, day: 10, hour: 15, minute: 0)
+        let oldBlock = try store.createTimeBlock(taskId: task.id, startDate: oldStart, endDate: oldEnd)
+        let oldKey = CalendarMirrorMarker.timeBlockKey(oldBlock.id)
+
+        // Also seed a mirrored entry for a block that was genuinely deleted from Margin
+        let deletedKey = CalendarMirrorMarker.timeBlockKey(UUID())
+        mockMirror.events["ek-old"] = ManagedMirrorEvent(
+            eventIdentifier: "ek-old",
+            mirrorKey: oldKey,
+            title: "Old Sprint Review",
+            startDate: oldStart,
+            endDate: oldEnd,
+            isAllDay: false,
+            notes: CalendarMirrorMarker.formatNotes(userNotes: nil, mirrorKey: oldKey),
+            alertOffset: nil
+        )
+        mockMirror.events["ek-deleted"] = ManagedMirrorEvent(
+            eventIdentifier: "ek-deleted",
+            mirrorKey: deletedKey,
+            title: "Deleted Block",
+            startDate: Date.make(year: 2026, month: 12, day: 24, hour: 10, minute: 0),
+            endDate: Date.make(year: 2026, month: 12, day: 24, hour: 11, minute: 0),
+            isAllDay: false,
+            notes: CalendarMirrorMarker.formatNotes(userNotes: nil, mirrorKey: deletedKey),
+            alertOffset: nil
+        )
+        localStorage.calendarMirrorEventMap = [oldKey: "ek-old", deletedKey: "ek-deleted"]
+
+        let service = CalendarMirrorService(
+            store: store,
+            localStorage: localStorage,
+            mirrorStore: mockMirror,
+            dateProvider: dateProvider,
+            debounceMilliseconds: 0
+        )
+
+        let summary = try #require(service.performSync())
+        // Deleted item removed; historical existing block preserved intact in Apple Calendar while map stays bounded.
+        #expect(summary.deleted == 1)
+        #expect(mockMirror.events["ek-old"] != nil)
+        #expect(mockMirror.events["ek-deleted"] == nil)
+        #expect(localStorage.calendarMirrorEventMap[oldKey] == nil)
+        #expect(localStorage.calendarMirrorEventMap[deletedKey] == nil)
+    }
 }
 
 private final class MockSystemCalendarMirrorStore: SystemCalendarMirroring {

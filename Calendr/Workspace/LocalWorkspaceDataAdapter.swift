@@ -186,6 +186,7 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
         _ query: @escaping (LocalWorkspaceStore) throws -> T
     ) -> Observable<T> {
         Observable<T>.deferred {
+            let stateLock = NSLock()
             var lastGood: T?
             var needsReload = true
             return store.updates
@@ -196,8 +197,11 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                     do {
                         // Read the latest committed value, even if several clicks arrived
                         // before this refresh. Never patch a stale or missing snapshot.
+                        let (shouldReload, snapshotCopy): (Bool, T?) = stateLock.withLock {
+                            (needsReload, lastGood)
+                        }
                         let value = try store.database.readTransaction { _ -> T in
-                            if !needsReload, let change = update.completion, let applyCompletion, var snapshot = lastGood {
+                            if !shouldReload, let change = update.completion, let applyCompletion, var snapshot = snapshotCopy {
                                 do {
                                     if try applyCompletion(&snapshot, change) { return snapshot }
                                 } catch LocalStoreError.missingRecord {
@@ -206,14 +210,18 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
                             }
                             return try query(store)
                         }
-                        needsReload = false
-                        lastGood = value
+                        stateLock.withLock {
+                            needsReload = false
+                            lastGood = value
+                        }
                         return value
                     } catch {
-                        needsReload = true
+                        stateLock.withLock {
+                            needsReload = true
+                        }
                         NSLog("Margin workspace adapter read failed: %@", error.localizedDescription)
                         errorSubject.onNext(error)
-                        return lastGood ?? empty()
+                        return stateLock.withLock { lastGood } ?? empty()
                     }
                 }
         }

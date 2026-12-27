@@ -979,7 +979,10 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         let data = try Data(contentsOf: inboxURL)
         let items = try JSONDecoder().decode([CaptureItem].self, from: data)
         let backup = inboxURL.appendingPathExtension("bak")
-        if !FileManager.default.fileExists(atPath: backup.path) { try data.write(to: backup, options: .withoutOverwriting) }
+        if !FileManager.default.fileExists(atPath: backup.path) {
+            try data.write(to: backup, options: .withoutOverwriting)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        }
         try mutate(changes: [.captures, .tasks]) {
             for item in items where item.status == .pending {
                 let id = item.id.uuidString

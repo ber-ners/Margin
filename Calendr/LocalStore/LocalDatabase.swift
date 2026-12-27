@@ -187,20 +187,22 @@ final class LocalDatabase {
         guard !isInCurrentThreadWriteTransaction else {
             return try inTransaction(readOnly: true, work)
         }
-        return try readLock.withLock {
+        // Check/execute on readHandle under readLock without ever acquiring `lock` while holding `readLock`
+        // (preserves global lock order `lock -> readLock` and prevents AB-BA deadlock with `restore(from:)`).
+        let (usedReadHandle, result): (Bool, T?) = try readLock.withLock {
             guard let rh = readHandle else {
-                return try inTransaction(readOnly: true, work)
+                return (false, nil)
             }
             if isInCurrentThreadReadHandle {
-                return try work(self)
+                return (true, try work(self))
             }
-            try query(on: rh, "BEGIN DEFERRED", []) { _ in nil as Void? }
+            _ = try query(on: rh, "BEGIN DEFERRED", []) { _ in nil as Void? }
             Thread.current.threadDictionary[readDepthKey] = 1
             defer { Thread.current.threadDictionary.removeObject(forKey: readDepthKey) }
             do {
                 let value = try work(self)
-                try query(on: rh, "COMMIT", []) { _ in nil as Void? }
-                return value
+                _ = try query(on: rh, "COMMIT", []) { _ in nil as Void? }
+                return (true, value)
             } catch {
                 if sqlite3_get_autocommit(rh) == 0 {
                     _ = try? query(on: rh, "ROLLBACK", []) { _ in nil as Void? }
@@ -208,6 +210,10 @@ final class LocalDatabase {
                 throw error
             }
         }
+        if usedReadHandle, let value = result {
+            return value
+        }
+        return try inTransaction(readOnly: true, work)
     }
 
     /// Additive, idempotent indexes applied without bumping `user_version` so v5 compatibility stays intact.
@@ -375,12 +381,13 @@ final class LocalDatabase {
         }
         do {
             if !isInCurrentThreadWriteTransaction {
-                try readLock.withLock {
-                    if let rh = readHandle {
-                        try copyDatabase(from: rh, to: destination)
-                    } else {
-                        try lock.withLock { try copyDatabase(from: handle, to: destination) }
-                    }
+                let copiedViaReadHandle: Bool = try readLock.withLock {
+                    guard let rh = readHandle else { return false }
+                    try copyDatabase(from: rh, to: destination)
+                    return true
+                }
+                if !copiedViaReadHandle {
+                    try lock.withLock { try copyDatabase(from: handle, to: destination) }
                 }
             } else {
                 try lock.withLock { try copyDatabase(from: handle, to: destination) }
@@ -430,6 +437,9 @@ final class LocalDatabase {
     /// Migrate and validate a private temporary copy. Only a complete snapshot
     /// reaches the live handle, in a single SQLite backup transaction.
     func restore(from sourceURL: URL) throws {
+        guard !isInCurrentThreadWriteTransaction else {
+            throw LocalStoreError.database("Cannot restore workspace during an active transaction")
+        }
         var source: OpaquePointer?
         guard sqlite3_open_v2(sourceURL.path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let source else {
             let reason = source.map { String(cString: sqlite3_errmsg($0)) } ?? "Could not open backup source"
@@ -553,11 +563,12 @@ final class LocalDatabase {
     private func query<T>(_ sql: String, _ values: [LocalSQLValue],
                           read: (OpaquePointer) throws -> T?) throws -> [T] {
         if isInCurrentThreadReadHandle {
-            return try readLock.withLock {
-                guard let rh = readHandle else {
-                    return try lock.withLock { try query(on: handle, sql, values, read: read) }
-                }
+            let readResult: [T]? = try readLock.withLock {
+                guard let rh = readHandle else { return nil }
                 return try query(on: rh, sql, values, read: read)
+            }
+            if let readResult {
+                return readResult
             }
         }
         return try lock.withLock { try query(on: handle, sql, values, read: read) }
@@ -581,9 +592,13 @@ final class LocalDatabase {
             case .int64(let number):
                 status = sqlite3_bind_int64(statement, index, number)
             case .data(let data):
-                status = data.withUnsafeBytes { raw in
-                    guard let base = raw.baseAddress, raw.count <= Int32.max else { return SQLITE_TOOBIG }
-                    return sqlite3_bind_blob64(statement, index, base, sqlite3_uint64(raw.count), transient)
+                if data.isEmpty {
+                    status = sqlite3_bind_zeroblob(statement, index, 0)
+                } else {
+                    status = data.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress, raw.count <= Int32.max else { return SQLITE_TOOBIG }
+                        return sqlite3_bind_blob64(statement, index, base, sqlite3_uint64(raw.count), transient)
+                    }
                 }
             case .null:
                 status = sqlite3_bind_null(statement, index)

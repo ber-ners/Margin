@@ -26,7 +26,6 @@ struct QuickCaptureParseResult: Equatable, Sendable {
 
     var schedulePreviewLabel: String? {
         guard hasSchedule else { return nil }
-        let calendar = Calendar.current
         let dateFormatter = DateFormatter()
         dateFormatter.doesRelativeDateFormatting = true
         dateFormatter.dateStyle = .short

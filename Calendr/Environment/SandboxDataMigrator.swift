@@ -95,8 +95,8 @@ enum SandboxDataMigrator {
             hasLegacyV1Marker = false
         }
 
-        let sourcePath = sourceDir.standardizedFileURL.path
-        let destPath = destDir.standardizedFileURL.path
+        let sourcePath = sourceDir.standardizedFileURL.resolvingSymlinksInPath().path
+        let destPath = destDir.standardizedFileURL.resolvingSymlinksInPath().path
         if sourcePath == destPath {
             return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "same-directory")
         }
@@ -104,6 +104,7 @@ enum SandboxDataMigrator {
         let existingDB = destDir.appendingPathComponent("margin.sqlite")
         let existingInbox = destDir.appendingPathComponent("inbox.json")
         let sourceDB = sourceDir.appendingPathComponent("margin.sqlite")
+        let sourceInbox = sourceDir.appendingPathComponent("inbox.json")
 
         let destHasDB = fileManager.fileExists(atPath: existingDB.path)
         let destHasNonEmptyInbox = hasNonEmptyInboxJSON(at: existingInbox, fileManager: fileManager)
@@ -116,10 +117,11 @@ enum SandboxDataMigrator {
 
         if destHasDB {
             let destEmpty = isConfirmedEmptyMarginDatabase(at: existingDB, fileManager: fileManager)
-            let sourceHasData = fileManager.fileExists(atPath: sourceDB.path)
+            let sourceHasDBData = fileManager.fileExists(atPath: sourceDB.path)
                 && hasConfirmedMarginUserContent(at: sourceDB, fileManager: fileManager)
+            let sourceHasInboxData = hasNonEmptyInboxJSON(at: sourceInbox, fileManager: fileManager)
 
-            if destEmpty && sourceHasData {
+            if destEmpty && (sourceHasDBData || sourceHasInboxData) {
                 shouldReplaceEmptyDestDB = true
             } else {
                 // Destination already has active (or unrecognized) user data; never overwrite it.
@@ -136,10 +138,11 @@ enum SandboxDataMigrator {
         }
 
         var copiedFiles: [String] = []
+        var fileMigrationFailed = false
         if fileManager.fileExists(atPath: sourceDir.path) {
             let entries = (try? fileManager.contentsOfDirectory(
                 at: sourceDir,
-                includingPropertiesForKeys: nil,
+                includingPropertiesForKeys: [.isSymbolicLinkKey],
                 options: []
             )) ?? []
 
@@ -149,27 +152,63 @@ enum SandboxDataMigrator {
             }
 
             if hasPayload {
-                try? fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+                do {
+                    try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
 
-                if shouldReplaceEmptyDestDB {
-                    guard backupExistingSQLiteFiles(in: destDir, fileManager: fileManager) else {
-                        return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "backup-failed")
+                    // Stage into a private sibling directory first so partial copies never tear the live WAL DB.
+                    let stageDir = destDir.appendingPathComponent(".sandbox-migration-stage-\(UUID().uuidString)", isDirectory: true)
+                    try fileManager.createDirectory(at: stageDir, withIntermediateDirectories: true)
+                    defer { try? fileManager.removeItem(at: stageDir) }
+
+                    var stagedNames: [String] = []
+                    for item in entries {
+                        let name = item.lastPathComponent
+                        // Never copy migration markers, transient -shm files (rebuilt cleanly by SQLite), or symlinks.
+                        if name == markerFileName || name == "margin.sqlite-shm" { continue }
+                        if (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+
+                        let destTarget = destDir.appendingPathComponent(name)
+                        let willReplace = shouldReplaceEmptyDestDB
+                            && (sqliteFileNames.contains(name) || (name == "inbox.json" && !destHasNonEmptyInbox))
+                        if !willReplace && fileManager.fileExists(atPath: destTarget.path) { continue }
+
+                        let stagedTarget = stageDir.appendingPathComponent(name)
+                        try fileManager.copyItem(at: item, to: stagedTarget)
+                        stagedNames.append(name)
                     }
-                }
 
-                for item in entries {
-                    let name = item.lastPathComponent
-                    if name == markerFileName { continue }
-                    let target = destDir.appendingPathComponent(name)
-                    if fileManager.fileExists(atPath: target.path) { continue }
+                    if shouldReplaceEmptyDestDB {
+                        let backupNames = sqliteFileNames + (!destHasNonEmptyInbox && stagedNames.contains("inbox.json") ? ["inbox.json"] : [])
+                        guard backupExistingFiles(backupNames, in: destDir, fileManager: fileManager) else {
+                            return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "backup-failed")
+                        }
+                    }
+
+                    var movedIntoDest: [String] = []
                     do {
-                        try fileManager.copyItem(at: item, to: target)
-                        copiedFiles.append(name)
+                        for name in stagedNames {
+                            let stagedTarget = stageDir.appendingPathComponent(name)
+                            let destTarget = destDir.appendingPathComponent(name)
+                            try fileManager.moveItem(at: stagedTarget, to: destTarget)
+                            movedIntoDest.append(name)
+                        }
+                        copiedFiles = movedIntoDest
                     } catch {
-                        NSLog("Margin sandbox migration failed to copy %@: %@", name, error.localizedDescription)
+                        // Roll back any partial destination moves so we never leave a torn DB/WAL pair.
+                        for name in movedIntoDest {
+                            try? fileManager.removeItem(at: destDir.appendingPathComponent(name))
+                        }
+                        throw error
                     }
+                } catch {
+                    fileMigrationFailed = true
+                    NSLog("Margin sandbox migration failed during atomic file staging: %@", error.localizedDescription)
                 }
             }
+        }
+
+        if fileMigrationFailed {
+            return MigrationResult(copiedFiles: [], importedPreferenceKeys: 0, skippedReason: "copy-failed")
         }
 
         var importedPrefs = 0
@@ -238,12 +277,11 @@ enum SandboxDataMigrator {
     private static func inspectMarginDatabase(at dbURL: URL, fileManager: FileManager) -> DatabaseSummary? {
         guard fileManager.fileExists(atPath: dbURL.path) else { return nil }
 
-        // If a non-empty WAL exists without a companion -shm file, inspect a temporary copy
-        // so SQLite replays WAL frames accurately without ever touching the source directory.
+        // Whenever a non-empty WAL exists (even if -shm is present/stale), inspect a temporary copy
+        // omitting -shm and open READWRITE so SQLite recovers WAL frames reliably without touching source files.
         let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
-        let shmURL = URL(fileURLWithPath: dbURL.path + "-shm")
         let walSize = (try? fileManager.attributesOfItem(atPath: walURL.path)[.size] as? NSNumber)?.intValue ?? 0
-        let needsTempCopy = walSize > 0 && !fileManager.fileExists(atPath: shmURL.path)
+        let needsTempCopy = walSize > 0
 
         var tempDir: URL?
         let inspectURL: URL
@@ -341,24 +379,32 @@ enum SandboxDataMigrator {
         return !data.isEmpty
     }
 
-    private static func backupExistingSQLiteFiles(in destDir: URL, fileManager: FileManager) -> Bool {
+    private static func backupExistingFiles(_ fileNames: [String], in destDir: URL, fileManager: FileManager) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let shortID = String(UUID().uuidString.prefix(8)).lowercased()
         let backupDir = destDir.appendingPathComponent(
-            "pre-sandbox-migration-backup-\(formatter.string(from: Date()))",
+            "pre-sandbox-migration-backup-\(formatter.string(from: Date()))-\(shortID)",
             isDirectory: true
         )
+        var moved: [(src: URL, dst: URL)] = []
         do {
             try fileManager.createDirectory(at: backupDir, withIntermediateDirectories: true)
-            for name in sqliteFileNames {
+            for name in fileNames {
                 let src = destDir.appendingPathComponent(name)
                 guard fileManager.fileExists(atPath: src.path) else { continue }
                 let dst = backupDir.appendingPathComponent(name)
                 try fileManager.moveItem(at: src, to: dst)
+                moved.append((src, dst))
             }
             return true
         } catch {
+            // Roll back any already-moved files on failure so the destination stays consistent.
+            for entry in moved.reversed() {
+                try? fileManager.moveItem(at: entry.dst, to: entry.src)
+            }
+            try? fileManager.removeItem(at: backupDir)
             NSLog("Margin sandbox migration failed to back up empty destination DB: %@", error.localizedDescription)
             return false
         }

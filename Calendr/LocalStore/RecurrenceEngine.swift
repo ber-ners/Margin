@@ -11,6 +11,7 @@ enum RecurrenceEngine {
 
     static let defaultHorizonDays = 60
     static let defaultMaxOccurrences = 45
+    private static let maxInterval = 366
 
     /// Computes the next occurrence date strictly after `anchor` according to `rule`,
     /// preserving the time-of-day components of `anchor` in `calendar`.
@@ -19,19 +20,19 @@ enum RecurrenceEngine {
         rule: LocalRecurrenceRule,
         calendar: Calendar
     ) -> Date? {
-        let step = max(1, rule.interval)
+        let step = min(maxInterval, max(1, rule.interval))
         let candidate: Date?
 
         switch rule.frequency {
         case .daily:
-            candidate = calendar.date(byAdding: .day, value: step, to: anchor)
+            candidate = adding(.day, value: step, to: anchor, calendar: calendar)
 
         case .weekdays:
             var cursor = anchor
             var remaining = step
             var found: Date?
             while remaining > 0 {
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { return nil }
+                guard let next = adding(.day, value: 1, to: cursor, calendar: calendar) else { return nil }
                 cursor = next
                 let wd = calendar.component(.weekday, from: cursor)
                 if (2...6).contains(wd) {
@@ -44,13 +45,13 @@ enum RecurrenceEngine {
         case .weekly:
             let targets = Set(rule.weekdays?.filter { (1...7).contains($0) } ?? [])
             if targets.isEmpty {
-                candidate = calendar.date(byAdding: .weekOfYear, value: step, to: anchor)
+                candidate = adding(.weekOfYear, value: step, to: anchor, calendar: calendar)
             } else {
                 candidate = nextWeeklyMatchingDate(after: anchor, intervalWeeks: step, weekdays: targets, calendar: calendar)
             }
 
         case .monthly:
-            candidate = calendar.date(byAdding: .month, value: step, to: anchor)
+            candidate = adding(.month, value: step, to: anchor, calendar: calendar)
         }
 
         guard let candidate else { return nil }
@@ -62,6 +63,8 @@ enum RecurrenceEngine {
 
     /// Generates the series of future routine time-block intervals after `startDate`
     /// (excluding `startDate` itself) within `horizonDays` and capped at `maxCount`.
+    /// Anchors monthly/daily/weekly step calculations to `startDate` so end-of-month
+    /// dates (e.g. Jan 31 -> Feb 28 -> Mar 31) and DST transitions do not permanently drift.
     static func futureOccurrences(
         after startDate: Date,
         duration: TimeInterval,
@@ -73,16 +76,38 @@ enum RecurrenceEngine {
         guard duration > 0, maxCount > 0, horizonDays > 0 else { return [] }
         let horizonLimit = calendar.date(byAdding: .day, value: horizonDays, to: startDate) ?? startDate
         let effectiveEnd = rule.endDate.map { min($0, horizonLimit) } ?? horizonLimit
+        let step = min(maxInterval, max(1, rule.interval))
+        let anchorTime = calendar.dateComponents([.hour, .minute, .second], from: startDate)
 
         var results: [(start: Date, end: Date)] = []
-        var cursor = startDate
 
-        while results.count < maxCount {
-            guard let nextStart = nextDate(after: cursor, rule: rule, calendar: calendar),
-                  nextStart <= effectiveEnd
-            else { break }
-            results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
-            cursor = nextStart
+        switch rule.frequency {
+        case .daily, .monthly:
+            let component: Calendar.Component = rule.frequency == .daily ? .day : .month
+            for n in 1...maxCount {
+                guard let nextStart = adding(component, value: step * n, to: startDate, preserving: anchorTime, calendar: calendar),
+                      nextStart <= effectiveEnd
+                else { break }
+                results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
+            }
+
+        case .weekly where (rule.weekdays?.filter { (1...7).contains($0) } ?? []).isEmpty:
+            for n in 1...maxCount {
+                guard let nextStart = adding(.weekOfYear, value: step * n, to: startDate, preserving: anchorTime, calendar: calendar),
+                      nextStart <= effectiveEnd
+                else { break }
+                results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
+            }
+
+        case .weekdays, .weekly:
+            var cursor = startDate
+            while results.count < maxCount {
+                guard let rawNext = nextDate(after: cursor, rule: rule, calendar: calendar) else { break }
+                let nextStart = restoringWallClock(anchorTime, onto: rawNext, calendar: calendar)
+                guard nextStart <= effectiveEnd else { break }
+                results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
+                cursor = nextStart
+            }
         }
 
         return results
@@ -98,6 +123,33 @@ enum RecurrenceEngine {
         }
     }
 
+    private static func adding(
+        _ component: Calendar.Component,
+        value: Int,
+        to anchor: Date,
+        preserving time: DateComponents? = nil,
+        calendar: Calendar
+    ) -> Date? {
+        guard let shifted = calendar.date(byAdding: component, value: value, to: anchor) else { return nil }
+        let targetTime = time ?? calendar.dateComponents([.hour, .minute, .second], from: anchor)
+        return restoringWallClock(targetTime, onto: shifted, calendar: calendar)
+    }
+
+    private static func restoringWallClock(_ time: DateComponents, onto date: Date, calendar: Calendar) -> Date {
+        guard let hour = time.hour, let minute = time.minute, let second = time.second else { return date }
+        let current = calendar.dateComponents([.hour, .minute, .second], from: date)
+        if current.hour == hour && current.minute == minute && current.second == second {
+            return date
+        }
+        return calendar.date(
+            bySettingHour: hour,
+            minute: minute,
+            second: second,
+            of: date,
+            matchingPolicy: .nextTimePreservingSmallerComponents
+        ) ?? date
+    }
+
     private static func nextWeeklyMatchingDate(
         after anchor: Date,
         intervalWeeks: Int,
@@ -105,22 +157,21 @@ enum RecurrenceEngine {
         calendar: Calendar
     ) -> Date? {
         let currentWeekday = calendar.component(.weekday, from: anchor)
-        // First look for a later matching weekday within the same calendar week (Mon..Sun).
-        let anchorIndex = (currentWeekday - 2 + 7) % 7 // Mon=0 .. Sun=6
+        let firstWeekday = (1...7).contains(calendar.firstWeekday) ? calendar.firstWeekday : 2
+        let anchorIndex = (currentWeekday - firstWeekday + 7) % 7
         for delta in 1..<(7 - anchorIndex) {
-            guard let next = calendar.date(byAdding: .day, value: delta, to: anchor) else { continue }
+            guard let next = adding(.day, value: delta, to: anchor, calendar: calendar) else { continue }
             if weekdays.contains(calendar.component(.weekday, from: next)) {
                 return next
             }
         }
 
-        // Otherwise advance `intervalWeeks` weeks from the start of the current Monday-based week.
-        guard let weekMonday = calendar.date(byAdding: .day, value: -anchorIndex, to: anchor),
-              let nextWeekMonday = calendar.date(byAdding: .day, value: intervalWeeks * 7, to: weekMonday)
+        guard let weekStart = adding(.day, value: -anchorIndex, to: anchor, calendar: calendar),
+              let nextWeekStart = adding(.day, value: intervalWeeks * 7, to: weekStart, calendar: calendar)
         else { return nil }
 
         for offset in 0..<7 {
-            guard let candidate = calendar.date(byAdding: .day, value: offset, to: nextWeekMonday) else { continue }
+            guard let candidate = adding(.day, value: offset, to: nextWeekStart, calendar: calendar) else { continue }
             if weekdays.contains(calendar.component(.weekday, from: candidate)) {
                 return candidate
             }

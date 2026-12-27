@@ -376,4 +376,26 @@ struct LocalDatabaseReliabilityTests {
         #expect(after[1].updatedAt == current)
         #expect(after[2].updatedAt == current)
     }
+
+    @Test func emptyBlobBindsAsNonNullAndRestoreRejectsActiveWriteTransaction() throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let dbURL = folder.appendingPathComponent("margin.sqlite")
+        let backupURL = folder.appendingPathComponent("backup.sqlite")
+        let db = try LocalDatabase(path: dbURL.path)
+        _ = try store(db)
+
+        try db.execute("CREATE TABLE blob_test (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)")
+        try db.execute("INSERT INTO blob_test (id, payload) VALUES (?, ?)", [.int64(1), .data(Data())])
+        let lengths = try db.rows("SELECT typeof(payload) || ':' || length(payload) FROM blob_test WHERE id = 1")
+        #expect(lengths == ["blob:0"])
+
+        try db.backup(to: backupURL)
+        #expect(throws: LocalStoreError.database("")) {
+            try db.inTransaction { database in
+                try database.restore(from: backupURL)
+            }
+        }
+    }
 }

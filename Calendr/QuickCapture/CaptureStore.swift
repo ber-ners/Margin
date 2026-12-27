@@ -136,8 +136,8 @@ final class CaptureStore: CaptureStoring {
 
     /// A transient read failure at init must not permanently freeze the store.
     private func recoverLoadIfNeeded() {
-        guard !canWrite else { return }
         _ = lock.withLock { () -> [CaptureItem]? in
+            guard !canWrite else { return nil }
             guard let items = loadCaptures(from: storageURL, now: dateProvider.now) else { return nil }
             currentItems = items
             canWrite = true
@@ -186,11 +186,23 @@ final class CaptureStore: CaptureStoring {
 
 private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Margin", category: "Inbox")
 
-/// Inbox files hold user text and links, so they are private to the user (0600).
+/// Inbox files hold user text and links, so they are created privately (0600) and swapped atomically.
 func writeSecureJSON(_ data: Data, to url: URL) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: url, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    let dir = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let tmp = dir.appendingPathComponent(".\(url.lastPathComponent)-\(UUID().uuidString).tmp")
+    let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+    guard fd >= 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { _ = unlink(tmp.path) }
+    try handle.write(contentsOf: data)
+    try handle.synchronize()
+    try handle.close()
+    guard rename(tmp.path, url.path) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
 }
 
 private func loadCaptures(from url: URL, now: Date) -> [CaptureItem]? {

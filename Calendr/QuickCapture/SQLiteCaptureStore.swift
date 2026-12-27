@@ -230,6 +230,7 @@ final class SQLiteCaptureStore: CaptureStoring {
         let backup = url.appendingPathExtension("bak")
         if !FileManager.default.fileExists(atPath: backup.path) {
             try data.write(to: backup, options: .withoutOverwriting)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
         }
         try FileManager.default.removeItem(at: url)
     }

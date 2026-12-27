@@ -8,6 +8,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     private let queryScheduler: SchedulerType
     private let cacheLock = NSLock()
     private var cachedCollections: [LocalCollection]?
+    private var cacheGeneration: UInt64 = 0
     private let disposeBag = DisposeBag()
     let changeObservable: Observable<Void>
 
@@ -29,17 +30,27 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
             .filter { $0.contains(.collections) }
             .subscribe(onNext: { [weak self] _ in
                 guard let self else { return }
-                self.cacheLock.withLock { self.cachedCollections = nil }
+                self.cacheLock.withLock {
+                    self.cacheGeneration &+= 1
+                    self.cachedCollections = nil
+                }
             })
             .disposed(by: disposeBag)
     }
 
     private func collectionsSnapshot() throws -> [LocalCollection] {
-        if let cached = cacheLock.withLock({ cachedCollections }) {
+        let (cached, generation): ([LocalCollection]?, UInt64) = cacheLock.withLock {
+            (cachedCollections, cacheGeneration)
+        }
+        if let cached {
             return cached
         }
         let fresh = try store.collectionSnapshot()
-        cacheLock.withLock { cachedCollections = fresh }
+        cacheLock.withLock {
+            if cacheGeneration == generation {
+                cachedCollections = fresh
+            }
+        }
         return fresh
     }
 
@@ -144,7 +155,7 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
                                allDay: false, calendar: list, type: .reminder(completed: task.isCompleted), notes: task.notes)
             }
             guard matching(task) else { return nil }
-            let date = task.dueDate ?? reference
+            let date = task.isCompleted ? (task.completedAt ?? task.dueDate ?? reference) : (task.dueDate ?? reference)
             return project(id: task.id.uuidString, title: task.title, start: date, end: dateProvider.calendar.endOfDay(for: date),
                            allDay: task.isAllDayDue || task.dueDate == nil,
                            calendar: list, type: .reminder(completed: task.isCompleted), notes: task.notes, undated: task.dueDate == nil)

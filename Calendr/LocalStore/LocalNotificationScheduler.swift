@@ -69,6 +69,8 @@ final class LocalNotificationScheduler {
     private let notificationCenter: NotificationCenter
     private let appNotificationCenter: NotificationCenter
     private var started = false
+    private var retryingAuth = false
+    private var authRetryDisposable: Disposable?
     private var refreshing = false
     private var dirty = false
 
@@ -89,8 +91,11 @@ final class LocalNotificationScheduler {
         started = true
         guard await notifications.requestAuthorization() else {
             started = false
+            installAuthRetryObserverIfNeeded()
             return
         }
+        authRetryDisposable?.dispose()
+        authRetryDisposable = nil
         let wake = notificationCenter.rx.notification(NSWorkspace.didWakeNotification)
             .map { _ in () }
         let timeZoneChange = appNotificationCenter.rx.notification(.NSSystemTimeZoneDidChange)
@@ -105,6 +110,19 @@ final class LocalNotificationScheduler {
             .subscribe(onNext: { [weak self] in Task { await self?.refresh() } })
             .disposed(by: bag)
         await refresh()
+    }
+
+    private func installAuthRetryObserverIfNeeded() {
+        guard authRetryDisposable == nil else { return }
+        authRetryDisposable = appNotificationCenter.rx.notification(NSApplication.didBecomeActiveNotification)
+            .subscribe(onNext: { [weak self] _ in
+                guard let self, !self.started, !self.retryingAuth else { return }
+                self.retryingAuth = true
+                Task { @MainActor [weak self] in
+                    defer { self?.retryingAuth = false }
+                    await self?.start()
+                }
+            })
     }
 
     func refresh() async {
