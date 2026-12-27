@@ -55,7 +55,22 @@ enum AgentMarkdownBlock: Equatable, Identifiable, Sendable {
 
 enum AgentMarkdownParser {
 
+    private final class BlockCacheBox: NSObject {
+        let blocks: [AgentMarkdownBlock]
+        init(_ blocks: [AgentMarkdownBlock]) { self.blocks = blocks }
+    }
+
+    private static let blockCache: NSCache<NSString, BlockCacheBox> = {
+        let cache = NSCache<NSString, BlockCacheBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
     static func parse(_ source: String) -> [AgentMarkdownBlock] {
+        let cacheKey = source as NSString
+        if source.count <= 65_536, let cached = blockCache.object(forKey: cacheKey) {
+            return cached.blocks
+        }
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var blocks: [AgentMarkdownBlock] = []
@@ -203,6 +218,9 @@ enum AgentMarkdownParser {
             blocks.append(.paragraph(id: takeID(), text: paraLines.joined(separator: "\n")))
         }
 
+        if source.count <= 65_536 {
+            blockCache.setObject(BlockCacheBox(blocks), forKey: cacheKey)
+        }
         return blocks
     }
 
@@ -343,6 +361,17 @@ enum AgentInlineMarkdown {
         var strikethrough: Bool = false
     }
 
+    private final class InlineCacheBox: NSObject {
+        let attributed: AttributedString
+        init(_ attributed: AttributedString) { self.attributed = attributed }
+    }
+
+    private static let inlineCache: NSCache<NSString, InlineCacheBox> = {
+        let cache = NSCache<NSString, InlineCacheBox>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     static func plainText(_ raw: String) -> String {
         String(attributedString(raw, fontSize: 12, baseWeight: .regular, isDark: true).characters)
     }
@@ -356,6 +385,12 @@ enum AgentInlineMarkdown {
         baseWeight: Font.Weight = .regular,
         isDark: Bool
     ) -> AttributedString {
+        let cacheKey: NSString? = raw.count <= 8_192
+            ? "\(isDark ? 1 : 0)|\(Int((fontSize * 10).rounded()))|\(String(describing: baseWeight))|\(raw)" as NSString
+            : nil
+        if let cacheKey, let cached = inlineCache.object(forKey: cacheKey) {
+            return cached.attributed
+        }
         var result = AttributedString()
         parseSpan(
             raw,
@@ -365,8 +400,34 @@ enum AgentInlineMarkdown {
             isDark: isDark,
             into: &result
         )
+        if let cacheKey {
+            inlineCache.setObject(InlineCacheBox(result), forKey: cacheKey)
+        }
         return result
     }
+
+    static func isSafeExternalURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        switch scheme {
+        case "http", "https":
+            guard let host = url.host, !host.isEmpty else { return false }
+            return true
+        case "mailto":
+            let resource = url.absoluteString.dropFirst("mailto:".count)
+            return !resource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default:
+            return false
+        }
+    }
+
+    static func safeExternalURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), isSafeExternalURL(url) else { return nil }
+        return url
+    }
+
+    private static let maxParseDepth = 16
+    private static let maxDelimiterLookahead = 4096
 
     private static func parseSpan(
         _ text: String,
@@ -374,8 +435,13 @@ enum AgentInlineMarkdown {
         fontSize: CGFloat,
         baseWeight: Font.Weight,
         isDark: Bool,
+        depth: Int = 0,
         into out: inout AttributedString
     ) {
+        guard depth < maxParseDepth else {
+            out.append(styledChunk(text, style: style, fontSize: fontSize, baseWeight: baseWeight))
+            return
+        }
         let chars = Array(text)
         let n = chars.count
         var i = 0
@@ -413,15 +479,15 @@ enum AgentInlineMarkdown {
                 }
             }
 
-            // 3. Markdown link [label](url)
+            // 3. Markdown link [label](url) — strictly allow http/https/mailto only
             if ch == "[", let (label, urlStr, nextIndex) = parseMarkdownLink(chars: chars, from: i) {
                 flushPlain()
                 var linkAttr = AttributedString()
-                parseSpan(label, style: style, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &linkAttr)
-                if let url = URL(string: urlStr) {
+                parseSpan(label, style: style, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &linkAttr)
+                if let url = safeExternalURL(from: urlStr) {
                     linkAttr.link = url
+                    linkAttr.foregroundColor = Color.accentColor
                 }
-                linkAttr.foregroundColor = Color.accentColor
                 out.append(linkAttr)
                 i = nextIndex
                 continue
@@ -432,10 +498,10 @@ enum AgentInlineMarkdown {
                let (urlStr, nextIndex) = parseBareURL(chars: chars, from: i) {
                 flushPlain()
                 var linkAttr = styledChunk(urlStr, style: style, fontSize: fontSize, baseWeight: baseWeight)
-                if let url = URL(string: urlStr) {
+                if let url = safeExternalURL(from: urlStr) {
                     linkAttr.link = url
+                    linkAttr.foregroundColor = Color.accentColor
                 }
-                linkAttr.foregroundColor = Color.accentColor
                 out.append(linkAttr)
                 i = nextIndex
                 continue
@@ -450,7 +516,7 @@ enum AgentInlineMarkdown {
                 var nextStyle = style
                 nextStyle.bold = true
                 nextStyle.italic = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 3
                 continue
             }
@@ -463,7 +529,7 @@ enum AgentInlineMarkdown {
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.bold = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
                 continue
             }
@@ -477,7 +543,7 @@ enum AgentInlineMarkdown {
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.bold = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
                 continue
             }
@@ -490,7 +556,7 @@ enum AgentInlineMarkdown {
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.strikethrough = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
                 continue
             }
@@ -503,7 +569,7 @@ enum AgentInlineMarkdown {
                 let inner = String(chars[(i + 1)..<closeIdx])
                 var nextStyle = style
                 nextStyle.italic = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 1
                 continue
             }
@@ -517,7 +583,7 @@ enum AgentInlineMarkdown {
                 let inner = String(chars[(i + 1)..<closeIdx])
                 var nextStyle = style
                 nextStyle.italic = true
-                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, into: &out)
+                parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 1
                 continue
             }
@@ -582,8 +648,9 @@ enum AgentInlineMarkdown {
     }
 
     private static func findClosingTicks(chars: [Character], from start: Int, count: Int) -> Int? {
+        let limit = min(chars.count, start + maxDelimiterLookahead)
         var j = start
-        while j < chars.count {
+        while j < limit {
             if chars[j] == "`" {
                 var run = 0
                 while j + run < chars.count, chars[j + run] == "`" { run += 1 }
@@ -605,8 +672,9 @@ enum AgentInlineMarkdown {
     ) -> Int? {
         let dChars = Array(delimiter)
         let dLen = dChars.count
+        let limit = min(chars.count, start + maxDelimiterLookahead)
         var j = start
-        while j + dLen <= chars.count {
+        while j + dLen <= limit {
             let c = chars[j]
             if !allowNewlines && c == "\n" { return nil }
             if c == "\\", j + 1 < chars.count {
@@ -918,14 +986,18 @@ private struct MarkdownTableView: View {
     let rows: [[String]]
     let theme: AgentChatThemeState
 
-    private func computedColumnWidths(colCount: Int) -> [CGFloat] {
+    private func computedColumnWidths(
+        colCount: Int,
+        renderedHeaders: [AttributedString],
+        renderedRows: [[AttributedString]]
+    ) -> [CGFloat] {
         (0..<colCount).map { col in
             var maxUnits: CGFloat = 0
-            if col < headers.count {
-                maxUnits = max(maxUnits, visualUnits(AgentInlineMarkdown.plainText(headers[col])))
+            if col < renderedHeaders.count {
+                maxUnits = max(maxUnits, visualUnits(String(renderedHeaders[col].characters)))
             }
-            for row in rows where col < row.count {
-                maxUnits = max(maxUnits, visualUnits(AgentInlineMarkdown.plainText(row[col])))
+            for row in renderedRows where col < row.count {
+                maxUnits = max(maxUnits, visualUnits(String(row[col].characters)))
             }
             // Roughly 7.4pt per half-width unit + 18pt padding, bounded so cells wrap neatly without ellipsis.
             let estimated = maxUnits * 7.4 + 20
@@ -943,15 +1015,24 @@ private struct MarkdownTableView: View {
 
     var body: some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
-        let widths = computedColumnWidths(colCount: colCount)
+        let renderedHeaders = (0..<colCount).map { col -> AttributedString in
+            let title = col < headers.count ? headers[col] : ""
+            return AgentInlineMarkdown.attributedString(title, fontSize: 11.2, baseWeight: .semibold, isDark: theme.isDark)
+        }
+        let renderedRows = rows.map { row in
+            (0..<colCount).map { col -> AttributedString in
+                let val = col < row.count ? row[col] : ""
+                return AgentInlineMarkdown.attributedString(val, fontSize: 11.5, baseWeight: .regular, isDark: theme.isDark)
+            }
+        }
+        let widths = computedColumnWidths(colCount: colCount, renderedHeaders: renderedHeaders, renderedRows: renderedRows)
 
         ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 // Header row
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<colCount, id: \.self) { col in
-                        let title = col < headers.count ? headers[col] : ""
-                        Text(AgentInlineMarkdown.attributedString(title, fontSize: 11.2, baseWeight: .semibold, isDark: theme.isDark))
+                        Text(renderedHeaders[col])
                             .foregroundStyle(theme.primaryText)
                             .tint(Color.accentColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -965,11 +1046,10 @@ private struct MarkdownTableView: View {
                 Rectangle().fill(theme.hairline).frame(height: 1)
 
                 // Body rows
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                ForEach(Array(renderedRows.enumerated()), id: \.offset) { rowIdx, row in
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(0..<colCount, id: \.self) { col in
-                            let val = col < row.count ? row[col] : ""
-                            Text(AgentInlineMarkdown.attributedString(val, fontSize: 11.5, baseWeight: .regular, isDark: theme.isDark))
+                            Text(row[col])
                                 .foregroundStyle(theme.primaryText.opacity(0.88))
                                 .tint(Color.accentColor)
                                 .lineSpacing(1.8)

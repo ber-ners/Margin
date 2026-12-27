@@ -339,24 +339,53 @@ actor ShellPathResolver {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
+        let bufferLock = NSLock()
+        var data = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { readGroup.leave() }
+            let handle = outPipe.fileHandleForReading
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                bufferLock.withLock {
+                    if data.count < 262_144 {
+                        data.append(chunk)
+                    }
+                }
+            }
+        }
+
         let semaphore = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in semaphore.signal() }
 
         do {
             try process.run()
         } catch {
+            try? outPipe.fileHandleForWriting.close()
+            try? outPipe.fileHandleForReading.close()
             return nil
         }
+        try? outPipe.fileHandleForWriting.close()
 
         let waitResult = semaphore.wait(timeout: .now() + .seconds(4))
         if waitResult == .timedOut {
+            let pid = process.processIdentifier
             process.terminate()
+            if semaphore.wait(timeout: .now() + .milliseconds(400)) == .timedOut {
+                _ = Darwin.kill(pid, SIGKILL)
+                _ = semaphore.wait(timeout: .now() + .milliseconds(400))
+            }
+            _ = readGroup.wait(timeout: .now() + .seconds(1))
+            try? outPipe.fileHandleForReading.close()
             return nil
         }
 
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        _ = readGroup.wait(timeout: .now() + .seconds(2))
+        try? outPipe.fileHandleForReading.close()
         guard process.terminationStatus == 0 else { return nil }
-        let raw = String(decoding: data, as: UTF8.self)
+        let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
             .split(whereSeparator: \.isNewline)
             .last
             .map(String.init)?
@@ -634,52 +663,66 @@ enum AgentCLIDiscovery {
             return cached
         }
 
-        let probed: [AgentModelOption]? = await Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: agyPath)
-            process.arguments = ["models"]
-            process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-
-            // Continuously drain stdout in the background so large output never deadlocks.
-            let bufferLock = NSLock()
-            var stdoutData = Data()
-            let readDone = DispatchGroup()
-            readDone.enter()
+        let probed: [AgentModelOption]? = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let handle = pipe.fileHandleForReading
-                while true {
-                    let chunk = handle.availableData
-                    if chunk.isEmpty { break }
-                    bufferLock.withLock { stdoutData.append(chunk) }
-                }
-                readDone.leave()
-            }
+                let result: [AgentModelOption]? = {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: agyPath)
+                    process.arguments = ["models"]
+                    process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
+                    let pipe = Pipe()
+                    process.standardOutput = pipe
+                    process.standardError = FileHandle.nullDevice
+                    process.standardInput = FileHandle.nullDevice
 
-            let exitSem = DispatchSemaphore(value: 0)
-            process.terminationHandler = { _ in exitSem.signal() }
-            do {
-                try process.run()
-            } catch {
-                try? pipe.fileHandleForWriting.close()
-                return nil
-            }
+                    // Continuously drain stdout in the background so large output never deadlocks.
+                    let bufferLock = NSLock()
+                    var stdoutData = Data()
+                    let readDone = DispatchGroup()
+                    readDone.enter()
+                    DispatchQueue.global(qos: .utility).async {
+                        let handle = pipe.fileHandleForReading
+                        while true {
+                            let chunk = handle.availableData
+                            if chunk.isEmpty { break }
+                            bufferLock.withLock { stdoutData.append(chunk) }
+                        }
+                        readDone.leave()
+                    }
 
-            let waitResult = exitSem.wait(timeout: .now() + timeoutSeconds)
-            if waitResult == .timedOut {
-                process.terminate()
-                _ = exitSem.wait(timeout: .now() + .seconds(1))
-                return nil
+                    let exitSem = DispatchSemaphore(value: 0)
+                    process.terminationHandler = { _ in exitSem.signal() }
+                    do {
+                        try process.run()
+                    } catch {
+                        try? pipe.fileHandleForWriting.close()
+                        try? pipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    try? pipe.fileHandleForWriting.close()
+
+                    let waitResult = exitSem.wait(timeout: .now() + timeoutSeconds)
+                    if waitResult == .timedOut {
+                        let pid = process.processIdentifier
+                        process.terminate()
+                        if exitSem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
+                            _ = Darwin.kill(pid, SIGKILL)
+                            _ = exitSem.wait(timeout: .now() + .milliseconds(500))
+                        }
+                        _ = readDone.wait(timeout: .now() + .seconds(1))
+                        try? pipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    _ = readDone.wait(timeout: .now() + .seconds(2))
+                    try? pipe.fileHandleForReading.close()
+                    guard process.terminationStatus == 0 else { return nil }
+                    let raw = bufferLock.withLock { String(decoding: stdoutData, as: UTF8.self) }
+                    let parsed = Self.parseAntigravityModels(raw)
+                    return parsed.isEmpty ? nil : parsed
+                }()
+                continuation.resume(returning: result)
             }
-            _ = readDone.wait(timeout: .now() + .seconds(2))
-            guard process.terminationStatus == 0 else { return nil }
-            let raw = bufferLock.withLock { String(decoding: stdoutData, as: UTF8.self) }
-            let parsed = Self.parseAntigravityModels(raw)
-            return parsed.isEmpty ? nil : parsed
-        }.value
+        }
 
         if let probed, !probed.isEmpty {
             AgyBackoffState.shared.recordSuccess()
@@ -826,6 +869,11 @@ enum AgentCLIDiscovery {
                 process.standardError = FileHandle.nullDevice
                 do {
                     try process.run()
+                    let pid = process.processIdentifier
+                    AgentPidRegistry.shared.register(pid: pid, command: executable)
+                    process.terminationHandler = { _ in
+                        AgentPidRegistry.shared.unregister(pid: pid)
+                    }
                     continuation.resume(returning: true)
                 } catch {
                     continuation.resume(returning: false)
@@ -851,60 +899,78 @@ enum AgentCLIDiscovery {
         path: String,
         timeoutSeconds: TimeInterval = 3.0
     ) async -> String? {
-        await Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executablePath)
-            process.arguments = ["--version"]
-            process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            process.standardOutput = outPipe
-            process.standardError = errPipe
-            process.standardInput = FileHandle.nullDevice
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let version: String? = {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: executablePath)
+                    process.arguments = ["--version"]
+                    process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
+                    let outPipe = Pipe()
+                    let errPipe = Pipe()
+                    process.standardOutput = outPipe
+                    process.standardError = errPipe
+                    process.standardInput = FileHandle.nullDevice
 
-            let bufferLock = NSLock()
-            var outData = Data()
-            var errData = Data()
-            let readGroup = DispatchGroup()
-            for (pipe, isErr) in [(outPipe, false), (errPipe, true)] {
-                readGroup.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    let handle = pipe.fileHandleForReading
-                    while true {
-                        let chunk = handle.availableData
-                        if chunk.isEmpty { break }
-                        bufferLock.withLock {
-                            if isErr { errData.append(chunk) } else { outData.append(chunk) }
+                    let bufferLock = NSLock()
+                    var outData = Data()
+                    var errData = Data()
+                    let readGroup = DispatchGroup()
+                    for (pipe, isErr) in [(outPipe, false), (errPipe, true)] {
+                        readGroup.enter()
+                        DispatchQueue.global(qos: .utility).async {
+                            let handle = pipe.fileHandleForReading
+                            while true {
+                                let chunk = handle.availableData
+                                if chunk.isEmpty { break }
+                                bufferLock.withLock {
+                                    if isErr { errData.append(chunk) } else { outData.append(chunk) }
+                                }
+                            }
+                            readGroup.leave()
                         }
                     }
-                    readGroup.leave()
-                }
-            }
 
-            let exitSem = DispatchSemaphore(value: 0)
-            process.terminationHandler = { _ in exitSem.signal() }
-            do {
-                try process.run()
-            } catch {
-                try? outPipe.fileHandleForWriting.close()
-                try? errPipe.fileHandleForWriting.close()
-                return nil
-            }
+                    let exitSem = DispatchSemaphore(value: 0)
+                    process.terminationHandler = { _ in exitSem.signal() }
+                    do {
+                        try process.run()
+                    } catch {
+                        try? outPipe.fileHandleForWriting.close()
+                        try? errPipe.fileHandleForWriting.close()
+                        try? outPipe.fileHandleForReading.close()
+                        try? errPipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    try? outPipe.fileHandleForWriting.close()
+                    try? errPipe.fileHandleForWriting.close()
 
-            if exitSem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
-                process.terminate()
-                _ = exitSem.wait(timeout: .now() + .seconds(1))
-                return nil
+                    if exitSem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+                        let pid = process.processIdentifier
+                        process.terminate()
+                        if exitSem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
+                            _ = Darwin.kill(pid, SIGKILL)
+                            _ = exitSem.wait(timeout: .now() + .milliseconds(500))
+                        }
+                        _ = readGroup.wait(timeout: .now() + .seconds(1))
+                        try? outPipe.fileHandleForReading.close()
+                        try? errPipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    _ = readGroup.wait(timeout: .now() + .seconds(1))
+                    try? outPipe.fileHandleForReading.close()
+                    try? errPipe.fileHandleForReading.close()
+                    let combined = bufferLock.withLock {
+                        let primary = String(decoding: outData, as: UTF8.self)
+                        return primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? String(decoding: errData, as: UTF8.self)
+                            : primary
+                    }
+                    return Self.parseVersionOutput(combined)
+                }()
+                continuation.resume(returning: version)
             }
-            _ = readGroup.wait(timeout: .now() + .seconds(1))
-            let combined = bufferLock.withLock {
-                let primary = String(decoding: outData, as: UTF8.self)
-                return primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? String(decoding: errData, as: UTF8.self)
-                    : primary
-            }
-            return Self.parseVersionOutput(combined)
-        }.value
+        }
     }
 
     static func inspectCLIHealthSync() -> [AgentCLIHealthInfo] {

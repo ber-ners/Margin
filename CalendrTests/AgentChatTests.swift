@@ -1356,4 +1356,185 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(composer.string, "hi")
         XCTAssertFalse(vm.undoManager.canUndo)
     }
+
+    func testPosixLineProcessWriteToExitedChildDoesNotCrashWithSIGPIPE() throws {
+        let exited = expectation(description: "true exited")
+        let proc = try PosixLineProcess(
+            executablePath: "/usr/bin/true",
+            arguments: [],
+            workingDirectory: "/tmp",
+            environment: ["PATH": "/usr/bin:/bin"],
+            onJSON: { _ in },
+            onExit: { _ in exited.fulfill() }
+        )
+        wait(for: [exited], timeout: 3.0)
+        // Writing raw bytes after peer closed stdout/stdin must not kill the host via SIGPIPE.
+        proc.writeRaw(Data("{\"ping\":true}\n".utf8))
+        XCTAssertFalse(proc.isAlive)
+    }
+
+    func testJsonRpcClientCloseResumesPendingCallWithoutDeadlock() async throws {
+        let client = JsonRpcClient()
+        try await client.start(
+            executablePath: "/bin/sleep",
+            arguments: ["30"],
+            workingDirectory: "/tmp",
+            environment: ["PATH": "/usr/bin:/bin"]
+        )
+
+        let callTask = Task {
+            try await client.call(method: "never/replies", params: [:])
+        }
+
+        // Allow call() to register its pending continuation before closing.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await client.close()
+
+        do {
+            _ = try await callTask.value
+            XCTFail("Expected pending RPC call to fail when client closes")
+        } catch {
+            // Expected: resumed promptly instead of deadlocking or leaking continuation.
+            XCTAssertTrue(true)
+        }
+    }
+
+    func testMarkdownSafeExternalURLRejectsDangerousSchemes() {
+        XCTAssertNotNil(AgentInlineMarkdown.safeExternalURL(from: "https://example.com/docs"))
+        XCTAssertNotNil(AgentInlineMarkdown.safeExternalURL(from: "http://localhost:8080/test"))
+        XCTAssertNotNil(AgentInlineMarkdown.safeExternalURL(from: "mailto:hello@example.com"))
+
+        XCTAssertNil(AgentInlineMarkdown.safeExternalURL(from: "file:///etc/passwd"))
+        XCTAssertNil(AgentInlineMarkdown.safeExternalURL(from: "shortcuts://run-shortcut?name=Bad"))
+        XCTAssertNil(AgentInlineMarkdown.safeExternalURL(from: "ssh://user@host"))
+        XCTAssertNil(AgentInlineMarkdown.safeExternalURL(from: "javascript:alert(1)"))
+        XCTAssertNil(AgentInlineMarkdown.safeExternalURL(from: "https://"))
+    }
+
+    func testTranscriptStoreSanitizesConversationIDAndGuardsAttachments() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-tx-sec-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let sanitized = AgentTranscriptStore.sanitizedConversationID("../../etc/passwd")
+        XCTAssertFalse(sanitized.contains("/"))
+        XCTAssertFalse(sanitized.contains(".."))
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir, fileManager: fm)
+        let saved = try store.storeAttachment(data: Data("hello".utf8), originalName: "note.txt", conversationID: "conv-1")
+        XCTAssertTrue(AgentTranscriptStore.isPathInsideAttachments(saved.path, rootDirectory: tempDir))
+        XCTAssertFalse(AgentTranscriptStore.isPathInsideAttachments("/etc/passwd", rootDirectory: tempDir))
+        XCTAssertFalse(AgentTranscriptStore.isPathInsideAttachments(
+            tempDir.appendingPathComponent("attachments/../outside.txt").path,
+            rootDirectory: tempDir
+        ))
+
+        store.clearConversationArtifacts(id: "conv-1")
+        XCTAssertFalse(fm.fileExists(atPath: saved.path))
+    }
+
+    @MainActor
+    func testLimitOrchestratorBreaksFallbackPingPongAndResetsAfterTurnSuccess() async {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-limit-cycle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let orchestrator = AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        defer { orchestrator.stopAll() }
+
+        let quota = AgentQuotaService(ttl: 60)
+        let clis = [
+            DiscoveredAgentCLI(kind: .codex, executablePath: "/nonexistent/codex", models: [])
+        ]
+        let fallbacks = ["codex:model-a", "codex:model-b"]
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        let first = await orchestrator.handleRateLimit(
+            conversationID: "conv-cycle",
+            currentProvider: .codex,
+            currentModel: "model-a",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: fallbacks,
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now
+        )
+        XCTAssertEqual(first, .switchTo(AgentFallbackSpec(provider: .codex, model: "model-b", effort: "")))
+
+        // Hitting rate limit on model-b must NOT ping-pong back to model-a; it must degrade to waitingUntil.
+        let second = await orchestrator.handleRateLimit(
+            conversationID: "conv-cycle",
+            currentProvider: .codex,
+            currentModel: "model-b",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: fallbacks,
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now.addingTimeInterval(5)
+        )
+        if case .waitingUntil = second {
+            // Expected degradation to wait.
+        } else {
+            XCTFail("Expected degradation to waitingUntil instead of fallback ping-pong, got \(second)")
+        }
+
+        // After a successful turn, fallback history resets.
+        orchestrator.recordTurnSuccess(for: "conv-cycle")
+        let afterSuccess = await orchestrator.handleRateLimit(
+            conversationID: "conv-cycle",
+            currentProvider: .codex,
+            currentModel: "model-a",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: fallbacks,
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now.addingTimeInterval(600)
+        )
+        XCTAssertEqual(afterSuccess, .switchTo(AgentFallbackSpec(provider: .codex, model: "model-b", effort: "")))
+    }
+
+    @MainActor
+    func testMarginToolBridgeSystemUndoWorksWhenIntegrationDisabledAndReadOnly() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-bridge-undo-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let db = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: db, now: { now })
+        let dateProvider = MockDateProvider(now: now)
+        let captureStore = SQLiteCaptureStore(database: db, dateProvider: dateProvider)
+        let focusStore = FocusStore(store: store, recoverInterruptedOnLaunch: false, scheduler: HistoricalScheduler())
+        let operationStore = AgentOperationStore(database: db)
+
+        var policy = AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: false, port: 47822)
+        let service = MarginAgentService(
+            localWorkspaceStore: store,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { policy }
+        )
+        let created = try service.handle(
+            method: "tasks.create",
+            params: ["title": JSONValue.string("Undoable Task")],
+            actor: "builtin-chat"
+        )
+        let opID = try XCTUnwrap(created.response.operationId)
+        XCTAssertEqual(try store.taskSnapshot().count, 1)
+
+        // Disable integration and drop to readOnly + allowDelete=false; UI undo via "system" actor must still succeed.
+        policy = AgentIntegrationPolicy(enabled: false, accessMode: .readOnly, allowDelete: false, port: 47822)
+        let bridge = MarginToolBridge(
+            serviceProvider: { service },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir
+        )
+        try bridge.undoOperation(operationID: opID.uuidString)
+        XCTAssertTrue(try store.taskSnapshot().isEmpty)
+    }
 }

@@ -108,7 +108,10 @@ final class AgentChatCoordinator {
     private var activeDriver: (any AgentDriver)?
     private var driverEventTask: Task<Void, Never>?
     private var driverGeneration = 0
+    private var conversationTransitionGeneration = 0
+    private var isBootingDriver = false
     private var activeNativeSessionID: String?
+    private var dirtyStreamedItemID: String?
 
     private var pendingLead: String = ""
     private(set) var queuedMessages: [String] = [] {
@@ -129,6 +132,8 @@ final class AgentChatCoordinator {
     private var bufferedDeltaProvider: AgentProviderKind?
     private var bufferedDeltaIsThinking = false
     private var deltaFlushTask: Task<Void, Never>?
+    private var draftSaveTask: Task<Void, Never>?
+    private var pendingDrafts: [String: AgentDraftPayload?] = [:]
     private var quotaFetchTask: Task<Void, Never>?
     private var lastQuotaRefreshAt: Date = .distantPast
 
@@ -264,21 +269,11 @@ final class AgentChatCoordinator {
         askBeforeAct = enabled
         preferences.askBeforeAct = enabled
         preferencesStore.save(preferences)
-        if activeDriver != nil, !isBusy {
+        guard activeDriver != nil else { return }
+        if isBusy {
+            pendingRetuneAfterTurn = true
+        } else {
             Task { await teardownDriver() }
-        }
-    }
-
-    func setLimitPolicy(mode: AgentLimitMode, fallbacks: [String]? = nil) {
-        limitMode = mode
-        preferences.limitMode = mode
-        if let fallbacks {
-            limitFallbacks = fallbacks
-            preferences.limitFallbacks = fallbacks
-        }
-        preferencesStore.save(preferences)
-        if mode == .stop {
-            cancelLimitWait()
         }
     }
 
@@ -292,8 +287,14 @@ final class AgentChatCoordinator {
         if updated.limitMode == .stop {
             cancelLimitWait()
         }
-        guard !isBusy else { return }
-        var needsTeardown = (previousAskBeforeAct != updated.askBeforeAct)
+        let askPolicyChanged = (previousAskBeforeAct != updated.askBeforeAct)
+        if isBusy {
+            if askPolicyChanged, activeDriver != nil {
+                pendingRetuneAfterTurn = true
+            }
+            return
+        }
+        var needsTeardown = askPolicyChanged
         if let preferred = updated.defaultProvider,
            discoveredCLIs.contains(where: { $0.kind == preferred }) {
             let tune = updated.savedTune(for: preferred)
@@ -345,6 +346,12 @@ final class AgentChatCoordinator {
         idleDriverTask = nil
         driverIdleSince = nil
         deltaFlushTask?.cancel()
+        draftSaveTask?.cancel()
+        draftSaveTask = nil
+        for (convID, draft) in pendingDrafts {
+            store.saveDraft(draft, conversationID: convID)
+        }
+        pendingDrafts.removeAll()
         driverEventTask?.cancel()
         quotaFetchTask?.cancel()
         limitOrchestrator.stopAll()
@@ -352,7 +359,7 @@ final class AgentChatCoordinator {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
-        flushBufferedDelta()
+        flushAndPersistStreamedItem()
         if let last = items.last {
             store.appendItem(last, conversationID: activeConversationID)
         }
@@ -369,17 +376,48 @@ final class AgentChatCoordinator {
 
     func loadDraftPayloadForActiveConversation() -> AgentDraftPayload? {
         guard !activeConversationID.isEmpty else { return nil }
+        if let pending = pendingDrafts[activeConversationID] {
+            return pending
+        }
         return store.loadDraft(conversationID: activeConversationID)
     }
 
     func saveDraftForActiveConversation(_ text: String, attachments: [ChatAttachmentMeta] = []) {
         guard !activeConversationID.isEmpty else { return }
+        let convID = activeConversationID
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty && attachments.isEmpty {
-            store.saveDraft(nil, conversationID: activeConversationID)
-        } else {
-            store.saveDraft(AgentDraftPayload(text: text, attachments: attachments), conversationID: activeConversationID)
+        let payload: AgentDraftPayload? = (trimmed.isEmpty && attachments.isEmpty)
+            ? nil
+            : AgentDraftPayload(text: text, attachments: attachments)
+        pendingDrafts[convID] = payload
+        draftSaveTask?.cancel()
+        draftSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.store.saveDraft(payload, conversationID: convID)
+            self.pendingDrafts.removeValue(forKey: convID)
         }
+    }
+
+    func removePendingAttachmentFile(path: String) {
+        store.removeAttachmentFile(path: path)
+    }
+
+    func attachImageData(_ data: Data, suggestedName: String? = nil) -> ChatAttachmentMeta? {
+        guard !activeConversationID.isEmpty else { return nil }
+        let trimmedName = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fileName: String
+        let payload: Data
+        if let rep = NSBitmapImageRep(data: data),
+           let png = rep.representation(using: .png, properties: [:]) {
+            let base = trimmedName.isEmpty ? "Image" : (trimmedName as NSString).deletingPathExtension
+            fileName = "\(base).png"
+            payload = png
+        } else {
+            fileName = trimmedName.isEmpty ? "Image.png" : trimmedName
+            payload = data
+        }
+        return saveRawAttachment(data: payload, name: fileName).first
     }
 
     func attachFromURLs(_ urls: [URL]) -> [ChatAttachmentMeta] {
@@ -471,11 +509,19 @@ final class AgentChatCoordinator {
         sendMessage(prompt)
     }
 
+    func resumeAfterAbortedRelaunch() {
+        if wakeObserver == nil {
+            installWakeObserver()
+        }
+        limitOrchestrator.restorePendingTimers()
+        activeLimitWaitDueAt = limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
+    }
+
     // MARK: - Margin Native Action Cards
 
     private func appendMarginActionCard(_ card: MarginActionCardData) {
         guard !activeConversationID.isEmpty else { return }
-        flushBufferedDelta()
+        flushAndPersistStreamedItem()
         let item = ChatMessageItem.marginAction(card, provider: selectedProvider)
         items.append(item)
         persistItem(item)
@@ -526,13 +572,19 @@ final class AgentChatCoordinator {
     // MARK: - Conversations
 
     func createNewConversation() {
+        conversationTransitionGeneration += 1
+        let transitionToken = conversationTransitionGeneration
         Task {
+            flushAndPersistStreamedItem()
             await teardownDriver()
+            guard transitionToken == conversationTransitionGeneration else { return }
             pendingLead = ""
             queuedMessages.removeAll()
             inFlightMessage = ""
             authRequiredProvider = nil
             rateLimitFallbackProvider = nil
+            lastRateLimitReset = nil
+            activeLimitWaitDueAt = nil
             pendingSwitchBanner = nil
             statusBanner = nil
             activePlanSteps = []
@@ -563,10 +615,13 @@ final class AgentChatCoordinator {
     func selectConversation(id: String) {
         guard id != activeConversationID,
               let meta = conversations.first(where: { $0.id == id }) else { return }
+        conversationTransitionGeneration += 1
+        let transitionToken = conversationTransitionGeneration
         Task {
-            flushBufferedDelta()
+            flushAndPersistStreamedItem()
             store.flush()
             await teardownDriver()
+            guard transitionToken == conversationTransitionGeneration else { return }
             activeConversationID = meta.id
             selectedProvider = meta.provider
             selectedModel = meta.model
@@ -582,6 +637,8 @@ final class AgentChatCoordinator {
             inFlightMessage = ""
             authRequiredProvider = nil
             rateLimitFallbackProvider = nil
+            lastRateLimitReset = nil
+            activeLimitWaitDueAt = limitOrchestrator.activeWait(for: meta.id)?.dueAt
             pendingSwitchBanner = nil
             statusBanner = nil
             activePlanSteps = []
@@ -593,6 +650,18 @@ final class AgentChatCoordinator {
 
     func deleteConversation(id: String) {
         limitOrchestrator.clearWait(for: id)
+        pendingDrafts.removeValue(forKey: id)
+        if activeConversationID == id {
+            // Discard any buffered delta and draft before deleting files so pending flushes cannot recreate files.
+            deltaFlushTask?.cancel()
+            deltaFlushTask = nil
+            draftSaveTask?.cancel()
+            draftSaveTask = nil
+            bufferedDeltaText = ""
+            bufferedDeltaKey = nil
+            bufferedDeltaProvider = nil
+            dirtyStreamedItemID = nil
+        }
         conversations.removeAll { $0.id == id }
         store.deleteConversation(id: id)
         store.saveConversations(conversations)
@@ -625,8 +694,15 @@ final class AgentChatCoordinator {
 
     func clearConversationMessages(id: String) {
         if id == activeConversationID {
+            conversationTransitionGeneration += 1
+            let transitionToken = conversationTransitionGeneration
             Task {
+                deltaFlushTask?.cancel()
+                deltaFlushTask = nil
+                bufferedDeltaText = ""
+                dirtyStreamedItemID = nil
                 await teardownDriver()
+                guard transitionToken == conversationTransitionGeneration else { return }
                 items = []
                 hasOlderMessages = false
                 activeNativeSessionID = nil
@@ -635,6 +711,7 @@ final class AgentChatCoordinator {
                 pendingLead = ""
                 queuedMessages.removeAll()
                 inFlightMessage = ""
+                lastRateLimitReset = nil
                 activePlanSteps = []
                 activeStepSummary = nil
                 turnStartedAt = nil
@@ -642,6 +719,7 @@ final class AgentChatCoordinator {
                 isStuck = false
                 phase = .idle
                 store.saveItems([], conversationID: id)
+                store.clearConversationArtifacts(id: id)
                 if let idx = conversations.firstIndex(where: { $0.id == id }) {
                     conversations[idx].nativeSessionID = nil
                     conversations[idx].lastPreview = ""
@@ -651,6 +729,7 @@ final class AgentChatCoordinator {
             }
         } else {
             store.saveItems([], conversationID: id)
+            store.clearConversationArtifacts(id: id)
             if let idx = conversations.firstIndex(where: { $0.id == id }) {
                 conversations[idx].nativeSessionID = nil
                 conversations[idx].lastPreview = ""
@@ -722,14 +801,18 @@ final class AgentChatCoordinator {
                 if await driver.answerWithFreeText(cliPayload) {
                     return
                 }
-            }
-
-            if phase == .warming {
+                // For providers that don't accept free-text answers while awaiting approval (e.g. Codex),
+                // queue the message rather than sending `turn/steer` against a blocked approval request.
                 queuedMessages.append(cliPayload)
                 return
             }
 
-            if (phase == .running || phase == .asking), selectedProvider == .antigravity {
+            if phase == .warming || isBootingDriver {
+                queuedMessages.append(cliPayload)
+                return
+            }
+
+            if phase == .running, selectedProvider == .antigravity {
                 queuedMessages.append(cliPayload)
                 return
             }
@@ -792,13 +875,17 @@ final class AgentChatCoordinator {
 
     func forceResetSession() {
         queuedMessages.removeAll()
+        conversationTransitionGeneration += 1
+        let transitionToken = conversationTransitionGeneration
         Task {
             await teardownDriver()
+            guard transitionToken == conversationTransitionGeneration else { return }
             phase = .idle
             turnStartedAt = nil
             activeStepSummary = nil
             thinkingStartedAt = nil
             activePlanSteps = []
+            lastRateLimitReset = nil
             isStuck = false
             appendNote(Strings.AgentChat.stoppedAndReset)
         }
@@ -941,6 +1028,7 @@ final class AgentChatCoordinator {
         pendingSwitchAfterTurn = nil
         pendingSwitchBanner = nil
         rateLimitFallbackProvider = nil
+        lastRateLimitReset = nil
         authRequiredProvider = nil
 
         let hadTurns = hasConversationTurns
@@ -1054,12 +1142,34 @@ final class AgentChatCoordinator {
     }
 
     private func bootDriver() async -> Bool {
+        guard !isBootingDriver else { return false }
+        isBootingDriver = true
+        defer { isBootingDriver = false }
+
+        let expectedConvID = activeConversationID
+        let expectedTransition = conversationTransitionGeneration
+        let expectedProvider = selectedProvider
+
+        // Mark warming synchronously before any `await` so concurrent sends queue instead of double-booting.
+        phase = .warming
+        turnStartedAt = turnStartedAt ?? Date()
+        statusBanner = Strings.AgentChat.startingAgent(expectedProvider.displayName)
+        activeStepSummary = statusBanner
+        quietSeconds = 0
+        holdUntil = Date.distantPast
+
         let resolvedPATH = await ShellPathResolver.shared.resolvedPATH()
+        guard activeConversationID == expectedConvID,
+              conversationTransitionGeneration == expectedTransition,
+              selectedProvider == expectedProvider else {
+            return false
+        }
+
         let executablePath: String
-        if let cli = discoveredCLIs.first(where: { $0.kind == selectedProvider }) {
+        if let cli = discoveredCLIs.first(where: { $0.kind == expectedProvider }) {
             executablePath = cli.executablePath
         } else if let direct = AgentEnvironmentBuilder.findExecutable(
-            named: selectedProvider.executableName,
+            named: expectedProvider.executableName,
             in: resolvedPATH
         ) {
             executablePath = direct
@@ -1067,19 +1177,20 @@ final class AgentChatCoordinator {
         } else if driverFactory != nil {
             executablePath = ""
         } else {
-            appendNote(Strings.AgentChat.cliNotInstalled(selectedProvider.displayName))
+            statusBanner = nil
+            activeStepSummary = nil
+            appendNote(Strings.AgentChat.cliNotInstalled(expectedProvider.displayName))
             phase = .error
             return false
         }
 
-        phase = .warming
-        turnStartedAt = turnStartedAt ?? Date()
-        statusBanner = Strings.AgentChat.startingAgent(selectedProvider.displayName)
-        activeStepSummary = statusBanner
-        quietSeconds = 0
-        holdUntil = Date.distantPast
-
         let bridgeContext = await toolBridge.prepareContext()
+        guard activeConversationID == expectedConvID,
+              conversationTransitionGeneration == expectedTransition,
+              selectedProvider == expectedProvider else {
+            return false
+        }
+
         let env = AgentEnvironmentBuilder.build(
             resolvedPATH: resolvedPATH,
             extra: bridgeContext.environmentExtras
@@ -1087,7 +1198,7 @@ final class AgentChatCoordinator {
 
         var effectiveModel = selectedModel
         var effectiveEffort = selectedEffort
-        if selectedProvider == .antigravity {
+        if expectedProvider == .antigravity {
             if effectiveModel.isEmpty,
                let fallback = Self.resolveAntigravityFallbackModel(from: availableModels) {
                 effectiveModel = fallback.model
@@ -1104,7 +1215,7 @@ final class AgentChatCoordinator {
         }
 
         let config = AgentDriverConfig(
-            kind: selectedProvider,
+            kind: expectedProvider,
             executablePath: executablePath,
             workingDirectory: bridgeContext.workingDirectory,
             environment: env,
@@ -1119,7 +1230,7 @@ final class AgentChatCoordinator {
         if let driverFactory {
             driver = driverFactory(config)
         } else {
-            switch selectedProvider {
+            switch expectedProvider {
             case .claude:
                 driver = ClaudeDriver(config: config)
             case .codex:
@@ -1148,10 +1259,17 @@ final class AgentChatCoordinator {
                 }
                 group.addTask {
                     try await Task.sleep(nanoseconds: 45_000_000_000)
+                    await driver.close()
                     throw PosixProcessError.spawnFailed(config.kind.executableName, ETIMEDOUT)
                 }
                 try await group.next()
                 group.cancelAll()
+            }
+            guard generation == driverGeneration,
+                  activeConversationID == expectedConvID,
+                  conversationTransitionGeneration == expectedTransition else {
+                await driver.close()
+                return false
             }
             statusBanner = nil
             if phase == .warming {
@@ -1160,6 +1278,14 @@ final class AgentChatCoordinator {
             syncIdleDriverTimer()
             return true
         } catch {
+            // If conversation or generation changed while booting, discard silently.
+            guard generation == driverGeneration,
+                  activeConversationID == expectedConvID,
+                  conversationTransitionGeneration == expectedTransition else {
+                await driver.close()
+                return false
+            }
+
             // If resuming an expired session failed at boot, retry once cleanly with a fresh session + recap.
             if activeNativeSessionID != nil,
                AgentErrorTranslator.isSessionLost(error.localizedDescription) {
@@ -1167,6 +1293,7 @@ final class AgentChatCoordinator {
                 updateActiveConversationMeta()
                 pendingLead = AgentTranscriptStore.buildRecoveryRecap(items: items)
                 await teardownDriver()
+                isBootingDriver = false
                 return await bootDriver()
             }
 
@@ -1175,15 +1302,15 @@ final class AgentChatCoordinator {
             phase = .error
             let kind = AgentErrorTranslator.classify(error.localizedDescription)
             if kind == .authRequired {
-                authRequiredProvider = selectedProvider
+                authRequiredProvider = expectedProvider
             }
-            appendNote(AgentErrorTranslator.friendlyMessage(raw: error.localizedDescription, kind: kind, agentName: selectedProvider.displayName))
+            appendNote(AgentErrorTranslator.friendlyMessage(raw: error.localizedDescription, kind: kind, agentName: expectedProvider.displayName))
             return false
         }
     }
 
     private func teardownDriver() async {
-        flushBufferedDelta()
+        flushAndPersistStreamedItem()
         idleDriverTask?.cancel()
         idleDriverTask = nil
         driverIdleSince = nil
@@ -1197,6 +1324,12 @@ final class AgentChatCoordinator {
         if activeDriver == nil {
             toolBridge.stop()
         }
+    }
+
+    private static func redactSecrets(in line: String) -> String {
+        line
+            .replacingOccurrences(of: #"Bearer\s+[A-Za-z0-9._-]+"#, with: "Bearer [REDACTED]", options: .regularExpression)
+            .replacingOccurrences(of: #"MARGIN_AGENT_TOKEN=[^\s"']+"#, with: "MARGIN_AGENT_TOKEN=[REDACTED]", options: .regularExpression)
     }
 
     // MARK: - Event Processing
@@ -1216,7 +1349,7 @@ final class AgentChatCoordinator {
             break
 
         case .log(let line):
-            NSLog("[Margin AgentChat %@] %@", selectedProvider.rawValue, line)
+            NSLog("[Margin AgentChat %@] %@", selectedProvider.rawValue, Self.redactSecrets(in: line))
 
         case .waitHint(let ms):
             let extended = Date().addingTimeInterval(TimeInterval(ms) / 1000.0 + 60.0)
@@ -1244,7 +1377,7 @@ final class AgentChatCoordinator {
             if append {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: false)
             } else {
-                flushBufferedDelta()
+                flushAndPersistStreamedItem()
                 let item = ChatMessageItem.assistant(text, key: key, provider: selectedProvider)
                 items.append(item)
                 persistItem(item)
@@ -1260,7 +1393,7 @@ final class AgentChatCoordinator {
             if append {
                 bufferDelta(text, key: key, provider: selectedProvider, isThinking: true)
             } else {
-                flushBufferedDelta()
+                flushAndPersistStreamedItem()
                 let item = ChatMessageItem.thinking(text, key: key, provider: selectedProvider)
                 items.append(item)
                 persistItem(item)
@@ -1277,7 +1410,7 @@ final class AgentChatCoordinator {
             applyToolStep(update)
 
         case .ask(let card):
-            flushBufferedDelta()
+            flushAndPersistStreamedItem()
             let item = ChatMessageItem.ask(card, provider: selectedProvider)
             items.append(item)
             phase = .asking
@@ -1290,7 +1423,7 @@ final class AgentChatCoordinator {
             }
 
         case .turnPhase(let nextPhase, let errorText, let knownKind):
-            flushBufferedDelta()
+            flushAndPersistStreamedItem()
 
             // Mid-turn session expiration self-healing (e.g. ACP session/load succeeded optimistically).
             if nextPhase == .error,
@@ -1324,6 +1457,8 @@ final class AgentChatCoordinator {
                     inFlightMessage = ""
                     recoveryAttemptedThisTurn = false
                     activePlanSteps = []
+                    lastRateLimitReset = nil
+                    limitOrchestrator.recordTurnSuccess(for: activeConversationID)
                 }
             }
 
@@ -1332,12 +1467,13 @@ final class AgentChatCoordinator {
                 if kind == .authRequired {
                     authRequiredProvider = selectedProvider
                 }
+                let capturedReset = lastRateLimitReset
+                lastRateLimitReset = nil
                 if kind == .rateLimit {
                     rateLimitFallbackProvider = discoveredCLIs.first(where: { $0.kind != selectedProvider })?.kind
                     let convID = activeConversationID
                     let curProvider = selectedProvider
                     let curModel = selectedModel
-                    let resetDate = lastRateLimitReset
                     let mode = limitMode
                     let fallbacks = limitFallbacks
                     let clis = discoveredCLIs
@@ -1348,7 +1484,7 @@ final class AgentChatCoordinator {
                             conversationID: convID,
                             currentProvider: curProvider,
                             currentModel: curModel,
-                            resetAt: resetDate,
+                            resetAt: capturedReset,
                             mode: mode,
                             fallbacks: fallbacks,
                             discoveredCLIs: clis,
@@ -1372,15 +1508,13 @@ final class AgentChatCoordinator {
                     raw: errorText,
                     kind: kind,
                     agentName: selectedProvider.displayName,
-                    resetAt: lastRateLimitReset
+                    resetAt: capturedReset
                 )
                 appendNote(friendly)
             }
 
             phase = hasPendingAsks && nextPhase != .gone ? .asking : nextPhase
-            if let last = items.last, last.kind == .assistant || last.kind == .thinking {
-                persistItem(last)
-            }
+            persistDirtyStreamedItem()
             updateActiveConversationMeta()
 
             if nextPhase == .done || nextPhase == .error || nextPhase == .idle {
@@ -1406,7 +1540,7 @@ final class AgentChatCoordinator {
             }
 
         case .exited(let errorText):
-            flushBufferedDelta()
+            flushAndPersistStreamedItem()
             finalizeActiveThinkingDuration()
             idleDriverTask?.cancel()
             idleDriverTask = nil
@@ -1425,9 +1559,7 @@ final class AgentChatCoordinator {
                 appendNote(AgentErrorTranslator.friendlyMessage(raw: errorText, kind: kind, agentName: selectedProvider.displayName))
             }
             phase = .idle
-            if let last = items.last, last.kind == .assistant || last.kind == .thinking {
-                persistItem(last)
-            }
+            persistDirtyStreamedItem()
             updateActiveConversationMeta()
         }
     }
@@ -1445,7 +1577,7 @@ final class AgentChatCoordinator {
     }
 
     private func applyToolStep(_ update: ToolStepUpdate) {
-        flushBufferedDelta()
+        flushAndPersistStreamedItem()
         finalizeActiveThinkingDuration()
         inFlightMessage = ""
         recoveryAttemptedThisTurn = false
@@ -1505,7 +1637,7 @@ final class AgentChatCoordinator {
 
     private func bufferDelta(_ text: String, key: Int, provider: AgentProviderKind, isThinking: Bool) {
         if bufferedDeltaKey != nil && (bufferedDeltaKey != key || bufferedDeltaIsThinking != isThinking) {
-            flushBufferedDelta()
+            flushAndPersistStreamedItem()
         }
         bufferedDeltaKey = key
         bufferedDeltaProvider = provider
@@ -1533,11 +1665,28 @@ final class AgentChatCoordinator {
         if var last = items.last, last.kind == targetKind, last.messageKey == key {
             last.text += chunk
             items[items.count - 1] = last
-        } else if targetKind == .thinking {
-            items.append(.thinking(chunk, key: key, provider: provider))
+            dirtyStreamedItemID = last.id
         } else {
-            items.append(.assistant(chunk, key: key, provider: provider))
+            persistDirtyStreamedItem()
+            let created: ChatMessageItem = targetKind == .thinking
+                ? .thinking(chunk, key: key, provider: provider)
+                : .assistant(chunk, key: key, provider: provider)
+            items.append(created)
+            dirtyStreamedItemID = created.id
         }
+    }
+
+    private func persistDirtyStreamedItem() {
+        guard let dirtyID = dirtyStreamedItemID else { return }
+        dirtyStreamedItemID = nil
+        if let item = items.last(where: { $0.id == dirtyID }) {
+            persistItem(item)
+        }
+    }
+
+    private func flushAndPersistStreamedItem() {
+        flushBufferedDelta()
+        persistDirtyStreamedItem()
     }
 
     // MARK: - Helpers
@@ -1564,6 +1713,7 @@ final class AgentChatCoordinator {
     }
 
     private func appendNote(_ text: String) {
+        flushAndPersistStreamedItem()
         if items.last?.kind == .note, items.last?.text == text { return }
         let item = ChatMessageItem.note(text)
         items.append(item)
@@ -1731,6 +1881,7 @@ final class AgentChatCoordinator {
             Task { @MainActor in
                 self?.lastTickAt = Date()
                 self?.syncIdleDriverTimer()
+                self?.limitOrchestrator.reconcileAfterWake()
             }
         }
     }

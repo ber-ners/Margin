@@ -376,22 +376,26 @@ final class AgentTranscriptStore: @unchecked Sendable {
 
     func saveConversations(_ list: [AgentConversationMeta]) {
         ioQueue.async { [self] in
-            try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            ensurePrivateDirectory(rootDirectory)
             if let data = try? encoder.encode(list) {
-                try? data.write(to: indexURL, options: .atomic)
+                writePrivateData(data, to: indexURL)
             }
         }
     }
 
     func loadItems(conversationID: String) -> [ChatMessageItem] {
         ioQueue.sync {
-            loadAllItemsLocked(conversationID: conversationID).items
+            let loaded = loadAllItemsLocked(conversationID: conversationID)
+            compactIfNeededLocked(loaded, conversationID: conversationID)
+            return loaded.items
         }
     }
 
     func loadRecentItems(conversationID: String, limit: Int = 80) -> TranscriptPage {
         ioQueue.sync {
-            let all = loadAllItemsLocked(conversationID: conversationID).items
+            let loaded = loadAllItemsLocked(conversationID: conversationID)
+            compactIfNeededLocked(loaded, conversationID: conversationID)
+            let all = loaded.items
             guard limit > 0, all.count > limit else {
                 return TranscriptPage(items: all, totalCount: all.count, hasMoreOlder: false)
             }
@@ -432,8 +436,43 @@ final class AgentTranscriptStore: @unchecked Sendable {
         ioQueue.sync {
             try? fileManager.removeItem(at: sessionFileURL(for: id))
             try? fileManager.removeItem(at: draftFileURL(for: id))
-            try? fileManager.removeItem(at: attachmentFolderURL(for: id))
+            removeConversationArtifactsLocked(id: id)
             appendsSinceCompaction.removeValue(forKey: id)
+        }
+    }
+
+    func clearConversationArtifacts(id: String) {
+        ioQueue.sync {
+            removeConversationArtifactsLocked(id: id)
+        }
+    }
+
+    func removeAttachmentFile(path: String) {
+        guard Self.isPathInsideAttachments(path, rootDirectory: rootDirectory) else { return }
+        ioQueue.async { [self] in
+            try? fileManager.removeItem(atPath: path)
+        }
+    }
+
+    static func isPathInsideAttachments(
+        _ path: String,
+        rootDirectory: URL = BuildConfig.dataRootURL.appendingPathComponent("agent-chat", isDirectory: true)
+    ) -> Bool {
+        let base = rootDirectory.appendingPathComponent("attachments", isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath().path
+        let candidate = URL(fileURLWithPath: path)
+            .standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        return candidate.hasPrefix(prefix)
+    }
+
+    private func removeConversationArtifactsLocked(id: String) {
+        try? fileManager.removeItem(at: attachmentFolderURL(for: id))
+        let safePrefix = Self.sanitizedConversationID(id) + "-"
+        if let files = try? fileManager.contentsOfDirectory(atPath: handoffsDirectory.path) {
+            for name in files where name.hasPrefix(safePrefix) && name.hasSuffix(".md") {
+                try? fileManager.removeItem(at: handoffsDirectory.appendingPathComponent(name))
+            }
         }
     }
 
@@ -445,12 +484,12 @@ final class AgentTranscriptStore: @unchecked Sendable {
         }
         return try ioQueue.sync {
             let folder = attachmentFolderURL(for: conversationID)
-            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            ensurePrivateDirectory(folder)
             let cleanName = Self.sanitizedFilename(originalName)
             let stamp = Self.attachmentTimestamp()
             let short = String(UUID().uuidString.prefix(6)).lowercased()
             let dest = folder.appendingPathComponent("\(stamp)-\(short)-\(cleanName)")
-            try data.write(to: dest, options: .atomic)
+            try writePrivateDataThrowing(data, to: dest)
             return ChatAttachmentMeta(
                 name: cleanName,
                 path: dest.path,
@@ -484,9 +523,15 @@ final class AgentTranscriptStore: @unchecked Sendable {
         return "file"
     }
 
+    static func sanitizedConversationID(_ conversationID: String) -> String {
+        let cleaned = conversationID.replacingOccurrences(of: #"[^A-Za-z0-9_-]"#, with: "_", options: .regularExpression)
+        let trimmed = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        if trimmed.isEmpty { return "default" }
+        return String(cleaned.prefix(128))
+    }
+
     private func attachmentFolderURL(for conversationID: String) -> URL {
-        let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
-        return attachmentsDirectory.appendingPathComponent(safe, isDirectory: true)
+        attachmentsDirectory.appendingPathComponent(Self.sanitizedConversationID(conversationID), isDirectory: true)
     }
 
     private static func sanitizedFilename(_ raw: String) -> String {
@@ -524,9 +569,9 @@ final class AgentTranscriptStore: @unchecked Sendable {
                 try? fileManager.removeItem(at: url)
                 return
             }
-            try? fileManager.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+            ensurePrivateDirectory(draftsDirectory)
             if let data = try? encoder.encode(draft) {
-                try? data.write(to: url, options: .atomic)
+                writePrivateData(data, to: url)
             }
         }
     }
@@ -557,9 +602,9 @@ final class AgentTranscriptStore: @unchecked Sendable {
             if list.count > Self.maxInputHistoryCount {
                 list = Array(list.suffix(Self.maxInputHistoryCount))
             }
-            try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            ensurePrivateDirectory(rootDirectory)
             if let data = try? encoder.encode(list) {
-                try? data.write(to: inputHistoryURL, options: .atomic)
+                writePrivateData(data, to: inputHistoryURL)
             }
         }
     }
@@ -594,14 +639,24 @@ final class AgentTranscriptStore: @unchecked Sendable {
         return (order.compactMap { byID[$0] }, rawLines)
     }
 
+    private func compactIfNeededLocked(
+        _ loaded: (items: [ChatMessageItem], rawLineCount: Int),
+        conversationID: String
+    ) {
+        if loaded.rawLineCount > max(200, loaded.items.count * 2) {
+            writeAllItemsLocked(loaded.items, conversationID: conversationID)
+            appendsSinceCompaction[conversationID] = 0
+        }
+    }
+
     private func appendItemLocked(_ item: ChatMessageItem, conversationID: String) {
-        try? fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+        ensurePrivateDirectory(sessionsDirectory)
         let fileURL = sessionFileURL(for: conversationID)
         guard var encoded = try? encoder.encode(item) else { return }
         encoded.append(0x0A)
 
         if !fileManager.fileExists(atPath: fileURL.path) {
-            try? encoded.write(to: fileURL, options: .atomic)
+            writePrivateData(encoded, to: fileURL)
             appendsSinceCompaction[conversationID] = 1
             return
         }
@@ -612,22 +667,22 @@ final class AgentTranscriptStore: @unchecked Sendable {
             try handle.seekToEnd()
             try handle.write(contentsOf: encoded)
         } catch {
-            try? encoded.write(to: fileURL, options: .atomic)
+            // Never overwrite an existing transcript with a single line on append failure.
+            NSLog("AgentTranscriptStore failed to append to %@: %@", fileURL.lastPathComponent, error.localizedDescription)
+            return
         }
 
         let count = (appendsSinceCompaction[conversationID] ?? 0) + 1
         appendsSinceCompaction[conversationID] = count
         if count >= Self.compactionAppendThreshold {
             let loaded = loadAllItemsLocked(conversationID: conversationID)
-            if loaded.rawLineCount > max(200, loaded.items.count * 2) {
-                writeAllItemsLocked(loaded.items, conversationID: conversationID)
-            }
+            compactIfNeededLocked(loaded, conversationID: conversationID)
             appendsSinceCompaction[conversationID] = 0
         }
     }
 
     private func writeAllItemsLocked(_ items: [ChatMessageItem], conversationID: String) {
-        try? fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+        ensurePrivateDirectory(sessionsDirectory)
         let fileURL = sessionFileURL(for: conversationID)
         var output = Data()
         for item in items {
@@ -636,12 +691,25 @@ final class AgentTranscriptStore: @unchecked Sendable {
                 output.append(0x0A)
             }
         }
-        try? output.write(to: fileURL, options: .atomic)
+        writePrivateData(output, to: fileURL)
+    }
+
+    private func ensurePrivateDirectory(_ url: URL) {
+        try? fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    }
+
+    private func writePrivateData(_ data: Data, to url: URL) {
+        try? writePrivateDataThrowing(data, to: url)
+    }
+
+    private func writePrivateDataThrowing(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     private func draftFileURL(for conversationID: String) -> URL {
-        let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
-        return draftsDirectory.appendingPathComponent("\(safe).json")
+        draftsDirectory.appendingPathComponent("\(Self.sanitizedConversationID(conversationID)).json")
     }
 
     /// Generates handoff markdown files (and returns a concise prompt lead) when
@@ -687,11 +755,11 @@ final class AgentTranscriptStore: @unchecked Sendable {
         var savedPath: String?
         if markdown.count > maxInlineChars {
             ioQueue.sync {
-                try? fileManager.createDirectory(at: handoffsDirectory, withIntermediateDirectories: true)
+                ensurePrivateDirectory(handoffsDirectory)
                 let stamp = Int(Date().timeIntervalSince1970)
-                let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
+                let safe = Self.sanitizedConversationID(conversationID)
                 let fileURL = handoffsDirectory.appendingPathComponent("\(safe)-\(stamp).md")
-                if (try? markdown.write(to: fileURL, atomically: true, encoding: .utf8)) != nil {
+                if let data = markdown.data(using: .utf8), (try? writePrivateDataThrowing(data, to: fileURL)) != nil {
                     savedPath = fileURL.path
                 }
             }
@@ -737,7 +805,6 @@ final class AgentTranscriptStore: @unchecked Sendable {
     }
 
     private func sessionFileURL(for conversationID: String) -> URL {
-        let safe = conversationID.replacingOccurrences(of: #"[^\w.-]"#, with: "_", options: .regularExpression)
-        return sessionsDirectory.appendingPathComponent("\(safe).jsonl")
+        sessionsDirectory.appendingPathComponent("\(Self.sanitizedConversationID(conversationID)).jsonl")
     }
 }

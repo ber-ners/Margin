@@ -77,7 +77,7 @@ actor ClaudeDriver: AgentDriver {
             "--permission-prompt-tool=stdio"
         ]
         if config.askBeforeAct {
-            args += ["--permission-mode", "manual"]
+            args += ["--permission-mode", "default"]
         }
         if let model = config.model, !model.isEmpty {
             args += ["--model", model]
@@ -92,9 +92,33 @@ actor ClaudeDriver: AgentDriver {
             args += ["--resume", resume]
         }
 
-        var inCont: AsyncStream<IncomingFrame>.Continuation!
-        let stream = AsyncStream<IncomingFrame> { inCont = $0 }
+        let (stream, inCont) = AsyncStream<IncomingFrame>.makeStream()
+
+        let proc: PosixLineProcess
+        do {
+            proc = try PosixLineProcess(
+                executablePath: config.executablePath,
+                arguments: args,
+                workingDirectory: config.workingDirectory,
+                environment: config.environment,
+                onJSON: { msg in
+                    inCont.yield(.json(msg))
+                },
+                onNonJSON: { [weak self] line in
+                    Task { await self?.emit(.log("Claude non-JSON: \(line.prefix(240))")) }
+                },
+                onExit: { info in
+                    inCont.yield(.exited(info))
+                    inCont.finish()
+                }
+            )
+        } catch {
+            inCont.finish()
+            throw error
+        }
+
         self.incomingContinuation = inCont
+        self.process = proc
 
         self.incomingTask = Task { [weak self] in
             for await frame in stream {
@@ -108,39 +132,36 @@ actor ClaudeDriver: AgentDriver {
             }
         }
 
-        let proc = try PosixLineProcess(
-            executablePath: config.executablePath,
-            arguments: args,
-            workingDirectory: config.workingDirectory,
-            environment: config.environment,
-            onJSON: { msg in
-                inCont.yield(.json(msg))
-            },
-            onNonJSON: { [weak self] line in
-                Task { await self?.emit(.log("Claude non-JSON: \(line.prefix(240))")) }
-            },
-            onExit: { info in
-                inCont.yield(.exited(info))
-                inCont.finish()
-            }
-        )
-        self.process = proc
-
         let reqID = "init-\(Int(Date().timeIntervalSince1970 * 1000))"
         self.initRequestID = reqID
 
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            self.initContinuation = cont
-            do {
-                try proc.writeJSON(.object([
-                    "type": .string("control_request"),
-                    "request_id": .string(reqID),
-                    "request": .object(["subtype": .string("initialize")])
-                ]))
-            } catch {
-                self.initContinuation = nil
-                cont.resume(throwing: error)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                self.initContinuation = cont
+                do {
+                    try proc.writeJSON(.object([
+                        "type": .string("control_request"),
+                        "request_id": .string(reqID),
+                        "request": .object(["subtype": .string("initialize")])
+                    ]))
+                } catch {
+                    self.initContinuation = nil
+                    cont.resume(throwing: error)
+                }
             }
+        } onCancel: {
+            Task { await self.cancelInit() }
+        }
+    }
+
+    private func cancelInit() {
+        if let cont = initContinuation {
+            initContinuation = nil
+            cont.resume(throwing: CancellationError())
         }
     }
 
@@ -320,9 +341,18 @@ actor ClaudeDriver: AgentDriver {
     }
 
     func close() async {
+        if let cont = initContinuation {
+            initContinuation = nil
+            cont.resume(throwing: CancellationError())
+        }
+        pendingAsks.removeAll()
         process?.terminate()
+        process = nil
         incomingContinuation?.finish()
+        incomingContinuation = nil
         incomingTask?.cancel()
+        incomingTask = nil
+        continuation.finish()
     }
 
     // MARK: - Message Handling
@@ -342,7 +372,14 @@ actor ClaudeDriver: AgentDriver {
             if msg["response"]?["request_id"]?.stringValue == initRequestID,
                let cont = initContinuation {
                 initContinuation = nil
-                cont.resume()
+                if msg["response"]?["subtype"]?.stringValue == "error" {
+                    let message = msg["response"]?["error"]?.stringValue
+                        ?? msg["response"]?["message"]?.stringValue
+                        ?? "Claude initialize failed"
+                    cont.resume(throwing: JsonRpcError(code: -32000, message: message, data: nil))
+                } else {
+                    cont.resume()
+                }
             }
             return
         }
@@ -708,7 +745,12 @@ actor ClaudeDriver: AgentDriver {
 
     /// If the working directory changed, symlinks an existing Claude session JSONL
     /// into the new encoded directory so `--resume` succeeds seamlessly.
+    static func isValidSessionID(_ sessionID: String) -> Bool {
+        sessionID.range(of: #"^[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) != nil
+    }
+
     private static func ensureResumeSymlink(sessionID: String, cwd: String) {
+        guard Self.isValidSessionID(sessionID) else { return }
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
         let resolvedCwd = URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path
         let encoded = resolvedCwd.replacingOccurrences(of: #"[^a-zA-Z0-9]"#, with: "-", options: .regularExpression)

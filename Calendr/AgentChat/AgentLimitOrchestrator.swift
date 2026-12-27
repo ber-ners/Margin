@@ -70,10 +70,17 @@ final class AgentLimitOrchestrator {
     static let maxUnknownRetrySeconds: TimeInterval = 8 * 3600
     static let consecutiveHitWindowSeconds: TimeInterval = 10 * 60
     private static let maxRecordAgeSeconds: TimeInterval = 7 * 86_400
+    private static let maxTimerDelaySeconds: TimeInterval = 30 * 86_400
 
     private let fileURL: URL
     private let fileManager: FileManager
     private var records: [String: AgentLimitWaitRecord] = [:]
+    /// Preserves the most recently fired record per conversation so immediate consecutive
+    /// rate-limit hits still escalate exponential backoff until a turn succeeds.
+    private var lastExpiredRecords: [String: AgentLimitWaitRecord] = [:]
+    /// Tracks already-attempted `(provider, model)` specs per conversation during a fallback
+    /// chain to prevent infinite ping-pong loops when multiple providers are rate-limited.
+    private var triedFallbacks: [String: Set<String>] = [:]
     private var timers: [String: Task<Void, Never>] = [:]
 
     var onResumeDue: ((String) -> Void)?
@@ -122,6 +129,15 @@ final class AgentLimitOrchestrator {
         if changed { saveToDisk() }
     }
 
+    func recordTurnSuccess(for conversationID: String) {
+        lastExpiredRecords.removeValue(forKey: conversationID)
+        triedFallbacks.removeValue(forKey: conversationID)
+    }
+
+    func reconcileAfterWake(now: Date = Date()) {
+        restorePendingTimers(now: now)
+    }
+
     func handleRateLimit(
         conversationID: String,
         currentProvider: AgentProviderKind,
@@ -139,9 +155,13 @@ final class AgentLimitOrchestrator {
             return .stopped
 
         case .switchFallback:
+            let currentKey = "\(currentProvider.rawValue):\(currentModel)"
+            var visited = triedFallbacks[conversationID] ?? []
+            visited.insert(currentKey)
             let specs = fallbacks.compactMap(AgentFallbackSpec.parse)
             for spec in specs {
-                if spec.provider == currentProvider && spec.model == currentModel {
+                let candidateKey = "\(spec.provider.rawValue):\(spec.model)"
+                if (spec.provider == currentProvider && spec.model == currentModel) || visited.contains(candidateKey) {
                     continue
                 }
                 guard let cli = discoveredCLIs.first(where: { $0.kind == spec.provider }) else {
@@ -153,11 +173,14 @@ final class AgentLimitOrchestrator {
                     executablePath: cli.executablePath
                 )
                 if available {
+                    visited.insert(candidateKey)
+                    triedFallbacks[conversationID] = visited
                     clearWait(for: conversationID)
                     return .switchTo(spec)
                 }
             }
-            // No configured fallback available — degrade gracefully to wait-and-resume.
+            // All configured fallbacks exhausted or already visited — degrade gracefully to wait-and-resume.
+            triedFallbacks.removeValue(forKey: conversationID)
             return scheduleWait(conversationID: conversationID, resetAt: resetAt, now: now)
 
         case .wait:
@@ -168,6 +191,7 @@ final class AgentLimitOrchestrator {
     func clearWait(for conversationID: String) {
         timers[conversationID]?.cancel()
         timers.removeValue(forKey: conversationID)
+        lastExpiredRecords.removeValue(forKey: conversationID)
         if records.removeValue(forKey: conversationID) != nil {
             saveToDisk()
         }
@@ -206,7 +230,8 @@ final class AgentLimitOrchestrator {
     // MARK: - Internal Scheduling & Persistence
 
     private func scheduleWait(conversationID: String, resetAt: Date?, now: Date) -> AgentLimitDecision {
-        let computed = Self.computeNextWait(resetAt: resetAt, previous: records[conversationID], now: now)
+        let previous = records[conversationID] ?? lastExpiredRecords[conversationID]
+        let computed = Self.computeNextWait(resetAt: resetAt, previous: previous, now: now)
         let record = AgentLimitWaitRecord(
             conversationID: conversationID,
             hitAt: now,
@@ -214,6 +239,7 @@ final class AgentLimitOrchestrator {
             retryDelaySeconds: computed.retryDelaySeconds
         )
         records[conversationID] = record
+        lastExpiredRecords.removeValue(forKey: conversationID)
         saveToDisk()
         armTimer(for: record, now: now)
         return .waitingUntil(record.dueAt)
@@ -221,13 +247,15 @@ final class AgentLimitOrchestrator {
 
     private func armTimer(for record: AgentLimitWaitRecord, now: Date) {
         timers[record.conversationID]?.cancel()
-        let delay = max(1.0, record.dueAt.timeIntervalSince(now))
+        let clampedDelay = min(Self.maxTimerDelaySeconds, max(1.0, record.dueAt.timeIntervalSince(now)))
         let convID = record.conversationID
         timers[convID] = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(clampedDelay * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             self.timers.removeValue(forKey: convID)
-            self.records.removeValue(forKey: convID)
+            if let expired = self.records.removeValue(forKey: convID) {
+                self.lastExpiredRecords[convID] = expired
+            }
             self.saveToDisk()
             self.onResumeDue?(convID)
         }

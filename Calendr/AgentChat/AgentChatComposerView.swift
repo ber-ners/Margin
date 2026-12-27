@@ -73,6 +73,7 @@ struct AgentChatComposerCard: View {
     @State private var customHeight: CGFloat?
     @State private var dragStartHeight: CGFloat?
     @State private var isResizeHovered = false
+    @State private var hasPushedResizeCursor = false
     @State private var isComposerFocused = false
     @State private var historyNavigator = ComposerHistoryNavigator()
     @State private var isApplyingHistoryStep = false
@@ -193,6 +194,9 @@ struct AgentChatComposerCard: View {
             }
             if !pendingAttachments.isEmpty {
                 ComposerAttachmentStrip(attachments: pendingAttachments, theme: theme) { id in
+                    if let removed = pendingAttachments.first(where: { $0.id == id }) {
+                        coordinator.removePendingAttachmentFile(path: removed.path)
+                    }
                     pendingAttachments.removeAll { $0.id == id }
                 }
             }
@@ -368,8 +372,18 @@ struct AgentChatComposerCard: View {
         .onHover { hovering in
             isResizeHovered = hovering
             if hovering {
-                NSCursor.resizeUpDown.push()
-            } else {
+                if !hasPushedResizeCursor {
+                    hasPushedResizeCursor = true
+                    NSCursor.resizeUpDown.push()
+                }
+            } else if hasPushedResizeCursor {
+                hasPushedResizeCursor = false
+                NSCursor.pop()
+            }
+        }
+        .onDisappear {
+            if hasPushedResizeCursor {
+                hasPushedResizeCursor = false
                 NSCursor.pop()
             }
         }
@@ -627,11 +641,9 @@ struct AgentChatComposerCard: View {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data else { return }
                     DispatchQueue.main.async {
-                        let pb = NSPasteboard(name: .init("margin.drop.\(UUID().uuidString)"))
-                        pb.declareTypes([.png], owner: nil)
-                        pb.setData(data, forType: .png)
-                        let added = coordinator.attachFromPasteboard(pb)
-                        pendingAttachments.append(contentsOf: added)
+                        if let added = coordinator.attachImageData(data, suggestedName: provider.suggestedName) {
+                            pendingAttachments.append(added)
+                        }
                     }
                 }
             }
@@ -998,10 +1010,16 @@ private final class AutoSizingComposerNSTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         let hasFileURLs = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.isEmpty == false
-        let hasImage = pb.data(forType: .png) != nil
-            || pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
-            || pb.data(forType: .tiff) != nil
-        if (hasFileURLs || hasImage), onPasteAttachments?(pb) == true {
+        // Only intercept raw image/PDF pasteboard payloads when no plain text is present,
+        // so copying rich text from Safari/Pages/Word (which includes a TIFF preview) pastes as text.
+        let hasPlainText = pb.string(forType: .string)?.isEmpty == false
+        let hasMediaOnly = !hasPlainText && (
+            pb.data(forType: .png) != nil
+                || pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
+                || pb.data(forType: .tiff) != nil
+                || pb.data(forType: .pdf) != nil
+        )
+        if (hasFileURLs || hasMediaOnly), onPasteAttachments?(pb) == true {
             return
         }
         super.paste(sender)

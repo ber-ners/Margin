@@ -70,9 +70,31 @@ actor JsonRpcClient {
         workingDirectory: String,
         environment: [String: String]
     ) throws {
-        var cont: AsyncStream<IncomingFrame>.Continuation!
-        let stream = AsyncStream<IncomingFrame> { cont = $0 }
+        let (stream, cont) = AsyncStream<IncomingFrame>.makeStream()
+
+        let proc: PosixLineProcess
+        do {
+            proc = try PosixLineProcess(
+                executablePath: executablePath,
+                arguments: arguments,
+                workingDirectory: workingDirectory,
+                environment: environment,
+                onJSON: { message in
+                    cont.yield(.json(message))
+                },
+                onNonJSON: onNonJSON,
+                onExit: { info in
+                    cont.yield(.exited(info))
+                    cont.finish()
+                }
+            )
+        } catch {
+            cont.finish()
+            throw error
+        }
+
         self.incomingContinuation = cont
+        self.process = proc
 
         // Single FIFO consumer loop guarantees stdout lines and exit events are
         // processed in exact emission order (never scrambled by unstructured Tasks).
@@ -87,22 +109,6 @@ actor JsonRpcClient {
                 }
             }
         }
-
-        let proc = try PosixLineProcess(
-            executablePath: executablePath,
-            arguments: arguments,
-            workingDirectory: workingDirectory,
-            environment: environment,
-            onJSON: { message in
-                cont.yield(.json(message))
-            },
-            onNonJSON: onNonJSON,
-            onExit: { info in
-                cont.yield(.exited(info))
-                cont.finish()
-            }
-        )
-        self.process = proc
     }
 
     var isAlive: Bool {
@@ -110,6 +116,7 @@ actor JsonRpcClient {
     }
 
     func call(method: String, params: [String: JSONValue] = [:]) async throws -> JSONValue {
+        try Task.checkCancellation()
         guard let process, process.isAlive else {
             throw PosixProcessError.processNotRunning
         }
@@ -126,15 +133,28 @@ actor JsonRpcClient {
             payload["jsonrpc"] = .string("2.0")
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            pending[key] = continuation
-            do {
-                try process.writeJSON(.object(payload))
-            } catch {
-                pending.removeValue(forKey: key)
-                continuation.resume(throwing: error)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                pending[key] = continuation
+                do {
+                    try process.writeJSON(.object(payload))
+                } catch {
+                    pending.removeValue(forKey: key)
+                    continuation.resume(throwing: error)
+                }
             }
+        } onCancel: {
+            Task { await self.cancelPending(key: key) }
         }
+    }
+
+    private func cancelPending(key: String) {
+        guard let continuation = pending.removeValue(forKey: key) else { return }
+        continuation.resume(throwing: CancellationError())
     }
 
     func notify(method: String, params: [String: JSONValue]? = nil) {
@@ -150,9 +170,17 @@ actor JsonRpcClient {
     }
 
     func close() {
+        let waiting = pending
+        pending.removeAll()
+        for continuation in waiting.values {
+            continuation.resume(throwing: CancellationError())
+        }
         process?.terminate()
+        process = nil
         incomingContinuation?.finish()
+        incomingContinuation = nil
         incomingTask?.cancel()
+        incomingTask = nil
     }
 
     // MARK: - Incoming Dispatch

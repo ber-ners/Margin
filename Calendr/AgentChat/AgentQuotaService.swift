@@ -180,8 +180,7 @@ actor AgentQuotaService {
                 workingDirectory: FileManager.default.temporaryDirectory.path,
                 environment: env
             )
-            defer { Task { await client.close() } }
-            _ = try await callWithTimeout(seconds: 10) {
+            _ = try await callWithTimeout(seconds: 10, onTimeout: { await client.close() }) {
                 try await client.call(method: "initialize", params: [
                     "clientInfo": .object([
                         "name": .string("margin"),
@@ -192,8 +191,8 @@ actor AgentQuotaService {
             }
             await client.notify(method: "initialized")
 
-            let readLimits: () async throws -> JSONValue = {
-                try await callWithTimeout(seconds: 10) {
+            let readLimits: @Sendable () async throws -> JSONValue = {
+                try await callWithTimeout(seconds: 10, onTimeout: { await client.close() }) {
                     try await client.call(method: "account/rateLimits/read", params: [:])
                 }
             }
@@ -210,12 +209,14 @@ actor AgentQuotaService {
                     throw error
                 }
             }
+            await client.close()
             if let limits = response["rateLimits"]?.objectValue {
                 let windows = AgentQuotaMath.parseCodexRateLimits(limits)
                 return AgentProviderQuota(windows: windows, byModelGroup: [:], authNeeded: false, updatedAt: Date())
             }
             return nil
         } catch {
+            await client.close()
             let lower = error.localizedDescription.lowercased()
             if lower.contains("401") || lower.contains("unauth") || lower.contains("login") || lower.contains("expired") {
                 return AgentProviderQuota(windows: [], byModelGroup: [:], authNeeded: true, updatedAt: Date())
@@ -226,12 +227,16 @@ actor AgentQuotaService {
 
     private static func callWithTimeout<T: Sendable>(
         seconds: TimeInterval,
+        onTimeout: (@Sendable () async -> Void)? = nil,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await operation() }
             group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
+                if let onTimeout {
+                    await onTimeout()
+                }
                 throw PosixProcessError.spawnFailed("quota", ETIMEDOUT)
             }
             let first = try await group.next()!

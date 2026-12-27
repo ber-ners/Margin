@@ -135,7 +135,7 @@ final class AgentPidRegistry: @unchecked Sendable {
             }
         }
         // Node/script-backed CLIs (e.g. claude/codex) may appear as "node" or their binary name.
-        if procName.contains(expectedBase) || expectedBase.hasPrefix(procName) {
+        if !procName.isEmpty && (procName.contains(expectedBase) || expectedBase.hasPrefix(procName)) {
             return true
         }
         if let fullCmd = Self.commandLine(pid: entry.pid)?.lowercased() {
@@ -152,14 +152,36 @@ final class AgentPidRegistry: @unchecked Sendable {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+
+        let bufferLock = NSLock()
+        var data = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { readGroup.leave() }
+            let handle = pipe.fileHandleForReading
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                bufferLock.withLock { data.append(chunk) }
+            }
+        }
+
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
+            try? pipe.fileHandleForWriting.close()
+            try? pipe.fileHandleForReading.close()
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Close parent's write end so reader sees EOF when child exits.
+        try? pipe.fileHandleForWriting.close()
+        process.waitUntilExit()
+        _ = readGroup.wait(timeout: .now() + .seconds(2))
+        try? pipe.fileHandleForReading.close()
+        let text = bufferLock.withLock {
+            String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         return text.isEmpty ? nil : text
     }
 }
@@ -263,6 +285,8 @@ final class PosixLineProcess: @unchecked Sendable {
         for fd in [inPipe[1], outPipe[0], errPipe[0]] {
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         }
+        // Prevent SIGPIPE from terminating Margin if a CLI subprocess exits before Darwin.write completes.
+        _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
 
         var fileActions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&fileActions)
@@ -321,6 +345,10 @@ final class PosixLineProcess: @unchecked Sendable {
         registry.register(pid: spawnedPid, command: executablePath)
 
         startMonitoring(stdoutFD: outPipe[0], stderrFD: errPipe[0])
+    }
+
+    deinit {
+        closeStdin()
     }
 
     var isAlive: Bool {
@@ -453,16 +481,19 @@ final class PosixLineProcess: @unchecked Sendable {
         }
 
         // Wait for process exit and pipe drains, then reap any lingering grandchildren in the group.
+        // Capture pid/registry strongly so zombies are always reaped even if `self` is released early.
+        let trackedPid = self.pid
+        let trackedRegistry = self.registry
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
             var status: Int32 = 0
-            while waitpid(self.pid, &status, 0) < 0 {
+            while waitpid(trackedPid, &status, 0) < 0 {
                 if errno == EINTR { continue }
                 break
             }
             // Ensure no grandchildren survive in this process group.
-            _ = AgentPidRegistry.killProcessGroup(self.pid, signal: SIGKILL)
-            self.registry.unregister(pid: self.pid)
+            _ = AgentPidRegistry.killProcessGroup(trackedPid, signal: SIGKILL)
+            trackedRegistry.unregister(pid: trackedPid)
+            guard let self else { return }
             self.closeStdin()
 
             // Wait briefly for stdout/stderr readers to deliver trailing output before firing onExit.

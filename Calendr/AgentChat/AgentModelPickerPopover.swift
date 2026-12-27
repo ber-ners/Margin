@@ -30,12 +30,26 @@ struct AgentProviderQuota: Equatable, Sendable {
 
     func windows(forModel modelID: String) -> [AgentQuotaWindow] {
         guard !byModelGroup.isEmpty else { return windows }
+        let sortedGroups = byModelGroup.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
         let lower = modelID.lowercased()
+        if !lower.isEmpty {
+            if lower.contains("claude"),
+               let match = sortedGroups.first(where: { $0.key.lowercased().contains("claude") }) {
+                return match.value
+            }
+            if lower.contains("gpt") || lower.contains("codex"),
+               let match = sortedGroups.first(where: {
+                   let k = $0.key.lowercased()
+                   return k.contains("gpt") || k.contains("openai")
+               }) {
+                return match.value
+            }
+        }
         let isGemini = lower.isEmpty || lower.hasPrefix("gemini") || lower.hasPrefix("nano-banana") || lower.contains("orchestrator")
-        if let exact = byModelGroup.first(where: { isGemini ? $0.key.lowercased().contains("gemini") : !$0.key.lowercased().contains("gemini") }) {
+        if let exact = sortedGroups.first(where: { isGemini ? $0.key.lowercased().contains("gemini") : !$0.key.lowercased().contains("gemini") }) {
             return exact.value
         }
-        return byModelGroup.values.first ?? windows
+        return sortedGroups.first?.value ?? windows
     }
 }
 
@@ -220,8 +234,7 @@ enum AgentQuotaQuickProbe {
                 workingDirectory: FileManager.default.temporaryDirectory.path,
                 environment: env
             )
-            defer { Task { await client.close() } }
-            _ = try await withTimeout(seconds: 10) {
+            _ = try await withTimeout(seconds: 10, onTimeout: { await client.close() }) {
                 try await client.call(method: "initialize", params: [
                     "clientInfo": .object([
                         "name": .string("margin"),
@@ -231,15 +244,17 @@ enum AgentQuotaQuickProbe {
                 ])
             }
             await client.notify(method: "initialized")
-            let res = try await withTimeout(seconds: 10) {
+            let res = try await withTimeout(seconds: 10, onTimeout: { await client.close() }) {
                 try await client.call(method: "account/rateLimits/read", params: [:])
             }
+            await client.close()
             if let limits = res["rateLimits"]?.objectValue {
                 let windows = AgentQuotaMath.parseCodexRateLimits(limits)
                 return AgentProviderQuota(windows: windows, byModelGroup: [:], authNeeded: false, updatedAt: Date())
             }
             return nil
         } catch {
+            await client.close()
             let msg = error.localizedDescription.lowercased()
             if msg.contains("401") || msg.contains("unauth") || msg.contains("login") || msg.contains("expired") {
                 return AgentProviderQuota(windows: [], byModelGroup: [:], authNeeded: true, updatedAt: Date())
@@ -249,15 +264,30 @@ enum AgentQuotaQuickProbe {
     }
 
     private static func fetchAntigravity(executablePath: String, env: [String: String]) async -> AgentProviderQuota? {
-        guard let output = await runQuickCommand(
+        let now = Date()
+        let rawOutput = await runQuickCommand(
             executablePath: executablePath,
             arguments: ["-p", "/usage"],
             env: env,
             timeoutSeconds: 20
-        ) else { return nil }
-        let groups = AgentQuotaMath.parseAntigravityUsage(output)
-        let primary = groups.first(where: { $0.key.lowercased().contains("gemini") })?.value ?? groups.values.first ?? []
-        return AgentProviderQuota(windows: primary, byModelGroup: groups, authNeeded: false, updatedAt: Date())
+        )
+        var groups = rawOutput.map { AgentQuotaMath.parseAntigravityUsage(stripANSI($0)) } ?? [:]
+        // Merge recent 24h QUOTA_EXHAUSTED log resets for active lockouts.
+        let exhausted = AgentQuotaService.scanAntigravityExhaustedLogs(now: now)
+        for (model, resetAt) in exhausted where resetAt > now {
+            let groupKey = model.lowercased().contains("claude") ? "Claude" : "Gemini"
+            if groups[groupKey] == nil || groups[groupKey]?.isEmpty == true {
+                groups[groupKey] = [
+                    AgentQuotaWindow(key: "five", label: "5h", leftPercent: 0, resetAt: resetAt)
+                ]
+            }
+        }
+        guard !groups.isEmpty else { return nil }
+        let sortedGroups = groups.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
+        let primary = sortedGroups.first(where: { $0.key.lowercased().contains("gemini") })?.value
+            ?? sortedGroups.first?.value
+            ?? []
+        return AgentProviderQuota(windows: primary, byModelGroup: groups, authNeeded: false, updatedAt: now)
     }
 
     private static func fetchClaude(executablePath: String, env: [String: String]) async -> AgentProviderQuota? {
@@ -267,9 +297,14 @@ enum AgentQuotaQuickProbe {
             env: env,
             timeoutSeconds: 18
         ) else { return nil }
-        let windows = AgentQuotaMath.parseClaudeUsage(output)
-        let authNeeded = windows.isEmpty && (output.lowercased().contains("login") || output.lowercased().contains("unauth"))
+        let cleaned = stripANSI(output)
+        let windows = AgentQuotaMath.parseClaudeUsage(cleaned)
+        let authNeeded = windows.isEmpty && (cleaned.lowercased().contains("login") || cleaned.lowercased().contains("unauth"))
         return AgentProviderQuota(windows: windows, byModelGroup: [:], authNeeded: authNeeded, updatedAt: Date())
+    }
+
+    private static func stripANSI(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\u{001B}\[[0-9;]*[A-Za-z]"#, with: "", options: .regularExpression)
     }
 
     private static func runQuickCommand(
@@ -278,58 +313,84 @@ enum AgentQuotaQuickProbe {
         env: [String: String],
         timeoutSeconds: TimeInterval
     ) async -> String? {
-        await Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executablePath)
-            process.arguments = arguments
-            process.environment = env
-            process.currentDirectoryURL = FileManager.default.temporaryDirectory
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-
-            let bufferLock = NSLock()
-            var data = Data()
-            let readGroup = DispatchGroup()
-            readGroup.enter()
+        await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let handle = pipe.fileHandleForReading
-                while true {
-                    let chunk = handle.availableData
-                    if chunk.isEmpty { break }
-                    bufferLock.withLock { data.append(chunk) }
-                }
-                readGroup.leave()
-            }
+                let output: String? = {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: executablePath)
+                    process.arguments = arguments
+                    process.environment = env
+                    process.currentDirectoryURL = FileManager.default.temporaryDirectory
+                    let pipe = Pipe()
+                    process.standardOutput = pipe
+                    process.standardError = pipe
+                    process.standardInput = FileHandle.nullDevice
 
-            let sem = DispatchSemaphore(value: 0)
-            process.terminationHandler = { _ in sem.signal() }
-            do { try process.run() } catch {
-                try? pipe.fileHandleForWriting.close()
-                return nil
+                    let bufferLock = NSLock()
+                    var data = Data()
+                    let readGroup = DispatchGroup()
+                    readGroup.enter()
+                    DispatchQueue.global(qos: .utility).async {
+                        defer { readGroup.leave() }
+                        let handle = pipe.fileHandleForReading
+                        while true {
+                            let chunk = handle.availableData
+                            if chunk.isEmpty { break }
+                            bufferLock.withLock {
+                                if data.count < 1_048_576 {
+                                    data.append(chunk)
+                                }
+                            }
+                        }
+                    }
+
+                    let sem = DispatchSemaphore(value: 0)
+                    process.terminationHandler = { _ in sem.signal() }
+                    do {
+                        try process.run()
+                    } catch {
+                        try? pipe.fileHandleForWriting.close()
+                        try? pipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    // Close parent's write end so reader sees EOF promptly on child exit/kill.
+                    try? pipe.fileHandleForWriting.close()
+                    if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+                        let pid = process.processIdentifier
+                        process.terminate()
+                        if sem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
+                            _ = Darwin.kill(pid, SIGKILL)
+                            _ = sem.wait(timeout: .now() + .milliseconds(500))
+                        }
+                        _ = readGroup.wait(timeout: .now() + .seconds(1))
+                        try? pipe.fileHandleForReading.close()
+                        return nil
+                    }
+                    _ = readGroup.wait(timeout: .now() + .seconds(2))
+                    try? pipe.fileHandleForReading.close()
+                    let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
+                    guard process.terminationStatus == 0 || !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        return nil
+                    }
+                    return raw
+                }()
+                continuation.resume(returning: output)
             }
-            if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
-                process.terminate()
-                return nil
-            }
-            _ = readGroup.wait(timeout: .now() + .seconds(2))
-            let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
-            guard process.terminationStatus == 0 || !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return nil
-            }
-            return raw
-        }.value
+        }
     }
 
     private static func withTimeout<T: Sendable>(
         seconds: TimeInterval,
+        onTimeout: (@Sendable () async -> Void)? = nil,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await operation() }
             group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
+                if let onTimeout {
+                    await onTimeout()
+                }
                 throw PosixProcessError.spawnFailed("quota", ETIMEDOUT)
             }
             let first = try await group.next()!

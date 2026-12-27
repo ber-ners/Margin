@@ -244,9 +244,13 @@ actor AcpDriver: AgentDriver {
         let asks = pendingAsks
         pendingAsks.removeAll()
         for (id, pending) in asks {
-            pending.continuation.resume(returning: .object([
-                "outcome": .object(["outcome": .string("cancelled")])
-            ]))
+            if pending.isStrange {
+                pending.continuation.resume(throwing: JsonRpcError(code: -32000, message: "Cancelled", data: nil))
+            } else {
+                pending.continuation.resume(returning: .object([
+                    "outcome": .object(["outcome": .string("cancelled")])
+                ]))
+            }
             emit(.askResolved(id: id))
         }
         if let sessionID = nativeSessionID {
@@ -257,12 +261,21 @@ actor AcpDriver: AgentDriver {
     func close() async {
         promptSettleTask?.cancel()
         promptSettleTask = nil
+        failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: false)
+        await rpc?.close()
+        rpc = nil
+        continuation.finish()
+    }
+
+    private func failAllPendingAsks(with error: Error, notifyResolved: Bool) {
         let asks = pendingAsks
         pendingAsks.removeAll()
-        for (_, pending) in asks {
-            pending.continuation.resume(throwing: PosixProcessError.processNotRunning)
+        for (id, pending) in asks {
+            pending.continuation.resume(throwing: error)
+            if notifyResolved {
+                emit(.askResolved(id: id))
+            }
         }
-        await rpc?.close()
     }
 
     // MARK: - Internal Helpers
@@ -336,7 +349,7 @@ actor AcpDriver: AgentDriver {
             // Resolve base model: explicit selection first, otherwise fall back to current ACP config model
             // or the first exposed option so `agy acp` never rejects prompts with "plan model not specified".
             var resolvedModel = model
-            var resolvedEffort = effort
+            let resolvedEffort = effort
             if resolvedModel.isEmpty {
                 if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }) {
                     let candidate = modelOpt["currentValue"]?.stringValue
@@ -546,10 +559,12 @@ actor AcpDriver: AgentDriver {
             }
         }
 
+        let toolCallObj = params["toolCall"]?.objectValue ?? params
         let card = AskCard(
             id: askID,
             kind: .permission,
-            title: String((params["toolCall"]?["title"]?.stringValue ?? Strings.AgentChat.permissionTitle).prefix(60)),
+            title: String((toolCallObj["title"]?.stringValue ?? Strings.AgentChat.permissionTitle).prefix(60)),
+            detail: Self.extractToolDetail(from: toolCallObj) ?? "",
             options: options
         )
         return try await withCheckedThrowingContinuation { continuation in
@@ -563,6 +578,9 @@ actor AcpDriver: AgentDriver {
     }
 
     private func handleExit(_ info: ProcessExitInfo) {
+        promptSettleTask?.cancel()
+        promptSettleTask = nil
+        failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: true)
         emit(.log("ACP (\(kind.rawValue)) exited: \(info.summaryLine)"))
         let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
         emit(.exited(error: errorText))
@@ -620,10 +638,13 @@ actor AcpDriver: AgentDriver {
     static func sameDirectory(_ a: String, _ b: String) -> Bool {
         func normalize(_ raw: String) -> String {
             var cleaned = raw
-            if cleaned.hasPrefix("file://") {
-                cleaned = String(cleaned.dropFirst("file://".count))
+            if cleaned.lowercased().hasPrefix("file://"),
+               let parsed = URL(string: cleaned),
+               parsed.isFileURL {
+                cleaned = parsed.path
+            } else {
+                cleaned = cleaned.removingPercentEncoding ?? cleaned
             }
-            cleaned = cleaned.removingPercentEncoding ?? cleaned
             while cleaned.count > 1 && cleaned.hasSuffix("/") {
                 cleaned.removeLast()
             }

@@ -193,6 +193,13 @@ private struct AgentChatPanelView: View {
             AgentChatComposerCard(coordinator: coordinator, theme: theme)
         }
         .background(theme.panelBacking)
+        .environment(\.openURL, OpenURLAction { url in
+            guard AgentInlineMarkdown.isSafeExternalURL(url) else {
+                return .discarded
+            }
+            NSWorkspace.shared.open(url)
+            return .handled
+        })
     }
 
     private var hairlineDivider: some View {
@@ -939,6 +946,14 @@ private struct UserAttachmentGallery: View {
 
     @State private var previewImageURL: URL?
 
+    private func revealAttachmentSafely(path: String) {
+        guard AgentTranscriptStore.isPathInsideAttachments(path) else { return }
+        let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        // Reveal in Finder instead of NSWorkspace.open so script/executable attachments are never launched on click.
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     var body: some View {
         HStack {
             Spacer(minLength: 32)
@@ -960,7 +975,7 @@ private struct UserAttachmentGallery: View {
                         .help(att.name)
                     } else {
                         Button {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: att.path))
+                            revealAttachmentSafely(path: att.path)
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: att.kind == "pdf" ? "doc.richtext" : "doc.text")

@@ -83,7 +83,7 @@ actor CodexDriver: AgentDriver {
 
         var extra: [String: JSONValue] = [
             "cwd": .string(config.workingDirectory),
-            "approvalPolicy": .string(config.askBeforeAct ? "on-request" : "never"),
+            "approvalPolicy": .string(config.askBeforeAct ? "untrusted" : "never"),
             "sandbox": .string(config.askBeforeAct ? "workspace-write" : "danger-full-access")
         ]
         if let currentModel, !currentModel.isEmpty {
@@ -182,6 +182,7 @@ actor CodexDriver: AgentDriver {
     }
 
     func interrupt() async {
+        failAllPendingAsks(with: CancellationError(), notifyResolved: true)
         guard let rpc, let threadID = nativeSessionID, let turnID = activeTurnID else { return }
         _ = try? await rpc.call(method: "turn/interrupt", params: [
             "threadId": .string(threadID),
@@ -190,12 +191,21 @@ actor CodexDriver: AgentDriver {
     }
 
     func close() async {
+        failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: false)
+        await rpc?.close()
+        rpc = nil
+        continuation.finish()
+    }
+
+    private func failAllPendingAsks(with error: Error, notifyResolved: Bool) {
         let asks = pendingAsks
         pendingAsks.removeAll()
-        for (_, pending) in asks {
-            pending.continuation.resume(throwing: PosixProcessError.processNotRunning)
+        for (id, pending) in asks {
+            pending.continuation.resume(throwing: error)
+            if notifyResolved {
+                emit(.askResolved(id: id))
+            }
         }
-        await rpc?.close()
     }
 
     // MARK: - RPC Handlers
@@ -411,7 +421,8 @@ actor CodexDriver: AgentDriver {
         case "serverRequest/resolved":
             if let reqID = params["requestId"] {
                 let askID = "codex-\(reqID.compactJSONString)"
-                if pendingAsks.removeValue(forKey: askID) != nil {
+                if let pending = pendingAsks.removeValue(forKey: askID) {
+                    pending.continuation.resume(throwing: CancellationError())
                     emit(.askResolved(id: askID))
                 }
             }
@@ -457,6 +468,7 @@ actor CodexDriver: AgentDriver {
     }
 
     private func handleExit(_ info: ProcessExitInfo) {
+        failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: true)
         emit(.log("Codex exited: \(info.summaryLine)"))
         let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
         emit(.exited(error: errorText))

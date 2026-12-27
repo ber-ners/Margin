@@ -75,6 +75,8 @@ enum AgentSkillDiscovery {
         ]
     }
 
+    private static let maxSkillFileBytes = 64 * 1024
+
     static func discoverSkills(
         roots: [URL] = defaultRoots(),
         fileManager: FileManager = .default
@@ -87,8 +89,12 @@ enum AgentSkillDiscovery {
             for entry in entries.sorted() where !entry.hasPrefix(".") {
                 let skillDir = root.appendingPathComponent(entry, isDirectory: true)
                 let skillFile = skillDir.appendingPathComponent("SKILL.md")
-                guard fileManager.fileExists(atPath: skillFile.path),
-                      let text = try? String(contentsOf: skillFile, encoding: .utf8) else { continue }
+                guard let values = try? skillFile.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      values.isRegularFile == true,
+                      (values.fileSize ?? 0) <= maxSkillFileBytes,
+                      let data = try? Data(contentsOf: skillFile),
+                      data.count <= maxSkillFileBytes,
+                      let text = String(data: data, encoding: .utf8) else { continue }
                 let parsed = parseSkillFrontmatter(text, fallbackName: entry)
                 let key = parsed.name.lowercased()
                 guard seen.insert(key).inserted else { continue }
@@ -102,10 +108,20 @@ enum AgentSkillDiscovery {
         return out
     }
 
+    static func sanitizedSkillSlug(_ raw: String, fallback: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: #"^[A-Za-z0-9._:-]{1,64}$"#, options: .regularExpression) != nil {
+            return trimmed
+        }
+        let cleanFallback = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[^A-Za-z0-9._:-]"#, with: "-", options: .regularExpression)
+        return cleanFallback.isEmpty ? "skill" : String(cleanFallback.prefix(64))
+    }
+
     static func parseSkillFrontmatter(_ markdown: String, fallbackName: String) -> (name: String, description: String) {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
-        var name = fallbackName
+        var rawName = fallbackName
         var desc = ""
 
         if lines.first?.trimmingCharacters(in: .whitespaces) == "---" {
@@ -113,12 +129,13 @@ enum AgentSkillDiscovery {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if trimmed == "---" { break }
                 if let val = extractYAMLValue(line: trimmed, key: "name"), !val.isEmpty {
-                    name = val
+                    rawName = val
                 } else if let val = extractYAMLValue(line: trimmed, key: "description"), !val.isEmpty {
                     desc = val
                 }
             }
         }
+        let name = sanitizedSkillSlug(rawName, fallback: fallbackName)
         if desc.count > 110 {
             desc = String(desc.prefix(109)) + "…"
         }

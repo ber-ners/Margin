@@ -21,7 +21,11 @@ final class MarginToolBridge {
     private var server: AgentIPCServer?
     private var sessionToken: String?
     private let lock = NSLock()
-    var onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)?
+    private var _onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)?
+    var onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)? {
+        get { lock.withLock { _onActionIntercepted } }
+        set { lock.withLock { _onActionIntercepted = newValue } }
+    }
 
     init(
         serviceProvider: @escaping () -> MarginAgentService?,
@@ -115,6 +119,7 @@ final class MarginToolBridge {
                         )
                     },
                     port: 0, // Ephemeral loopback port owned exclusively by the built-in chat assistant.
+                    defaultActor: "builtin-chat",
                     handlerQueue: .main,
                     statusHandler: { _ in }
                 )
@@ -124,7 +129,7 @@ final class MarginToolBridge {
                     }
                     let result = try service.handle(method: method, params: params, actor: actor)
                     if let card = MarginActionCardBuilder.build(method: method, params: params, result: result) {
-                        let callback = self.lock.withLock { self.onActionIntercepted }
+                        let callback = self.onActionIntercepted
                         if let callback {
                             Task { @MainActor in
                                 callback(card)
@@ -154,8 +159,12 @@ final class MarginToolBridge {
 
     private static func generateToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        if status == errSecSuccess {
+            return bytes.map { String(format: "%02x", $0) }.joined()
+        }
+        // Fallback to two UUIDv4 values (256 bits) if SecRandomCopyBytes fails unexpectedly.
+        return (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
     }
 
     /// Builds a concise, bounded live snapshot from MarginAgentService for `@context` mentions.
@@ -220,7 +229,8 @@ final class MarginToolBridge {
             return (false, Strings.AgentChat.errorGeneric)
         }
         do {
-            _ = try service.handle(method: "undo.apply", params: ["operationId": .string(opID)], actor: "builtin-chat")
+            // Direct user-initiated /undo acts as "system" so it succeeds regardless of allowDelete or actor origin.
+            _ = try service.handle(method: "undo.apply", params: ["operationId": .string(opID)], actor: "system")
             let label = latest["summary"]?.stringValue ?? opID
             return (true, "\(Strings.AgentChat.cardUndone): \(label)")
         } catch {
@@ -258,10 +268,12 @@ final class MarginToolBridge {
         guard let service = serviceProvider() else {
             throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
         }
+        // User-clicked Undo card is an explicit local user action ("system") and must succeed
+        // regardless of external allowDelete or which actor wrote the operation.
         _ = try service.handle(
             method: "undo.apply",
             params: ["operationId": .string(operationID)],
-            actor: "builtin-chat"
+            actor: "system"
         )
     }
 

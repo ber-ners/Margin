@@ -91,10 +91,11 @@ struct MarginActionCardData: Codable, Equatable, Identifiable, Sendable {
 enum MarginActionCardBuilder {
     private static let writeMethods: Set<String> = [
         "plan.apply",
-        "blocks.create", "blocks.move", "blocks.setCompleted",
-        "events.create", "events.update",
-        "tasks.create", "tasks.update", "tasks.setCompleted",
-        "captures.add", "captures.convert"
+        "lists.create", "lists.update", "lists.delete",
+        "blocks.create", "blocks.move", "blocks.setCompleted", "blocks.delete",
+        "events.create", "events.update", "events.delete",
+        "tasks.create", "tasks.update", "tasks.setCompleted", "tasks.delete",
+        "captures.add", "captures.update", "captures.convert", "captures.archive", "captures.restore", "captures.delete"
     ]
 
     static func build(
