@@ -117,16 +117,27 @@ struct Commands {
                     hint: "Remove it manually or pass --dir with another directory."
                 )
             }
+            // Atomically swap existing symlink via temp symlink + rename to avoid TOCTOU gaps.
+            let temporary = directoryURL.appendingPathComponent(".marginctl-\(UUID().uuidString)")
             do {
-                try fileManager.removeItem(at: symlinkURL)
+                try fileManager.createSymbolicLink(at: temporary, withDestinationURL: URL(fileURLWithPath: target))
+                guard rename(temporary.path, symlinkURL.path) == 0 else {
+                    let message = String(cString: strerror(errno))
+                    _ = unlink(temporary.path)
+                    throw CLIError.internalError("Could not replace \(symlinkURL.path): \(message)")
+                }
+            } catch let error as CLIError {
+                throw error
             } catch {
+                _ = unlink(temporary.path)
                 throw CLIError.internalError("Could not replace \(symlinkURL.path): \(error.localizedDescription)")
             }
-        }
-        do {
-            try fileManager.createSymbolicLink(at: symlinkURL, withDestinationURL: URL(fileURLWithPath: target))
-        } catch {
-            throw CLIError.internalError("Could not create \(symlinkURL.path): \(error.localizedDescription)")
+        } else {
+            do {
+                try fileManager.createSymbolicLink(at: symlinkURL, withDestinationURL: URL(fileURLWithPath: target))
+            } catch {
+                throw CLIError.internalError("Could not create \(symlinkURL.path): \(error.localizedDescription)")
+            }
         }
 
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -171,10 +182,9 @@ struct Commands {
     // MARK: - Lists
 
     private func listsCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing lists subcommand.", hint: "Run marginctl lists --help.")
         }
-        let rest = Array(tokens.dropFirst())
         switch name {
         case "list":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["kind"])
@@ -183,11 +193,11 @@ struct Commands {
             return try call("lists.list", params, options, input)
         case "get":
             let flags = try CLIParser.parseFlags(rest, valueFlags: [])
-            let id = try requireID(flags, hint: "Run marginctl lists get <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl lists get <id>.")
             return try call("lists.get", ["id": .string(id)], options, input)
         case "create":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "kind", "color"])
-            guard flags.string("title") != nil else {
+            guard flags.string("title") != nil || input?["title"]?.stringValue != nil else {
                 throw CLIError.invalidParams("Missing --title for lists create.", hint: "Run marginctl lists --help.")
             }
             var params: [String: JSONValue] = [:]
@@ -196,17 +206,18 @@ struct Commands {
             Params.string(flags.string("color"), for: "colorHex", into: &params)
             return try call("lists.create", params, options, input)
         case "update":
-            let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "color", "pinned", "if-match"])
-            let id = try requireID(flags, hint: "Run marginctl lists update <id> --title <title>.")
+            let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "color", "pinned", "visible", "if-match"])
+            let id = try requireID(flags, input: input, hint: "Run marginctl lists update <id> --title <title>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("title"), for: "title", into: &params)
             Params.string(flags.string("color"), for: "colorHex", into: &params)
-            Params.bool(flags.bool("pinned"), for: "isPinned", into: &params)
+            Params.bool(try flags.strictBool("pinned"), for: "isPinned", into: &params)
+            Params.bool(try flags.strictBool("visible"), for: "isVisible", into: &params)
             addIfMatch(flags, &params)
             return try call("lists.update", params, options, input)
         case "delete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["reassign-to", "if-match"])
-            let id = try requireID(flags, hint: "Run marginctl lists delete <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl lists delete <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("reassign-to"), for: "reassignTo", into: &params)
             addIfMatch(flags, &params)
@@ -219,10 +230,9 @@ struct Commands {
     // MARK: - Tasks
 
     private func tasksCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing tasks subcommand.", hint: "Run marginctl tasks --help.")
         }
-        let rest = Array(tokens.dropFirst())
         switch name {
         case "list":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["bucket", "list", "query", "due-before", "due-after", "limit"], boolFlags: ["include-completed"])
@@ -236,11 +246,15 @@ struct Commands {
             try addLimit(flags, &params)
             return try call("tasks.list", params, options, input)
         case "get":
-            let flags = try CLIParser.parseFlags(rest, valueFlags: [])
-            return try call("tasks.get", ["id": .string(try requireID(flags, hint: "Run marginctl tasks get <id>."))], options, input)
+            let flags = try CLIParser.parseFlags(rest, valueFlags: [], boolFlags: ["include-blocks"])
+            var params: [String: JSONValue] = [
+                "id": .string(try requireID(flags, input: input, hint: "Run marginctl tasks get <id>."))
+            ]
+            Params.bool(flags.bool("include-blocks"), for: "includeBlocks", into: &params)
+            return try call("tasks.get", params, options, input)
         case "create":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "list", "notes", "due"], boolFlags: ["all-day"])
-            guard flags.string("title") != nil else {
+            guard flags.string("title") != nil || input?["title"]?.stringValue != nil else {
                 throw CLIError.invalidParams("Missing --title for tasks create.", hint: "Run marginctl tasks --help.")
             }
             var params: [String: JSONValue] = [:]
@@ -251,20 +265,21 @@ struct Commands {
             Params.bool(flags.bool("all-day"), for: "isAllDayDue", into: &params)
             return try call("tasks.create", params, options, input)
         case "update":
-            let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "notes", "list", "due", "if-match"], boolFlags: ["clear-notes", "clear-due"])
-            let id = try requireID(flags, hint: "Run marginctl tasks update <id>.")
+            let flags = try CLIParser.parseFlags(rest, valueFlags: ["title", "notes", "list", "due", "all-day", "if-match"], boolFlags: ["clear-notes", "clear-due"])
+            let id = try requireID(flags, input: input, hint: "Run marginctl tasks update <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("title"), for: "title", into: &params)
             Params.string(flags.string("notes"), for: "notes", into: &params)
             Params.bool(flags.bool("clear-notes"), for: "clearNotes", into: &params)
             Params.string(flags.string("list"), for: "listId", into: &params)
             Params.string(flags.string("due"), for: "dueDate", into: &params)
+            Params.bool(try flags.strictBool("all-day"), for: "isAllDayDue", into: &params)
             Params.bool(flags.bool("clear-due"), for: "clearDueDate", into: &params)
             addIfMatch(flags, &params)
             return try call("tasks.update", params, options, input)
         case "complete", "reopen":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"])
-            let id = try requireID(flags, hint: "Run marginctl tasks \(name) <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl tasks \(name) <id>.")
             var params: [String: JSONValue] = [
                 "id": .string(id),
                 "isCompleted": .bool(name == "complete"),
@@ -273,7 +288,7 @@ struct Commands {
             return try call("tasks.setCompleted", params, options, input)
         case "delete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"])
-            let id = try requireID(flags, hint: "Run marginctl tasks delete <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl tasks delete <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             addIfMatch(flags, &params)
             return try call("tasks.delete", params, options, input)
@@ -285,10 +300,9 @@ struct Commands {
     // MARK: - Events
 
     private func eventsCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing events subcommand.", hint: "Run marginctl events --help.")
         }
-        let rest = Array(tokens.dropFirst())
         switch name {
         case "list":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["from", "to", "list", "query", "limit"])
@@ -301,14 +315,14 @@ struct Commands {
             return try call("events.list", params, options, input)
         case "get":
             let flags = try CLIParser.parseFlags(rest, valueFlags: [])
-            return try call("events.get", ["id": .string(try requireID(flags, hint: "Run marginctl events get <id>."))], options, input)
+            return try call("events.get", ["id": .string(try requireID(flags, input: input, hint: "Run marginctl events get <id>."))], options, input)
         case "create":
             let flags = try CLIParser.parseFlags(
                 rest,
                 valueFlags: ["title", "start", "end", "list", "location", "url", "notes", "alert", "conflict"],
                 boolFlags: ["all-day", "dry-run"]
             )
-            guard flags.string("title") != nil else {
+            guard flags.string("title") != nil || input?["title"]?.stringValue != nil else {
                 throw CLIError.invalidParams("Missing --title for events create.", hint: "Run marginctl events --help.")
             }
             var params: [String: JSONValue] = [:]
@@ -330,13 +344,13 @@ struct Commands {
                 valueFlags: ["title", "list", "start", "end", "all-day", "location", "url", "notes", "alert", "conflict", "if-match"],
                 boolFlags: ["clear-location", "clear-url", "clear-notes", "clear-alert", "dry-run"]
             )
-            let id = try requireID(flags, hint: "Run marginctl events update <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl events update <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("title"), for: "title", into: &params)
             Params.string(flags.string("list"), for: "listId", into: &params)
             Params.string(flags.string("start"), for: "startDate", into: &params)
             Params.string(flags.string("end"), for: "endDate", into: &params)
-            Params.bool(flags.bool("all-day"), for: "isAllDay", into: &params)
+            Params.bool(try flags.strictBool("all-day"), for: "isAllDay", into: &params)
             Params.string(flags.string("location"), for: "location", into: &params)
             Params.bool(flags.bool("clear-location"), for: "clearLocation", into: &params)
             Params.string(flags.string("url"), for: "url", into: &params)
@@ -351,7 +365,7 @@ struct Commands {
             return try call("events.update", params, options, input)
         case "delete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"])
-            let id = try requireID(flags, hint: "Run marginctl events delete <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl events delete <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             addIfMatch(flags, &params)
             return try call("events.delete", params, options, input)
@@ -363,10 +377,9 @@ struct Commands {
     // MARK: - Blocks
 
     private func blocksCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing blocks subcommand.", hint: "Run marginctl blocks --help.")
         }
-        let rest = Array(tokens.dropFirst())
         switch name {
         case "list":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["from", "to", "task", "list", "include-completed"])
@@ -375,16 +388,16 @@ struct Commands {
             Params.string(flags.string("to"), for: "to", into: &params)
             Params.string(flags.string("task"), for: "taskId", into: &params)
             Params.string(flags.string("list"), for: "listId", into: &params)
-            Params.bool(flags.bool("include-completed"), for: "includeCompleted", into: &params)
+            Params.bool(try flags.strictBool("include-completed"), for: "includeCompleted", into: &params)
             return try call("blocks.list", params, options, input)
         case "get":
             let flags = try CLIParser.parseFlags(rest, valueFlags: [])
-            return try call("blocks.get", ["id": .string(try requireID(flags, hint: "Run marginctl blocks get <id>."))], options, input)
+            return try call("blocks.get", ["id": .string(try requireID(flags, input: input, hint: "Run marginctl blocks get <id>."))], options, input)
         case "create":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["task", "start", "end", "alert", "conflict"], boolFlags: ["dry-run"])
             var params: [String: JSONValue] = [:]
             Params.string(flags.string("task"), for: "taskId", into: &params)
-            if params["taskId"] == nil {
+            if params["taskId"] == nil && input?["taskId"]?.stringValue == nil {
                 throw CLIError.invalidParams("Missing --task for blocks create.", hint: "Run marginctl blocks --help.")
             }
             Params.string(flags.string("start"), for: "startDate", into: &params)
@@ -395,7 +408,7 @@ struct Commands {
             return try call("blocks.create", params, options, input)
         case "move":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["start", "end", "conflict", "if-match"], boolFlags: ["dry-run"])
-            let id = try requireID(flags, hint: "Run marginctl blocks move <id> --start <date> --end <date>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl blocks move <id> --start <date> --end <date>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("start"), for: "startDate", into: &params)
             Params.string(flags.string("end"), for: "endDate", into: &params)
@@ -405,7 +418,7 @@ struct Commands {
             return try call("blocks.move", params, options, input)
         case "complete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"], boolFlags: ["incomplete"])
-            let id = try requireID(flags, hint: "Run marginctl blocks complete <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl blocks complete <id>.")
             var params: [String: JSONValue] = [
                 "id": .string(id),
                 "isCompleted": .bool(!flags.toggles.contains("incomplete")),
@@ -414,7 +427,7 @@ struct Commands {
             return try call("blocks.setCompleted", params, options, input)
         case "delete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"])
-            let id = try requireID(flags, hint: "Run marginctl blocks delete <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl blocks delete <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             addIfMatch(flags, &params)
             return try call("blocks.delete", params, options, input)
@@ -426,10 +439,9 @@ struct Commands {
     // MARK: - Captures
 
     private func capturesCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing captures subcommand.", hint: "Run marginctl captures --help.")
         }
-        let rest = Array(tokens.dropFirst())
         switch name {
         case "list":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["status", "query", "limit"])
@@ -440,24 +452,28 @@ struct Commands {
             return try call("captures.list", params, options, input)
         case "add":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["text"])
-            let text = flags.string("text") ?? flags.positionals.first
+            let text = flags.string("text") ?? flags.positionals.first ?? input?["text"]?.stringValue
             guard let text, !text.isEmpty else {
                 throw CLIError.invalidParams("Missing capture text.", hint: "Run `marginctl captures add --text '...'`.")
             }
-            return try call("captures.add", ["text": .string(text)], options, input)
+            var params: [String: JSONValue] = [:]
+            if let cliText = flags.string("text") ?? flags.positionals.first {
+                params["text"] = .string(cliText)
+            }
+            return try call("captures.add", params, options, input)
         case "update":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["text", "if-match"])
-            let id = try requireID(flags, hint: "Run marginctl captures update <id> --text <text>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl captures update <id> --text <text>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             Params.string(flags.string("text"), for: "text", into: &params)
-            if params["text"] == nil {
+            if params["text"] == nil && input?["text"]?.stringValue == nil {
                 throw CLIError.invalidParams("Missing --text for captures update.", hint: "Run marginctl captures --help.")
             }
             addIfMatch(flags, &params)
             return try call("captures.update", params, options, input)
         case "archive", "restore", "delete":
             let flags = try CLIParser.parseFlags(rest, valueFlags: ["if-match"])
-            let id = try requireID(flags, hint: "Run marginctl captures \(name) <id>.")
+            let id = try requireID(flags, input: input, hint: "Run marginctl captures \(name) <id>.")
             var params: [String: JSONValue] = ["id": .string(id)]
             addIfMatch(flags, &params)
             return try call("captures.\(name)", params, options, input)
@@ -467,8 +483,9 @@ struct Commands {
                 valueFlags: ["kind", "list", "due", "start", "end", "archive", "if-match", "conflict"],
                 boolFlags: ["all-day"]
             )
-            let id = try requireID(flags, hint: "Run marginctl captures convert <id> --kind task|event.")
-            guard let kind = flags.string("kind"), ["task", "event"].contains(kind) else {
+            let id = try requireID(flags, input: input, hint: "Run marginctl captures convert <id> --kind task|event.")
+            let kind = flags.string("kind") ?? input?["kind"]?.stringValue
+            guard let kind, ["task", "event"].contains(kind) else {
                 throw CLIError.invalidParams("Missing or invalid --kind for captures convert.", hint: "Use --kind task or --kind event.")
             }
             var params: [String: JSONValue] = ["id": .string(id), "kind": .string(kind)]
@@ -477,7 +494,7 @@ struct Commands {
             Params.string(flags.string("start"), for: "startDate", into: &params)
             Params.string(flags.string("end"), for: "endDate", into: &params)
             Params.bool(flags.bool("all-day"), for: "isAllDay", into: &params)
-            Params.bool(flags.bool("archive"), for: "archive", into: &params)
+            Params.bool(try flags.strictBool("archive"), for: "archive", into: &params)
             try addConflict(flags, &params, options: options)
             addIfMatch(flags, &params)
             return try call("captures.convert", params, options, input)
@@ -489,13 +506,13 @@ struct Commands {
     // MARK: - Plan, analytics, history, undo
 
     private func planCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing plan subcommand.", hint: "Run marginctl plan --help.")
         }
         guard ["preview", "apply"].contains(name) else {
             throw CLIError.methodNotFound("Unknown plan subcommand '\(name)'.", hint: "Run marginctl plan --help.")
         }
-        let flags = try CLIParser.parseFlags(Array(tokens.dropFirst()), valueFlags: ["conflict", "request-id"], boolFlags: ["dry-run"])
+        let flags = try CLIParser.parseFlags(rest, valueFlags: ["conflict", "request-id"], boolFlags: ["dry-run"])
         guard flags.positionals.isEmpty else { throw CLIError.invalidParams("plan takes no positional arguments.") }
         var params: [String: JSONValue] = [:]
         try addConflict(flags, &params, options: options)
@@ -524,13 +541,13 @@ struct Commands {
     }
 
     private func analyticsCommand(tokens: [ParsedToken], options: GlobalOptions, input: [String: JSONValue]?) throws -> CLIResult {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("Missing analytics subcommand.", hint: "Run marginctl analytics --help.")
         }
         guard ["summary", "report"].contains(name) else {
             throw CLIError.methodNotFound("Unknown analytics subcommand '\(name)'.", hint: "Run marginctl analytics --help.")
         }
-        let flags = try CLIParser.parseFlags(Array(tokens.dropFirst()), valueFlags: ["period", "date", "list"])
+        let flags = try CLIParser.parseFlags(rest, valueFlags: ["period", "date", "list"])
         var params: [String: JSONValue] = [:]
         Params.string(flags.string("period"), for: "period", into: &params)
         Params.string(flags.string("date"), for: "date", into: &params)
@@ -562,11 +579,14 @@ struct Commands {
                          data: .object(AgentClient.dataObject(from: rpc.result)), warnings: rpc.warnings)
     }
 
-    private func requireID(_ flags: CLIParser.FlagSet, hint: String) throws -> String {
-        guard let id = flags.positionals.first, !id.isEmpty else {
-            throw CLIError.invalidParams("Missing object id.", hint: hint)
+    private func requireID(_ flags: CLIParser.FlagSet, input: [String: JSONValue]? = nil, hint: String) throws -> String {
+        if let id = flags.positionals.first, !id.isEmpty {
+            return id
         }
-        return id
+        if let id = input?["id"]?.stringValue, !id.isEmpty {
+            return id
+        }
+        throw CLIError.invalidParams("Missing object id.", hint: hint)
     }
 
     private func addIfMatch(_ flags: CLIParser.FlagSet, _ params: inout [String: JSONValue]) {
@@ -585,10 +605,10 @@ struct Commands {
 
     private func addAlert(_ flags: CLIParser.FlagSet, _ params: inout [String: JSONValue]) throws {
         if let alert = try flags.double("alert") {
-            guard alert >= 0 else {
-                throw CLIError.invalidParams("--alert must be zero or greater.", hint: "Example: --alert 300")
-            }
-            params["alertOffset"] = .number(alert)
+            // Margin represents pre-start alerts as negative relative offsets (e.g. -300 = 5m before start).
+            // Accept both positive lead seconds (`--alert 300`) and negative relative offsets (`--alert -300`).
+            let normalizedOffset = alert > 0 ? -alert : alert
+            params["alertOffset"] = .number(normalizedOffset)
         }
     }
 

@@ -36,8 +36,6 @@ enum JSONValue: Sendable, Equatable, Decodable {
         return Int(exactly: value)
     }
 
-    static func boolOrString(_ value: Bool) -> JSONValue { .bool(value) }
-
     static func foundationObject(_ object: [String: JSONValue]) -> [String: Any] {
         object.mapValues(\.foundationValue)
     }
@@ -256,13 +254,6 @@ enum CLIError: Error, CustomStringConvertible {
 
 // MARK: - Wire schemas
 
-struct RPCRequest {
-    let jsonrpc = "2.0"
-    let id: Int
-    let method: String
-    let params: [String: JSONValue]
-}
-
 struct RPCResponse: Decodable {
     let jsonrpc: String?
     let id: Int?
@@ -368,7 +359,7 @@ enum ConfigStoreError: Error {
 }
 
 struct ConfigStore {
-    static let fileManager = FileManager.default
+    private static var fileManager: FileManager { FileManager.default }
 
     static var configURL: URL {
         let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
@@ -423,9 +414,6 @@ struct ConfigStore {
 // MARK: - Parameter builders
 
 enum Params {
-    static let trueValue = JSONValue.bool(true)
-    static let falseValue = JSONValue.bool(false)
-
     static func string(_ value: String?, for key: String, into params: inout [String: JSONValue]) {
         guard let value else { return }
         params[key] = .string(value)

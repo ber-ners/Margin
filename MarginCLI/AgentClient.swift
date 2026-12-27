@@ -44,7 +44,20 @@ struct AgentClientConfiguration {
 
     static func resolve(options: GlobalOptions) throws -> AgentClientConfiguration {
         let env = ProcessInfo.processInfo.environment
-        let stored = try? ConfigStore.load()
+        let hasExplicitToken = (options.token?.isEmpty == false)
+            || (env["MARGIN_AGENT_TOKEN"]?.isEmpty == false)
+        let stored: AgentConfig?
+        do {
+            stored = try ConfigStore.load()
+        } catch let error as ConfigStoreError {
+            if !hasExplicitToken {
+                throw CLIError.invalidParams(
+                    error.localizedDescription,
+                    hint: "Repair or reset ~/.config/margin/agent.json with `marginctl auth set`."
+                )
+            }
+            stored = nil
+        }
         var storedURL: String?
         var storedToken: String?
         if let stored {
@@ -351,20 +364,24 @@ final class AgentClient {
 
     // MARK: Transport
 
+    private final class ResponseBox: @unchecked Sendable {
+        var data: Data?
+        var response: URLResponse?
+        var error: Error?
+    }
+
     private func send(_ request: URLRequest) -> (Data?, URLResponse?, Error?) {
         let semaphore = DispatchSemaphore(value: 0)
-        var responseData: Data?
-        var response: URLResponse?
-        var responseError: Error?
+        let box = ResponseBox()
         let task = session.dataTask(with: request) { data, urlResponse, error in
-            responseData = data
-            response = urlResponse
-            responseError = error
+            box.data = data
+            box.response = urlResponse
+            box.error = error
             semaphore.signal()
         }
         task.resume()
         semaphore.wait()
-        return (responseData, response, responseError)
+        return (box.data, box.response, box.error)
     }
 
     private static func connectionError(_ error: Error) -> CLIError {
@@ -411,15 +428,26 @@ enum AppLauncher {
     static func launch() {
         var candidates: [URL] = []
         if let executable = Bundle.main.executablePath {
-            var url = URL(fileURLWithPath: executable)
-            for _ in 0..<3 {
-                url = url.deletingLastPathComponent()
-                let app = url.appendingPathComponent("Margin.app")
-                if FileManager.default.fileExists(atPath: app.path) { candidates.append(app) }
+            let resolved = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+            // Contents/MacOS/marginctl -> Contents/MacOS -> Contents -> <App>.app
+            let enclosingApp = resolved
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            if enclosingApp.pathExtension == "app",
+               FileManager.default.fileExists(atPath: enclosingApp.path) {
+                candidates.append(enclosingApp)
             }
         }
+        let userApplications = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/Margin.app")
+        if FileManager.default.fileExists(atPath: userApplications.path) {
+            candidates.append(userApplications)
+        }
         let applications = URL(fileURLWithPath: "/Applications/Margin.app")
-        if FileManager.default.fileExists(atPath: applications.path) { candidates.append(applications) }
+        if FileManager.default.fileExists(atPath: applications.path) {
+            candidates.append(applications)
+        }
 
         if let app = candidates.first {
             let process = Process()

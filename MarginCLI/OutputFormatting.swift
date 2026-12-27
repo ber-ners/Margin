@@ -33,14 +33,6 @@ enum OutputFormatting {
         }
     }
 
-    static func writeText(_ text: String, options: GlobalOptions) {
-        if options.human {
-            print(text)
-        } else {
-            print(encode(["ok": .bool(true), "apiVersion": .string(apiVersion), "data": .object(["text": .string(text)])], pretty: options.pretty))
-        }
-    }
-
     static func encode(_ value: [String: JSONValue], pretty: Bool) -> String {
         var options: JSONSerialization.WritingOptions = [.sortedKeys, .fragmentsAllowed]
         if pretty { options.insert(.prettyPrinted) }
@@ -57,10 +49,14 @@ enum OutputFormatting {
             lines.append("operation: \(operation)")
         }
         if let data = result.data.objectValue {
-            for (key, value) in data.sorted(by: { $0.key < $1.key }) {
-                lines.append("\(key): \(compact(value))")
+            if let renderedTable = ResultFormatter.table(from: data) {
+                lines.append(renderedTable)
+            } else {
+                for (key, value) in data.sorted(by: { $0.key < $1.key }) {
+                    lines.append("\(key): \(compact(value))")
+                }
+                if data.isEmpty { lines.append(compact(result.data)) }
             }
-            if data.isEmpty { lines.append(compact(result.data)) }
         } else {
             lines.append(compact(result.data))
         }

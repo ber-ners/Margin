@@ -30,26 +30,26 @@ JSON
 BIN=""
 
 if [[ -n "${MARGINCTL_BIN:-}" ]]; then
-  if [[ -x "$MARGINCTL_BIN" ]]; then
+  if [[ -f "$MARGINCTL_BIN" && -x "$MARGINCTL_BIN" ]]; then
     BIN="$MARGINCTL_BIN"
   fi
 fi
 
 if [[ -z "$BIN" ]]; then
-  if FOUND="$(command -v marginctl 2>/dev/null)" && [[ -x "$FOUND" ]]; then
+  if FOUND="$(command -v marginctl 2>/dev/null)" && [[ -f "$FOUND" && -x "$FOUND" ]]; then
     BIN="$FOUND"
   fi
 fi
 
-if [[ -z "$BIN" && -x "$HOME/.local/bin/marginctl" ]]; then
+if [[ -z "$BIN" && -f "$HOME/.local/bin/marginctl" && -x "$HOME/.local/bin/marginctl" ]]; then
   BIN="$HOME/.local/bin/marginctl"
 fi
 
-if [[ -z "$BIN" && -x "/Applications/Margin.app/Contents/MacOS/marginctl" ]]; then
+if [[ -z "$BIN" && -f "/Applications/Margin.app/Contents/MacOS/marginctl" && -x "/Applications/Margin.app/Contents/MacOS/marginctl" ]]; then
   BIN="/Applications/Margin.app/Contents/MacOS/marginctl"
 fi
 
-if [[ -z "$BIN" && -x "$HOME/Applications/Margin.app/Contents/MacOS/marginctl" ]]; then
+if [[ -z "$BIN" && -f "$HOME/Applications/Margin.app/Contents/MacOS/marginctl" && -x "$HOME/Applications/Margin.app/Contents/MacOS/marginctl" ]]; then
   BIN="$HOME/Applications/Margin.app/Contents/MacOS/marginctl"
 fi
 

@@ -283,6 +283,22 @@ final class AgentOperationStore {
         for step in ordered {
             changes.insert(Self.change(for: step.table))
             if step.beforePayload == nil { try requireNoDependentRows(for: step) }
+            if step.table == .tasks, let before = step.beforePayload, step.afterPayload == nil,
+               let data = before.data(using: .utf8),
+               let task = try? JSONDecoder().decode(LocalTask.self, from: data),
+               let sourceCaptureId = task.sourceCaptureId {
+                let existing = try database.rows(
+                    "SELECT id FROM tasks WHERE source_capture_id=? AND id!=?",
+                    [.text(sourceCaptureId.uuidString), .text(step.recordId.uuidString)]
+                )
+                if !existing.isEmpty {
+                    throw AgentServiceError(
+                        code: .conflictStaleVersion,
+                        message: "Capture was already re-converted to a newer task and cannot be restored cleanly",
+                        hint: "Delete or inspect the newer task before undoing this deletion."
+                    )
+                }
+            }
             try Self.apply(step, database: database)
             // Only a deletion cascades to binary notes. Metadata edits never
             // write note_files, even if an older journal copied them.

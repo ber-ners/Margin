@@ -308,6 +308,54 @@ class MarginCLITest(unittest.TestCase):
         error = self.error(result, "CONFLICT_SCHEDULE", 4)
         self.assertEqual(error["details"]["conflicts"], [{"itemId": REQUEST_ID}])
 
+    def test_alert_sign_normalization_and_negative_numeric_literals(self):
+        for flag_val, expected in (("300", -300), ("-300", -300), ("0", 0)):
+            with self.subTest(alert=flag_val):
+                res = self.data(self.cli(
+                    "--endpoint", self.endpoint,
+                    "events", "create",
+                    "--title", "Standup",
+                    "--start", "2026-12-27T09:00:00Z",
+                    "--end", "2026-12-27T09:30:00Z",
+                    "--alert", flag_val,
+                ))
+                self.assertEqual(res["params"]["alertOffset"], expected)
+
+        block_res = self.data(self.cli(
+            "--endpoint", self.endpoint,
+            "blocks", "create",
+            "--task", REQUEST_ID,
+            "--start", "2026-12-27T10:00:00Z",
+            "--end", "2026-12-27T11:00:00Z",
+            "--alert", "600",
+        ))
+        self.assertEqual(block_res["params"]["alertOffset"], -600)
+
+    def test_input_merge_strict_booleans_and_leading_dry_run(self):
+        created_task = self.data(self.cli(
+            "--endpoint", self.endpoint, "tasks", "create", "--input", "-",
+            input='{"title":"From JSON"}',
+        ))
+        self.assertEqual(created_task["params"]["title"], "From JSON")
+
+        created_list = self.data(self.cli(
+            "--endpoint", self.endpoint, "lists", "create", "--input", "-",
+            input='{"title":"Work"}',
+        ))
+        self.assertEqual(created_list["params"]["title"], "Work")
+
+        bad_bool = self.cli(
+            "--endpoint", self.endpoint, "captures", "convert", REQUEST_ID,
+            "--kind", "task", "--archive", "flase",
+        )
+        self.error(bad_bool, "INVALID_PARAMS", 2)
+
+        preview = self.data(self.cli(
+            "--endpoint", self.endpoint, "plan", "--dry-run", "apply", "--input", "-",
+            input='{"summary":"Preview via leading dry-run","operations":[]}',
+        ))
+        self.assertEqual(preview["method"], "plan.preview")
+
 
 class InstallerTest(unittest.TestCase):
     def setUp(self):

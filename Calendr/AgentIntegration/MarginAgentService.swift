@@ -38,27 +38,34 @@ final class MarginAgentService {
 
     func handle(method: String, params: [String: JSONValue]?, actor: String = "agent") throws -> AgentDispatchResult {
         let policy = policyProvider()
-        guard policy.enabled else {
-            throw AgentServiceError(code: .permissionDenied, message: "Agent integration is disabled")
+        // Direct user-initiated undo from Margin Settings or the built-in AI card must remain
+        // available even after the user disables Agent Integration or downgrades to Read-Only.
+        let isSystemUndo = method == "undo.apply" && actor == "system"
+        if !isSystemUndo {
+            guard policy.enabled else {
+                throw AgentServiceError(code: .permissionDenied, message: "Agent integration is disabled")
+            }
         }
         let tier = Self.permissionTier(for: method)
         guard tier != .unknown else {
             throw AgentServiceError(code: .methodNotFound, message: "Unknown method: \(method)")
         }
-        switch tier {
-        case .read: break
-        case .write:
-            guard policy.accessMode == .readWrite else {
-                throw AgentServiceError(code: .permissionDenied, message: "Write access is not enabled")
+        if !isSystemUndo {
+            switch tier {
+            case .read: break
+            case .write:
+                guard policy.accessMode == .readWrite else {
+                    throw AgentServiceError(code: .permissionDenied, message: "Write access is not enabled")
+                }
+            case .delete:
+                guard policy.accessMode == .readWrite else {
+                    throw AgentServiceError(code: .permissionDenied, message: "Write access is not enabled")
+                }
+                guard policy.allowDelete else {
+                    throw AgentServiceError(code: .deleteNotAllowed, message: "Delete access is not enabled")
+                }
+            case .unknown: break
             }
-        case .delete:
-            guard policy.accessMode == .readWrite else {
-                throw AgentServiceError(code: .permissionDenied, message: "Write access is not enabled")
-            }
-            guard policy.allowDelete else {
-                throw AgentServiceError(code: .deleteNotAllowed, message: "Delete access is not enabled")
-            }
-        case .unknown: break
         }
 
         let arguments = params ?? [:]
@@ -77,8 +84,15 @@ final class MarginAgentService {
         }
         // Include revision checks, conflict detection and response preparation
         // in the same snapshot as the write and its undo journal.
+        // Pure read-only RPCs use the dedicated WAL read connection so heavy reads
+        // (e.g. analytics.report) do not block UI or write transactions.
         let reading = tier == .read || arguments["dryRun"] == .bool(true)
-        return try localWorkspaceStore.database.inTransaction(readOnly: reading) { _ in
+        if reading {
+            return try localWorkspaceStore.database.readTransaction { _ in
+                try dispatch(method: method, arguments: arguments, actor: actor)
+            }
+        }
+        return try localWorkspaceStore.database.inTransaction(readOnly: false) { _ in
             try dispatch(method: method, arguments: arguments, actor: actor)
         }
     }
@@ -290,7 +304,8 @@ final class MarginAgentService {
                                             param("startDate", "date", false, "Event start"),
                                             param("endDate", "date", false, "Event end"),
                                             param("isAllDay", "boolean", false, "All-day event"),
-                                            param("archive", "boolean", false, "Archive capture (default true)"), ifMatch]),
+                                            param("archive", "boolean", false, "Archive capture (default true)"),
+                                            policy, ifMatch]),
             op("captures.delete", .delete, [id, ifMatch]),
             op("plan.preview", .read, [param("summary", "string", false, "Plan label"),
                                        param("conflictPolicy", "'fail'|'warn'|'allow'", false, "Conflict handling"),
@@ -812,6 +827,7 @@ extension MarginAgentService {
         let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
             for index in blocks.indices {
                 var block = blocks[index]
+                guard block.isCompleted != completed else { continue }
                 journal.capture(table: .blocks, recordId: block.id,
                                 beforePayload: try record(table: "blocks", id: block.id))
                 block.isCompleted = completed
@@ -1228,16 +1244,19 @@ extension MarginAgentService {
         let operationId = try mutate(changes: [.tasks, .timeBlocks]) {
             var allDone = true
             for index in allBlocks.indices {
-                journal.capture(table: .blocks, recordId: allBlocks[index].id,
-                                beforePayload: try record(table: "blocks", id: allBlocks[index].id))
-                allBlocks[index].isCompleted = allBlocks[index].id == id
+                let desiredState = allBlocks[index].id == id
                     ? completed : (allBlocks[index].isCompleted ?? task.isCompleted)
-                allBlocks[index].updatedAt = date
-                allDone = allDone && allBlocks[index].isCompleted == true
-                try localWorkspaceStore.database.execute(
-                    "UPDATE blocks SET payload=? WHERE id=?",
-                    [.text(try payloadString(allBlocks[index])), .text(allBlocks[index].id.uuidString)]
-                )
+                allDone = allDone && desiredState
+                if allBlocks[index].id == id || allBlocks[index].isCompleted != desiredState {
+                    journal.capture(table: .blocks, recordId: allBlocks[index].id,
+                                    beforePayload: try record(table: "blocks", id: allBlocks[index].id))
+                    allBlocks[index].isCompleted = desiredState
+                    allBlocks[index].updatedAt = date
+                    try localWorkspaceStore.database.execute(
+                        "UPDATE blocks SET payload=? WHERE id=?",
+                        [.text(try payloadString(allBlocks[index])), .text(allBlocks[index].id.uuidString)]
+                    )
+                }
                 if allBlocks[index].id == id { result = allBlocks[index] }
             }
             journal.capture(table: .tasks, recordId: task.id,
@@ -1753,7 +1772,7 @@ private struct PlanOutcome {
 
 extension MarginAgentService {
     func planPreview(_ params: [String: JSONValue]) throws -> AgentDispatchResult {
-        let outcome = try simulatePlan(params, apply: false)
+        let outcome = try simulatePlan(params)
         let data: JSONValue = .object([
             "valid": .bool(outcome.conflicts.isEmpty),
             "operationsPlanned": .int(outcome.operationsPlanned),
@@ -1792,7 +1811,7 @@ extension MarginAgentService {
                 }
                 return (receipt.result, [])
             }
-            let outcome = try simulatePlan(params, apply: true)
+            let outcome = try simulatePlan(params)
             let journal = AgentUndoJournal()
             var plannedChanges: WorkspaceChange = []
             if !outcome.effects.deletedBlocks.isEmpty || !outcome.effects.createdBlocks.isEmpty || !outcome.effects.updatedBlocks.isEmpty { plannedChanges.insert(.timeBlocks) }
@@ -1893,7 +1912,7 @@ extension MarginAgentService {
     /// Validates every operation against a mutable in-memory projection of the
     /// workspace. No SQLite write happens here; `apply` replays the resulting
     /// effects inside one transaction.
-    private func simulatePlan(_ params: [String: JSONValue], apply: Bool) throws -> PlanOutcome {
+    private func simulatePlan(_ params: [String: JSONValue]) throws -> PlanOutcome {
         guard let operations = params["operations"]?.arrayValue else { throw invalid("operations must be an array") }
         let policy = try optionalPolicy(params)
         var outcome = PlanOutcome()
@@ -2004,7 +2023,11 @@ extension MarginAgentService {
                     value.sortOrder = (tasks.values.filter { $0.collectionId == listId }.map(\.sortOrder).max() ?? -1) + 1
                 }
                 if let due = try planOptionalDate(op, "dueDate") { value.dueDate = due }
-                if try optionalBool(op, "clearDueDate") { value.dueDate = nil }
+                if let allDay = op["isAllDayDue"], !allDay.isNull {
+                    guard let flag = allDay.boolValue else { throw invalid("isAllDayDue must be a boolean") }
+                    value.isAllDayDue = flag
+                }
+                if try optionalBool(op, "clearDueDate") { value.dueDate = nil; value.isAllDayDue = false }
                 value.updatedAt = date
                 stageTask(value, original: tasks[id], created: false)
 
@@ -2170,14 +2193,6 @@ extension MarginAgentService {
         }
         let resolved = try resolve(conflicts: outcome.conflicts, policy: policy)
         outcome.warnings = resolved.warnings
-        if apply, policy == .fail, !outcome.conflicts.isEmpty {
-            throw AgentServiceError(
-                code: .conflictSchedule,
-                message: "Plan overlaps \(outcome.conflicts.count) existing item(s)",
-                hint: "Choose different times or set conflictPolicy to warn.",
-                details: .array(outcome.conflicts.compactMap { try? json($0) })
-            )
-        }
         return outcome
     }
 }

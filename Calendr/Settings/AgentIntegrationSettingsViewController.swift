@@ -426,8 +426,9 @@ final class AgentIntegrationSettingsViewController: NSViewController, SettingsUI
         operations
             .bind { [weak self] items in self?.renderOperations(items) }
             .disposed(by: disposeBag)
-        Observable.combineLatest(canWrite, operations.startWith([]))
-            .map { allowed, items in allowed && items.first?.isUndone == false }
+        operations
+            .startWith([])
+            .map { items in items.first?.isUndone == false }
             .bind(to: undoButton.rx.isEnabled)
             .disposed(by: disposeBag)
     }

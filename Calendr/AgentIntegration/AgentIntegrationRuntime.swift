@@ -148,8 +148,14 @@ final class AgentIntegrationRuntime {
     func installCLISymlink(to directoryURL: URL) throws -> URL {
         let destination = directoryURL.appendingPathComponent("marginctl")
         let fileManager = FileManager.default
-        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let target = cliExecutablePath()
+        guard fileManager.isExecutableFile(atPath: target) else {
+            throw AgentServiceError(
+                code: .invalidState,
+                message: "Bundled marginctl executable was not found at \(target)"
+            )
+        }
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         // fileExists follows links, so it misses the old link after Margin moves.
         if let current = try? fileManager.destinationOfSymbolicLink(atPath: destination.path) {
             if current == target { return destination }

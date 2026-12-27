@@ -72,13 +72,16 @@ final class AgentIPCServer {
 
     private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 4 * 1024 * 1024
+    private static let maxConcurrentConnections = 64
     private static let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
+    private static let singleValueHeaders: Set<String> = ["host", "origin", "authorization", "content-length"]
 
     private let tokenProvider: () -> String?
     private let policyProvider: () -> AgentIntegrationPolicy
     private let handlerQueue: DispatchQueue
     private let statusHandler: StatusHandler
     private let requestedPort: Int
+    private let defaultActor: String
     private let queue = DispatchQueue(label: "io.github.ber-ners.Margin.agent.ipc", qos: .userInitiated)
     // Listeners and connections are owned by the serial Network callback queue.
     private var connections: [ObjectIdentifier: NWConnection] = [:]
@@ -101,12 +104,14 @@ final class AgentIPCServer {
         tokenProvider: @escaping () -> String?,
         policyProvider: @escaping () -> AgentIntegrationPolicy,
         port: Int = AgentIntegrationPolicy.defaultPortForBuild,
+        defaultActor: String = "agent",
         handlerQueue: DispatchQueue = .main,
         statusHandler: @escaping StatusHandler = { _ in }
     ) throws {
         self.tokenProvider = tokenProvider
         self.policyProvider = policyProvider
         self.requestedPort = port
+        self.defaultActor = defaultActor
         self.handlerQueue = handlerQueue
         self.statusHandler = statusHandler
     }
@@ -200,8 +205,20 @@ final class AgentIPCServer {
     // MARK: - Connection lifecycle
 
     private func accept(_ connection: NWConnection) {
+        guard connections.count < Self.maxConcurrentConnections else {
+            connection.cancel()
+            return
+        }
         connections[ObjectIdentifier(connection)] = connection
 
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection else { return }
+            if case .failed(let error) = state {
+                self.finish(connection, error: error)
+            } else if case .cancelled = state {
+                self.connections.removeValue(forKey: ObjectIdentifier(connection))
+            }
+        }
         connection.start(queue: queue)
         // Bound unfinished requests only. A complete request may still be
         // waiting for its operation to finish on the main queue.
@@ -268,20 +285,38 @@ final class AgentIPCServer {
             ))
             return true
         }
-        let headers = Self.parseHeaders(headerText)
-        let requestMethod = (headers[""] ?? "").split(whereSeparator: \.isWhitespace).first.map(String.init)?.uppercased() ?? ""
-        if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
+        guard let parsed = Self.parseHeaderBlock(headerText) else {
+            send(connection, status: 400, json: JSONRPCResponse.failure(
+                id: .null, code: AgentErrorCode.invalidParams.rpcCode, message: "Malformed HTTP headers",
+                data: Self.errorData(code: .invalidParams)
+            ))
+            return true
+        }
+        let requestLine = parsed.requestLine
+        let headers = parsed.headers
+        let requestMethod = requestLine.split(whereSeparator: \.isWhitespace).first.map(String.init)?.uppercased() ?? ""
+        if headers["transfer-encoding"] != nil {
             send(connection, status: 501, json: JSONRPCResponse.failure(
                 id: .null, code: AgentErrorCode.invalidParams.rpcCode,
-                message: "Transfer-Encoding chunked is not supported",
+                message: "Transfer-Encoding is not supported",
                 data: Self.errorData(code: .invalidParams)
             ))
             return true
         }
         let contentLength: Int
-        if let text = headers["content-length"], let parsed = Int(text), parsed >= 0 {
-            contentLength = parsed
-        } else if requestMethod == "GET", headers["content-length"] == nil {
+        if let text = headers["content-length"] {
+            guard !text.isEmpty,
+                  text.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let parsedLength = Int(text),
+                  parsedLength >= 0 else {
+                send(connection, status: 400, json: JSONRPCResponse.failure(
+                    id: .null, code: AgentErrorCode.invalidParams.rpcCode, message: "Invalid Content-Length",
+                    data: Self.errorData(code: .invalidParams)
+                ))
+                return true
+            }
+            contentLength = parsedLength
+        } else if requestMethod == "GET" {
             contentLength = 0
         } else {
             send(connection, status: 411, json: JSONRPCResponse.failure(
@@ -300,27 +335,28 @@ final class AgentIPCServer {
         guard buffer.count >= bodyStart + contentLength else { return false }
         let body = buffer.subdata(in: bodyStart..<(bodyStart + contentLength))
         buffer.removeSubrange(buffer.startIndex..<(bodyStart + contentLength))
-        handleRequest(headers: headers, body: body, on: connection)
+        handleRequest(requestLine: requestLine, headers: headers, body: body, on: connection)
         return true
     }
 
-    private static func parseHeaders(_ text: String) -> [String: String] {
+    private static func parseHeaderBlock(_ text: String) -> (requestLine: String, headers: [String: String])? {
+        let lines = text.split(separator: "\r\n", omittingEmptySubsequences: false)
+        guard let first = lines.first, !first.isEmpty else { return nil }
         var result: [String: String] = [:]
-        for (index, line) in text.split(separator: "\r\n", omittingEmptySubsequences: false).enumerated() {
-            if index == 0 {
-                result[""] = String(line)
-                continue
-            }
-            guard let colon = line.firstIndex(of: ":") else { continue }
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { return nil }
             let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
+            guard !key.isEmpty, !key.contains(where: \.isWhitespace) else { return nil }
             let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            if singleValueHeaders.contains(key), result[key] != nil {
+                return nil
+            }
             result[key] = value
         }
-        return result
+        return (String(first), result)
     }
 
-    private func handleRequest(headers: [String: String], body: Data, on connection: NWConnection) {
-        let requestLine = headers[""] ?? ""
+    private func handleRequest(requestLine: String, headers: [String: String], body: Data, on connection: NWConnection) {
         let parts = requestLine.split(whereSeparator: \.isWhitespace).map(String.init)
         let method = parts.first?.uppercased() ?? ""
         let path = parts.dropFirst().first ?? ""
@@ -330,7 +366,7 @@ final class AgentIPCServer {
             send(connection, status: 403, json: Self.forbiddenResponse(id: .null))
             return
         }
-        if let origin = headers["origin"], !Self.hostAllowed(origin) {
+        if let origin = headers["origin"], !Self.originAllowed(origin) {
             send(connection, status: 403, json: Self.forbiddenResponse(id: .null))
             return
         }
@@ -415,7 +451,7 @@ final class AgentIPCServer {
                 self.connections[ObjectIdentifier(connection)] === connection
             }) else { return }
             do {
-                let result = try serviceHandler(request.method, params, "agent")
+                let result = try serviceHandler(request.method, params, self.defaultActor)
                 let response = JSONRPCResponse.success(id: request.id, result: result.response)
                 self.queue.async { self.send(connection, status: 200, json: response) }
             } catch let error as AgentServiceError {
@@ -480,20 +516,58 @@ final class AgentIPCServer {
     }
 
     private static func hostAllowed(_ value: String?) -> Bool {
-        guard let value else { return false }
-        let host = Self.host(from: value)
-        return allowedHosts.contains(host)
+        guard let raw = value?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return false }
+        let lower = raw.lowercased()
+        let hostPart: String
+        let portPart: Substring?
+        if lower.hasPrefix("[") {
+            guard let closeIdx = lower.firstIndex(of: "]") else { return false }
+            hostPart = String(lower[lower.index(after: lower.startIndex)..<closeIdx])
+            let remainder = lower[lower.index(after: closeIdx)...]
+            if remainder.isEmpty {
+                portPart = nil
+            } else if remainder.hasPrefix(":") {
+                portPart = remainder.dropFirst()
+            } else {
+                return false
+            }
+        } else if let colonIdx = lower.firstIndex(of: ":") {
+            hostPart = String(lower[..<colonIdx])
+            portPart = lower[lower.index(after: colonIdx)...]
+        } else {
+            hostPart = lower
+            portPart = nil
+        }
+        guard allowedHosts.contains(hostPart) else { return false }
+        if let portPart {
+            guard !portPart.isEmpty,
+                  portPart.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let port = Int(portPart),
+                  (1...65_535).contains(port) else {
+                return false
+            }
+        }
+        return true
     }
 
-    private static func host(from value: String) -> String {
-        var text = value.trimmingCharacters(in: .whitespaces)
-        if let schemeRange = text.range(of: "://") { text = String(text[schemeRange.upperBound...]) }
-        if let slash = text.firstIndex(of: "/") { text = String(text[..<slash]) }
-        if text.hasPrefix("["), let end = text.firstIndex(of: "]") {
-            return String(text[text.index(after: text.startIndex)..<end]).lowercased()
+    private static func originAllowed(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              components.user == nil,
+              components.password == nil,
+              components.path.isEmpty,
+              components.query == nil,
+              components.fragment == nil,
+              let host = components.host?.lowercased(),
+              allowedHosts.contains(host) else {
+            return false
         }
-        if let colon = text.lastIndex(of: ":") { text = String(text[..<colon]) }
-        return text.lowercased()
+        if let port = components.port, !(1...65_535).contains(port) {
+            return false
+        }
+        return true
     }
 
     // MARK: - HTTP output
@@ -512,7 +586,13 @@ final class AgentIPCServer {
         data.append(Data("Cache-Control: no-store\r\n".utf8))
         data.append(Data("X-Content-Type-Options: nosniff\r\n\r\n".utf8))
         data.append(body)
+        let writeTimeout = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.finish(connection, error: nil)
+        }
+        queue.asyncAfter(deadline: .now() + 15, execute: writeTimeout)
         connection.send(content: data, completion: .contentProcessed { [weak self] _ in
+            writeTimeout.cancel()
             self?.finish(connection, error: nil)
         })
     }

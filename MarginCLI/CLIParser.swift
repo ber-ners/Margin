@@ -14,8 +14,6 @@ struct GlobalOptions {
     var version = false
     var showVersion = false
     var arguments: [String] = []
-
-    var useJSON: Bool { json || pretty || !human }
 }
 
 /// A parsed token: either a flag (`--name`, optionally `--name=value`) or a positional value.
@@ -86,8 +84,13 @@ struct CLIParser {
                     tokens.append(.flag(body, nil))
                 }
             } else if argument.count > 1 && argument.hasPrefix("-") && argument != "-" {
+                // Keep negative numeric literals (e.g. `--alert -300`) as value tokens instead of flags.
                 let body = String(argument.dropFirst())
-                tokens.append(.flag(body, nil))
+                if let first = body.first, first.isASCII && first.isNumber, Double(argument) != nil {
+                    tokens.append(.positional(argument))
+                } else {
+                    tokens.append(.flag(body, nil))
+                }
             } else {
                 tokens.append(.positional(argument))
             }
@@ -227,6 +230,18 @@ struct CLIParser {
             default: return nil
             }
         }
+        func strictBool(_ key: String) throws -> Bool? {
+            guard let raw = values[key] else { return toggles.contains(key) ? true : nil }
+            switch raw.lowercased() {
+            case "true", "1", "yes": return true
+            case "false", "0", "no": return false
+            default:
+                throw CLIError.invalidParams(
+                    "Invalid boolean value '\(raw)' for --\(key).",
+                    hint: "Use true or false."
+                )
+            }
+        }
         func requiredString(_ key: String, hint: String) throws -> String {
             guard let value = values[key], !value.isEmpty else {
                 throw CLIError.invalidParams("Missing --\(key).", hint: hint)
@@ -253,6 +268,36 @@ struct CLIParser {
             }
             return value
         }
+    }
+
+    /// Extracts the first subcommand positional token, skipping any leading command-level flags
+    /// (e.g. `marginctl --dry-run plan apply` or `marginctl plan --dry-run apply`).
+    static func popSubcommand(from tokens: [ParsedToken]) -> (String, [ParsedToken])? {
+        let valueTakingFlags: Set<String> = [
+            "conflict", "request-id", "dir", "method", "kind", "bucket", "list",
+            "query", "due-before", "due-after", "from", "to", "task", "status",
+            "period", "date", "limit", "title", "color", "notes", "due", "start",
+            "end", "location", "url", "alert", "text", "reassign-to", "if-match",
+            "pinned", "visible", "archive", "token", "all-day", "include-completed"
+        ]
+        var idx = 0
+        while idx < tokens.count {
+            switch tokens[idx] {
+            case .positional(let value):
+                var rest = tokens
+                rest.remove(at: idx)
+                return (value, rest)
+            case .flag(let name, let inline):
+                if inline == nil, valueTakingFlags.contains(name), idx + 1 < tokens.count {
+                    if case .positional = tokens[idx + 1] {
+                        idx += 2
+                        continue
+                    }
+                }
+                idx += 1
+            }
+        }
+        return nil
     }
 
     /// Parses command-level tokens against an allow-list of value flags and boolean flags.

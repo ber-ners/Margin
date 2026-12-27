@@ -27,19 +27,27 @@ struct MarginCLIApp {
             return nil
         }
         if options.help || commandPath.isEmpty {
-            let help = commandPath.isEmpty ? CLIParser.helpText : CLIParser.commandHelp([commandPath[0]]) ?? CLIParser.helpText
+            let help: String
+            if commandPath.isEmpty {
+                help = CLIParser.helpText
+            } else if commandPath.count >= 2, let subHelp = CLIParser.commandHelp(Array(commandPath.prefix(2))) {
+                help = subHelp
+            } else {
+                help = CLIParser.commandHelp([commandPath[0]]) ?? CLIParser.helpText
+            }
             print(help)
             return
         }
 
-        // Command dispatch uses only the leading positional path; remaining flags and
-        // positional arguments stay in `tokens` for subcommand parsers.
+        // Remove only the leading command positional token at its actual index so any
+        // command-level flags placed before the command word (e.g. `marginctl --dry-run plan apply`) are preserved.
         let commandPathArray = Array(commandPath.prefix(1))
-        let dispatchTokens: [ParsedToken]
-        if commandPathArray.isEmpty {
-            dispatchTokens = tokens
-        } else {
-            dispatchTokens = Array(tokens.dropFirst(commandPathArray.count))
+        var dispatchTokens = tokens
+        if let firstPosIndex = dispatchTokens.firstIndex(where: {
+            if case .positional = $0 { return true }
+            return false
+        }) {
+            dispatchTokens.remove(at: firstPosIndex)
         }
         do {
             let config = try AgentClientConfiguration.resolve(options: options)
@@ -67,10 +75,9 @@ struct MarginCLIApp {
     // MARK: - Auth subcommands (local, no app required)
 
     private static func runAuth(tokens: [ParsedToken], options: GlobalOptions, config: AgentClientConfiguration) throws {
-        guard let subcommand = tokens.first, case .positional(let name) = subcommand else {
+        guard let (name, rest) = CLIParser.popSubcommand(from: tokens) else {
             throw CLIError.usage("auth requires a subcommand (set, show, clear).", hint: "Run marginctl auth --help.")
         }
-        let rest = Array(tokens.dropFirst())
 
         switch name {
         case "set":
