@@ -17,30 +17,15 @@ final class EdgeDockController: NSObject {
     var onOpenAnalytics: ((AnalyticsPeriod) -> Void)?
     var onRevealEvent: ((EventModel) -> Void)?
     var onEditItem: ((EventModel) -> Void)?
-    var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
     var onOpenRetroactiveLog: (() -> Void)?
 
     // MARK: - Interactive onboarding hooks (read-only observers)
 
-    /// The real Edge Dock rail view, used by the interactive guide to highlight it.
-    var onboardingRailView: NSView? { railPanel.railView }
-    /// The live Quick Capture panel, when it is on screen.
-    var onboardingQuickCaptureView: NSView? { capturePanel?.isVisible == true ? capturePanel?.contentView : nil }
-    /// The live Pomodoro module view, when its bubble is on screen.
-    var onboardingPomodoroView: NSView? { bubbleView.onboardingPomodoroView }
-    /// Called whenever the real rail becomes visible (reveal effect completes).
-    var onOnboardingReveal: ((NSView?) -> Void)?
-    /// Called after a real Quick Capture submit was accepted.
-    var onOnboardingQuickCaptureSaved: (() -> Void)?
     /// Called after the Pomodoro module started a real focus session.
     var onOnboardingPomodoroStarted: (() -> Void)?
     /// Bound only to the real panel explicitly opened by this guide.
     private var guidePomodoroStarted: (() -> Void)?
     var onboardingHasPomodoroSession: Bool { viewModel.hasPomodoroSession }
-    /// Called when the Quick Capture panel appears/disappears (nil when hidden).
-    var onOnboardingQuickCaptureShown: ((NSView?) -> Void)?
-    /// Called when the Pomodoro module view is on screen (nil when hidden).
-    var onOnboardingPomodoroShown: ((NSView?) -> Void)?
 
     private struct Drag {
         let grabFraction: CGPoint
@@ -307,11 +292,6 @@ final class EdgeDockController: NSObject {
             onRevealEvent?(event)
         }
         bubbleView.onOpenPrivacySettings = { [weak self] in _ = self?.viewModel.openPrivacySettings(for: $0) }
-        bubbleView.onOpenFullEditor = { [weak self] entity, date, title in
-            guard let self else { return }
-            dismissBubble(restorePreviousApp: false)
-            onOpenFullEditor?(entity, timedEntryDate(on: date), title)
-        }
     }
 
     private func focusBubbleInput(_ responder: NSResponder) {
@@ -341,15 +321,15 @@ final class EdgeDockController: NSObject {
         }
     }
 
-    private func createUnscheduledTask(title: String, onSuccess: (() -> Void)? = nil, onFailure: ((Error) -> Void)? = nil) {
+    private func createUnscheduledTask(title: String, onFailure: ((Error) -> Void)? = nil) {
         perform(creationCalendar(for: .reminder).flatMapCompletable { [viewModel] calendar in
             viewModel.quickCreateUnscheduledTask(title: title, calendarId: calendar.id)
-        }, onSuccess: onSuccess, onFailure: onFailure)
+        }, onFailure: onFailure)
     }
 
     /// Subscribes to a one-shot write and releases its disposable on completion.
     /// `onFailure` is used by Quick Capture so errors surface even when the dock is disabled.
-    private func perform(_ operation: Completable, onSuccess: (() -> Void)? = nil, onFailure: ((Error) -> Void)? = nil) {
+    private func perform(_ operation: Completable, onFailure: ((Error) -> Void)? = nil) {
         let slot = SingleAssignmentDisposable()
         guard let key = operationDisposables.insert(slot) else { return }
         let finish = { [weak self] in
@@ -362,7 +342,6 @@ final class EdgeDockController: NSObject {
                 .observe(on: MainScheduler.asyncInstance)
                 .subscribe(
                     onCompleted: {
-                        onSuccess?()
                         finish()
                     },
                     onError: { [weak self] error in
@@ -565,21 +544,17 @@ final class EdgeDockController: NSObject {
                 let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let self, !title.isEmpty else { return false }
                 // The save is async; report failures even when Edge Dock is not running.
-                createUnscheduledTask(title: title, onSuccess: { [weak self] in
-                    self?.onOnboardingQuickCaptureSaved?()
-                }, onFailure: { error in
+                createUnscheduledTask(title: title, onFailure: { error in
                     NSAlert(error: error).runModal()
                 })
                 return true
             }
             panel.onClose = { [weak self] in
                 self?.pointerTracker.sample()
-                self?.onOnboardingQuickCaptureShown?(nil)
             }
             capturePanel = panel
         }
         panel.presentCentered(on: screen)
-        onOnboardingQuickCaptureShown?(panel.contentView)
     }
 
     private func applyDashboard(_ snapshot: EdgeDockDashboardSnapshot, enabledModuleIDs: [String]) {
@@ -1098,7 +1073,6 @@ final class EdgeDockController: NSObject {
                     animator.show(railPanel, at: frame, slideFromOffset: slideOffset)
                 }
                 configureRailView()
-                onOnboardingReveal?(railPanel.railView)
             case .retract:
                 pointerTracker.scheduleSample(at: nil)
                 animator.hide(railPanel, animated: true)
@@ -1272,9 +1246,6 @@ final class EdgeDockController: NSObject {
             lastBubbleHeightKey = nil
         }
         bubbleView.configure(kind: key.kind, snapshot: dashboard, calendar: dateProvider.calendar)
-        if key.kind == .pomodoro {
-            onOnboardingPomodoroShown?(bubbleView.onboardingPomodoroView)
-        }
         lastBubbleConfiguration = key
         refreshBubble()
     }
@@ -1416,7 +1387,6 @@ final class EdgeDockController: NSObject {
         bubbleView.endTasksQuickAdd()
         bubble = nil
         lastBubbleWindowFrame = nil
-        onOnboardingPomodoroShown?(nil)
         invalidateBubbleConfiguration()
         railPanel.railView.selectedIndex = nil
         focusManager.resignBubbleFocus(panel: bubblePanel, restorePreviousApp: restorePreviousApp)

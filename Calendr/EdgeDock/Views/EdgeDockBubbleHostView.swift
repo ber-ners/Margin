@@ -29,18 +29,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
     var onQuickCreateUnscheduledTask: ((String) -> Void)?
     var onUpdateTaskTitle: ((EventModel, String) -> Void)?
     var onDeleteTask: ((String) -> Void)?
-    var onOpenFullEditor: ((CalendarEntityType, Date, String) -> Void)?
-    var onInboxSearchQueryChange: ((String) -> Void)?
-    var onAddCapture: ((String) -> Bool)?
-    var onUpdateCapture: ((UUID, String) -> Void)?
-    var onAttemptUpdateCapture: ((UUID, String) -> Bool)?
-    var onConvertCaptureToReminder: ((UUID) -> Void)?
-    var onConvertCaptureToEvent: ((UUID) -> Void)?
-    var onArchiveCapture: ((UUID) -> Void)?
-    var onRestoreCapture: ((UUID) -> Void)?
-    var onDeleteCapture: ((UUID) -> Void)?
-    var onOpenQuickCapture: (() -> Void)?
-    var onInboxLayoutChange: (() -> Void)?
     var onPomodoroPauseResume: (() -> Void)?
     var onPomodoroReset: (() -> Void)?
     var onPomodoroStepDuration: ((Int) -> Void)?
@@ -52,10 +40,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
 
     private(set) var currentKind: EdgeDockModuleKind = .date
 
-    /// The live Pomodoro module view, used by interactive onboarding to highlight it.
-    var onboardingPomodoroView: NSView? {
-        currentKind == .pomodoro ? pomodoroView : nil
-    }
     private var latestSnapshot: EdgeDockDashboardSnapshot?
 
     private let dateView = DateModuleBubbleView()
@@ -170,10 +154,6 @@ final class EdgeDockBubbleHostView: EdgeDockFlippedView {
 
         invalidateIntrinsicContentSize()
     }
-
-    /// Inbox was removed from the Bubble host in Wave 2; callers keep invoking this
-    /// during dismissal, so it remains as a harmless no-op.
-    func endInboxEditing() {}
 
     func beginTasksQuickAdd() {
         tasksView.beginQuickAdd()

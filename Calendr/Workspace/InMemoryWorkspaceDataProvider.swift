@@ -6,6 +6,8 @@
 //  previews, tests, and standalone UI runs.
 //
 
+#if DEBUG
+
 import AppKit
 import RxSwift
 
@@ -495,3 +497,5 @@ final class InMemoryWorkspaceDataProvider: WorkspaceDataProviding {
         }
     }
 }
+
+#endif

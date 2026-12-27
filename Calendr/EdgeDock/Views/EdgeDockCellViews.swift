@@ -842,8 +842,6 @@ final class EdgeDockStatCellView: EdgeDockFlippedView {
     }
 }
 
-typealias EdgeDockModuleCellModel = EdgeDockMockModule
-
 extension EdgeDockMockModule {
 
     /// Projects a live `EdgeDockDashboardSnapshot` into Rail cell models for `enabledModules`.
@@ -900,8 +898,7 @@ extension EdgeDockMockModule {
                 subtitle: weekdayDisplay,
                 progress: nil,
                 accentColor: MarginTheme.currentTimeRed,
-                sampleItems: [snapshot.date.shortMonthText],
-                supportsInput: false
+                sampleItems: [snapshot.date.shortMonthText]
             )
 
         case .tasks:
@@ -914,8 +911,7 @@ extension EdgeDockMockModule {
                 subtitle: "",
                 progress: tasks.progress,
                 accentColor: .systemBlue,
-                sampleItems: [],
-                supportsInput: true
+                sampleItems: []
             )
 
         case .events:
@@ -954,8 +950,7 @@ extension EdgeDockMockModule {
                 subtitle: subtitle,
                 progress: progress,
                 accentColor: accentColor,
-                sampleItems: [],
-                supportsInput: false
+                sampleItems: []
             )
 
         case .pomodoro:
@@ -968,8 +963,7 @@ extension EdgeDockMockModule {
                 subtitle: snapshot.pomodoro.statusText,
                 progress: snapshot.pomodoro.progress,
                 accentColor: mintColor,
-                sampleItems: [],
-                supportsInput: false
+                sampleItems: []
             )
 
         case .inbox:
@@ -987,8 +981,7 @@ extension EdgeDockMockModule {
                 subtitle: subtitle,
                 progress: nil,
                 accentColor: .systemPurple,
-                sampleItems: [],
-                supportsInput: true
+                sampleItems: []
             )
 
         case .quickAdd:
@@ -1000,8 +993,7 @@ extension EdgeDockMockModule {
                 subtitle: Strings.EdgeDock.QuickAdd.short,
                 progress: nil,
                 accentColor: .systemGreen,
-                sampleItems: [],
-                supportsInput: true
+                sampleItems: []
             )
         }
     }

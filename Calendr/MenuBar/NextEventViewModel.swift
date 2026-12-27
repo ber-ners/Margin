@@ -130,10 +130,10 @@ class NextEventViewModel {
                 let fetchAhead = 24
 
                 var start = dateProvider.calendar.startOfDay(for: dateProvider.now)
-                let end = dateProvider.calendar.date(byAdding: .hour, value: hoursToCheck + fetchAhead, to: start)!
+                let end = dateProvider.calendar.date(byAdding: .hour, value: hoursToCheck + fetchAhead, to: start) ?? start
 
                 if type == .reminder {
-                    start = dateProvider.calendar.date(byAdding: .day, value: -7, to: start)!
+                    start = dateProvider.calendar.date(byAdding: .day, value: -7, to: start) ?? start
                 }
 
                 return calendarService.events(from: start, to: end, calendars: calendars)

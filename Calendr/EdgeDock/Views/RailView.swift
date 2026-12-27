@@ -82,7 +82,7 @@ final class RailView: EdgeDockFlippedView {
     private var statViews: [EdgeDockStatCellView] = []
 
     init(
-        modules: [EdgeDockMockModule] = EdgeDockMockModule.phase1MockModules,
+        modules: [EdgeDockMockModule] = [],
         hoveredIndex: Int? = nil,
         selectedIndex: Int? = nil,
         isCompact: Bool = false,

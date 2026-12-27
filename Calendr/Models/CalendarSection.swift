@@ -5,7 +5,7 @@
 //  Created by Paker on 18/04/2026.
 //
 
-import OrderedCollections
+import Foundation
 
 
 struct CalendarSection: Equatable {

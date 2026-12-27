@@ -46,9 +46,10 @@ enum BuildConfig {
     /// different directories so neither build reads, migrates or deletes the
     /// other build's database, inbox, caches or backups.
     static var dataRootURL: URL = {
-        let support = try! FileManager.default.url(
+        let support = (try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
+        )) ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
         return support.appendingPathComponent(dataDirectory, isDirectory: true)
     }()
 

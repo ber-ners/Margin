@@ -19,9 +19,7 @@ enum Icons {
         static let prev = NSImage(systemName: "chevron.backward")
         static let reset = NSImage(systemName: "circle")
         static let next = NSImage(systemName: "chevron.forward")
-        static let reminders = NSImage(systemName: "list.bullet")
         static let calendar = NSImage(systemName: "calendar")
-        static let settings = NSImage(systemName: "ellipsis.circle")
         static let pinned = NSImage(systemName: "pin.fill")
         static let unpinned = NSImage(systemName: "pin")
         static let create = NSImage(systemName: "plus")
@@ -41,15 +39,8 @@ enum Icons {
     }
 
     enum Settings {
-        static let general = NSImage(systemName: "gear")
         static let blacklist = NSImage(systemName: "nosign")
-        static let calendars = NSImage(systemName: "calendar.badge.plus")
-        static let keyboard = NSImage(systemName: "keyboard")
-        static let appearance = NSImage(systemName: "paintbrush")
-        static let about = NSImage(systemName: "book")
         static let tooltip = NSImage(systemName: "info.circle")
-        static let length_small = NSImage(systemName: "character.textbox")
-        static let length_big = NSImage(systemName: "textformat.abc")
         static let zoomIn = NSImage(systemName: "plus.magnifyingglass")
         static let zoomOut = NSImage(systemName: "minus.magnifyingglass")
         static let transparencyLow = NSImage(systemName: "cube.transparent.fill")

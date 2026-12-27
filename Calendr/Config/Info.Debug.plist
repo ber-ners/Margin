@@ -8,8 +8,6 @@
 	<string>Margin Dev</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
-	<key>CFBundleIconFile</key>
-	<string></string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -50,10 +48,8 @@
 	<key>MARGINURLScheme</key>
 	<string>margin-dev</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Margin Dev optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
+	<string>Margin Dev optionally imports events from selected Apple Calendars and mirrors your scheduled time blocks to an Apple Calendar of your choice so you can stay in sync across iPhone, iPad, and Apple Watch.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Margin Dev optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
-	<key>SENTRY_DSN</key>
-	<string>$(SENTRY_DSN)</string>
+	<string>Margin Dev optionally imports events from selected Apple Calendars and mirrors your scheduled time blocks to an Apple Calendar of your choice so you can stay in sync across iPhone, iPad, and Apple Watch.</string>
 </dict>
 </plist>

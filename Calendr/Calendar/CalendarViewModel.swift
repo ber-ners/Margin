@@ -100,10 +100,10 @@ class CalendarViewModel {
                     byAdding: .day,
                     value: { $0 <= 0 ? $0 : $0 - 7 }(calendar.firstWeekday - monthStartWeekDay),
                     to: month.start
-                )!
+                ) ?? month.start
 
                 return (0..<weeksCount * 7).map { day -> CalendarCellViewModel in
-                    let date = calendar.date(byAdding: .day, value: day, to: start)!
+                    let date = calendar.date(byAdding: .day, value: day, to: start) ?? start
                     let inMonth = calendar.isDate(date, equalTo: month.start, toGranularity: .month)
 
                     return CalendarCellViewModel(

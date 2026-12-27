@@ -6,6 +6,11 @@ Config.local.xcconfig
 sbxenv.local.yaml
 /references/
 /dist/
+# Local promotional / launch film projects (unified under promos/, kept locally)
+/promos/
+/promo/
+/promo-film/
+/margin-launch-film/
 *.p12
 *.provisionprofile
 *.mobileprovision

@@ -154,7 +154,6 @@ class SettingsViewModel:
     let toggleEventStatusItemAttentionStartAt5min: AnyObserver<Bool>
     let toggleFullScreenEvent: AnyObserver<Bool>
     let fullScreenEventAlertRangeObserver: AnyObserver<Int>
-    let eventStatusItemTextScalingObserver: AnyObserver<Double>
     let eventStatusItemLengthObserver: AnyObserver<Int>
     let toggleEventStatusItemDetectNotch: AnyObserver<Bool>
     let eventStatusItemNotchLengthObserver: AnyObserver<Int>
@@ -372,7 +371,6 @@ class SettingsViewModel:
         toggleEventStatusItemAttentionStartAt5min = localStorage.rx.observer(for: \.eventStatusItemAttentionStartAt5min)
         toggleFullScreenEvent = localStorage.rx.observer(for: \.showFullScreenEvent)
         fullScreenEventAlertRangeObserver = localStorage.rx.observer(for: \.fullScreenEventAlertRange)
-        eventStatusItemTextScalingObserver = localStorage.rx.observer(for: \.eventStatusItemTextScaling)
         eventStatusItemLengthObserver = localStorage.rx.observer(for: \.eventStatusItemLength)
         toggleEventStatusItemDetectNotch = localStorage.rx.observer(for: \.eventStatusItemDetectNotch)
         eventStatusItemNotchLengthObserver = localStorage.rx.observer(for: \.eventStatusItemNotchLength)

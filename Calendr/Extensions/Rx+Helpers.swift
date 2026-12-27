@@ -110,19 +110,3 @@ extension AnyObserver {
 
     static func dummy() -> Self { .init { _ in } }
 }
-
-extension PrimitiveSequence where Trait == CompletableTrait, Element == Never {
-
-    func mapError<T>(_ transform: @escaping (Error) -> T) -> Maybe<T> {
-
-        asObservable().materialize().flatMap { event -> Maybe<T> in
-            switch event {
-                case .error(let e):
-                    return .just(transform(e))
-                case .next, .completed:
-                    return .empty()
-            }
-        }
-        .asMaybe()
-    }
-}

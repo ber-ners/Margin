@@ -8,8 +8,6 @@
 	<string>Margin</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
-	<key>CFBundleIconFile</key>
-	<string></string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -50,11 +48,11 @@
 	<string>io.github.ber-ners.Margin.launcher.plist</string>
 	<key>MARGINURLScheme</key>
 	<string>margin</string>
+	<key>MARGINUpdateEd25519PublicKey</key>
+	<string>$(MARGIN_UPDATE_ED25519_PUBLIC_KEY)</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Margin optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
+	<string>Margin optionally imports events from selected Apple Calendars and mirrors your scheduled time blocks to an Apple Calendar of your choice so you can stay in sync across iPhone, iPad, and Apple Watch.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Margin optionally mirrors your scheduled time blocks to an Apple Calendar of your choice so you can view them on iPhone, iPad, and Apple Watch.</string>
-	<key>SENTRY_DSN</key>
-	<string>$(SENTRY_DSN)</string>
+	<string>Margin optionally imports events from selected Apple Calendars and mirrors your scheduled time blocks to an Apple Calendar of your choice so you can stay in sync across iPhone, iPad, and Apple Watch.</string>
 </dict>
 </plist>
