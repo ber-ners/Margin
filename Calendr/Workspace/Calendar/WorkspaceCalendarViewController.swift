@@ -22,10 +22,21 @@ final class WorkspaceCalendarViewController: NSViewController {
 
     private let foregroundContainer = NSView()
     private let calendarContentView = NSView()
+    private let toolbarStack: NSStackView = {
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.alignment = .centerY
+        return stack
+    }()
     private var workspaceAppearance: WorkspaceAppearance = .glass
     private var isAnalyticsActive = false
     private var emphasizesGuideAnalytics = false
     private var workspaceGlassOpacity: Int = 35
+
+    var toolbarLeadingAnchor: NSLayoutXAxisAnchor { toolbarStack.leadingAnchor }
+    var toolbarCenterYAnchor: NSLayoutYAxisAnchor { toolbarStack.centerYAnchor }
+    var calendarOpacity: CGFloat { calendarContentView.isHidden ? 0 : calendarContentView.alphaValue }
 
     // Top Header
     private let navigationContainer = NSView()
@@ -279,8 +290,9 @@ final class WorkspaceCalendarViewController: NSViewController {
         periodLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let heading = NSStackView(views: [monthTitle, periodLabel])
             .with(orientation: .vertical).with(alignment: .leading).with(spacing: 2)
-        let tools = NSStackView(views: [weekendToggleButton, schedulingButton, agentChatButton, settingsButton, searchCapsule])
-            .with(spacing: 8).with(alignment: .centerY)
+        for tool in [weekendToggleButton, schedulingButton, agentChatButton, settingsButton, searchCapsule] {
+            toolbarStack.addArrangedSubview(tool)
+        }
 
         dayHeaderView.height(equalTo: 42)
         dayHeaderDivider.wantsLayer = true
@@ -352,16 +364,16 @@ final class WorkspaceCalendarViewController: NSViewController {
                       dayHeaderDivider, timelineScrollView, monthGridView] {
             calendarContentView.addSubview(child)
         }
-        foregroundContainer.addSubview(tools)
+        foregroundContainer.addSubview(toolbarStack)
         modeSegmentContainer.top(equalTo: calendarContentView, constant: 11)
         // Stay centered until the trailing tools need the space, then yield
         // just enough to preserve the gap at the minimum window width.
         let centered = modeSegmentContainer.centerXAnchor.constraint(equalTo: calendarContentView.centerXAnchor)
         centered.priority = .defaultHigh
         centered.isActive = true
-        modeSegmentContainer.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -12).isActive = true
-        tools.trailing(equalTo: foregroundContainer, constant: -18)
-        tools.center(in: modeSegmentContainer, orientation: .vertical)
+        modeSegmentContainer.trailingAnchor.constraint(lessThanOrEqualTo: toolbarStack.leadingAnchor, constant: -12).isActive = true
+        toolbarStack.trailing(equalTo: foregroundContainer, constant: -18)
+        toolbarStack.center(in: modeSegmentContainer, orientation: .vertical)
         heading.leading(equalTo: calendarContentView, constant: 18)
         heading.top(equalTo: modeSegmentContainer.bottomAnchor, constant: 10)
         navigationContainer.trailing(equalTo: calendarContentView, constant: -18)
@@ -987,10 +999,10 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
     }
 
-    // The toolbar stays visible in Analytics. Its root view's alpha does not
-    // indicate whether the selected card is still a keyboard deletion target.
+    // The toolbar stays visible in Analytics and AI views. Its root view's alpha
+    // does not indicate whether the selected card is still a keyboard deletion target.
     func canDeleteSelection(id: String) -> Bool {
-        guard !isAnalyticsActive, currentMode != .month, calendarContentView.alphaValue > 0.5,
+        guard !isAnalyticsActive, !isAgentChatActive, currentMode != .month, calendarContentView.alphaValue > 0.5,
               !timelineCanvas.isHiddenOrHasHiddenAncestor, !timelineCanvas.isMorphing,
               !motionRunner.isAnimating("navigation.slide") else { return false }
         return timelineCanvas.hasVisibleSelection(id: id)

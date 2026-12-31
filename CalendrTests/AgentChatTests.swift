@@ -1246,6 +1246,12 @@ final class AgentChatTests: XCTestCase {
         XCTAssertFalse(panelVC.isHostingViewMounted)
         XCTAssertFalse(coordinator.isPanelVisible)
 
+        XCTAssertEqual(panelVC.isHistorySidebarOpen, false)
+        panelVC.toggleHistorySidebar()
+        XCTAssertEqual(panelVC.isHistorySidebarOpen, true)
+        panelVC.setHistorySidebarOpen(false)
+        XCTAssertEqual(panelVC.isHistorySidebarOpen, false)
+
         panelVC.setPanelExpanded(true)
         XCTAssertTrue(panelVC.isHostingViewMounted)
         panelVC.setHostWindowVisible(false)
@@ -1254,6 +1260,79 @@ final class AgentChatTests: XCTestCase {
         panelVC.setHostWindowVisible(true)
         XCTAssertTrue(panelVC.isHostingViewMounted)
         XCTAssertTrue(coordinator.isPanelVisible)
+    }
+
+    @MainActor
+    func testWorkspaceRightPaneSwitchesCleanlyBetweenCalendarAnalyticsAndFullPaneAgentChat() throws {
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-fullpane-ai-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm),
+            preferencesStore: AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm),
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let dateProvider = MockDateProvider()
+        let dataProvider = InMemoryWorkspaceDataProvider()
+        let vm = WorkspaceViewModel(
+            dataProvider: dataProvider,
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+        let focus = FocusStore(store: try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { dateProvider.now }))
+        let analytics = TimeAnalyticsService(focusStore: focus, dataProvider: dataProvider, dateProvider: dateProvider, scheduler: MainScheduler.instance)
+
+        let split = WorkspaceSplitViewController(
+            viewModel: vm,
+            analyticsProvider: analytics,
+            agentChatCoordinator: coordinator
+        )
+        _ = split.view
+
+        // Workspace stays a clean 2-column split (Left task sidebar + Right full-pane switcher).
+        XCTAssertEqual(split.splitViewItems.count, 2)
+        XCTAssertFalse(split.isAgentChatVisible)
+        XCTAssertFalse(split.isAnalyticsVisible)
+        XCTAssertFalse(coordinator.isPanelVisible)
+
+        // Toggle into full-pane AI.
+        split.toggleAgentChat()
+        XCTAssertTrue(split.isAgentChatVisible)
+        XCTAssertFalse(split.isAnalyticsVisible)
+        XCTAssertTrue(coordinator.isPanelVisible)
+        XCTAssertFalse(split.calendarViewController.canDeleteSelection(id: "any"))
+
+        // Switch directly from AI to Analytics; AI cleanly yields and unmounts.
+        split.showAnalytics(period: .week)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(split.isAnalyticsVisible)
+        XCTAssertFalse(split.isAgentChatVisible)
+        XCTAssertFalse(coordinator.isPanelVisible)
+
+        // Switch directly from Analytics back to AI, then toggle off back to Calendar.
+        split.toggleAgentChat()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(split.isAgentChatVisible)
+        XCTAssertFalse(split.isAnalyticsVisible)
+        XCTAssertTrue(coordinator.isPanelVisible)
+
+        split.toggleAgentChat()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(split.isAgentChatVisible)
+        XCTAssertFalse(split.isAnalyticsVisible)
+        XCTAssertFalse(coordinator.isPanelVisible)
     }
 
     @MainActor
@@ -1313,6 +1392,59 @@ final class AgentChatTests: XCTestCase {
         window.layoutIfNeeded()
 
         let content = try XCTUnwrap(window.contentView)
+        // Verify top-left AI toolbar accessory sits inside the 52pt titlebar without safe-area shift
+        // and receives hit-testing directly from the window theme frame (not swallowed by NSToolbar).
+        let headerAccessory = try XCTUnwrap(
+            find(NSView.self, in: content).first {
+                String(describing: type(of: $0)).contains("NonDraggableContainerView")
+            }
+        )
+        XCTAssertFalse(headerAccessory.isHidden)
+        XCTAssertGreaterThan(headerAccessory.bounds.width, 100)
+        let headerInContent = headerAccessory.convert(headerAccessory.bounds, to: content)
+        let headerHosting = try XCTUnwrap(headerAccessory.subviews.first)
+        XCTAssertEqual(headerHosting.bounds.height, 36, accuracy: 1.0)
+        XCTAssertGreaterThan(headerInContent.minY, content.bounds.maxY - 52)
+        let buttonPoint = NSPoint(x: headerInContent.minX + 14, y: headerInContent.midY)
+        if let themeFrame = content.superview {
+            let hitPt = content.convert(buttonPoint, to: themeFrame)
+            let hitView = themeFrame.hitTest(hitPt)
+            XCTAssertNotNil(hitView)
+            XCTAssertTrue(hitView?.isDescendant(of: headerAccessory) == true, "Expected hit inside headerAccessory, got \(String(describing: hitView))")
+            XCTAssertFalse(hitView?.mouseDownCanMoveWindow ?? true)
+        }
+        // Dispatch a real click at the sidebar toggle button inside the titlebar region
+        // and verify it fires the SwiftUI Button action (proving both alignment and clickability).
+        if let split = window.contentViewController?.children.first as? WorkspaceSplitViewController {
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: buttonPoint,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: buttonPoint,
+                modifierFlags: [],
+                timestamp: 0.02,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 0
+            ))
+            window.sendEvent(down)
+            window.sendEvent(up)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertTrue(split.isAgentChatHistorySidebarOpen, "Expected clicking top-left sidebar toggle in titlebar to open history sidebar")
+            split.toggleAgentChatHistorySidebar()
+        }
+
         let composer = try XCTUnwrap(
             find(NSTextView.self, in: content).first {
                 String(describing: type(of: $0)).contains("AutoSizingComposer")

@@ -3,39 +3,72 @@
 //  Calendr
 //
 //  Native AppKit container hosting the SwiftUI leaf view for Margin's built-in
-//  local CLI AI assistant sidebar.
+//  full-pane local CLI AI assistant workspace.
 //  Public macOS APIs only.
 //
 
 import AppKit
+import Observation
 import RxSwift
 import SwiftUI
+
+@MainActor
+@Observable
+final class AgentChatPageUIState {
+    var isHistorySidebarOpen = false
+}
+
+private final class NonDraggableContainerView: NSView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class NonDraggableHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 
 final class AgentChatPanelViewController: NSViewController {
     private let coordinator: AgentChatCoordinator
     private let themeState = AgentChatThemeState()
+    private let uiState = AgentChatPageUIState()
     private let workspaceAppearance: Observable<WorkspaceAppearance>
     private let workspaceGlassOpacity: Observable<Int>
+    private let usesExternalToolbarHeader: Bool
     private let disposeBag = DisposeBag()
-    private let divider = NSView()
+
+    /// Compact top-left toolbar controls hosted alongside Workspace's top-right tools
+    /// when `usesExternalToolbarHeader` is true.
+    let headerAccessoryView: NSView = {
+        let view = NonDraggableContainerView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        view.layer?.zPosition = 11
+        return view
+    }()
+
     private var hostingView: NSHostingView<AgentChatPanelView>?
+    private var headerHostingView: NonDraggableHostingView<AgentChatToolbarControlsView>?
     private var isExpanded: Bool
     private var isHostWindowVisible = true
     var onClose: (() -> Void)?
     var onRevealMarginEntry: ((MarginActionEntry) -> Void)?
 
     var isHostingViewMounted: Bool { hostingView != nil }
+    var isHistorySidebarOpen: Bool { uiState.isHistorySidebarOpen }
 
     init(
         coordinator: AgentChatCoordinator,
         workspaceAppearance: Observable<WorkspaceAppearance> = .just(.liquidGlass),
         workspaceGlassOpacity: Observable<Int> = .just(35),
-        initiallyExpanded: Bool = true
+        initiallyExpanded: Bool = true,
+        usesExternalToolbarHeader: Bool = false
     ) {
         self.coordinator = coordinator
         self.workspaceAppearance = workspaceAppearance
         self.workspaceGlassOpacity = workspaceGlassOpacity
         self.isExpanded = initiallyExpanded
+        self.usesExternalToolbarHeader = usesExternalToolbarHeader
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -48,17 +81,6 @@ final class AgentChatPanelViewController: NSViewController {
         let container = AppearanceObservingView()
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.clear.cgColor
-
-        divider.wantsLayer = true
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(divider)
-
-        NSLayoutConstraint.activate([
-            divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            divider.topAnchor.constraint(equalTo: container.topAnchor),
-            divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1)
-        ])
 
         container.onAppearanceChanged = { [weak self] in
             self?.syncTheme()
@@ -117,6 +139,14 @@ final class AgentChatPanelViewController: NSViewController {
         syncHostingAndVisibility()
     }
 
+    func toggleHistorySidebar() {
+        uiState.isHistorySidebarOpen.toggle()
+    }
+
+    func setHistorySidebarOpen(_ open: Bool) {
+        uiState.isHistorySidebarOpen = open
+    }
+
     private func syncHostingAndVisibility() {
         let shouldShow = isExpanded && isHostWindowVisible
         coordinator.setPanelVisible(shouldShow)
@@ -137,31 +167,120 @@ final class AgentChatPanelViewController: NSViewController {
         let rootView = AgentChatPanelView(
             coordinator: coordinator,
             theme: themeState,
+            uiState: uiState,
+            usesExternalToolbarHeader: usesExternalToolbarHeader,
             onClose: { [weak self] in self?.onClose?() },
             onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) }
         )
         let hosting = NSHostingView(rootView: rootView)
+        hosting.safeAreaRegions = []
         hosting.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting)
         NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            hosting.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hosting.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             hosting.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         hostingView = hosting
+
+        if usesExternalToolbarHeader && headerHostingView == nil {
+            let controlsView = AgentChatToolbarControlsView(
+                coordinator: coordinator,
+                theme: themeState,
+                uiState: uiState,
+                onClose: nil
+            )
+            let headerHosting = NonDraggableHostingView(rootView: controlsView)
+            headerHosting.safeAreaRegions = []
+            headerHosting.sizingOptions = [.intrinsicContentSize]
+            headerHosting.translatesAutoresizingMaskIntoConstraints = false
+            headerHosting.setContentHuggingPriority(.required, for: .horizontal)
+            headerHosting.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            headerAccessoryView.addSubview(headerHosting)
+            NSLayoutConstraint.activate([
+                headerHosting.leadingAnchor.constraint(equalTo: headerAccessoryView.leadingAnchor),
+                headerHosting.trailingAnchor.constraint(equalTo: headerAccessoryView.trailingAnchor),
+                headerHosting.topAnchor.constraint(equalTo: headerAccessoryView.topAnchor),
+                headerHosting.bottomAnchor.constraint(equalTo: headerAccessoryView.bottomAnchor)
+            ])
+            headerHostingView = headerHosting
+        }
     }
 
     private func unmountHostingView() {
-        guard let hosting = hostingView else { return }
-        hosting.removeFromSuperview()
-        hostingView = nil
+        if let hosting = hostingView {
+            hosting.removeFromSuperview()
+            hostingView = nil
+        }
+        if let headerHosting = headerHostingView {
+            headerHosting.removeFromSuperview()
+            headerHostingView = nil
+        }
     }
 
     private func syncTheme() {
         let isDark = MarginTheme.isDark(view.effectiveAppearance)
         themeState.isDark = isDark
-        divider.layer?.backgroundColor = MarginTheme.hairlineColor(isDark: isDark).cgColor
+    }
+}
+
+// MARK: - Unified Top-Left Toolbar Controls
+
+private struct AgentChatToolbarControlsView: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+    @Bindable var uiState: AgentChatPageUIState
+    let onClose: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HeaderIconButton(
+                systemName: "sidebar.leading",
+                help: "\(Strings.AgentChat.toggleHistorySidebar) (⌘⇧L)",
+                theme: theme,
+                isActive: uiState.isHistorySidebarOpen
+            ) {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    uiState.isHistorySidebarOpen.toggle()
+                }
+            }
+            .fixedSize()
+
+            AgentConversationHeaderButton(coordinator: coordinator, theme: theme)
+                .layoutPriority(0)
+
+            HeaderIconButton(
+                systemName: "square.and.pencil",
+                help: Strings.AgentChat.newConversation,
+                theme: theme
+            ) {
+                coordinator.createNewConversation()
+            }
+            .fixedSize()
+
+            HeaderIconButton(
+                systemName: "arrow.clockwise",
+                help: Strings.AgentChat.rescanCLIs,
+                theme: theme,
+                isSpinning: coordinator.isDiscovering
+            ) {
+                coordinator.refreshInstalledCLIs(forceRefresh: true)
+            }
+            .fixedSize()
+
+            if let onClose {
+                HeaderIconButton(
+                    systemName: "xmark",
+                    help: Strings.AgentChat.closePanel,
+                    theme: theme,
+                    action: onClose
+                )
+                .fixedSize()
+            }
+        }
+        .frame(height: 36)
+        .ignoresSafeArea(.all)
     }
 }
 
@@ -170,27 +289,107 @@ final class AgentChatPanelViewController: NSViewController {
 private struct AgentChatPanelView: View {
     @Bindable var coordinator: AgentChatCoordinator
     let theme: AgentChatThemeState
+    @Bindable var uiState: AgentChatPageUIState
+    let usesExternalToolbarHeader: Bool
     let onClose: () -> Void
     let onRevealMarginEntry: (MarginActionEntry) -> Void
 
     @State private var isPinnedToBottom = true
     @State private var forceScrollToken = 0
 
+    private static let inlineSidebarThreshold: CGFloat = 740
+    private static let inlineSidebarWidth: CGFloat = 232
+    private static let overlaySidebarWidth: CGFloat = 248
+    private static let readingMaxWidth: CGFloat = 720
+    private static let composerMaxWidth: CGFloat = 744
+
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            hairlineDivider
-
-            if !coordinator.hasInstalledCLIs && !coordinator.isDiscovering && coordinator.items.isEmpty {
-                noCLIEmptyState
-            } else if coordinator.items.isEmpty {
-                starterEmptyState
-            } else {
-                messageList
+            if !usesExternalToolbarHeader {
+                HStack(spacing: 6) {
+                    AgentChatToolbarControlsView(
+                        coordinator: coordinator,
+                        theme: theme,
+                        uiState: uiState,
+                        onClose: onClose
+                    )
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 52)
             }
 
-            actionBanners
-            AgentChatComposerCard(coordinator: coordinator, theme: theme)
+            hairlineDivider
+
+            GeometryReader { geo in
+                let paneWidth = geo.size.width
+                let useInlineSidebar = paneWidth >= Self.inlineSidebarThreshold
+                let chatColumnWidth = (uiState.isHistorySidebarOpen && useInlineSidebar)
+                    ? max(360, paneWidth - Self.inlineSidebarWidth - 1)
+                    : paneWidth
+
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        if uiState.isHistorySidebarOpen && useInlineSidebar {
+                            AgentConversationSidebarView(
+                                coordinator: coordinator,
+                                theme: theme,
+                                isOverlay: false,
+                                onConversationPicked: {},
+                                onCollapse: {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        uiState.isHistorySidebarOpen = false
+                                    }
+                                }
+                            )
+                            .frame(width: Self.inlineSidebarWidth)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+
+                            Rectangle()
+                                .fill(theme.hairline)
+                                .frame(width: 1)
+                        }
+
+                        mainChatColumn(availableWidth: chatColumnWidth)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+
+                    if uiState.isHistorySidebarOpen && !useInlineSidebar {
+                        theme.historyOverlayScrim
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    uiState.isHistorySidebarOpen = false
+                                }
+                            }
+                            .transition(.opacity)
+
+                        AgentConversationSidebarView(
+                            coordinator: coordinator,
+                            theme: theme,
+                            isOverlay: true,
+                            onConversationPicked: {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    uiState.isHistorySidebarOpen = false
+                                }
+                            },
+                            onCollapse: {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    uiState.isHistorySidebarOpen = false
+                                }
+                            }
+                        )
+                        .frame(width: min(Self.overlaySidebarWidth, max(210, paneWidth - 64)))
+                        .overlay(alignment: .trailing) {
+                            Rectangle().fill(theme.elevatedHairline).frame(width: 1)
+                        }
+                        .shadow(color: Color.black.opacity(theme.isDark ? 0.36 : 0.16), radius: 16, x: 4, y: 0)
+                        .transition(.move(edge: .leading))
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: uiState.isHistorySidebarOpen)
+                .animation(.easeOut(duration: 0.18), value: useInlineSidebar)
+            }
         }
         .background(theme.panelBacking)
         .environment(\.openURL, OpenURLAction { url in
@@ -202,129 +401,197 @@ private struct AgentChatPanelView: View {
         })
     }
 
+    @ViewBuilder
+    private func mainChatColumn(availableWidth: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            if !coordinator.hasInstalledCLIs && !coordinator.isDiscovering && coordinator.items.isEmpty {
+                noCLIEmptyState
+            } else if coordinator.items.isEmpty {
+                starterEmptyState(availableWidth: availableWidth)
+            } else {
+                messageList(availableWidth: availableWidth)
+            }
+
+            VStack(spacing: 0) {
+                actionBanners
+                AgentChatComposerCard(coordinator: coordinator, theme: theme)
+            }
+            .frame(maxWidth: Self.composerMaxWidth)
+            .padding(.horizontal, availableWidth >= 640 ? 18 : 4)
+            .padding(.bottom, 6)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     private var hairlineDivider: some View {
         Rectangle()
             .fill(theme.hairline)
             .frame(height: 1)
     }
 
-    // MARK: - Header
-
-    private var headerBar: some View {
-        HStack(spacing: 6) {
-            AgentConversationHeaderButton(coordinator: coordinator, theme: theme)
-
-            Spacer(minLength: 4)
-
-            HeaderIconButton(
-                systemName: "square.and.pencil",
-                help: Strings.AgentChat.newConversation,
-                theme: theme
-            ) {
-                coordinator.createNewConversation()
-            }
-
-            HeaderIconButton(
-                systemName: "arrow.clockwise",
-                help: Strings.AgentChat.rescanCLIs,
-                theme: theme,
-                isSpinning: coordinator.isDiscovering
-            ) {
-                coordinator.refreshInstalledCLIs(forceRefresh: true)
-            }
-
-            HeaderIconButton(
-                systemName: "xmark",
-                help: Strings.AgentChat.closePanel,
-                theme: theme,
-                action: onClose
-            )
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-    }
-
     // MARK: - Empty States
 
     private var noCLIEmptyState: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Spacer()
             ZStack {
-                Circle()
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(theme.surfaceCard)
-                    .frame(width: 52, height: 52)
-                    .overlay(Circle().strokeBorder(theme.rimGradient(), lineWidth: 1))
+                    .frame(width: 56, height: 56)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(theme.rimGradient(), lineWidth: 1)
+                    )
                 Image(systemName: "terminal")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
             }
             Text(Strings.AgentChat.noCLITitle)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(theme.primaryText)
             Text(Strings.AgentChat.noCLISubtitle)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundStyle(theme.secondaryText)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+                .frame(maxWidth: 420)
 
             Button(Strings.AgentChat.rescanCLIs) {
                 coordinator.refreshInstalledCLIs(forceRefresh: true)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .controlSize(.regular)
+            .padding(.top, 2)
             Spacer()
         }
+        .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var starterEmptyState: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(theme.isDark ? 0.16 : 0.12))
-                    .frame(width: 48, height: 48)
-                    .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1))
-                Image(systemName: "sparkles")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-            }
-            VStack(spacing: 5) {
-                Text(Strings.AgentChat.emptyTitle)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.primaryText)
-                Text(Strings.AgentChat.emptySubtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 22)
-            }
+    private func starterEmptyState(availableWidth: CGFloat) -> some View {
+        let useGrid = availableWidth >= 560
 
-            VStack(spacing: 8) {
-                StarterPromptCard(prompt: Strings.AgentChat.starterPlanDay, theme: theme) {
-                    coordinator.sendMessage(Strings.AgentChat.starterPlanDay)
+        return GeometryReader { emptyGeo in
+            ScrollView {
+                VStack(spacing: 18) {
+                    Spacer(minLength: 24)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.accentColor.opacity(theme.isDark ? 0.24 : 0.16),
+                                    Color.accentColor.opacity(theme.isDark ? 0.10 : 0.08)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 54, height: 54)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1)
+                        )
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
                 }
-                StarterPromptCard(prompt: Strings.AgentChat.starterOrganizeInbox, theme: theme) {
-                    coordinator.sendMessage(Strings.AgentChat.starterOrganizeInbox)
+
+                VStack(spacing: 6) {
+                    Text(Strings.AgentChat.emptyTitle)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Text(Strings.AgentChat.emptySubtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(theme.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 440)
                 }
-                StarterPromptCard(prompt: Strings.AgentChat.starterWeeklyFocus, theme: theme) {
-                    coordinator.sendMessage(Strings.AgentChat.starterWeeklyFocus)
+
+                if useGrid {
+                    HStack(alignment: .top, spacing: 10) {
+                        StarterPromptCard(
+                            icon: "calendar.badge.clock",
+                            title: Strings.AgentChat.starterPlanDayTitle,
+                            prompt: Strings.AgentChat.starterPlanDay,
+                            compact: false,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterPlanDay)
+                        }
+                        StarterPromptCard(
+                            icon: "tray.full",
+                            title: Strings.AgentChat.starterOrganizeInboxTitle,
+                            prompt: Strings.AgentChat.starterOrganizeInbox,
+                            compact: false,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterOrganizeInbox)
+                        }
+                        StarterPromptCard(
+                            icon: "chart.bar.xaxis",
+                            title: Strings.AgentChat.starterWeeklyFocusTitle,
+                            prompt: Strings.AgentChat.starterWeeklyFocus,
+                            compact: false,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterWeeklyFocus)
+                        }
+                    }
+                    .frame(maxWidth: Self.readingMaxWidth)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                } else {
+                    VStack(spacing: 8) {
+                        StarterPromptCard(
+                            icon: "calendar.badge.clock",
+                            title: Strings.AgentChat.starterPlanDayTitle,
+                            prompt: Strings.AgentChat.starterPlanDay,
+                            compact: true,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterPlanDay)
+                        }
+                        StarterPromptCard(
+                            icon: "tray.full",
+                            title: Strings.AgentChat.starterOrganizeInboxTitle,
+                            prompt: Strings.AgentChat.starterOrganizeInbox,
+                            compact: true,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterOrganizeInbox)
+                        }
+                        StarterPromptCard(
+                            icon: "chart.bar.xaxis",
+                            title: Strings.AgentChat.starterWeeklyFocusTitle,
+                            prompt: Strings.AgentChat.starterWeeklyFocus,
+                            compact: true,
+                            theme: theme
+                        ) {
+                            coordinator.sendMessage(Strings.AgentChat.starterWeeklyFocus)
+                        }
+                    }
+                    .frame(maxWidth: 460)
+                    .padding(.top, 6)
                 }
+
+                Spacer(minLength: 20)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, minHeight: emptyGeo.size.height)
             }
-            .padding(.top, 4)
-            Spacer()
+            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 16)
     }
 
     // MARK: - Message Stream
 
-    private var messageList: some View {
+    private func messageList(availableWidth: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         if coordinator.hasOlderMessages {
                             HStack {
                                 Spacer()
@@ -393,8 +660,10 @@ private struct AgentChatPanelView: View {
                             .frame(height: 2)
                             .id("scroll-bottom-anchor")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .frame(maxWidth: Self.readingMaxWidth, alignment: .leading)
+                    .padding(.horizontal, availableWidth >= 640 ? 28 : 16)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
                 }
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
@@ -443,8 +712,8 @@ private struct AgentChatPanelView: View {
                     }
                     .buttonStyle(.plain)
                     .help(Strings.AgentChat.scrollToBottom)
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 10)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.88)))
                 }
             }
@@ -590,6 +859,7 @@ private struct HeaderIconButton: View {
     let systemName: String
     let help: String
     let theme: AgentChatThemeState
+    var isActive: Bool = false
     var isSpinning: Bool = false
     let action: () -> Void
 
@@ -598,16 +868,18 @@ private struct HeaderIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(isHovered ? theme.primaryText : theme.secondaryText)
-                .frame(width: 26, height: 26)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle((isActive || isHovered) ? theme.primaryText : theme.secondaryText)
+                .frame(width: 28, height: 28)
                 .background(
-                    isHovered ? theme.pillHoverBackground : Color.clear,
+                    isActive
+                        ? theme.pillActiveBackground
+                        : (isHovered ? theme.pillHoverBackground : Color.clear),
                     in: Circle()
                 )
                 .overlay(
                     Circle()
-                        .strokeBorder(isHovered ? theme.hairline : Color.clear, lineWidth: 1)
+                        .strokeBorder((isActive || isHovered) ? theme.hairline : Color.clear, lineWidth: 1)
                 )
                 .contentShape(Circle())
                 .opacity(isSpinning ? 0.55 : 1)
@@ -619,7 +891,10 @@ private struct HeaderIconButton: View {
 }
 
 private struct StarterPromptCard: View {
+    let icon: String
+    let title: String
     let prompt: String
+    let compact: Bool
     let theme: AgentChatThemeState
     let action: () -> Void
 
@@ -627,27 +902,78 @@ private struct StarterPromptCard: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Text(prompt)
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.primaryText)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isHovered ? theme.primaryText : theme.secondaryText)
+            Group {
+                if compact {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Color.accentColor.opacity(theme.isDark ? 0.14 : 0.10),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(theme.primaryText)
+                            Text(prompt)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.secondaryText)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isHovered ? theme.primaryText : theme.subtleText)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: icon)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    Color.accentColor.opacity(theme.isDark ? 0.15 : 0.10),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isHovered ? theme.primaryText : theme.subtleText)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(theme.primaryText)
+                            Text(prompt)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.secondaryText)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 132, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
             .background(
                 isHovered ? theme.surfaceCardHover : theme.surfaceCard,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(theme.rimGradient(hovered: isHovered), lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -735,7 +1061,7 @@ private struct MessageRowView: View {
                 }
                 if !item.text.isEmpty {
                     HStack {
-                        Spacer(minLength: 32)
+                        Spacer(minLength: 64)
                         Text(item.text)
                             .font(.system(size: 12.5))
                             .foregroundStyle(theme.primaryText)

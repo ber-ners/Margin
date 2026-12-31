@@ -2,7 +2,8 @@
 //  WorkspaceSplitViewController.swift
 //  Calendr
 //
-//  2-column NSSplitViewController: Left Capture & Tasks sidebar + Right Time-Blocking Calendar.
+//  2-column NSSplitViewController: Left Capture & Tasks sidebar + Right Workspace
+//  pane switching cleanly between Calendar, Time Analytics, and full-pane AI Assistant.
 //
 
 import AppKit
@@ -17,10 +18,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     let sidebarViewController: WorkspaceLeftSidebarViewController
     let calendarViewController: WorkspaceCalendarViewController
     private let rightPane: WorkspaceRightPaneViewController
-    private var agentChatItem: NSSplitViewItem?
     private var agentChatViewController: AgentChatPanelViewController?
-    private var agentChatToggleGeneration: UInt64 = 0
-    private var isAnimatingAgentChatCollapse = false
 
     /// Real onboarding targets exposed to the interactive guide.
     var onboardingTaskInputView: NSView? { sidebarViewController.onboardingTaskInputView }
@@ -29,6 +27,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     /// Called after the right pane switches between calendar and analytics.
     var onAnalyticsVisibilityChanged: ((Bool) -> Void)?
     var isAnalyticsVisible: Bool { rightPane.isAnalyticsVisible }
+    var isAgentChatVisible: Bool { rightPane.isAgentChatVisible }
+    var isAgentChatHistorySidebarOpen: Bool { agentChatViewController?.isHistorySidebarOpen ?? false }
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
@@ -46,18 +46,21 @@ final class WorkspaceSplitViewController: NSSplitViewController {
             dateProvider: viewModel.dateProvider,
             appearance: viewModel.workspaceAppearance
         )
-        self.rightPane = WorkspaceRightPaneViewController(
-            calendarViewController: calendarViewController,
-            analyticsViewController: analyticsViewController
-        )
-        if let agentChatCoordinator {
-            self.agentChatViewController = AgentChatPanelViewController(
-                coordinator: agentChatCoordinator,
+        let agentChatVC = agentChatCoordinator.map {
+            AgentChatPanelViewController(
+                coordinator: $0,
                 workspaceAppearance: viewModel.workspaceAppearance,
                 workspaceGlassOpacity: viewModel.workspaceGlassOpacity,
-                initiallyExpanded: false
+                initiallyExpanded: false,
+                usesExternalToolbarHeader: true
             )
         }
+        self.agentChatViewController = agentChatVC
+        self.rightPane = WorkspaceRightPaneViewController(
+            calendarViewController: calendarViewController,
+            analyticsViewController: analyticsViewController,
+            agentChatViewController: agentChatVC
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -95,23 +98,8 @@ final class WorkspaceSplitViewController: NSSplitViewController {
 
         addSplitViewItem(sidebarItem)
         addSplitViewItem(calendarItem)
-        if let agentChatViewController {
-            let chatItem = NSSplitViewItem(viewController: agentChatViewController)
-            chatItem.minimumThickness = 340
-            chatItem.maximumThickness = 520
-            chatItem.canCollapse = true
-            chatItem.isCollapsed = true
-            chatItem.holdingPriority = .defaultHigh
-            addSplitViewItem(chatItem)
-            self.agentChatItem = chatItem
 
-            calendarViewController.setAgentChatAvailable(true)
-            calendarViewController.onToggleAgentChat = { [weak self] in
-                self?.toggleAgentChat()
-            }
-            agentChatViewController.onClose = { [weak self] in
-                self?.setAgentChatVisible(false)
-            }
+        if let agentChatViewController {
             agentChatViewController.onRevealMarginEntry = { [weak self] entry in
                 guard let self else { return }
                 if entry.targetKind == "task",
@@ -150,47 +138,19 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     }
 
     func toggleAgentChat() {
-        guard let agentChatItem else { return }
-        setAgentChatVisible(agentChatItem.isCollapsed)
+        rightPane.toggleAgentChat()
     }
 
     func setAgentChatVisible(_ visible: Bool) {
-        guard let agentChatItem else { return }
-        let targetCollapsed = !visible
-        guard agentChatItem.isCollapsed != targetCollapsed else { return }
-        agentChatToggleGeneration &+= 1
-        let generation = agentChatToggleGeneration
-        if visible {
-            isAnimatingAgentChatCollapse = false
-            agentChatViewController?.setPanelExpanded(true)
-        } else {
-            isAnimatingAgentChatCollapse = true
-        }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.2
-            context.allowsImplicitAnimation = true
-            agentChatItem.animator().isCollapsed = targetCollapsed
-        }, completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.agentChatToggleGeneration == generation else { return }
-                self.isAnimatingAgentChatCollapse = false
-                if !visible, self.agentChatItem?.isCollapsed == true {
-                    self.agentChatViewController?.setPanelExpanded(false)
-                }
-            }
-        })
-        calendarViewController.setAgentChatActive(visible, animated: true)
+        rightPane.setAgentChatVisible(visible)
+    }
+
+    func toggleAgentChatHistorySidebar() {
+        rightPane.toggleAgentChatHistorySidebar()
     }
 
     func setWorkspaceWindowVisible(_ visible: Bool) {
-        agentChatViewController?.setHostWindowVisible(visible)
-    }
-
-    override func splitViewDidResizeSubviews(_ notification: Notification) {
-        super.splitViewDidResizeSubviews(notification)
-        guard let agentChatItem, !isAnimatingAgentChatCollapse else { return }
-        agentChatViewController?.setPanelExpanded(!agentChatItem.isCollapsed)
-        calendarViewController.setAgentChatActive(!agentChatItem.isCollapsed, animated: false)
+        rightPane.setHostWindowVisible(visible)
     }
 
     private func setUpWindowBorder() {

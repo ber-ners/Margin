@@ -428,6 +428,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                 splitViewController.toggleAgentChat()
                 return nil
             }
+            if flags == [.command, .shift], chars == "l", splitViewController.isAgentChatVisible {
+                splitViewController.toggleAgentChatHistorySidebar()
+                return nil
+            }
             let isEditingText = window.firstResponder is NSTextView
             if flags == .command, chars == "z", !isEditingText {
                 if viewModel.undoManager.canUndo {

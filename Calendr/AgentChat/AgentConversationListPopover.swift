@@ -145,6 +145,99 @@ struct AgentConversationListPopoverView: View {
     let theme: AgentChatThemeState
     let onDismiss: () -> Void
 
+    var body: some View {
+        AgentConversationListBody(
+            coordinator: coordinator,
+            theme: theme,
+            showsNewChatButton: true,
+            maxScrollHeight: 340,
+            onSelectConversation: onDismiss,
+            onCreateNewConversation: onDismiss
+        )
+        .frame(width: 316)
+        .background(theme.popoverSurface)
+    }
+}
+
+// MARK: - Collapsible In-Pane Conversation History Sidebar
+
+struct AgentConversationSidebarView: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+    var isOverlay: Bool = false
+    let onConversationPicked: () -> Void
+    let onCollapse: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text(Strings.AgentChat.historySidebarTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
+                Spacer(minLength: 4)
+                Button {
+                    coordinator.createNewConversation()
+                    onConversationPicked()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(width: 24, height: 24)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(theme.hairline, lineWidth: 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(Strings.AgentChat.newConversation)
+
+                if isOverlay {
+                    Button(action: onCollapse) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                            .frame(width: 24, height: 24)
+                            .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(theme.hairline, lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(Strings.AgentChat.toggleHistorySidebar)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 11)
+            .padding(.bottom, 6)
+
+            AgentConversationListBody(
+                coordinator: coordinator,
+                theme: theme,
+                showsNewChatButton: false,
+                maxScrollHeight: nil,
+                onSelectConversation: onConversationPicked,
+                onCreateNewConversation: onConversationPicked
+            )
+        }
+        .frame(maxHeight: .infinity)
+        .background(isOverlay ? theme.historyOverlayBacking : theme.historySidebarBacking)
+    }
+}
+
+// MARK: - Shared Searchable Conversation List Body
+
+private struct AgentConversationListBody: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+    let showsNewChatButton: Bool
+    let maxScrollHeight: CGFloat?
+    let onSelectConversation: () -> Void
+    let onCreateNewConversation: () -> Void
+
     @State private var query = ""
     @State private var renamingID: String?
     @State private var renameDraft = ""
@@ -168,7 +261,8 @@ struct AgentConversationListPopoverView: View {
                         .foregroundStyle(theme.secondaryText)
                     Spacer()
                 }
-                .frame(height: 180)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 160, maxHeight: maxScrollHeight ?? .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
@@ -188,11 +282,9 @@ struct AgentConversationListPopoverView: View {
                     }
                     .padding(8)
                 }
-                .frame(maxHeight: 340)
+                .frame(maxHeight: maxScrollHeight ?? .infinity)
             }
         }
-        .frame(width: 316)
-        .background(theme.popoverSurface)
     }
 
     private var searchHeader: some View {
@@ -223,24 +315,27 @@ struct AgentConversationListPopoverView: View {
                     .strokeBorder(theme.hairline, lineWidth: 1)
             )
 
-            Button {
-                coordinator.createNewConversation()
-                onDismiss()
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.primaryText)
-                    .frame(width: 26, height: 26)
-                    .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 1)
-                    )
+            if showsNewChatButton {
+                Button {
+                    coordinator.createNewConversation()
+                    onCreateNewConversation()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 26, height: 26)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(theme.hairline, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(Strings.AgentChat.newConversation)
             }
-            .buttonStyle(.plain)
-            .help(Strings.AgentChat.newConversation)
         }
-        .padding(9)
+        .padding(.horizontal, 9)
+        .padding(.vertical, showsNewChatButton ? 9 : 7)
     }
 
     @ViewBuilder
@@ -316,7 +411,7 @@ struct AgentConversationListPopoverView: View {
                 theme: theme,
                 onSelect: {
                     coordinator.selectConversation(id: conv.id)
-                    onDismiss()
+                    onSelectConversation()
                 },
                 onTogglePin: {
                     coordinator.togglePinConversation(id: conv.id)

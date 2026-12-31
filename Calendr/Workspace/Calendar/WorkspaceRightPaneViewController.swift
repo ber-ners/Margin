@@ -2,9 +2,10 @@
 //  WorkspaceRightPaneViewController.swift
 //  Calendr
 //
-//  Hosts the Calendar and Time Analytics workspaces in the right split column.
-//  Both children stay alive; switching only toggles visibility so scroll
-//  position, date, mode and selection survive every round trip.
+//  Hosts the Calendar, Time Analytics, and full-pane AI Assistant workspaces in
+//  the right split column. Calendar and Analytics stay alive so scroll position,
+//  date, mode and selection survive every round trip; AI lazily mounts/unmounts
+//  its SwiftUI tree while hidden to keep idle overhead near zero.
 //  Public macOS APIs only.
 //
 
@@ -12,10 +13,11 @@ import AppKit
 
 final class WorkspaceRightPaneViewController: NSViewController {
 
-    enum Pane: Int { case calendar = 0, analytics = 1 }
+    enum Pane: Int { case calendar = 0, analytics = 1, agentChat = 2 }
 
     let calendarViewController: WorkspaceCalendarViewController
     private let analyticsViewController: AnalyticsWorkspaceViewController
+    private let agentChatViewController: AgentChatPanelViewController?
     private var current: Pane = .calendar
 
     /// The real time-analytics view (only meaningful while its pane is visible).
@@ -23,17 +25,21 @@ final class WorkspaceRightPaneViewController: NSViewController {
         isAnalyticsVisible ? analyticsViewController.view : nil
     }
     var isAnalyticsVisible: Bool { current == .analytics }
-    /// Fired whenever the visible pane changes between calendar and analytics.
+    var isAgentChatVisible: Bool { current == .agentChat }
+    var currentPane: Pane { current }
+    /// Fired whenever the right pane enters or leaves analytics.
     var onVisibilityChanged: ((Bool) -> Void)?
 
     private let paneMotion = MotionRunner()
 
     init(
         calendarViewController: WorkspaceCalendarViewController,
-        analyticsViewController: AnalyticsWorkspaceViewController
+        analyticsViewController: AnalyticsWorkspaceViewController,
+        agentChatViewController: AgentChatPanelViewController? = nil
     ) {
         self.calendarViewController = calendarViewController
         self.analyticsViewController = analyticsViewController
+        self.agentChatViewController = agentChatViewController
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -71,12 +77,45 @@ final class WorkspaceRightPaneViewController: NSViewController {
             analyticsViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        calendarViewController.onToggleAnalytics = { [weak self] in
-            guard let self else { return }
-            self.show(self.current == .calendar ? .analytics : .calendar)
+        if let agentChatViewController {
+            addChild(agentChatViewController)
+
+            agentChatViewController.view.wantsLayer = true
+            agentChatViewController.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(agentChatViewController.view)
+            NSLayoutConstraint.activate([
+                agentChatViewController.view.topAnchor.constraint(equalTo: view.topAnchor, constant: 52),
+                agentChatViewController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                agentChatViewController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                agentChatViewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            ])
+
+            let headerAccessory = agentChatViewController.headerAccessoryView
+            headerAccessory.wantsLayer = true
+            headerAccessory.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(headerAccessory)
+            NSLayoutConstraint.activate([
+                headerAccessory.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+                headerAccessory.centerYAnchor.constraint(equalTo: calendarViewController.toolbarCenterYAnchor),
+                headerAccessory.heightAnchor.constraint(equalToConstant: 36),
+                headerAccessory.trailingAnchor.constraint(lessThanOrEqualTo: calendarViewController.toolbarLeadingAnchor, constant: -12)
+            ])
+
+            calendarViewController.setAgentChatAvailable(true)
+            calendarViewController.onToggleAgentChat = { [weak self] in
+                self?.toggleAgentChat()
+            }
+            agentChatViewController.onClose = { [weak self] in
+                self?.show(.calendar)
+            }
         }
 
-        apply(calendarVisible: true, animated: false)
+        calendarViewController.onToggleAnalytics = { [weak self] in
+            guard let self else { return }
+            self.show(self.current == .analytics ? .calendar : .analytics)
+        }
+
+        apply(target: .calendar, animated: false)
     }
 
     override func viewDidDisappear() {
@@ -84,9 +123,13 @@ final class WorkspaceRightPaneViewController: NSViewController {
         paneMotion.finishAll()
     }
 
-    func show(_ pane: Pane) {
+    func show(_ pane: Pane, animated: Bool = true) {
+        _ = view
+        if pane == .agentChat, agentChatViewController == nil {
+            return
+        }
         guard pane != current else { return }
-        apply(calendarVisible: pane == .calendar, animated: true)
+        apply(target: pane, animated: animated)
     }
 
     func showFocusAnalytics(period: AnalyticsPeriod) {
@@ -95,29 +138,95 @@ final class WorkspaceRightPaneViewController: NSViewController {
         show(.analytics)
     }
 
-    private func apply(calendarVisible: Bool, animated: Bool) {
-        current = calendarVisible ? .calendar : .analytics
-        if calendarVisible { onVisibilityChanged?(false) }
-        let canAnimate = animated && MarginMotion.canAnimate(in: view)
-        calendarViewController.setAnalyticsActive(!calendarVisible, animated: canAnimate)
+    func toggleAgentChat() {
+        guard agentChatViewController != nil else { return }
+        show(current == .agentChat ? .calendar : .agentChat)
+    }
 
-        // Unhide first so pending data can actually be drawn at the start
-        // of the fade. Keep the current visual opacity for reversals.
-        let analytics = analyticsViewController.view
-        if !calendarVisible { analytics.isHidden = false }
-        analyticsViewController.setPaneVisible(!calendarVisible)
-        let start = analytics.alphaValue
-        let end: CGFloat = calendarVisible ? 0 : 1
-        let timing = MarginMotion.selection.remaining(from: start, to: end, animated: canAnimate)
-        paneMotion.run("analytics", timing: timing, update: { [weak self] progress in
-            let opacity = MarginMotion.lerp(start, end, progress)
-            analytics.alphaValue = opacity
-            analytics.isHidden = calendarVisible && opacity == 0
-            self?.calendarViewController.setCalendarOpacity(1 - opacity)
+    func setAgentChatVisible(_ visible: Bool, animated: Bool = true) {
+        guard agentChatViewController != nil else { return }
+        if visible {
+            show(.agentChat, animated: animated)
+        } else if current == .agentChat {
+            show(.calendar, animated: animated)
+        }
+    }
+
+    func toggleAgentChatHistorySidebar() {
+        guard current == .agentChat else { return }
+        agentChatViewController?.toggleHistorySidebar()
+    }
+
+    func setHostWindowVisible(_ visible: Bool) {
+        agentChatViewController?.setHostWindowVisible(visible)
+    }
+
+    private func apply(target: Pane, animated: Bool) {
+        let previous = current
+        current = target
+        if previous == .analytics && target != .analytics {
+            onVisibilityChanged?(false)
+        }
+
+        let canAnimate = animated && MarginMotion.canAnimate(in: view)
+        calendarViewController.setAnalyticsActive(target == .analytics, animated: canAnimate)
+        calendarViewController.setAgentChatActive(target == .agentChat, animated: canAnimate)
+
+        let analyticsView = analyticsViewController.view
+        let aiView = agentChatViewController?.view
+        let aiHeader = agentChatViewController?.headerAccessoryView
+
+        // Capture current opacities before unhiding targets so mid-flight reversals stay smooth.
+        let calStart = calendarViewController.calendarOpacity
+        let anaStart: CGFloat = analyticsView.isHidden ? 0 : analyticsView.alphaValue
+        let aiStart: CGFloat = (aiView?.isHidden ?? true) ? 0 : (aiView?.alphaValue ?? 0)
+
+        let calEnd: CGFloat = target == .calendar ? 1 : 0
+        let anaEnd: CGFloat = target == .analytics ? 1 : 0
+        let aiEnd: CGFloat = target == .agentChat ? 1 : 0
+
+        if target == .analytics {
+            analyticsView.isHidden = false
+            analyticsViewController.setPaneVisible(true)
+        } else {
+            analyticsViewController.setPaneVisible(false)
+        }
+
+        if target == .agentChat {
+            agentChatViewController?.setPanelExpanded(true)
+            aiView?.isHidden = false
+            aiHeader?.isHidden = false
+        }
+
+        let maxDelta = max(abs(calEnd - calStart), max(abs(anaEnd - anaStart), abs(aiEnd - aiStart)))
+        let timing = MarginMotion.selection.remaining(from: 1 - maxDelta, to: 1, animated: canAnimate)
+
+        paneMotion.run("pane.switch", timing: timing, update: { [weak self] progress in
+            guard let self else { return }
+            let calAlpha = MarginMotion.lerp(calStart, calEnd, progress)
+            let anaAlpha = MarginMotion.lerp(anaStart, anaEnd, progress)
+            let aiAlpha = MarginMotion.lerp(aiStart, aiEnd, progress)
+
+            self.calendarViewController.setCalendarOpacity(calAlpha)
+
+            analyticsView.alphaValue = anaAlpha
+            analyticsView.isHidden = target != .analytics && anaAlpha == 0
+
+            if let aiView, let aiHeader {
+                aiView.alphaValue = aiAlpha
+                aiHeader.alphaValue = aiAlpha
+                let hideAI = target != .agentChat && aiAlpha == 0
+                aiView.isHidden = hideAI
+                aiHeader.isHidden = hideAI
+            }
         }, completion: { [weak self] in
-            // A quickly reversed/cancelled transition did not show analytics.
-            guard !calendarVisible, let self, isAnalyticsVisible else { return }
-            onVisibilityChanged?(true)
+            guard let self, self.current == target else { return }
+            if target == .analytics {
+                self.onVisibilityChanged?(true)
+            }
+            if target != .agentChat {
+                self.agentChatViewController?.setPanelExpanded(false)
+            }
         })
     }
 }

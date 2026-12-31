@@ -767,12 +767,17 @@
 "agent_chat.delete_conversation" = "删除对话";
 "agent_chat.rescan_clis" = "重新检测本机 AI";
 "agent_chat.close_panel" = "收起 AI 助手";
+"agent_chat.toggle_history_sidebar" = "切换会话历史";
+"agent_chat.history_sidebar_title" = "历史对话";
 "agent_chat.no_cli_title" = "未检测到本机 AI 工具";
 "agent_chat.no_cli_subtitle" = "在电脑上安装并登录 Claude Code（claude）、Codex（codex）或 Antigravity（agy）后，即可免登录直接使用你的包月订阅。";
 "agent_chat.empty_title" = "Margin AI 日程助手";
 "agent_chat.empty_subtitle" = "直连你本机已登录的 AI 工具。试试让我排日程、整理待办或总结专注时间。";
+"agent_chat.starter_plan_day_title" = "规划今日日程";
 "agent_chat.starter_plan_day" = "帮我规划今天剩下的日程，留出 2 小时深度工作，先预览给我确认。";
+"agent_chat.starter_organize_inbox_title" = "整理收件箱";
 "agent_chat.starter_organize_inbox" = "帮我看看收件箱里的待办，给出今天的优先级建议。";
+"agent_chat.starter_weekly_focus_title" = "本周专注复盘";
 "agent_chat.starter_weekly_focus" = "总结一下我这周的专注时间和日程分布。";
 "agent_chat.input_placeholder" = "让 AI 帮你排日程、管任务或查统计…";
 "agent_chat.model_default" = "默认";

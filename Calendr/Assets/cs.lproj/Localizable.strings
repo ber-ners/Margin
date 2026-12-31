@@ -767,12 +767,17 @@
 //"agent_chat.delete_conversation" = "Delete Chat";
 //"agent_chat.rescan_clis" = "Rescan Local CLIs";
 //"agent_chat.close_panel" = "Close AI Assistant";
+//"agent_chat.toggle_history_sidebar" = "Toggle Chat History";
+//"agent_chat.history_sidebar_title" = "Conversations";
 //"agent_chat.no_cli_title" = "No Local AI CLI Detected";
 //"agent_chat.no_cli_subtitle" = "Install and sign in to Claude Code (claude), Codex (codex), or Antigravity (agy) on your Mac to chat directly with your existing subscription.";
 //"agent_chat.empty_title" = "Margin AI Assistant";
 //"agent_chat.empty_subtitle" = "Uses your local logged-in CLI directly. Ask to plan your day, organize tasks, or review focus time.";
+//"agent_chat.starter_plan_day_title" = "Plan Today";
 //"agent_chat.starter_plan_day" = "Plan my remaining day with a 2-hour deep work block and preview before applying.";
+//"agent_chat.starter_organize_inbox_title" = "Triage Inbox";
 //"agent_chat.starter_organize_inbox" = "Review my inbox tasks and suggest how to prioritize them today.";
+//"agent_chat.starter_weekly_focus_title" = "Weekly Focus";
 //"agent_chat.starter_weekly_focus" = "Summarize my focus time and schedule trends this week.";
 //"agent_chat.input_placeholder" = "Ask AI to plan, organize, or inspect your schedule…";
 //"agent_chat.model_default" = "Default";

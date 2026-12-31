@@ -71,20 +71,34 @@ final class AgentChatThemeState {
 
     // MARK: - Surfaces
 
-    /// Subtle tint glaze over the window's unified Liquid Glass / frosted surface,
-    /// giving the AI column clear legibility without breaking the window's glass continuity.
+    /// Full-pane AI sits directly on the Workspace window's unified Liquid Glass /
+    /// frosted / solid surface, matching Calendar and Time Analytics.
     var panelBacking: Color {
+        .clear
+    }
+
+    /// Subtle frosted surface for the collapsible in-pane conversation history sidebar.
+    var historySidebarBacking: Color {
         if isSolidDark {
-            return Color(nsColor: MarginTheme.sidebarBackground(isDark: true)).opacity(0.65)
+            return Color(nsColor: MarginTheme.sidebarBackground(isDark: true)).opacity(0.62)
         }
         switch appearance {
         case .opaque:
             return Color(nsColor: MarginTheme.sidebarBackground(isDark: isDark)).opacity(0.55)
         case .glass, .liquidGlass:
             return isDark
-                ? Color.white.opacity(0.018)
-                : Color.white.opacity(0.14)
+                ? Color.white.opacity(0.028)
+                : Color.white.opacity(0.24)
         }
+    }
+
+    /// Elevated surface when the history drawer slides over the chat column on narrower widths.
+    var historyOverlayBacking: Color {
+        popoverSurface
+    }
+
+    var historyOverlayScrim: Color {
+        Color.black.opacity(isDark ? 0.28 : 0.14)
     }
 
     var surfaceCard: Color {
