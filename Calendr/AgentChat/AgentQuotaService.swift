@@ -53,7 +53,7 @@ actor AgentQuotaService {
 
         let previous = cache[provider]?.quota
         let task = Task<AgentProviderQuota?, Never> {
-            let fresh = await Self.probeProvider(provider, executablePath: executablePath)
+            let fresh = await Self.probeProvider(provider, executablePath: executablePath, force: force)
             return fresh
         }
         inFlight[provider] = task
@@ -160,11 +160,11 @@ actor AgentQuotaService {
 
     // MARK: - Provider Probes
 
-    private static func probeProvider(_ provider: AgentProviderKind, executablePath: String) async -> AgentProviderQuota? {
+    private static func probeProvider(_ provider: AgentProviderKind, executablePath: String, force: Bool = false) async -> AgentProviderQuota? {
         if provider == .codex {
             return await fetchCodexWithRefreshRetry(executablePath: executablePath)
         }
-        return await AgentQuotaQuickProbe.fetch(for: provider, executablePath: executablePath)
+        return await AgentQuotaQuickProbe.fetch(for: provider, executablePath: executablePath, force: force)
     }
 
     /// Codex auto-refreshes expired OAuth tokens on startup; wait briefly and retry once

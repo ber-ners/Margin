@@ -53,6 +53,7 @@ final class AgentChatPanelViewController: NSViewController {
     private var isHostWindowVisible = true
     var onClose: (() -> Void)?
     var onRevealMarginEntry: ((MarginActionEntry) -> Void)?
+    var onOpenAnalytics: ((AnalyticsPeriod) -> Void)?
 
     var isHostingViewMounted: Bool { hostingView != nil }
     var isHistorySidebarOpen: Bool { uiState.isHistorySidebarOpen }
@@ -170,7 +171,8 @@ final class AgentChatPanelViewController: NSViewController {
             uiState: uiState,
             usesExternalToolbarHeader: usesExternalToolbarHeader,
             onClose: { [weak self] in self?.onClose?() },
-            onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) }
+            onRevealMarginEntry: { [weak self] entry in self?.onRevealMarginEntry?(entry) },
+            onOpenAnalytics: { [weak self] period in self?.onOpenAnalytics?(period) }
         )
         let hosting = NSHostingView(rootView: rootView)
         hosting.safeAreaRegions = []
@@ -293,9 +295,40 @@ private struct AgentChatPanelView: View {
     let usesExternalToolbarHeader: Bool
     let onClose: () -> Void
     let onRevealMarginEntry: (MarginActionEntry) -> Void
+    let onOpenAnalytics: (AnalyticsPeriod) -> Void
 
     @State private var isPinnedToBottom = true
     @State private var forceScrollToken = 0
+    @State private var paneWidth: CGFloat = 840
+    @State private var emptyViewportHeight: CGFloat = 460
+
+    private func genUIHandler(for item: ChatMessageItem) -> AgentGenUIActionHandler {
+        AgentGenUIActionHandler(
+            isBusy: coordinator.isBusy,
+            persistedState: item.genUIState ?? AgentGenUIInteractionState(),
+            onStateChange: { state in
+                coordinator.updateGenUIState(itemID: item.id, state: state)
+            },
+            onSendPrompt: { prompt in
+                coordinator.sendMessage(prompt)
+            },
+            onOpenAnalytics: onOpenAnalytics,
+            onRevealTask: { uuid in
+                onRevealMarginEntry(MarginActionEntry(
+                    badge: "Task",
+                    title: "",
+                    targetKind: "task",
+                    targetUUID: uuid.uuidString
+                ))
+            },
+            onToggleTaskCompletion: { uuid, completed in
+                coordinator.toggleMarginTaskCompletion(taskID: uuid, completed: completed)
+            },
+            onAddInboxTask: { title in
+                coordinator.addInboxTaskFromGenUI(title: title)
+            }
+        )
+    }
 
     private static let inlineSidebarThreshold: CGFloat = 740
     private static let inlineSidebarWidth: CGFloat = 232
@@ -321,75 +354,80 @@ private struct AgentChatPanelView: View {
 
             hairlineDivider
 
-            GeometryReader { geo in
-                let paneWidth = geo.size.width
-                let useInlineSidebar = paneWidth >= Self.inlineSidebarThreshold
-                let chatColumnWidth = (uiState.isHistorySidebarOpen && useInlineSidebar)
-                    ? max(360, paneWidth - Self.inlineSidebarWidth - 1)
-                    : paneWidth
+            let useInlineSidebar = paneWidth >= Self.inlineSidebarThreshold
+            let chatColumnWidth = (uiState.isHistorySidebarOpen && useInlineSidebar)
+                ? max(360, paneWidth - Self.inlineSidebarWidth - 1)
+                : paneWidth
 
-                ZStack(alignment: .leading) {
-                    HStack(spacing: 0) {
-                        if uiState.isHistorySidebarOpen && useInlineSidebar {
-                            AgentConversationSidebarView(
-                                coordinator: coordinator,
-                                theme: theme,
-                                isOverlay: false,
-                                onConversationPicked: {},
-                                onCollapse: {
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        uiState.isHistorySidebarOpen = false
-                                    }
-                                }
-                            )
-                            .frame(width: Self.inlineSidebarWidth)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-
-                            Rectangle()
-                                .fill(theme.hairline)
-                                .frame(width: 1)
-                        }
-
-                        mainChatColumn(availableWidth: chatColumnWidth)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    if uiState.isHistorySidebarOpen && !useInlineSidebar {
-                        theme.historyOverlayScrim
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    uiState.isHistorySidebarOpen = false
-                                }
-                            }
-                            .transition(.opacity)
-
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if uiState.isHistorySidebarOpen && useInlineSidebar {
                         AgentConversationSidebarView(
                             coordinator: coordinator,
                             theme: theme,
-                            isOverlay: true,
-                            onConversationPicked: {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    uiState.isHistorySidebarOpen = false
-                                }
-                            },
+                            isOverlay: false,
+                            onConversationPicked: {},
                             onCollapse: {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     uiState.isHistorySidebarOpen = false
                                 }
                             }
                         )
-                        .frame(width: min(Self.overlaySidebarWidth, max(210, paneWidth - 64)))
-                        .overlay(alignment: .trailing) {
-                            Rectangle().fill(theme.elevatedHairline).frame(width: 1)
-                        }
-                        .shadow(color: Color.black.opacity(theme.isDark ? 0.36 : 0.16), radius: 16, x: 4, y: 0)
-                        .transition(.move(edge: .leading))
+                        .frame(width: Self.inlineSidebarWidth)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+
+                        Rectangle()
+                            .fill(theme.hairline)
+                            .frame(width: 1)
                     }
+
+                    mainChatColumn(availableWidth: chatColumnWidth)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .animation(.easeOut(duration: 0.2), value: uiState.isHistorySidebarOpen)
-                .animation(.easeOut(duration: 0.18), value: useInlineSidebar)
+
+                if uiState.isHistorySidebarOpen && !useInlineSidebar {
+                    theme.historyOverlayScrim
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                uiState.isHistorySidebarOpen = false
+                            }
+                        }
+                        .transition(.opacity)
+
+                    AgentConversationSidebarView(
+                        coordinator: coordinator,
+                        theme: theme,
+                        isOverlay: true,
+                        onConversationPicked: {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                uiState.isHistorySidebarOpen = false
+                            }
+                        },
+                        onCollapse: {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                uiState.isHistorySidebarOpen = false
+                            }
+                        }
+                    )
+                    .frame(width: min(Self.overlaySidebarWidth, max(210, paneWidth - 64)))
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(theme.elevatedHairline).frame(width: 1)
+                    }
+                    .shadow(color: Color.black.opacity(theme.isDark ? 0.36 : 0.16), radius: 16, x: 4, y: 0)
+                    .transition(.move(edge: .leading))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width.rounded()
+            } action: { _, newWidth in
+                if newWidth > 0, abs(paneWidth - newWidth) >= 2 {
+                    paneWidth = newWidth
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: uiState.isHistorySidebarOpen)
+            .animation(.easeOut(duration: 0.18), value: useInlineSidebar)
         }
         .background(theme.panelBacking)
         .environment(\.openURL, OpenURLAction { url in
@@ -470,10 +508,9 @@ private struct AgentChatPanelView: View {
     private func starterEmptyState(availableWidth: CGFloat) -> some View {
         let useGrid = availableWidth >= 560
 
-        return GeometryReader { emptyGeo in
-            ScrollView {
-                VStack(spacing: 18) {
-                    Spacer(minLength: 24)
+        return ScrollView {
+            VStack(spacing: 18) {
+                Spacer(minLength: 24)
 
                 ZStack {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -576,11 +613,17 @@ private struct AgentChatPanelView: View {
                 }
 
                 Spacer(minLength: 20)
-                }
-                .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity, minHeight: emptyGeo.size.height)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, minHeight: max(320, emptyViewportHeight))
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height.rounded()
+        } action: { _, newHeight in
+            if newHeight > 0, abs(emptyViewportHeight - newHeight) >= 2 {
+                emptyViewportHeight = newHeight
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -588,7 +631,9 @@ private struct AgentChatPanelView: View {
     // MARK: - Message Stream
 
     private func messageList(availableWidth: CGFloat) -> some View {
-        ScrollViewReader { proxy in
+        let sidePad = max(availableWidth >= 640 ? 28 : 16, ((availableWidth - Self.readingMaxWidth) / 2).rounded(.down))
+
+        return ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -611,34 +656,50 @@ private struct AgentChatPanelView: View {
                             }
                         }
 
-                        ForEach(coordinator.items) { item in
-                            MessageRowView(
-                                item: item,
-                                isLastItem: item.id == coordinator.items.last?.id,
-                                isTurnBusy: coordinator.isBusy,
-                                theme: theme,
-                                canRegenerate: !coordinator.isBusy,
-                                onAnswer: { askID, reply in
-                                    coordinator.answerAsk(askID: askID, reply: reply)
-                                },
-                                onRegenerate: {
-                                    coordinator.regenerateFrom(assistantItemID: item.id)
-                                },
-                                onEditResend: { text in
-                                    coordinator.requestEditAndResend(text)
-                                },
-                                onApplyMarginPreview: {
-                                    coordinator.applyMarginPreviewCard(itemID: item.id)
-                                },
-                                onDismissMarginPreview: {
-                                    coordinator.dismissMarginPreviewCard(itemID: item.id)
-                                },
-                                onUndoMarginAction: {
-                                    coordinator.undoMarginActionCard(itemID: item.id)
-                                },
-                                onRevealMarginEntry: onRevealMarginEntry
-                            )
-                            .id(item.id)
+                        let displayEntries = AgentDisplayStreamBuilder.project(
+                            coordinator.items,
+                            isTurnBusy: coordinator.isBusy
+                        )
+                        ForEach(displayEntries) { entry in
+                            switch entry {
+                            case .traceGroup(_, let traceItems, let isLive):
+                                AgentTurnTraceCardView(
+                                    items: traceItems,
+                                    isLive: isLive,
+                                    theme: theme
+                                )
+                                .id(entry.id)
+
+                            case .single(let item):
+                                MessageRowView(
+                                    item: item,
+                                    isLastItem: item.id == coordinator.items.last?.id,
+                                    isTurnBusy: coordinator.isBusy,
+                                    theme: theme,
+                                    genUIHandler: genUIHandler(for: item),
+                                    canRegenerate: !coordinator.isBusy,
+                                    onAnswer: { askID, reply in
+                                        coordinator.answerAsk(askID: askID, reply: reply)
+                                    },
+                                    onRegenerate: {
+                                        coordinator.regenerateFrom(assistantItemID: item.id)
+                                    },
+                                    onEditResend: { text in
+                                        coordinator.requestEditAndResend(text)
+                                    },
+                                    onApplyMarginPreview: { indices in
+                                        coordinator.applyMarginPreviewCard(itemID: item.id, selectedOpIndices: indices)
+                                    },
+                                    onDismissMarginPreview: {
+                                        coordinator.dismissMarginPreviewCard(itemID: item.id)
+                                    },
+                                    onUndoMarginAction: {
+                                        coordinator.undoMarginActionCard(itemID: item.id)
+                                    },
+                                    onRevealMarginEntry: onRevealMarginEntry
+                                )
+                                .id(item.id)
+                            }
                         }
 
                         if !coordinator.isBusy,
@@ -660,10 +721,8 @@ private struct AgentChatPanelView: View {
                             .frame(height: 2)
                             .id("scroll-bottom-anchor")
                     }
-                    .frame(maxWidth: Self.readingMaxWidth, alignment: .leading)
-                    .padding(.horizontal, availableWidth >= 640 ? 28 : 16)
+                    .padding(.horizontal, sidePad)
                     .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity)
                 }
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height)
@@ -1040,11 +1099,12 @@ private struct MessageRowView: View {
     let isLastItem: Bool
     let isTurnBusy: Bool
     let theme: AgentChatThemeState
+    let genUIHandler: AgentGenUIActionHandler
     let canRegenerate: Bool
     let onAnswer: (String, AskReply) -> Void
     let onRegenerate: () -> Void
     let onEditResend: (String) -> Void
-    let onApplyMarginPreview: () -> Void
+    let onApplyMarginPreview: (Set<Int>?) -> Void
     let onDismissMarginPreview: () -> Void
     let onUndoMarginAction: () -> Void
     let onRevealMarginEntry: (MarginActionEntry) -> Void
@@ -1104,24 +1164,20 @@ private struct MessageRowView: View {
             .onHover { isHovered = $0 }
 
         case .assistant:
-            VStack(alignment: .leading, spacing: 4) {
-                if let provider = item.provider {
-                    Text(provider.displayName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.subtleText)
-                        .padding(.leading, 2)
-                }
-                AgentMarkdownView(text: item.text, theme: theme)
+            VStack(alignment: .leading, spacing: 6) {
+                AgentMarkdownView(text: item.text, theme: theme, genUIHandler: genUIHandler)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .background(theme.assistantBubbleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(theme.rimGradient(), lineWidth: 1)
-                    )
+                    .padding(.vertical, 2)
 
                 HStack(spacing: 6) {
+                    if let provider = item.provider {
+                        Text(provider.displayName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(theme.subtleText)
+                        Text("·")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(theme.subtleText.opacity(0.6))
+                    }
                     Text(Self.formatTimestamp(item.timestamp))
                         .font(.system(size: 9.5).monospacedDigit())
                         .foregroundStyle(theme.subtleText)
@@ -1146,7 +1202,6 @@ private struct MessageRowView: View {
                     }
                     Spacer()
                 }
-                .padding(.leading, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onHover { isHovered = $0 }
@@ -1187,11 +1242,17 @@ private struct MessageRowView: View {
                 MarginActionCardView(
                     card: card,
                     theme: theme,
+                    isTurnBusy: isTurnBusy,
                     onApplyPreview: onApplyMarginPreview,
                     onDismissPreview: onDismissMarginPreview,
                     onUndoOperation: onUndoMarginAction,
                     onRevealEntry: onRevealMarginEntry
                 )
+            }
+
+        case .genUI:
+            if let blocks = item.genUIBlocks, !blocks.isEmpty {
+                AgentGenUIBlockStackView(blocks: blocks, theme: theme, handler: genUIHandler)
             }
         }
     }

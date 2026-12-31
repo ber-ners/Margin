@@ -52,7 +52,7 @@ struct AgentSlashCommandItem: Equatable, Identifiable, Sendable {
                 name: "inbox",
                 description: Strings.AgentChat.slashInboxDesc,
                 isBuiltin: true,
-                aliases: ["tasks", "triage"]
+                aliases: ["unscheduled", "tasks", "triage"]
             ),
             AgentSlashCommandItem(
                 name: "undo",
@@ -70,6 +70,7 @@ enum AgentSkillDiscovery {
             homeURL.appendingPathComponent(".agents/skills", isDirectory: true),
             homeURL.appendingPathComponent(".claude/skills", isDirectory: true),
             homeURL.appendingPathComponent(".codex/skills", isDirectory: true),
+            homeURL.appendingPathComponent(".codebuddy/skills", isDirectory: true),
             homeURL.appendingPathComponent(".gemini/config/skills", isDirectory: true),
             homeURL.appendingPathComponent(".gemini/skills", isDirectory: true)
         ]

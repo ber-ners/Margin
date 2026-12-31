@@ -156,13 +156,13 @@
 "edge_dock.pomodoro.start" = "开始";
 "edge_dock.pomodoro.reset" = "重置";
 
-"inbox.title" = "收件箱";
+"inbox.title" = "待安排";
 "inbox.empty" = "空";
 "inbox.one_item" = "1 项";
 "inbox.item_count" = "%ld 项";
 "inbox.quick_capture" = "快速记录";
-"inbox.capture_hint" = "按回车保存到收件箱 · 按 Esc 关闭";
-"inbox.save_failed" = "无法保存到收件箱。";
+"inbox.capture_hint" = "按回车保存到待安排 · 按 Esc 关闭";
+"inbox.save_failed" = "无法保存到待安排。";
 "inbox.pending" = "待处理";
 "inbox.archive" = "已归档";
 "inbox.restore" = "恢复";
@@ -170,7 +170,7 @@
 "inbox.converted.event" = "日程";
 "inbox.capture_placeholder" = "记录想法、链接或 #标签...";
 "inbox.save_capture" = "保存记录";
-"inbox.save_capture_help" = "将此条记录保存到 Margin 收件箱";
+"inbox.save_capture_help" = "将此条记录保存到 Margin 待安排";
 "inbox.convert_to_event" = "转为日程";
 "inbox.archive_capture" = "归档记录";
 "inbox.delete" = "删除";
@@ -197,7 +197,7 @@
 
 "inbox_conversion.capture_unavailable" = "此收集项已无法转换。";
 "inbox_conversion.in_progress" = "此收集项正在转换中。";
-"inbox_conversion.update_failed" = "已创建系统项目，但无法保存收集箱状态更新。";
+"inbox_conversion.update_failed" = "已创建系统项目，但无法保存待安排状态更新。";
 
 "settings.menu_bar" = "菜单栏";
 "settings.menu_bar.auto_launch" = "登录时打开";
@@ -382,7 +382,7 @@
 "settings.general.dock_visibility.menu_bar_only" = "仅菜单栏";
 
 "workspace.capture_placeholder" = "+ 记录想法或待办...";
-"workspace.inbox" = "收件箱";
+"workspace.inbox" = "待安排";
 "workspace.today" = "今天";
 "workspace.completed" = "已完成";
 "workspace.completed_empty" = "暂无已完成的任务";
@@ -732,7 +732,7 @@
 "whats_new.v0_7_1.headline" = "内置本机 AI 日程助手与原生日程卡片";
 "whats_new.v0_7_1.subtitle" = "在 Margin 液态玻璃工作台内直连本机已登录的 Claude Code、Codex 与 Antigravity，零 WebView、免重复登录。";
 "whats_new.v0_7_1.ai_assistant.title" = "原生内置 AI 助手侧边栏（⌘⇧A）";
-"whats_new.v0_7_1.ai_assistant.summary" = "支持真流式输出、折叠思考流与可展开工具步骤、中文友好的原生 Markdown 表格与任务清单、截图粘贴、/ 斜杠命令、本地 Skills 与 @今日/@收件箱 实时上下文注入。";
+"whats_new.v0_7_1.ai_assistant.summary" = "支持真流式输出、折叠思考流与可展开工具步骤、中文友好的原生 Markdown 表格与任务清单、截图粘贴、/ 斜杠命令、本地 Skills 与 @今日/@待安排 实时上下文注入。";
 "whats_new.v0_7_1.cockpit_quota.title" = "三栏模型 / 强度 / 实时额度驾驶舱";
 "whats_new.v0_7_1.cockpit_quota.summary" = "一键瞬时切换 Agent、模型与推理强度，实时显示 5 小时与每周额度圆环，支持限流自动等待或切备用模型，并在「设置 → Agent」集中体检管理本机 CLI。";
 "whats_new.v0_7_1.margin_cards.title" = "原生日程预览卡与一键撤销联动";
@@ -770,13 +770,13 @@
 "agent_chat.toggle_history_sidebar" = "切换会话历史";
 "agent_chat.history_sidebar_title" = "历史对话";
 "agent_chat.no_cli_title" = "未检测到本机 AI 工具";
-"agent_chat.no_cli_subtitle" = "在电脑上安装并登录 Claude Code（claude）、Codex（codex）或 Antigravity（agy）后，即可免登录直接使用你的包月订阅。";
+"agent_chat.no_cli_subtitle" = "在电脑上安装并登录 Claude Code（claude）、Codex（codex）、Antigravity（agy）或 CodeBuddy（codebuddy）后，即可免登录直接使用你的包月订阅。";
 "agent_chat.empty_title" = "Margin AI 日程助手";
 "agent_chat.empty_subtitle" = "直连你本机已登录的 AI 工具。试试让我排日程、整理待办或总结专注时间。";
 "agent_chat.starter_plan_day_title" = "规划今日日程";
 "agent_chat.starter_plan_day" = "帮我规划今天剩下的日程，留出 2 小时深度工作，先预览给我确认。";
-"agent_chat.starter_organize_inbox_title" = "整理收件箱";
-"agent_chat.starter_organize_inbox" = "帮我看看收件箱里的待办，给出今天的优先级建议。";
+"agent_chat.starter_organize_inbox_title" = "整理待安排";
+"agent_chat.starter_organize_inbox" = "帮我看看「待安排」里的待办，给出今天的优先级建议。";
 "agent_chat.starter_weekly_focus_title" = "本周专注复盘";
 "agent_chat.starter_weekly_focus" = "总结一下我这周的专注时间和日程分布。";
 "agent_chat.input_placeholder" = "让 AI 帮你排日程、管任务或查统计…";
@@ -868,11 +868,11 @@
 "agent_chat.slash_clear_desc" = "清空当前对话并开启新会话";
 "agent_chat.slash_today_desc" = "查看今日日程与未完成任务";
 "agent_chat.slash_plan_desc" = "规划今日剩余日程并先预览";
-"agent_chat.slash_inbox_desc" = "整理收件箱待办并建议优先级";
+"agent_chat.slash_inbox_desc" = "整理待安排任务并建议优先级";
 "agent_chat.slash_undo_desc" = "撤销最近一次 Margin AI 修改";
 "agent_chat.context_trigger_help" = "引用 Margin 实时上下文（@）";
 "agent_chat.context_today" = "今天日程";
-"agent_chat.context_inbox" = "收件箱";
+"agent_chat.context_inbox" = "待安排";
 "agent_chat.context_focus" = "本周专注";
 "agent_chat.context_lists" = "任务清单";
 "agent_chat.skill_badge_remove" = "移除技能";
@@ -910,3 +910,34 @@
 "agent_chat.settings_permission_policy" = "默认权限策略";
 "agent_chat.settings_limit_policy" = "额度用完时";
 "agent_chat.settings_fallbacks_label" = "备用切换顺序";
+"agent_chat.gen_ui_distribution_title" = "时间分布";
+"agent_chat.gen_ui_open_analytics" = "打开完整统计";
+"agent_chat.gen_ui_metric_focus" = "实际专注";
+"agent_chat.gen_ui_metric_planned" = "计划投入";
+"agent_chat.gen_ui_metric_completion" = "专注达成率";
+"agent_chat.gen_ui_planned_blocks_count" = "共 %d 个时间块";
+"agent_chat.gen_ui_tasks_title" = "待办与分工建议";
+"agent_chat.gen_ui_choose_option" = "选择 %@";
+"agent_chat.gen_ui_select_option_prompt" = "采用「%@」，请帮我继续执行。";
+"agent_chat.gen_ui_generating_card" = "正在生成交互视图…";
+"agent_chat.gen_ui_request_sent" = "已发送给 Margin AI";
+"agent_chat.gen_ui_apply_timeline_prompt" = "请把以下勾选的时间块应用到日历：%@";
+"agent_chat.gen_ui_apply_selected_count" = "一键应用到日历（%d 项）";
+"agent_chat.gen_ui_existing_schedule" = "已有日程";
+"agent_chat.gen_ui_no_conflicts" = "无时间冲突";
+"agent_chat.gen_ui_diff_title" = "变更对照";
+"agent_chat.gen_ui_diff_changed" = "已变更";
+"agent_chat.gen_ui_diff_kept" = "仍有效";
+"agent_chat.gen_ui_diff_pending" = "待确认";
+"agent_chat.gen_ui_legend_focus" = "专注";
+"agent_chat.gen_ui_legend_planned" = "计划";
+"agent_chat.gen_ui_empty_analytics_title" = "本周期暂无记录";
+"agent_chat.gen_ui_empty_analytics_subtitle" = "安排一个时间块或开始一次专注后，这里会展示你的分布与趋势。";
+"agent_chat.gen_ui_time_block_fallback" = "时间块";
+"agent_chat.gen_ui_task_fallback" = "任务";
+"agent_chat.gen_ui_event_fallback" = "日程";
+"agent_chat.gen_ui_complete_task" = "完成「%@」";
+"agent_chat.gen_ui_reopen_task" = "重新打开「%@」";
+"agent_chat.gen_ui_unscheduled_section" = "未排期";
+"agent_chat.gen_ui_add_to_inbox" = "+ 待安排";
+"agent_chat.gen_ui_added_to_inbox" = "已加待安排";

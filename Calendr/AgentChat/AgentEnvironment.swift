@@ -14,6 +14,7 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case claude
     case codex
     case antigravity
+    case codebuddy
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
+        case .codebuddy: return "CodeBuddy"
         }
     }
 
@@ -30,6 +32,14 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: return "claude"
         case .codex: return "codex"
         case .antigravity: return "agy"
+        case .codebuddy: return "codebuddy"
+        }
+    }
+
+    var alternateExecutableNames: [String] {
+        switch self {
+        case .codebuddy: return ["cbc"]
+        case .claude, .codex, .antigravity: return []
         }
     }
 
@@ -38,6 +48,7 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude: return ("claude", ["auth", "login"])
         case .codex: return ("codex", ["login"])
         case .antigravity: return nil
+        case .codebuddy: return nil
         }
     }
 
@@ -57,6 +68,10 @@ enum AgentProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .antigravity:
             return [
                 AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: [])
+            ]
+        case .codebuddy:
+            return [
+                AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"])
             ]
         }
     }
@@ -400,7 +415,16 @@ enum AgentEnvironmentBuilder {
         "AI_AGENT",
         "BAGGAGE",
         "CLAUDE_PID",
-        "ELECTRON_RUN_AS_NODE"
+        "ELECTRON_RUN_AS_NODE",
+        "CODEBUDDY_JOB_ID",
+        "CODEBUDDY_JOB_CONTROL_SOCKET",
+        "CODEBUDDY_JOB_INNER_ENTRY",
+        "CODEBUDDY_SESSION_KIND",
+        "CODEBUDDY_RUNTIME_INSTANCE_ID",
+        "CODEBUDDY_IS_SANDBOX",
+        "CODEBUDDY_SIDECAR_READY_SOCKET",
+        "CODEBUDDY_SIDECAR_READY_TOKEN",
+        "CODEBUDDY_SIDECAR_READY_SESSION_ID"
     ]
 
     /// Strips inherited Claude/Anthropic session variables so the spawned CLI
@@ -429,6 +453,15 @@ enum AgentEnvironmentBuilder {
         return env
     }
 
+    static func findExecutable(for kind: AgentProviderKind, in pathString: String, fileManager: FileManager = .default) -> String? {
+        for name in [kind.executableName] + kind.alternateExecutableNames {
+            if let hit = findExecutable(named: name, in: pathString, fileManager: fileManager) {
+                return hit
+            }
+        }
+        return nil
+    }
+
     static func findExecutable(named binary: String, in pathString: String, fileManager: FileManager = .default) -> String? {
         if binary.contains("/") {
             return fileManager.isExecutableFile(atPath: binary) ? binary : nil
@@ -448,8 +481,15 @@ enum AgentEnvironmentBuilder {
 
 enum AgentCLIDiscovery {
 
-    private final class AgyBackoffState: @unchecked Sendable {
-        static let shared = AgyBackoffState()
+    enum CodeBuddyProbeResult: Equatable, Sendable {
+        case ready([AgentModelOption])
+        case authRequired
+        case failed
+    }
+
+    private final class ProbeBackoffState: @unchecked Sendable {
+        static let antigravity = ProbeBackoffState()
+        static let codebuddy = ProbeBackoffState()
         private let lock = NSLock()
         private var holdUntil: Date = .distantPast
         private var consecutiveFailures: Int = 0
@@ -482,8 +522,147 @@ enum AgentCLIDiscovery {
         }
     }
 
+    private final class CodeBuddyAuthCache: @unchecked Sendable {
+        static let shared = CodeBuddyAuthCache()
+        private let lock = NSLock()
+        private var value: Bool?
+
+        var lastKnownSignedIn: Bool? {
+            lock.withLock { value }
+        }
+
+        func set(_ signedIn: Bool?) {
+            lock.withLock { value = signedIn }
+        }
+    }
+
+    private actor CodeBuddyProbeCoordinator {
+        static let shared = CodeBuddyProbeCoordinator()
+
+        private struct CachedProbe {
+            let result: CodeBuddyProbeResult
+            let fetchedAt: Date
+        }
+
+        private var cached: CachedProbe?
+        private var inFlight: Task<CodeBuddyProbeResult, Never>?
+
+        func probe(
+            executablePath: String,
+            path: String,
+            forceRefresh: Bool,
+            timeoutSeconds: TimeInterval = 12.0
+        ) async -> CodeBuddyProbeResult {
+            if !forceRefresh, let cached, Date().timeIntervalSince(cached.fetchedAt) < 60 {
+                return cached.result
+            }
+            if !forceRefresh, let inFlight {
+                return await inFlight.value
+            }
+            if forceRefresh {
+                ProbeBackoffState.codebuddy.reset()
+            } else if ProbeBackoffState.codebuddy.isHolding() {
+                return cached?.result ?? .failed
+            }
+
+            let task = Task<CodeBuddyProbeResult, Never> {
+                await AgentCLIDiscovery.runCodeBuddyACPProbe(
+                    executablePath: executablePath,
+                    path: path,
+                    timeoutSeconds: timeoutSeconds
+                )
+            }
+            inFlight = task
+            let result = await task.value
+            inFlight = nil
+
+            switch result {
+            case .ready:
+                ProbeBackoffState.codebuddy.recordSuccess()
+                CodeBuddyAuthCache.shared.set(true)
+                cached = CachedProbe(result: result, fetchedAt: Date())
+            case .authRequired:
+                ProbeBackoffState.codebuddy.recordFailure()
+                CodeBuddyAuthCache.shared.set(false)
+                cached = CachedProbe(result: result, fetchedAt: Date())
+            case .failed:
+                ProbeBackoffState.codebuddy.recordFailure()
+            }
+            return result
+        }
+    }
+
+    private actor CodeBuddyProbeCollector {
+        private var latestConfigOptions: [[String: JSONValue]] = []
+        private var initialModelIDs: [String] = []
+        private var hasReceivedLiveDiff = false
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func recordInitial(configOptions: [[String: JSONValue]], availableModels: [JSONValue]) {
+            if !configOptions.isEmpty && latestConfigOptions.isEmpty {
+                latestConfigOptions = configOptions
+            }
+            let ids = Self.extractModelIDs(configOptions: configOptions, availableModels: availableModels)
+            if !ids.isEmpty {
+                initialModelIDs = ids
+            }
+        }
+
+        func handleUpdate(_ update: [String: JSONValue]) {
+            guard update["sessionUpdate"]?.stringValue == "config_option_update",
+                  let arr = update["configOptions"]?.arrayValue else { return }
+            let opts = arr.compactMap(\.objectValue)
+            guard !opts.isEmpty else { return }
+            latestConfigOptions = opts
+            let updatedIDs = Self.extractModelIDs(configOptions: opts, availableModels: [])
+            if !updatedIDs.isEmpty && updatedIDs != initialModelIDs {
+                hasReceivedLiveDiff = true
+                if let cont = waiter {
+                    waiter = nil
+                    cont.resume()
+                }
+            }
+        }
+
+        func waitForLiveModels(maxSeconds: TimeInterval) async {
+            if hasReceivedLiveDiff { return }
+            let timeoutTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.1, maxSeconds) * 1_000_000_000))
+                self.finishWait()
+            }
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                if hasReceivedLiveDiff {
+                    cont.resume()
+                } else {
+                    waiter = cont
+                }
+            }
+            timeoutTask.cancel()
+        }
+
+        private func finishWait() {
+            if let cont = waiter {
+                waiter = nil
+                cont.resume()
+            }
+        }
+
+        func snapshotConfigOptions() -> [[String: JSONValue]] {
+            latestConfigOptions
+        }
+
+        private static func extractModelIDs(configOptions: [[String: JSONValue]], availableModels: [JSONValue]) -> [String] {
+            if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }),
+               let options = modelOpt["options"]?.arrayValue {
+                let ids = options.compactMap { $0["value"]?.stringValue ?? $0["modelId"]?.stringValue }
+                if !ids.isEmpty { return ids }
+            }
+            return availableModels.compactMap { $0["modelId"]?.stringValue ?? $0["id"]?.stringValue }
+        }
+    }
+
     /// Instant (<5ms) synchronous discovery using standard fallback PATH + local cache files.
-    /// Guarantees `discoveredCLIs` (and previously cached Antigravity models) are populated
+    /// Guarantees `discoveredCLIs` (and previously cached Antigravity / CodeBuddy models) are populated
     /// immediately before async model enrichment completes.
     static func discoverFastSync(
         cacheStore: AgentModelCacheStore = .shared
@@ -492,15 +671,17 @@ enum AgentCLIDiscovery {
         let liveCodex = loadCodexCachedModels()
         let codexModels = liveCodex.isEmpty ? cacheStore.loadModels(for: .codex) : liveCodex
         let cachedAgy = cacheStore.loadModels(for: .antigravity)
+        let cachedCodeBuddy = cacheStore.loadModels(for: .codebuddy)
         var found: [DiscoveredAgentCLI] = []
         for kind in AgentProviderKind.allCases {
-            guard let executable = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path) else {
+            guard let executable = AgentEnvironmentBuilder.findExecutable(for: kind, in: path) else {
                 continue
             }
             let models = buildModelList(
                 for: kind,
                 codexModels: codexModels,
-                agyModels: cachedAgy
+                agyModels: cachedAgy,
+                codeBuddyModels: cachedCodeBuddy
             )
             found.append(DiscoveredAgentCLI(kind: kind, executablePath: executable, models: models))
         }
@@ -512,29 +693,38 @@ enum AgentCLIDiscovery {
         forceRefresh: Bool = false
     ) async -> [DiscoveredAgentCLI] {
         if forceRefresh {
-            AgyBackoffState.shared.reset()
+            ProbeBackoffState.antigravity.reset()
+            ProbeBackoffState.codebuddy.reset()
         }
         let path = await ShellPathResolver.shared.resolvedPATH()
         let codexModels = loadCodexCachedModels()
         if !codexModels.isEmpty {
             cacheStore.saveModels(codexModels, for: .codex)
         }
-        let agyModels = await loadAntigravityModelsIfLoggedIn(
+        async let agyModelsTask = loadAntigravityModelsIfLoggedIn(
             path: path,
             cacheStore: cacheStore,
             forceRefresh: forceRefresh
         )
+        async let codeBuddyModelsTask = loadCodeBuddyModels(
+            path: path,
+            cacheStore: cacheStore,
+            forceRefresh: forceRefresh
+        )
+        let agyModels = await agyModelsTask
+        let codeBuddyModels = await codeBuddyModelsTask
 
         var found: [DiscoveredAgentCLI] = []
         for kind in AgentProviderKind.allCases {
-            guard let executable = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path) else {
+            guard let executable = AgentEnvironmentBuilder.findExecutable(for: kind, in: path) else {
                 continue
             }
             let resolvedCodex = codexModels.isEmpty ? cacheStore.loadModels(for: .codex) : codexModels
             let models = buildModelList(
                 for: kind,
                 codexModels: resolvedCodex,
-                agyModels: agyModels
+                agyModels: agyModels,
+                codeBuddyModels: codeBuddyModels
             )
             found.append(DiscoveredAgentCLI(kind: kind, executablePath: executable, models: models))
         }
@@ -544,7 +734,8 @@ enum AgentCLIDiscovery {
     private static func buildModelList(
         for kind: AgentProviderKind,
         codexModels: [AgentModelOption],
-        agyModels: [AgentModelOption]
+        agyModels: [AgentModelOption],
+        codeBuddyModels: [AgentModelOption]
     ) -> [AgentModelOption] {
         switch kind {
         case .claude:
@@ -557,6 +748,13 @@ enum AgentCLIDiscovery {
             guard !agyModels.isEmpty else { return kind.defaultModels }
             // Default ("") lets agy pick its configured model without attaching an invalid effort suffix.
             return [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: [])] + agyModels
+        case .codebuddy:
+            guard !codeBuddyModels.isEmpty else { return kind.defaultModels }
+            let combinedEfforts = AgentEffortDisplay.sort(codeBuddyModels.flatMap(\.efforts))
+            let defaultEfforts = combinedEfforts.isEmpty
+                ? ["minimal", "low", "medium", "high", "xhigh", "max"]
+                : combinedEfforts
+            return [AgentModelOption(id: "", name: Strings.AgentChat.modelDefault, efforts: defaultEfforts)] + codeBuddyModels
         }
     }
 
@@ -653,7 +851,7 @@ enum AgentCLIDiscovery {
               let agyPath = AgentEnvironmentBuilder.findExecutable(named: "agy", in: path) else {
             return cached
         }
-        if !forceRefresh, AgyBackoffState.shared.isHolding() {
+        if !forceRefresh, ProbeBackoffState.antigravity.isHolding() {
             return cached
         }
         if !forceRefresh,
@@ -725,12 +923,211 @@ enum AgentCLIDiscovery {
         }
 
         if let probed, !probed.isEmpty {
-            AgyBackoffState.shared.recordSuccess()
+            ProbeBackoffState.antigravity.recordSuccess()
             cacheStore.saveModels(probed, for: .antigravity)
             return probed
         }
-        AgyBackoffState.shared.recordFailure()
+        ProbeBackoffState.antigravity.recordFailure()
         return cached
+    }
+
+    static func probeCodeBuddyStatus(
+        executablePath: String,
+        path: String,
+        forceRefresh: Bool = false,
+        cacheStore: AgentModelCacheStore = .shared,
+        timeoutSeconds: TimeInterval = 12.0
+    ) async -> CodeBuddyProbeResult {
+        let result = await CodeBuddyProbeCoordinator.shared.probe(
+            executablePath: executablePath,
+            path: path,
+            forceRefresh: forceRefresh,
+            timeoutSeconds: timeoutSeconds
+        )
+        if case .ready(let models) = result, !models.isEmpty {
+            cacheStore.saveModels(models, for: .codebuddy)
+        }
+        return result
+    }
+
+    static func loadCodeBuddyModels(
+        path: String,
+        cacheStore: AgentModelCacheStore = .shared,
+        forceRefresh: Bool = false,
+        timeoutSeconds: TimeInterval = 12.0
+    ) async -> [AgentModelOption] {
+        let cached = cacheStore.loadModels(for: .codebuddy)
+        guard let executable = AgentEnvironmentBuilder.findExecutable(for: .codebuddy, in: path) else {
+            return cached
+        }
+        if !forceRefresh, ProbeBackoffState.codebuddy.isHolding() {
+            return cached
+        }
+        if !forceRefresh,
+           !cached.isEmpty,
+           let updatedAt = cacheStore.updatedAt(for: .codebuddy),
+           Date().timeIntervalSince(updatedAt) < 600 {
+            return cached
+        }
+
+        let result = await probeCodeBuddyStatus(
+            executablePath: executable,
+            path: path,
+            forceRefresh: forceRefresh,
+            cacheStore: cacheStore,
+            timeoutSeconds: timeoutSeconds
+        )
+        if case .ready(let models) = result, !models.isEmpty {
+            return models
+        }
+        return cached
+    }
+
+    private static func runCodeBuddyACPProbe(
+        executablePath: String,
+        path: String,
+        timeoutSeconds: TimeInterval
+    ) async -> CodeBuddyProbeResult {
+        let env = AgentEnvironmentBuilder.build(resolvedPATH: path)
+        let collector = CodeBuddyProbeCollector()
+        let client = JsonRpcClient(
+            includeJsonRpcField: true,
+            onNotify: { method, params in
+                guard method == "session/update",
+                      let update = params["update"]?.objectValue else { return }
+                await collector.handleUpdate(update)
+            }
+        )
+
+        do {
+            try await client.start(
+                executablePath: executablePath,
+                arguments: ["--acp", "--no-session-persistence"],
+                workingDirectory: FileManager.default.temporaryDirectory.path,
+                environment: env
+            )
+
+            let created: JSONValue = try await withThrowingTaskGroup(of: JSONValue.self) { group in
+                group.addTask {
+                    _ = try await client.call(method: "initialize", params: [
+                        "protocolVersion": .int(1),
+                        "clientCapabilities": .object([
+                            "fs": .object(["readTextFile": .bool(false), "writeTextFile": .bool(false)]),
+                            "terminal": .bool(false)
+                        ])
+                    ])
+                    return try await client.call(method: "session/new", params: [
+                        "cwd": .string(FileManager.default.temporaryDirectory.path),
+                        "mcpServers": .array([])
+                    ])
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
+                    await client.close()
+                    throw PosixProcessError.spawnFailed("codebuddy", ETIMEDOUT)
+                }
+                let first = try await group.next()!
+                group.cancelAll()
+                return first
+            }
+
+            let initialConfig = created["configOptions"]?.arrayValue?.compactMap(\.objectValue) ?? []
+            let initialModels = created["models"]?["availableModels"]?.arrayValue ?? []
+            await collector.recordInitial(configOptions: initialConfig, availableModels: initialModels)
+            // CodeBuddy pushes its live server model catalog via `config_option_update` ~0.5s after `session/new`.
+            await collector.waitForLiveModels(maxSeconds: 2.2)
+
+            let latestConfig = await collector.snapshotConfigOptions()
+            await client.close()
+
+            let parsed = parseCodeBuddyModels(
+                configOptions: latestConfig.isEmpty ? initialConfig : latestConfig,
+                availableModels: initialModels
+            )
+            return .ready(parsed)
+        } catch {
+            await client.close()
+            if AgentErrorTranslator.classify(error.localizedDescription) == .authRequired {
+                return .authRequired
+            }
+            return .failed
+        }
+    }
+
+    static func parseCodeBuddyModels(
+        configOptions: [[String: JSONValue]],
+        availableModels: [JSONValue] = []
+    ) -> [AgentModelOption] {
+        let fallbackEfforts: [String] = {
+            guard let effortOpt = configOptions.first(where: { opt in
+                let id = opt["id"]?.stringValue ?? ""
+                let cat = opt["category"]?.stringValue ?? ""
+                return id != "model" && "\(id) \(cat)".range(
+                    of: "thought|effort|reason",
+                    options: [.regularExpression, .caseInsensitive]
+                ) != nil
+            }),
+            let rawOpts = effortOpt["options"]?.arrayValue else {
+                return []
+            }
+            return AgentEffortDisplay.sort(
+                rawOpts.compactMap { ($0["value"]?.stringValue ?? $0.stringValue)?.lowercased() }
+                    .filter { AgentEffortDisplay.validSet.contains($0) }
+            )
+        }()
+
+        let rawItems: [JSONValue]
+        if let modelOpt = configOptions.first(where: { $0["id"]?.stringValue == "model" }),
+           let options = modelOpt["options"]?.arrayValue,
+           !options.isEmpty {
+            rawItems = options
+        } else {
+            rawItems = availableModels
+        }
+
+        var seen = Set<String>()
+        var parsed: [(id: String, name: String, efforts: [String])] = []
+        for item in rawItems {
+            let id = (item["value"]?.stringValue ?? item["modelId"]?.stringValue ?? item["id"]?.stringValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            let rawName = item["name"]?.stringValue ?? id
+            let normalizedName = normalizeModelName(id: id, name: rawName)
+            let metaEfforts = item["_meta"]?["effortOptions"]?.arrayValue
+            let efforts: [String]
+            if let metaEfforts {
+                efforts = AgentEffortDisplay.sort(
+                    metaEfforts
+                        .compactMap { ($0["value"]?.stringValue ?? $0.stringValue)?.lowercased() }
+                        .filter { AgentEffortDisplay.validSet.contains($0) }
+                )
+            } else {
+                efforts = fallbackEfforts
+            }
+            parsed.append((id: id, name: normalizedName, efforts: efforts))
+        }
+
+        // Disambiguate duplicate display names (e.g. `hy4.1-flash` vs `hy4.1-flash-paid` both named "Hy4.1 flash").
+        var nameCounts: [String: Int] = [:]
+        for entry in parsed {
+            nameCounts[entry.name.lowercased(), default: 0] += 1
+        }
+
+        return parsed.map { entry in
+            var finalName = entry.name
+            if (nameCounts[entry.name.lowercased()] ?? 0) > 1 {
+                let lowerID = entry.id.lowercased()
+                let lowerName = entry.name.lowercased()
+                if lowerID.hasSuffix("-paid") && !lowerName.contains("paid") {
+                    finalName = "\(entry.name) (Paid)"
+                } else if lowerID.hasSuffix("-free") && !lowerName.contains("free") {
+                    finalName = "\(entry.name) (Free)"
+                } else if lowerID.hasSuffix("-x") && !lowerName.hasSuffix("x") {
+                    finalName = "\(entry.name) (X)"
+                }
+            }
+            return AgentModelOption(id: entry.id, name: finalName, efforts: entry.efforts)
+        }
     }
 
     static func parseAntigravityModels(_ output: String) -> [AgentModelOption] {
@@ -976,8 +1373,17 @@ enum AgentCLIDiscovery {
     static func inspectCLIHealthSync() -> [AgentCLIHealthInfo] {
         let path = ShellPathResolver.fallbackPATH()
         return AgentProviderKind.allCases.map { kind in
-            let exec = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path)
-            let signedIn: Bool? = (kind == .antigravity && exec != nil) ? isAntigravityLoggedIn() : nil
+            let exec = AgentEnvironmentBuilder.findExecutable(for: kind, in: path)
+            let signedIn: Bool?
+            if exec == nil {
+                signedIn = nil
+            } else if kind == .antigravity {
+                signedIn = isAntigravityLoggedIn()
+            } else if kind == .codebuddy {
+                signedIn = CodeBuddyAuthCache.shared.lastKnownSignedIn
+            } else {
+                signedIn = nil
+            }
             return AgentCLIHealthInfo(kind: kind, executablePath: exec, version: nil, isSignedIn: signedIn)
         }
     }
@@ -987,14 +1393,28 @@ enum AgentCLIDiscovery {
         return await withTaskGroup(of: AgentCLIHealthInfo.self) { group in
             for kind in AgentProviderKind.allCases {
                 group.addTask {
-                    let exec = AgentEnvironmentBuilder.findExecutable(named: kind.executableName, in: path)
+                    let exec = AgentEnvironmentBuilder.findExecutable(for: kind, in: path)
                     let version: String?
                     if let exec {
                         version = await probeVersion(executablePath: exec, path: path)
                     } else {
                         version = nil
                     }
-                    let signedIn: Bool? = (kind == .antigravity && exec != nil) ? isAntigravityLoggedIn() : nil
+                    let signedIn: Bool?
+                    if exec == nil {
+                        signedIn = nil
+                    } else if kind == .antigravity {
+                        signedIn = isAntigravityLoggedIn()
+                    } else if kind == .codebuddy, let exec {
+                        let status = await probeCodeBuddyStatus(executablePath: exec, path: path)
+                        switch status {
+                        case .ready: signedIn = true
+                        case .authRequired: signedIn = false
+                        case .failed: signedIn = CodeBuddyAuthCache.shared.lastKnownSignedIn
+                        }
+                    } else {
+                        signedIn = nil
+                    }
                     return AgentCLIHealthInfo(
                         kind: kind,
                         executablePath: exec,
@@ -1020,7 +1440,7 @@ enum AgentErrorTranslator {
 
     private static let compiledClassificationPatterns: [(AgentErrorKind, NSRegularExpression)] = {
         let specs: [(AgentErrorKind, String)] = [
-            (.rateLimit, #"usage limit|hit your ([\w-]+ ){0,3}limit|limit reached|quota|resource_?exhausted|out of credits|credit balance|insufficient_quota|usageLimitExceeded"#),
+            (.rateLimit, #"usage limit|hit your ([\w-]+ ){0,3}limit|limit reached|quota|resource_?exhausted|out of credits|credit balance|insufficient[_ ]?(?:quota|credits)|credits? (?:exhausted|insufficient)|usageLimitExceeded|额度不足|配额"#),
             (.authRequired, #"\b401\b|unauthori[sz]ed|not logged in|log ?in (again|required)|please (run )?/?login|invalid (api )?key|authentication|oauth token|token (has )?expired|session expired|sign in"#),
             (.modelUnavailable, #"model[^.\n]{0,40}(not (found|available|supported)|does not exist|unsupported|no access|not allowed)|(invalid|unknown|unsupported) model|model_not_found"#),
             (.sessionLost, #"no conversation found|(?:session|trajectory|thread|conversation)[^\n]{0,40}not found|could not find (?:session|trajectory|thread|conversation)"#),

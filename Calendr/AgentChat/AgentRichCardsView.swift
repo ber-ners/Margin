@@ -507,12 +507,251 @@ struct AgentAsyncThumbnailView: View {
     }
 }
 
+/// Groups each turn's interleaved `.thinking` and `.tools` trace items into ONE
+/// sleek expandable pill so multi-step tool turns never stack 10+ vertical bars
+/// above the assistant's response and GenUI cards.
+enum AgentDisplayStreamEntry: Equatable, Identifiable {
+    case single(ChatMessageItem)
+    case traceGroup(id: String, items: [ChatMessageItem], isLive: Bool)
+
+    var id: String {
+        switch self {
+        case .single(let item): return item.id
+        case .traceGroup(let id, _, _): return id
+        }
+    }
+}
+
+enum AgentDisplayStreamBuilder {
+    static func project(_ items: [ChatMessageItem], isTurnBusy: Bool) -> [AgentDisplayStreamEntry] {
+        var result: [AgentDisplayStreamEntry] = []
+        var turnStart = 0
+
+        func flushTurn(_ slice: ArraySlice<ChatMessageItem>, isLastTurn: Bool) {
+            var traceItems: [ChatMessageItem] = []
+            var visibleItems: [ChatMessageItem] = []
+            var userHeader: ChatMessageItem?
+
+            for item in slice {
+                if item.kind == .user && userHeader == nil && traceItems.isEmpty && visibleItems.isEmpty {
+                    userHeader = item
+                } else if item.kind == .thinking || item.kind == .tools {
+                    traceItems.append(item)
+                } else {
+                    visibleItems.append(item)
+                }
+            }
+
+            if let userHeader {
+                result.append(.single(userHeader))
+            }
+            if !traceItems.isEmpty {
+                let isLive = isLastTurn && isTurnBusy && (slice.last?.kind == .thinking || slice.last?.kind == .tools)
+                result.append(.traceGroup(
+                    id: "trace-\(traceItems[0].id)",
+                    items: traceItems,
+                    isLive: isLive
+                ))
+            }
+            for item in visibleItems {
+                result.append(.single(item))
+            }
+        }
+
+        for idx in items.indices {
+            if items[idx].kind == .user && idx > turnStart {
+                flushTurn(items[turnStart..<idx], isLastTurn: false)
+                turnStart = idx
+            }
+        }
+        if turnStart < items.count {
+            flushTurn(items[turnStart..<items.count], isLastTurn: true)
+        }
+        return result
+    }
+}
+
+/// Compact unified collapsible pill replacing stacked alternating thinking/tool rows.
+struct AgentTurnTraceCardView: View {
+    let items: [ChatMessageItem]
+    let isLive: Bool
+    let theme: AgentChatThemeState
+
+    @State private var isExpanded = false
+    @State private var isHovered = false
+
+    private var allToolSteps: [ChatToolStep] {
+        items.filter { $0.kind == .tools }.flatMap(\.toolSteps)
+    }
+
+    private var totalToolCount: Int {
+        items.filter { $0.kind == .tools }.reduce(0) { $0 + max($1.toolSteps.count, $1.toolCount) }
+    }
+
+    private var totalThinkingSeconds: Double {
+        items.filter { $0.kind == .thinking }.compactMap(\.thinkingDurationSeconds).reduce(0, +)
+    }
+
+    private var totalToolDuration: Double {
+        allToolSteps.compactMap(\.durationSeconds).reduce(0, +)
+    }
+
+    private var runningStep: ChatToolStep? {
+        allToolSteps.last(where: { $0.status == .running })
+    }
+
+    private var hasFailure: Bool {
+        allToolSteps.contains(where: { $0.status == .failed })
+    }
+
+    private var latestThinkingTail: String? {
+        guard isLive, runningStep == nil,
+              let lastThinking = items.last(where: { $0.kind == .thinking && !$0.text.isEmpty }) else {
+            return nil
+        }
+        let lines = lastThinking.text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let tail = lines.suffix(2).joined(separator: "\n")
+        return tail.isEmpty ? nil : tail
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if isLive || runningStep != nil {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.62)
+                            .frame(width: 12, height: 12)
+                    } else if hasFailure {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.warningAccent)
+                    } else if totalToolCount > 0 {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.healthyGreen)
+                    } else {
+                        Image(systemName: "brain.head.profile")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+
+                    Text(summaryText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle((isLive || isHovered) ? theme.primaryText : theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let elapsed = durationBadgeText {
+                        Text("·")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.subtleText)
+                        Text(elapsed)
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(theme.subtleText)
+                    }
+
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(theme.subtleText)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    isHovered ? theme.surfaceCardHover : theme.surfaceCard,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        (isLive || runningStep != nil) ? Color.accentColor.opacity(0.32) : theme.hairline,
+                        lineWidth: 1
+                    )
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+
+            if !isExpanded, let tail = latestThinkingTail {
+                Text(tail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineSpacing(2)
+                    .lineLimit(2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.surfaceCard.opacity(0.7), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(theme.hairline.opacity(0.8), lineWidth: 1)
+                    )
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(items) { item in
+                        if item.kind == .thinking {
+                            ThinkingCardView(
+                                item: item,
+                                isActiveStreaming: false,
+                                theme: theme
+                            )
+                        } else if item.kind == .tools {
+                            ToolStepsCardView(item: item, theme: theme)
+                        }
+                    }
+                }
+                .padding(.leading, 8)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(width: 1.5)
+                        .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private var summaryText: String {
+        if let step = runningStep {
+            return Strings.AgentChat.runningStepPrefix(step.title)
+        }
+        if isLive {
+            return Strings.AgentChat.thinking
+        }
+        if totalToolCount > 0 {
+            return Strings.AgentChat.toolsSummary(totalToolCount)
+        }
+        return Strings.AgentChat.thinkingHeader
+    }
+
+    private var durationBadgeText: String? {
+        guard !isLive, runningStep == nil else { return nil }
+        let total = totalThinkingSeconds + totalToolDuration
+        guard total >= 0.5 else { return nil }
+        if total < 60 {
+            return String(format: "%.1fs", total)
+        }
+        let mins = Int(total) / 60
+        let secs = Int(total) % 60
+        return "\(mins)m \(secs)s"
+    }
+}
+
 /// Compact wrapping horizontal layout for quick-reply chips and context tags.
 struct FlowWrapHStack: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 320
+        let rawW = proposal.width
+        let maxWidth = (rawW != nil && rawW!.isFinite && rawW! > 0) ? rawW! : 320
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0

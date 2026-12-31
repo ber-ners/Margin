@@ -1669,4 +1669,1098 @@ final class AgentChatTests: XCTestCase {
         try bridge.undoOperation(operationID: opID.uuidString)
         XCTAssertTrue(try store.taskSnapshot().isEmpty)
     }
+
+    func testMarkdownParserHandlesStreamingAndClosedGenUIBlocksGracefully() {
+        // 1. Unclosed ```margin-ui fence while streaming renders a skeleton placeholder (no raw JSON leak).
+        let streaming = """
+        这是总结说明：
+
+        ```margin-ui
+        {"type":"metrics","items":[{"label":"实际专注"
+        """
+        let streamingBlocks = AgentMarkdownParser.parse(streaming)
+        XCTAssertEqual(streamingBlocks.count, 2)
+        if case .genUILoading = streamingBlocks[1] {
+            // Expected streaming skeleton.
+        } else {
+            XCTFail("Expected .genUILoading for unclosed margin-ui fence, got \(streamingBlocks[1])")
+        }
+
+        // 2. Closed multi-widget block parses metrics, bars, tasks, options, and actions cleanly.
+        let closed = """
+        今日建议如下：
+
+        ```margin-ui
+        {
+          "widgets": [
+            {"type":"metrics","items":[{"label":"实际专注","value":"14.5h","ringProgress":0.81,"tone":"green"}]},
+            {"type":"bars","title":"本周时间分布","period":"week","items":[{"label":"软件开发","valueText":"8.5h (59%)","ratio":0.59,"colorHex":"#9B7EDE"}]},
+            {"type":"tasks","title":"待办分工","items":[{"title":"核对新版报价","owner":"本人做","duration":"45m","action":"排入今天"}]},
+            {"type":"options","options":[
+              {"title":"方案 A · 稳妥推进","recommended":true,"badge":"推荐","bullets":[{"icon":"clock","text":"今晚 20:00 专注 45m"}],"buttonTitle":"选择方案 A"},
+              {"title":"方案 B · 今晚清零","badge":"负荷偏高","bullets":["连续 1.5h 收尾"],"buttonTitle":"选择方案 B"}
+            ]},
+            {"type":"actions","items":[{"title":"整理收件箱","prompt":"帮我整理收件箱"}]}
+          ]
+        }
+        ```
+        """
+        let parsed = AgentMarkdownParser.parse(closed)
+        XCTAssertEqual(parsed.count, 2)
+        guard case .genUI(_, let widgets) = parsed[1] else {
+            return XCTFail("Expected .genUI block, got \(parsed[1])")
+        }
+        XCTAssertEqual(widgets.count, 5)
+        if case .metrics(let m) = widgets[0] {
+            XCTAssertEqual(m.items.first?.value, "14.5h")
+            XCTAssertEqual(m.items.first?.ringLabel, "81%")
+        } else { XCTFail("Expected metrics widget") }
+        if case .bars(let b) = widgets[1] {
+            XCTAssertEqual(b.items.first?.colorHex, "#9B7EDE")
+        } else { XCTFail("Expected bars widget") }
+        if case .tasks(let t) = widgets[2] {
+            XCTAssertEqual(t.items.first?.badge, "本人做")
+        } else { XCTFail("Expected tasks widget") }
+        if case .options(let o) = widgets[3] {
+            XCTAssertEqual(o.options.count, 2)
+            XCTAssertTrue(o.options[0].isRecommended)
+        } else { XCTFail("Expected options widget") }
+        if case .actions(let a) = widgets[4] {
+            XCTAssertEqual(a.items.first?.title, "整理收件箱")
+        } else { XCTFail("Expected actions widget") }
+
+        // 3. Malformed JSON degrades silently without emitting raw JSON block.
+        let malformed = """
+        保留正文。
+
+        ```margin-ui
+        {not valid json}
+        ```
+        """
+        let fallback = AgentMarkdownParser.parse(malformed)
+        XCTAssertEqual(fallback.count, 1)
+        if case .paragraph(_, let text) = fallback[0] {
+            XCTAssertEqual(text, "保留正文。")
+        } else {
+            XCTFail("Expected only the prose paragraph after malformed margin-ui block")
+        }
+    }
+
+    @MainActor
+    func testGenUIBentoBuilderAndSelectiveTimelineApplyAndTaskToggle() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-genui-bridge-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_767_171_600) // 2025-12-31 17:00 UTC
+        let db = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: db, now: { now })
+        let dateProvider = MockDateProvider(now: now)
+        let captureStore = SQLiteCaptureStore(database: db, dateProvider: dateProvider)
+        let focusStore = FocusStore(store: store, recoverInterruptedOnLaunch: false, scheduler: HistoricalScheduler())
+        let operationStore = AgentOperationStore(database: db)
+
+        let service = MarginAgentService(
+            localWorkspaceStore: store,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: false, port: 47822) }
+        )
+
+        // Create two tasks via selective preview apply (check only index 0, skip index 1).
+        let bridge = MarginToolBridge(
+            serviceProvider: { service },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir
+        )
+        let planJSON = """
+        {
+          "summary": "今日排程",
+          "operations": [
+            {"type": "createTask", "title": "保留的任务"},
+            {"type": "createTask", "title": "取消勾选的任务"}
+          ]
+        }
+        """
+        let applied = try bridge.applyPreviewPlan(rawParamsJSON: planJSON, selectedOpIndices: [0])
+        XCTAssertNotNil(applied.operationID)
+        let tasksAfterApply = try store.taskSnapshot()
+        XCTAssertEqual(tasksAfterApply.map(\.title), ["保留的任务"])
+
+        // Toggle completion directly from Concept 3's task triage checkbox.
+        let taskID = try XCTUnwrap(tasksAfterApply.first?.id)
+        try bridge.setTaskCompleted(taskID: taskID, completed: true)
+        XCTAssertEqual(try store.taskSnapshot().first?.isCompleted, true)
+
+        // Verify Concept 1 Bento builder produces valid metrics + bars from real analytics.report output.
+        let reportRes = try service.handle(method: "analytics.report", params: ["period": .string("week")], actor: "builtin-chat")
+        let bento = try XCTUnwrap(MarginGenUIBentoBuilder.buildAnalyticsBlocks(data: reportRes.response.data, trendData: reportRes.response.data))
+        XCTAssertGreaterThanOrEqual(bento.count, 1)
+        if case .metrics(let m) = bento[0] {
+            XCTAssertEqual(m.items.count, 3)
+        } else {
+            XCTFail("Expected metrics block first")
+        }
+
+        // Verify .genUI item round-trips cleanly through AgentTranscriptStore JSONL persistence.
+        let txStore = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let genItem = ChatMessageItem.genUI(bento, provider: .claude, at: now)
+        txStore.appendItem(genItem, conversationID: "conv-genui")
+        txStore.flush()
+        let loaded = txStore.loadItems(conversationID: "conv-genui")
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.kind, .genUI)
+        XCTAssertEqual(loaded.first?.genUIBlocks, bento)
+    }
+
+    @MainActor
+    func testWorkspaceGenUIStreamLaysOutWithoutInfiniteLoopInLiveWindow() throws {
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-genui-live-layout-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let txStore = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let convID = "conv-layout-stress"
+        txStore.saveConversations([
+            AgentConversationMeta(
+                id: convID,
+                title: "GenUI Layout Test",
+                provider: .antigravity,
+                model: "",
+                effort: "",
+                nativeSessionID: nil,
+                updatedAt: Date()
+            )
+        ])
+        let now = Date()
+        let richMarkdown = """
+        任务 **「dasda」** 排期建议如下：
+
+        ```margin-ui
+        {
+          "widgets": [
+            {
+              "type": "options",
+              "options": [
+                {
+                  "title": "方案 A · 保留历史并新建块",
+                  "recommended": true,
+                  "badge": "推荐",
+                  "bullets": [
+                    {"icon": "check", "text": "保留历史已完成记录"},
+                    {"icon": "clock", "text": "明天 14:00–15:30 新建 90m 专注块"}
+                  ],
+                  "buttonTitle": "确认应用方案 A"
+                },
+                {
+                  "title": "方案 B · 整体移动原 5h 块",
+                  "badge": "负荷偏高",
+                  "bullets": [
+                    {"icon": "warning", "text": "会覆盖历史时间位置"}
+                  ],
+                  "buttonTitle": "预览方案 B"
+                }
+              ]
+            },
+            {
+              "type": "tasks",
+              "title": "待办优先级与分工",
+              "hint": "可直接勾选执行",
+              "items": [
+                {"title": "核对新版客户报价差异", "owner": "本人做", "duration": "45m", "action": "排入今天"},
+                {"title": "汇总三版通知清单", "owner": "Agent 已整理", "duration": "15m", "checked": true}
+              ]
+            },
+            {
+              "type": "actions",
+              "items": [
+                {"title": "改到明天上午 09:30–11:00"},
+                {"title": "保持已完成，无需调整"}
+              ]
+            }
+          ]
+        }
+        ```
+        """
+        let bento: [AgentGenUIBlock] = [
+            .metrics(AgentGenUIMetricsData(items: [
+                AgentGenUIMetricItem(label: "实际专注", value: "14.5h", ringProgress: 0.81, ringLabel: "81%", tone: .green),
+                AgentGenUIMetricItem(label: "计划投入", value: "18.0h", subtitle: "共 12 个时间块", tone: .accent),
+                AgentGenUIMetricItem(label: "专注达成率", value: "81%", badge: "+12%", badgeTone: .green, tone: .green)
+            ])),
+            .bars(AgentGenUIBarsData(
+                title: "本周时间分布",
+                actionTitle: "打开完整统计",
+                analyticsPeriod: "week",
+                items: [
+                    AgentGenUIBarItem(label: "软件开发", valueText: "8.5h (59%)", ratio: 0.59, colorHex: "#9B7EDE"),
+                    AgentGenUIBarItem(label: "学习", valueText: "4.0h (28%)", ratio: 0.28, colorHex: "#4285F4")
+                ],
+                sparkline: [
+                    AgentGenUISparkBar(label: "周一", primaryValue: 2, secondaryValue: 3),
+                    AgentGenUISparkBar(label: "周二", primaryValue: 4, secondaryValue: 4),
+                    AgentGenUISparkBar(label: "周三", primaryValue: 1, secondaryValue: 2)
+                ]
+            ))
+        ]
+        txStore.appendItem(.user("查看本周时间统计并给出排期方案", at: now), conversationID: convID)
+        txStore.appendItem(.genUI(bento, provider: .antigravity, at: now), conversationID: convID)
+        txStore.appendItem(.assistant(richMarkdown, key: 1, provider: .antigravity, at: now), conversationID: convID)
+        txStore.appendItem(.assistant("正在生成中：\n```margin-ui\n{\"type\":\"metrics\"", key: 2, provider: .antigravity, at: now), conversationID: convID)
+        txStore.flush()
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: txStore,
+            preferencesStore: AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm),
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let dateProvider = MockDateProvider()
+        let dataProvider = InMemoryWorkspaceDataProvider()
+        let vm = WorkspaceViewModel(
+            dataProvider: dataProvider,
+            dateProvider: dateProvider,
+            undoManager: UndoManager(),
+            scheduler: MainScheduler.instance
+        )
+        let focus = FocusStore(store: try LocalWorkspaceStore(database: LocalDatabase(path: ":memory:"), now: { dateProvider.now }))
+        let analytics = TimeAnalyticsService(focusStore: focus, dataProvider: dataProvider, dateProvider: dateProvider, scheduler: MainScheduler.instance)
+
+        let wc = WorkspaceWindowController(
+            viewModel: vm,
+            analyticsProvider: analytics,
+            agentChatCoordinator: coordinator,
+            frameAutosaveName: nil
+        )
+        defer { wc.close() }
+        wc.showOrFocus()
+        let window = try XCTUnwrap(wc.window)
+        if let split = window.contentViewController?.children.first as? WorkspaceSplitViewController {
+            split.setAgentChatVisible(true)
+        }
+
+        // Pump the main RunLoop across multiple frames and resize the window slightly;
+        // if an AttributeGraph layout cycle existed, layoutIfNeeded / RunLoop would wedge.
+        let started = Date()
+        for step in 0..<5 {
+            window.setContentSize(NSSize(width: 1120 + CGFloat(step * 10), height: 720))
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 3.0, "Expected GenUI chat stream layout to settle quickly without hanging")
+    }
+
+    // MARK: - CodeBuddy CLI Integration
+
+    func testCodeBuddyProviderMetadataEnvSanitizationAndExecutableLookup() throws {
+        XCTAssertEqual(AgentProviderKind.codebuddy.displayName, "CodeBuddy")
+        XCTAssertEqual(AgentProviderKind.codebuddy.executableName, "codebuddy")
+        XCTAssertEqual(AgentProviderKind.codebuddy.alternateExecutableNames, ["cbc"])
+        XCTAssertNil(AgentProviderKind.codebuddy.loginCommand)
+        XCTAssertEqual(AgentProviderKind.codebuddy.defaultModels.first?.id, "")
+        XCTAssertTrue(AgentProviderKind.codebuddy.defaultModels.first?.efforts.contains("high") == true)
+
+        let spec = AgentFallbackSpec.parse("codebuddy:minimax-m4|high")
+        XCTAssertEqual(spec, AgentFallbackSpec(provider: .codebuddy, model: "minimax-m4", effort: "high"))
+        XCTAssertEqual(spec?.serialized, "codebuddy:minimax-m4|high")
+
+        // Sanitize nested CodeBuddy IPC env vars while preserving user overrides.
+        let built = AgentEnvironmentBuilder.build(
+            base: [
+                "CODEBUDDY_JOB_ID": "job-123",
+                "CODEBUDDY_IS_SANDBOX": "1",
+                "CODEBUDDY_SIDECAR_READY_TOKEN": "secret-ipc",
+                "CODEBUDDY_INTERNET_ENVIRONMENT": "external",
+                "USER": "tester"
+            ],
+            resolvedPATH: "/usr/bin"
+        )
+        XCTAssertNil(built["CODEBUDDY_JOB_ID"])
+        XCTAssertNil(built["CODEBUDDY_IS_SANDBOX"])
+        XCTAssertNil(built["CODEBUDDY_SIDECAR_READY_TOKEN"])
+        XCTAssertEqual(built["CODEBUDDY_INTERNET_ENVIRONMENT"], "external")
+        XCTAssertEqual(built["USER"], "tester")
+
+        // Verify executable fallback from `codebuddy` to `cbc`.
+        let fm = FileManager.default
+        let tempBin = fm.temporaryDirectory.appendingPathComponent("margin-cb-bin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempBin) }
+        try fm.createDirectory(at: tempBin, withIntermediateDirectories: true)
+
+        let cbcURL = tempBin.appendingPathComponent("cbc")
+        try Data("#!/bin/sh\necho 2.192.0\n".utf8).write(to: cbcURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cbcURL.path)
+        XCTAssertEqual(AgentEnvironmentBuilder.findExecutable(for: .codebuddy, in: tempBin.path), cbcURL.path)
+
+        let cbURL = tempBin.appendingPathComponent("codebuddy")
+        try Data("#!/bin/sh\necho 2.192.0\n".utf8).write(to: cbURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cbURL.path)
+        XCTAssertEqual(AgentEnvironmentBuilder.findExecutable(for: .codebuddy, in: tempBin.path), cbURL.path)
+
+        // Verify ~/.codebuddy/skills is included in default skill roots.
+        let fakeHome = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
+        let roots = AgentSkillDiscovery.defaultRoots(homeURL: fakeHome)
+        XCTAssertTrue(roots.contains(fakeHome.appendingPathComponent(".codebuddy/skills", isDirectory: true)))
+
+        // Verify CodeBuddy auth & credit error classification.
+        XCTAssertEqual(AgentErrorTranslator.classify("Authentication required {\"category\":\"auth\"}"), .authRequired)
+        XCTAssertEqual(AgentErrorTranslator.classify("Insufficient credits for this request"), .rateLimit)
+        XCTAssertEqual(AgentErrorTranslator.classify("当前账号额度不足，请充值"), .rateLimit)
+    }
+
+    func testCodeBuddyACPModelParsingDisambiguatesPaidAndFiltersEfforts() {
+        let configOptions: [[String: JSONValue]] = [
+            [
+                "id": .string("thought_level"),
+                "category": .string("thought_level"),
+                "options": .array([
+                    .object(["value": .string("disabled")]),
+                    .object(["value": .string("minimal")]),
+                    .object(["value": .string("low")]),
+                    .object(["value": .string("high")]),
+                    .object(["value": .string("enabled")])
+                ])
+            ],
+            [
+                "id": .string("model"),
+                "category": .string("model"),
+                "options": .array([
+                    .object([
+                        "value": .string("hy4std"),
+                        "name": .string("Hy4"),
+                        "_meta": .object([
+                            "effortOptions": .array([.object(["value": .string("high")])])
+                        ])
+                    ]),
+                    .object([
+                        "value": .string("hy4.1-flash"),
+                        "name": .string("Hy4.1 flash"),
+                        "_meta": .object([
+                            "effortOptions": .array([.object(["value": .string("high")])])
+                        ])
+                    ]),
+                    .object([
+                        "value": .string("hy4.1-flash-paid"),
+                        "name": .string("Hy4.1 flash"),
+                        "_meta": .object([
+                            "effortOptions": .array([.object(["value": .string("high")])])
+                        ])
+                    ]),
+                    .object([
+                        "value": .string("minimax-m4"),
+                        "name": .string("MiniMax-M4"),
+                        "_meta": .object([
+                            "effortOptions": .array([
+                                .object(["value": .string("xhigh")]),
+                                .object(["value": .string("low")]),
+                                .object(["value": .string("max")]),
+                                .object(["value": .string("medium")]),
+                                .object(["value": .string("high")])
+                            ])
+                        ])
+                    ]),
+                    // Duplicate ID should be ignored; model without _meta falls back to filtered thought_level.
+                    .object(["value": .string("minimax-m4"), "name": .string("Duplicate")]),
+                    .object(["value": .string("custom-model"), "name": .string("Custom Model")])
+                ])
+            ]
+        ]
+
+        let parsed = AgentCLIDiscovery.parseCodeBuddyModels(configOptions: configOptions)
+        XCTAssertEqual(parsed.map(\.id), ["hy4std", "hy4.1-flash", "hy4.1-flash-paid", "minimax-m4", "custom-model"])
+        XCTAssertEqual(parsed[0].name, "Hy4")
+        XCTAssertEqual(parsed[0].efforts, ["high"])
+        XCTAssertEqual(parsed[1].name, "Hy4.1 flash")
+        XCTAssertEqual(parsed[2].name, "Hy4.1 flash (Paid)")
+        XCTAssertEqual(parsed[3].efforts, ["low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(parsed[4].efforts, ["minimal", "low", "high"])
+
+        // Fallback to `models.availableModels` when `configOptions` has no model option.
+        let fallback = AgentCLIDiscovery.parseCodeBuddyModels(
+            configOptions: [],
+            availableModels: [
+                .object([
+                    "modelId": .string("glm-5.4"),
+                    "name": .string("GLM-5.4"),
+                    "_meta": .object(["effortOptions": .array([.object(["value": .string("low")]), .object(["value": .string("max")])])])
+                ])
+            ]
+        )
+        XCTAssertEqual(fallback.count, 1)
+        XCTAssertEqual(fallback[0].id, "glm-5.4")
+        XCTAssertEqual(fallback[0].efforts, ["low", "max"])
+    }
+
+    func testAcpDriverCodeBuddyToolAndPermissionHelpers() {
+        let codeBuddyToolCall: [String: JSONValue] = [
+            "toolCallId": .string("tc-1"),
+            "rawInput": .object([
+                "command": .string("echo perm_test"),
+                "description": .string("Echo perm_test")
+            ]),
+            "_meta": .object([
+                "codebuddy.ai/toolName": .string("Bash")
+            ])
+        ]
+        XCTAssertEqual(AcpDriver.permissionCardTitle(from: codeBuddyToolCall), "Run Echo perm_test")
+        XCTAssertEqual(AcpDriver.extractPermissionDetail(from: codeBuddyToolCall), "echo perm_test")
+
+        let objectRawOutput: [String: JSONValue] = [
+            "status": .string("completed"),
+            "rawOutput": .object([
+                "type": .string("text"),
+                "text": .string("Stdout: hi\nExit Code: 0")
+            ])
+        ]
+        XCTAssertEqual(AcpDriver.extractToolOutputSummary(from: objectRawOutput), "Stdout: hi\nExit Code: 0")
+    }
+
+    func testAcpDriverCodeBuddyEndToEndProtocolFlow() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-cb-acp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let scriptURL = tempDir.appendingPathComponent("mock-codebuddy-acp.py")
+        let logURL = tempDir.appendingPathComponent("rpc-log.jsonl")
+        let script = """
+        import json, sys
+
+        log_path = \(String(reflecting: logURL.path))
+        def log(obj):
+            with open(log_path, "a") as f:
+                f.write(json.dumps(obj) + "\\n")
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        config_opts = [
+            {"id": "model", "category": "model", "currentValue": "hy4std", "options": [
+                {"value": "hy4std", "name": "Hy4"},
+                {"value": "glm-5.4", "name": "GLM-5.4"}
+            ]},
+            {"id": "thought_level", "category": "thought_level", "currentValue": "high", "options": [
+                {"value": "low"}, {"value": "medium"}, {"value": "high"}
+            ]}
+        ]
+
+        pending_prompt_id = None
+        for raw in sys.stdin:
+            raw = raw.strip()
+            if not raw:
+                continue
+            msg = json.loads(raw)
+            log(msg)
+            method = msg.get("method")
+            req_id = msg.get("id")
+
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {"loadSession": True}
+                }})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {
+                    "sessionId": "cb-sess-1",
+                    "configOptions": config_opts
+                }})
+            elif method == "session/set_config_option":
+                cid = msg["params"]["configId"]
+                val = msg["params"]["value"]
+                for opt in config_opts:
+                    if opt["id"] == cid:
+                        opt["currentValue"] = val
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": config_opts}})
+            elif method == "session/prompt":
+                pending_prompt_id = req_id
+                sid = msg["params"]["sessionId"]
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid,
+                    "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Checking..."}}
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-1",
+                        "status": "in_progress",
+                        "rawInput": {},
+                        "_meta": {"codebuddy.ai/toolName": "Bash"}
+                    }
+                }})
+                # Streaming partial JSON args without completed status must not pollute outputSummary
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-1",
+                        "rawInput": {"command": "echo hi", "description": "Run hi"},
+                        "content": [{"type": "content", "content": {"type": "text", "text": "{\\"command\\": \\"echo hi\\"}"}}]
+                    }
+                }})
+                # Permission request in CodeBuddy format (no toolCall.title)
+                send({"jsonrpc": "2.0", "id": 77, "method": "session/request_permission", "params": {
+                    "sessionId": sid,
+                    "options": [
+                        {"kind": "allow_once", "name": "Allow", "optionId": "allow"},
+                        {"kind": "reject_once", "name": "Reject", "optionId": "reject"}
+                    ],
+                    "toolCall": {
+                        "toolCallId": "tc-1",
+                        "rawInput": {"command": "echo hi", "description": "Run hi"},
+                        "_meta": {"codebuddy.ai/toolName": "Bash"}
+                    }
+                }})
+            elif req_id == 77 and "result" in msg:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "cb-sess-1",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-1",
+                        "status": "completed",
+                        "rawOutput": {"type": "text", "text": "Stdout: hi"}
+                    }
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "cb-sess-1",
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "All done"}}
+                }})
+                send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {"stopReason": "end_turn"}})
+        """
+        try Data(script.utf8).write(to: scriptURL)
+
+        let config = AgentDriverConfig(
+            kind: .codebuddy,
+            executablePath: "/usr/bin/python3",
+            workingDirectory: tempDir.path,
+            environment: ProcessInfo.processInfo.environment,
+            resumeSessionID: nil,
+            model: "hy4std",
+            effort: "medium",
+            askBeforeAct: true,
+            systemNotes: ""
+        )
+        let driver = AcpDriver(config: config, extraArguments: ["-u", scriptURL.path], tuneMode: .configOption)
+
+        var receivedSessionID: String?
+        var receivedThought = ""
+        var receivedText = ""
+        var toolSteps: [ToolStepUpdate] = []
+        var receivedAsk: AskCard?
+        var turnFinished = false
+
+        let collector = Task {
+            for await event in driver.events {
+                switch event {
+                case .nativeSessionID(let sid):
+                    receivedSessionID = sid
+                case .thinking(let t, _, _):
+                    receivedThought += t
+                case .aiText(let t, _, _):
+                    receivedText += t
+                case .toolStep(let step):
+                    toolSteps.append(step)
+                case .ask(let card):
+                    receivedAsk = card
+                    _ = await driver.answer(askID: card.id, reply: AskReply(optionID: "allow"))
+                case .turnPhase(let phase, _, _):
+                    if phase == .done {
+                        turnFinished = true
+                        return
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        try await driver.start()
+        try await driver.send("Run echo hi")
+
+        let deadline = Date().addingTimeInterval(10)
+        while !turnFinished && Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(turnFinished)
+
+        // Verify live retune updates model and thought_level via session/set_config_option.
+        let retuned = await driver.retune(model: "glm-5.4", effort: "low")
+        XCTAssertTrue(retuned)
+
+        await driver.close()
+        collector.cancel()
+
+        XCTAssertEqual(receivedSessionID, "cb-sess-1")
+        XCTAssertEqual(receivedThought, "Checking...")
+        XCTAssertEqual(receivedText, "All done")
+        XCTAssertEqual(receivedAsk?.title, "Run Run hi")
+        XCTAssertEqual(receivedAsk?.detail, "echo hi")
+
+        // Streaming partial JSON update must not produce an outputSummary; completed update must parse object rawOutput.
+        let runningSteps = toolSteps.filter { $0.status == .running }
+        XCTAssertTrue(runningSteps.allSatisfy { $0.outputSummary == nil })
+        let completedStep = toolSteps.last(where: { $0.status == .completed })
+        XCTAssertEqual(completedStep?.outputSummary, "Stdout: hi")
+
+        let loggedLines = try String(contentsOf: logURL, encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+        let setConfigCalls = loggedLines.filter { $0["method"]?.stringValue == "session/set_config_option" }
+        XCTAssertTrue(setConfigCalls.contains { $0["params"]?["configId"]?.stringValue == "model" && $0["params"]?["value"]?.stringValue == "hy4std" })
+        XCTAssertTrue(setConfigCalls.contains { $0["params"]?["configId"]?.stringValue == "thought_level" && $0["params"]?["value"]?.stringValue == "medium" })
+        XCTAssertTrue(setConfigCalls.contains { $0["params"]?["configId"]?.stringValue == "model" && $0["params"]?["value"]?.stringValue == "glm-5.4" })
+        XCTAssertTrue(setConfigCalls.contains { $0["params"]?["configId"]?.stringValue == "thought_level" && $0["params"]?["value"]?.stringValue == "low" })
+    }
+
+    @MainActor
+    func testSelectProviderSwitchesSynchronouslyToCodeBuddyAndPersistsModelSelection() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-switch-cb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        modelCache.saveModels([
+            AgentModelOption(id: "minimax-m4", name: "MiniMax-M4", efforts: ["low", "medium", "high", "xhigh", "max"]),
+            AgentModelOption(id: "glm-5.4", name: "GLM-5.4", efforts: ["low", "high", "max"])
+        ], for: .codebuddy)
+        modelCache.saveModels([
+            AgentModelOption(id: "gpt-6.3-astra", name: "GPT-6.3-Astra", efforts: ["low", "medium", "high"])
+        ], for: .codex)
+
+        prefsStore.save(AgentChatPreferences(
+            defaultProvider: .codex,
+            lastTuneByProvider: ["codex": AgentSavedTune(model: "gpt-6.3-astra", effort: "high")]
+        ))
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.selectProvider(.codebuddy)
+        XCTAssertEqual(coordinator.selectedProvider, .codebuddy)
+        XCTAssertEqual(prefsStore.load().defaultProvider, .codebuddy)
+
+        let cbModels = coordinator.models(for: .codebuddy)
+        if let firstSpecific = cbModels.first(where: { !$0.id.isEmpty }) {
+            let effort = firstSpecific.efforts.contains("high") ? "high" : ""
+            coordinator.selectTune(model: firstSpecific.id, effort: effort)
+            XCTAssertEqual(coordinator.selectedModel, firstSpecific.id)
+            XCTAssertEqual(coordinator.selectedEffort, effort)
+            XCTAssertEqual(prefsStore.load().savedTune(for: .codebuddy).model, firstSpecific.id)
+
+            coordinator.selectProvider(.codex)
+            XCTAssertEqual(coordinator.selectedProvider, .codex)
+            coordinator.selectProvider(.codebuddy)
+            XCTAssertEqual(coordinator.selectedProvider, .codebuddy)
+            XCTAssertEqual(coordinator.selectedModel, firstSpecific.id)
+        }
+    }
+
+    private actor FakeBlockingCodeBuddyDriver: AgentDriver {
+        nonisolated let kind: AgentProviderKind = .codebuddy
+        nonisolated let events: AsyncStream<AgentEvent>
+        private let continuation: AsyncStream<AgentEvent>.Continuation
+        private(set) var nativeSessionID: String? = "cb-queue-sess"
+        private(set) var sentPayloads: [String] = []
+
+        init() {
+            var cont: AsyncStream<AgentEvent>.Continuation!
+            self.events = AsyncStream { cont = $0 }
+            self.continuation = cont
+        }
+
+        func start() async throws {
+            continuation.yield(.nativeSessionID("cb-queue-sess"))
+        }
+
+        func send(_ text: String) async throws {
+            sentPayloads.append(text)
+            continuation.yield(.turnPhase(phase: .running))
+        }
+
+        func finishCurrentTurn() {
+            continuation.yield(.aiText("done", append: false, messageKey: sentPayloads.count))
+            continuation.yield(.turnPhase(phase: .done))
+        }
+
+        func answer(askID: String, reply: AskReply) async -> Bool { false }
+        func answerWithFreeText(_ text: String) async -> Bool { false }
+        func retune(model: String?, effort: String?) async -> Bool { true }
+        func interrupt() async {}
+        func close() async { continuation.finish() }
+    }
+
+    @MainActor
+    func testCodeBuddyQueuesSecondMessageWhileRunning() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-cb-queue-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        prefsStore.save(AgentChatPreferences(defaultProvider: .codebuddy))
+
+        let fakeDriver = FakeBlockingCodeBuddyDriver()
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            driverFactory: { _ in fakeDriver }
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.selectProvider(.codebuddy)
+        coordinator.sendMessage("First turn")
+
+        let runningDeadline = Date().addingTimeInterval(5)
+        while coordinator.phase != .running && Date() < runningDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .running)
+
+        coordinator.sendMessage("Second queued turn")
+        let queueDeadline = Date().addingTimeInterval(5)
+        while coordinator.queuedMessages.isEmpty && Date() < queueDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(coordinator.queuedMessages, ["Second queued turn"])
+
+        let sentBeforeDone = await fakeDriver.sentPayloads.count
+        XCTAssertEqual(sentBeforeDone, 1)
+
+        await fakeDriver.finishCurrentTurn()
+        let dispatchDeadline = Date().addingTimeInterval(5)
+        while await fakeDriver.sentPayloads.count < 2 && Date() < dispatchDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let allSent = await fakeDriver.sentPayloads
+        XCTAssertEqual(allSent.count, 2)
+        XCTAssertTrue(allSent[1].contains("Second queued turn"))
+        XCTAssertTrue(coordinator.queuedMessages.isEmpty)
+    }
+
+    // MARK: - GenUI Optimization Pass (Hydration, Trace Grouping, Diff, Persistence, Bento Filtering)
+
+    func testGenUIOpsHydrationMergesTaskAndBlockAndResolvesTitlesAndColors() throws {
+        let listID = UUID().uuidString
+        let existingTaskID = UUID().uuidString
+        let existingBlockID = UUID().uuidString
+        let context = MarginPlanContext(
+            taskTitlesByID: [existingTaskID: "复盘本周工作"],
+            taskColorHexByID: [existingTaskID: "#34C759"],
+            blockTaskTitleByID: [existingBlockID: "重构渲染引擎"],
+            blockColorHexByID: [existingBlockID: "#AF52DE"],
+            listColorHexByID: [listID: "#007AFF"]
+        )
+
+        let params: [String: JSONValue] = [
+            "summary": .string("今日深度工作规划"),
+            "operations": .array([
+                .object([
+                    "type": .string("createTask"),
+                    "ref": .string("t1"),
+                    "title": .string("实现 GenUI 优化"),
+                    "listId": .string(listID)
+                ]),
+                .object([
+                    "type": .string("createTimeBlock"),
+                    "taskRef": .string("t1"),
+                    "startDate": .string("2026-12-31T06:00:00Z"),
+                    "endDate": .string("2026-12-31T08:00:00Z")
+                ]),
+                .object([
+                    "type": .string("moveTimeBlock"),
+                    "id": .string(existingBlockID),
+                    "startDate": .string("2026-12-31T09:00:00Z"),
+                    "endDate": .string("2026-12-31T10:30:00Z")
+                ]),
+                .object([
+                    "type": .string("setTaskCompleted"),
+                    "id": .string(existingTaskID),
+                    "isCompleted": .bool(true)
+                ])
+            ])
+        ]
+        let card = try XCTUnwrap(MarginActionCardBuilder.build(
+            method: "plan.preview",
+            params: params,
+            result: AgentDispatchResult(AgentServiceResponse()),
+            context: context
+        ))
+
+        // Paired createTask(ref: "t1") + createTimeBlock(taskRef: "t1") collapses into 1 row.
+        XCTAssertEqual(card.entries.count, 3)
+
+        XCTAssertEqual(card.entries[0].title, "实现 GenUI 优化")
+        XCTAssertEqual(card.entries[0].colorHex, "#007AFF")
+        XCTAssertEqual(card.entries[0].effectiveOpIndices, [0, 1])
+        XCTAssertEqual(card.entries[0].durationText, "2h")
+
+        XCTAssertEqual(card.entries[1].title, "重构渲染引擎")
+        XCTAssertEqual(card.entries[1].colorHex, "#AF52DE")
+        XCTAssertEqual(card.entries[1].effectiveOpIndices, [2])
+
+        XCTAssertTrue(card.entries[2].title.contains("复盘本周工作"))
+        XCTAssertFalse(card.entries[2].title.contains("setTaskCompleted"))
+        XCTAssertEqual(card.entries[2].colorHex, "#34C759")
+        XCTAssertEqual(card.entries[2].effectiveOpIndices, [3])
+    }
+
+    @MainActor
+    func testGenUICreateInboxTaskAndBentoFutureProbeAndLocalization() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-genui-opt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_767_171_600) // 2025-12-31 17:00 UTC
+        let db = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: db, now: { now })
+        let dateProvider = MockDateProvider(now: now)
+        let captureStore = SQLiteCaptureStore(database: db, dateProvider: dateProvider)
+        let focusStore = FocusStore(store: store, recoverInterruptedOnLaunch: false, scheduler: HistoricalScheduler())
+        let operationStore = AgentOperationStore(database: db)
+        let service = MarginAgentService(
+            localWorkspaceStore: store,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: false, port: 47822) }
+        )
+        let bridge = MarginToolBridge(
+            serviceProvider: { service },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir
+        )
+
+        // One-click "+ Inbox" creation via MarginToolBridge creates a real SQLite task and returns its UUID.
+        let createdID = try bridge.createInboxTask(title: "确认三版报价差异")
+        let tasks = try store.taskSnapshot()
+        XCTAssertEqual(tasks.count, 1)
+        XCTAssertEqual(tasks.first?.id, createdID)
+        XCTAssertEqual(tasks.first?.title, "确认三版报价差异")
+
+        // All-zero future/day analytics probe is suppressed; empty week renders callout instead of empty bars.
+        let emptyDayProbe: JSONValue = .object([
+            "period": .string("day"),
+            "effectiveSeconds": .double(0),
+            "actualFocusSeconds": .double(0),
+            "plannedSeconds": .double(0),
+            "plannedTaskCount": .int(0),
+            "range": .object(["start": .string("2026-01-01T00:00:00Z")])
+        ])
+        XCTAssertTrue(MarginGenUIBentoBuilder.isAllZeroFutureProbe(data: emptyDayProbe, now: now))
+
+        let nonZeroDay: JSONValue = .object([
+            "period": .string("day"),
+            "effectiveSeconds": .double(1800),
+            "actualFocusSeconds": .double(1800),
+            "plannedSeconds": .double(3600),
+            "plannedTaskCount": .int(2)
+        ])
+        XCTAssertFalse(MarginGenUIBentoBuilder.isAllZeroFutureProbe(data: nonZeroDay, now: now))
+
+        let emptyWeek: JSONValue = .object([
+            "period": .string("week"),
+            "effectiveSeconds": .double(0),
+            "actualFocusSeconds": .double(0),
+            "plannedSeconds": .double(0),
+            "plannedTaskCount": .int(0),
+            "trend": .array([
+                .object(["label": .string("Mon"), "effectiveSeconds": .double(0), "plannedSeconds": .double(0)])
+            ])
+        ])
+        XCTAssertFalse(MarginGenUIBentoBuilder.isAllZeroFutureProbe(data: emptyWeek, now: now))
+        let weekBlocks = try XCTUnwrap(MarginGenUIBentoBuilder.buildAnalyticsBlocks(data: emptyWeek, locale: Locale(identifier: "zh_CN")))
+        XCTAssertEqual(weekBlocks.count, 2)
+        if case .callout(let emptyCallout) = weekBlocks[1] {
+            XCTAssertEqual(emptyCallout.title, Strings.AgentChat.genUIEmptyAnalyticsTitle)
+        } else {
+            XCTFail("Expected empty analytics callout instead of empty bars, got \(weekBlocks[1])")
+        }
+
+        // Weekday localization for Chinese vs English locales.
+        XCTAssertEqual(
+            MarginGenUIBentoBuilder.localizedTrendLabel("Mon", dateString: nil, period: "week", locale: Locale(identifier: "zh_CN")),
+            "周一"
+        )
+        XCTAssertEqual(
+            MarginGenUIBentoBuilder.localizedTrendLabel("Sun", dateString: nil, period: "week", locale: Locale(identifier: "zh-Hans")),
+            "周日"
+        )
+        XCTAssertEqual(
+            MarginGenUIBentoBuilder.localizedTrendLabel("Mon", dateString: nil, period: "week", locale: Locale(identifier: "en_US")),
+            "Mon"
+        )
+    }
+
+    @MainActor
+    func testGenUIDiffParsingTraceGroupingPlanDedupeAndStatePersistence() throws {
+        // 1. Parse native `diff` GenUI widget.
+        let md = """
+        资料版本差异如下：
+
+        ```margin-ui
+        {
+          "type": "diff",
+          "title": "三版通知变更对照",
+          "source": "v1 → v3",
+          "items": [
+            {"field": "截止时间", "before": "周五 17:00", "after": "周四 12:00", "status": "changed", "source": "5/14 邮件"},
+            {"field": "提交格式", "after": "PDF + Excel", "status": "kept"},
+            {"field": "盖章要求", "after": "需补充确认是否需要骑缝章", "status": "pending"}
+          ]
+        }
+        ```
+        """
+        let parsed = AgentMarkdownParser.parse(md)
+        XCTAssertEqual(parsed.count, 2)
+        guard case .genUI(_, let blocks) = parsed[1],
+              case .diff(let diff) = blocks.first else {
+            return XCTFail("Expected parsed .diff block")
+        }
+        XCTAssertEqual(diff.title, "三版通知变更对照")
+        XCTAssertEqual(diff.sourceBadge, "v1 → v3")
+        XCTAssertEqual(diff.items.count, 3)
+        XCTAssertEqual(diff.items[0].status, .changed)
+        XCTAssertEqual(diff.items[0].before, "周五 17:00")
+        XCTAssertEqual(diff.items[0].after, "周四 12:00")
+        XCTAssertEqual(diff.items[0].source, "5/14 邮件")
+        XCTAssertEqual(diff.items[1].status, .kept)
+        XCTAssertEqual(diff.items[2].status, .pending)
+
+        // 2. Display stream projection collapses interleaved thinking & tools per turn into ONE traceGroup.
+        let now = Date()
+        let rawItems: [ChatMessageItem] = [
+            .user("帮我排一下明天日程", at: now),
+            .thinking("先看空闲时段", key: 1, provider: .claude, at: now),
+            .tools(firstLabel: "analytics.report", provider: .claude, at: now),
+            .thinking("准备预览计划", key: 2, provider: .claude, at: now),
+            .tools(firstLabel: "plan.preview", provider: .claude, at: now),
+            .assistant("已经帮你排好啦", key: 3, provider: .claude, at: now)
+        ]
+        let projected = AgentDisplayStreamBuilder.project(rawItems, isTurnBusy: false)
+        XCTAssertEqual(projected.count, 3)
+        if case .single(let u) = projected[0] {
+            XCTAssertEqual(u.kind, .user)
+        } else { XCTFail("Expected user header first") }
+        if case .traceGroup(_, let trace, let isLive) = projected[1] {
+            XCTAssertEqual(trace.count, 4)
+            XCTAssertFalse(isLive)
+        } else { XCTFail("Expected single consolidated traceGroup") }
+        if case .single(let a) = projected[2] {
+            XCTAssertEqual(a.kind, .assistant)
+        } else { XCTFail("Expected assistant message last") }
+
+        let liveProjected = AgentDisplayStreamBuilder.project(Array(rawItems.prefix(5)), isTurnBusy: true)
+        if case .traceGroup(_, let trace, let isLive) = liveProjected[1] {
+            XCTAssertEqual(trace.count, 4)
+            XCTAssertTrue(isLive)
+        } else { XCTFail("Expected live traceGroup while busy") }
+
+        // 3. Coordinator planPreview deduplication, auto-dismiss on plan.apply, and genUIState persistence.
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-genui-coord-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let txStore = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("ws", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: txStore,
+            preferencesStore: AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm),
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let probePreview = MarginActionCardData(
+            kind: .planPreview,
+            state: .pending,
+            title: "test",
+            method: "plan.preview",
+            entries: [MarginActionEntry(badge: "Task", title: "probe", opIndex: 0)],
+            rawPlanParamsJSON: "{}"
+        )
+        let realPreview = MarginActionCardData(
+            kind: .planPreview,
+            state: .pending,
+            title: "明日深度工作排程",
+            method: "plan.preview",
+            entries: [MarginActionEntry(badge: "Block", title: "深度工作", opIndex: 0, opIndices: [0, 1])],
+            rawPlanParamsJSON: "{}"
+        )
+        bridge.onActionIntercepted?(probePreview)
+        bridge.onActionIntercepted?(realPreview)
+
+        // Second plan.preview in the same turn replaces the probe card in place.
+        let previewItems = coordinator.items.filter { $0.marginActionCard?.kind == .planPreview }
+        XCTAssertEqual(previewItems.count, 1)
+        XCTAssertEqual(previewItems.first?.marginActionCard?.title, "明日深度工作排程")
+
+        // Applying a plan auto-dismisses the earlier pending preview card.
+        let appliedCard = MarginActionCardData(
+            kind: .writeResult,
+            state: .applied,
+            title: "明日深度工作排程",
+            method: "plan.apply",
+            entries: [MarginActionEntry(badge: "Block", title: "深度工作")],
+            operationID: UUID().uuidString
+        )
+        bridge.onActionIntercepted?(appliedCard)
+        XCTAssertEqual(
+            coordinator.items.first(where: { $0.marginActionCard?.kind == .planPreview })?.marginActionCard?.state,
+            .dismissed
+        )
+
+        // Persisted GenUI interaction state round-trips through AgentTranscriptStore.
+        let targetID = try XCTUnwrap(coordinator.items.first?.id)
+        let state = AgentGenUIInteractionState(
+            chosenOptionByBlockID: ["options-0": "opt-0-0"],
+            checkedTaskIDsByBlockID: ["tasks-0": ["tk-0-0"]],
+            createdTaskIDsByRowID: ["tk-0-1": UUID().uuidString],
+            appliedTimelineBlockIDs: ["timeline-0"]
+        )
+        coordinator.updateGenUIState(itemID: targetID, state: state)
+        txStore.flush()
+        let reloaded = txStore.loadItems(conversationID: coordinator.activeConversationID)
+        XCTAssertEqual(reloaded.first(where: { $0.id == targetID })?.genUIState, state)
+    }
 }

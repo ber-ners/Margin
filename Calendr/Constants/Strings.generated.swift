@@ -412,8 +412,8 @@ internal enum Strings {
     internal static let archive = Strings.tr("Localizable", "inbox.archive", fallback: "Archive")
     /// Archive capture
     internal static let archiveCapture = Strings.tr("Localizable", "inbox.archive_capture", fallback: "Archive capture")
-    /// Enter to save to Inbox · Esc to close
-    internal static let captureHint = Strings.tr("Localizable", "inbox.capture_hint", fallback: "Enter to save to Inbox · Esc to close")
+    /// Enter to save to Unscheduled · Esc to close
+    internal static let captureHint = Strings.tr("Localizable", "inbox.capture_hint", fallback: "Enter to save to Unscheduled · Esc to close")
     /// Capture a thought, URL, or #tag...
     internal static let capturePlaceholder = Strings.tr("Localizable", "inbox.capture_placeholder", fallback: "Capture a thought, URL, or #tag...")
     /// Convert to Event
@@ -438,12 +438,12 @@ internal enum Strings {
     internal static let restore = Strings.tr("Localizable", "inbox.restore", fallback: "Restore")
     /// Save capture
     internal static let saveCapture = Strings.tr("Localizable", "inbox.save_capture", fallback: "Save capture")
-    /// Saves the note to your Margin Inbox
-    internal static let saveCaptureHelp = Strings.tr("Localizable", "inbox.save_capture_help", fallback: "Saves the note to your Margin Inbox")
-    /// Couldn’t save to Inbox.
-    internal static let saveFailed = Strings.tr("Localizable", "inbox.save_failed", fallback: "Couldn’t save to Inbox.")
-    /// Inbox
-    internal static let title = Strings.tr("Localizable", "inbox.title", fallback: "Inbox")
+    /// Saves the note to your Margin Unscheduled list
+    internal static let saveCaptureHelp = Strings.tr("Localizable", "inbox.save_capture_help", fallback: "Saves the note to your Margin Unscheduled list")
+    /// Couldn’t save to Unscheduled.
+    internal static let saveFailed = Strings.tr("Localizable", "inbox.save_failed", fallback: "Couldn’t save to Unscheduled.")
+    /// Unscheduled
+    internal static let title = Strings.tr("Localizable", "inbox.title", fallback: "Unscheduled")
     internal enum Converted {
       /// Event
       internal static let event = Strings.tr("Localizable", "inbox.converted.event", fallback: "Event")
@@ -456,8 +456,8 @@ internal enum Strings {
     internal static let captureUnavailable = Strings.tr("Localizable", "inbox_conversion.capture_unavailable", fallback: "This capture is no longer available to convert.")
     /// This capture is already being converted.
     internal static let inProgress = Strings.tr("Localizable", "inbox_conversion.in_progress", fallback: "This capture is already being converted.")
-    /// The system item was created, but the Inbox update could not be saved.
-    internal static let updateFailed = Strings.tr("Localizable", "inbox_conversion.update_failed", fallback: "The system item was created, but the Inbox update could not be saved.")
+    /// The system item was created, but the Unscheduled list update could not be saved.
+    internal static let updateFailed = Strings.tr("Localizable", "inbox_conversion.update_failed", fallback: "The system item was created, but the Unscheduled list update could not be saved.")
   }
   internal enum MapBlackList {
     /// Hide map if location contains any of these words
@@ -914,7 +914,7 @@ internal enum Strings {
     /// + Capture thought or task...
     internal static let capturePlaceholder = Strings.tr("Localizable", "workspace.capture_placeholder", fallback: "+ Capture thought or task...")
     /// Inbox
-    internal static let inbox = Strings.tr("Localizable", "workspace.inbox", fallback: "Inbox")
+    internal static let inbox = Strings.tr("Localizable", "workspace.inbox", fallback: "Unscheduled")
     /// Today
     internal static let today = Strings.tr("Localizable", "workspace.today", fallback: "Today")
     /// Completed
@@ -1463,8 +1463,8 @@ extension Strings {
     internal static let emptySubtitle = Strings.tr("Localizable", "agent_chat.empty_subtitle", fallback: "Uses your local logged-in CLI directly. Ask to plan your day, organize tasks, or review focus time.")
     internal static let starterPlanDayTitle = Strings.tr("Localizable", "agent_chat.starter_plan_day_title", fallback: "Plan Today")
     internal static let starterPlanDay = Strings.tr("Localizable", "agent_chat.starter_plan_day", fallback: "Plan my remaining day with a 2-hour deep work block and preview before applying.")
-    internal static let starterOrganizeInboxTitle = Strings.tr("Localizable", "agent_chat.starter_organize_inbox_title", fallback: "Triage Inbox")
-    internal static let starterOrganizeInbox = Strings.tr("Localizable", "agent_chat.starter_organize_inbox", fallback: "Review my inbox tasks and suggest how to prioritize them today.")
+    internal static let starterOrganizeInboxTitle = Strings.tr("Localizable", "agent_chat.starter_organize_inbox_title", fallback: "Triage Unscheduled")
+    internal static let starterOrganizeInbox = Strings.tr("Localizable", "agent_chat.starter_organize_inbox", fallback: "Review my unscheduled tasks and suggest how to prioritize them today.")
     internal static let starterWeeklyFocusTitle = Strings.tr("Localizable", "agent_chat.starter_weekly_focus_title", fallback: "Weekly Focus")
     internal static let starterWeeklyFocus = Strings.tr("Localizable", "agent_chat.starter_weekly_focus", fallback: "Summarize my focus time and schedule trends this week.")
     internal static let inputPlaceholder = Strings.tr("Localizable", "agent_chat.input_placeholder", fallback: "Ask AI to plan, organize, or inspect your schedule…")
@@ -1586,11 +1586,11 @@ extension Strings {
     internal static let slashClearDesc = Strings.tr("Localizable", "agent_chat.slash_clear_desc", fallback: "Clear chat and start a fresh session")
     internal static let slashTodayDesc = Strings.tr("Localizable", "agent_chat.slash_today_desc", fallback: "Review today's schedule and unfinished tasks")
     internal static let slashPlanDesc = Strings.tr("Localizable", "agent_chat.slash_plan_desc", fallback: "Plan remaining hours with preview first")
-    internal static let slashInboxDesc = Strings.tr("Localizable", "agent_chat.slash_inbox_desc", fallback: "Organize inbox captures and suggest priorities")
+    internal static let slashInboxDesc = Strings.tr("Localizable", "agent_chat.slash_inbox_desc", fallback: "Organize unscheduled tasks and suggest priorities")
     internal static let slashUndoDesc = Strings.tr("Localizable", "agent_chat.slash_undo_desc", fallback: "Undo the latest Margin AI write operation")
     internal static let contextTriggerHelp = Strings.tr("Localizable", "agent_chat.context_trigger_help", fallback: "Add Margin live context (@)")
     internal static let contextToday = Strings.tr("Localizable", "agent_chat.context_today", fallback: "Today's Schedule")
-    internal static let contextInbox = Strings.tr("Localizable", "agent_chat.context_inbox", fallback: "Inbox Tasks")
+    internal static let contextInbox = Strings.tr("Localizable", "agent_chat.context_inbox", fallback: "Unscheduled")
     internal static let contextFocus = Strings.tr("Localizable", "agent_chat.context_focus", fallback: "Weekly Focus")
     internal static let contextLists = Strings.tr("Localizable", "agent_chat.context_lists", fallback: "Task Lists")
     internal static let skillBadgeRemove = Strings.tr("Localizable", "agent_chat.skill_badge_remove", fallback: "Remove skill")
@@ -1634,5 +1634,50 @@ extension Strings {
     internal static let settingsPermissionPolicy = Strings.tr("Localizable", "agent_chat.settings_permission_policy", fallback: "Default permission")
     internal static let settingsLimitPolicy = Strings.tr("Localizable", "agent_chat.settings_limit_policy", fallback: "When usage limit hits")
     internal static let settingsFallbacksLabel = Strings.tr("Localizable", "agent_chat.settings_fallbacks_label", fallback: "Fallback order")
+    internal static let genUIDistributionTitle = Strings.tr("Localizable", "agent_chat.gen_ui_distribution_title", fallback: "Time Distribution")
+    internal static let genUIOpenAnalytics = Strings.tr("Localizable", "agent_chat.gen_ui_open_analytics", fallback: "Open Analytics")
+    internal static let genUIMetricFocus = Strings.tr("Localizable", "agent_chat.gen_ui_metric_focus", fallback: "Actual Focus")
+    internal static let genUIMetricPlanned = Strings.tr("Localizable", "agent_chat.gen_ui_metric_planned", fallback: "Planned")
+    internal static let genUIMetricCompletion = Strings.tr("Localizable", "agent_chat.gen_ui_metric_completion", fallback: "Completion")
+    internal static func genUIPlannedBlocksCount(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_planned_blocks_count", p1, fallback: "%d time block(s)")
+    }
+    internal static let genUITasksTitle = Strings.tr("Localizable", "agent_chat.gen_ui_tasks_title", fallback: "Task Triage")
+    internal static func genUIChooseOption(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_choose_option", String(describing: p1), fallback: "Choose %@")
+    }
+    internal static func genUISelectOptionPrompt(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_select_option_prompt", String(describing: p1), fallback: "Go ahead with %@.")
+    }
+    internal static let genUIGeneratingCard = Strings.tr("Localizable", "agent_chat.gen_ui_generating_card", fallback: "Preparing interactive view…")
+    internal static let genUIRequestSent = Strings.tr("Localizable", "agent_chat.gen_ui_request_sent", fallback: "Sent to Margin AI")
+    internal static func genUIApplyTimelinePrompt(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_apply_timeline_prompt", String(describing: p1), fallback: "Apply these selected time blocks to my calendar: %@")
+    }
+    internal static func genUIApplySelectedCount(_ p1: Int) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_apply_selected_count", p1, fallback: "Apply to Calendar (%d)")
+    }
+    internal static let genUIExistingSchedule = Strings.tr("Localizable", "agent_chat.gen_ui_existing_schedule", fallback: "Scheduled")
+    internal static let genUINoConflicts = Strings.tr("Localizable", "agent_chat.gen_ui_no_conflicts", fallback: "No conflicts")
+    internal static let genUIDiffTitle = Strings.tr("Localizable", "agent_chat.gen_ui_diff_title", fallback: "Changes Summary")
+    internal static let genUIDiffChanged = Strings.tr("Localizable", "agent_chat.gen_ui_diff_changed", fallback: "Changed")
+    internal static let genUIDiffKept = Strings.tr("Localizable", "agent_chat.gen_ui_diff_kept", fallback: "Unchanged")
+    internal static let genUIDiffPending = Strings.tr("Localizable", "agent_chat.gen_ui_diff_pending", fallback: "Needs Confirm")
+    internal static let genUILegendFocus = Strings.tr("Localizable", "agent_chat.gen_ui_legend_focus", fallback: "Focus")
+    internal static let genUILegendPlanned = Strings.tr("Localizable", "agent_chat.gen_ui_legend_planned", fallback: "Planned")
+    internal static let genUIEmptyAnalyticsTitle = Strings.tr("Localizable", "agent_chat.gen_ui_empty_analytics_title", fallback: "No Focus or Schedule Yet")
+    internal static let genUIEmptyAnalyticsSubtitle = Strings.tr("Localizable", "agent_chat.gen_ui_empty_analytics_subtitle", fallback: "Schedule a time block or start a focus session to see your trends here.")
+    internal static let genUITimeBlockFallback = Strings.tr("Localizable", "agent_chat.gen_ui_time_block_fallback", fallback: "Time Block")
+    internal static let genUITaskFallback = Strings.tr("Localizable", "agent_chat.gen_ui_task_fallback", fallback: "Task")
+    internal static let genUIEventFallback = Strings.tr("Localizable", "agent_chat.gen_ui_event_fallback", fallback: "Event")
+    internal static func genUICompleteTask(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_complete_task", String(describing: p1), fallback: "Complete “%@”")
+    }
+    internal static func genUIReopenTask(_ p1: Any) -> String {
+      return Strings.tr("Localizable", "agent_chat.gen_ui_reopen_task", String(describing: p1), fallback: "Reopen “%@”")
+    }
+    internal static let genUIUnscheduledSection = Strings.tr("Localizable", "agent_chat.gen_ui_unscheduled_section", fallback: "Unscheduled")
+    internal static let genUIAddToInbox = Strings.tr("Localizable", "agent_chat.gen_ui_add_to_inbox", fallback: "+ Unscheduled")
+    internal static let genUIAddedToInbox = Strings.tr("Localizable", "agent_chat.gen_ui_added_to_inbox", fallback: "Added")
   }
 }

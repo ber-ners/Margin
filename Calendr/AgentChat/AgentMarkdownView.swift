@@ -38,6 +38,8 @@ enum AgentMarkdownBlock: Equatable, Identifiable, Sendable {
     case list(id: Int, items: [AgentMarkdownListItem])
     case blockquote(id: Int, text: String)
     case divider(id: Int)
+    case genUI(id: Int, blocks: [AgentGenUIBlock])
+    case genUILoading(id: Int)
 
     var id: Int {
         switch self {
@@ -47,7 +49,9 @@ enum AgentMarkdownBlock: Equatable, Identifiable, Sendable {
              .table(let id, _, _),
              .list(let id, _),
              .blockquote(let id, _),
-             .divider(let id):
+             .divider(let id),
+             .genUI(let id, _),
+             .genUILoading(let id):
             return id
         }
     }
@@ -87,21 +91,35 @@ enum AgentMarkdownParser {
                 continue
             }
 
-            // 1. Fenced code block (``` or ~~~)
+            // 1. Fenced code block (``` or ~~~) — including declarative ```margin-ui GenUI blocks
             if let fence = openingFence(trimmed) {
                 let lang = fence.language.isEmpty ? nil : fence.language
                 var codeLines: [String] = []
+                var isClosed = false
                 i += 1
                 while i < lines.count {
                     let cur = lines[i]
                     if isClosingFence(cur.trimmingCharacters(in: .whitespaces), marker: fence.marker, minCount: fence.count) {
+                        isClosed = true
                         i += 1
                         break
                     }
                     codeLines.append(cur)
                     i += 1
                 }
-                blocks.append(.codeBlock(id: takeID(), language: lang, code: codeLines.joined(separator: "\n")))
+                let rawBody = codeLines.joined(separator: "\n")
+                if AgentGenUIParser.isGenUILanguage(lang) {
+                    if !isClosed {
+                        blocks.append(.genUILoading(id: takeID()))
+                    } else {
+                        let parsed = AgentGenUIParser.parseBlocks(from: rawBody)
+                        if !parsed.isEmpty {
+                            blocks.append(.genUI(id: takeID(), blocks: parsed))
+                        }
+                    }
+                } else {
+                    blocks.append(.codeBlock(id: takeID(), language: lang, code: rawBody))
+                }
                 continue
             }
 
@@ -792,10 +810,11 @@ enum AgentInlineMarkdown {
 struct AgentMarkdownView: View {
     let text: String
     let theme: AgentChatThemeState
+    var genUIHandler: AgentGenUIActionHandler = .noop
 
     var body: some View {
         let blocks = AgentMarkdownParser.parse(text)
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(blocks) { block in
                 renderBlock(block)
             }
@@ -808,19 +827,19 @@ struct AgentMarkdownView: View {
         switch block {
         case .heading(_, let level, let content):
             let size: CGFloat = switch level {
-            case 1: 15.0
-            case 2: 14.0
-            case 3: 13.0
-            default: 12.5
+            case 1: 17.0
+            case 2: 15.0
+            case 3: 13.5
+            default: 13.0
             }
-            inlineMarkdownText(content, fontSize: size, baseWeight: level == 1 ? .bold : .semibold)
+            inlineMarkdownText(content, fontSize: size, baseWeight: level <= 2 ? .bold : .semibold)
                 .foregroundStyle(level >= 4 ? theme.primaryText.opacity(0.92) : theme.primaryText)
-                .padding(.top, level <= 2 ? 5 : (level == 3 ? 3.5 : 2))
+                .padding(.top, level <= 2 ? 6 : (level == 3 ? 4 : 2))
 
         case .paragraph(_, let content):
-            inlineMarkdownText(content, fontSize: 12.5, baseWeight: .regular)
-                .foregroundStyle(theme.primaryText)
-                .lineSpacing(2.5)
+            inlineMarkdownText(content, fontSize: 13.0, baseWeight: .regular)
+                .foregroundStyle(theme.primaryText.opacity(0.94))
+                .lineSpacing(3.5)
                 .fixedSize(horizontal: false, vertical: true)
 
         case .codeBlock(_, let language, let code):
@@ -830,23 +849,23 @@ struct AgentMarkdownView: View {
             MarkdownTableView(headers: headers, rows: rows, theme: theme)
 
         case .list(_, let items):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if let checked = item.checkboxState {
                             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(checked ? theme.healthyGreen : theme.subtleText)
                                 .frame(minWidth: 14, alignment: .trailing)
                         } else {
                             Text(item.marker)
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(theme.secondaryText)
                                 .frame(minWidth: item.marker == "•" ? 8 : 16, alignment: .trailing)
                         }
-                        inlineMarkdownText(item.text, fontSize: 12.5, baseWeight: .regular)
-                            .foregroundStyle(item.checkboxState == true ? theme.secondaryText : theme.primaryText)
-                            .lineSpacing(2.2)
+                        inlineMarkdownText(item.text, fontSize: 13.0, baseWeight: .regular)
+                            .foregroundStyle(item.checkboxState == true ? theme.secondaryText : theme.primaryText.opacity(0.94))
+                            .lineSpacing(3.0)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.indentLevel) * 14)
@@ -855,6 +874,14 @@ struct AgentMarkdownView: View {
 
         case .blockquote(_, let content):
             MarkdownBlockquoteView(text: content, theme: theme)
+
+        case .genUI(_, let uiBlocks):
+            AgentGenUIBlockStackView(blocks: uiBlocks, theme: theme, handler: genUIHandler)
+                .padding(.vertical, 2)
+
+        case .genUILoading:
+            AgentGenUISkeletonCard(theme: theme)
+                .padding(.vertical, 2)
 
         case .divider:
             Rectangle()

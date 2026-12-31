@@ -3,9 +3,10 @@
 //  Calendr
 //
 //  Native Swift driver for Agent Client Protocol (ACP) CLI agents such as
-//  Antigravity (`agy acp`). Handles percent-encoded cwd verification,
-//  session/load replay draining, level/config model retuning, permission
-//  requests, and prompt settle detection for background tasks.
+//  Antigravity (`agy acp`) and CodeBuddy (`codebuddy --acp`). Handles
+//  percent-encoded cwd verification, session/load replay draining,
+//  level/config model retuning, permission requests, and prompt settle
+//  detection for background tasks.
 //  Public macOS APIs only.
 //
 
@@ -472,8 +473,7 @@ actor AcpDriver: AgentDriver {
             promptSettleTask?.cancel()
             let tid = update["toolCallId"]?.stringValue ?? update["id"]?.stringValue ?? UUID().uuidString
             activeToolIDs.insert(tid)
-            let rawTitle = update["title"]?.stringValue ?? update["name"]?.stringValue ?? "Tool"
-            let title = String(rawTitle.prefix(80))
+            let title = String(Self.toolTitle(from: update).prefix(80))
             toolTitlesByID[tid] = title
             let detail = Self.extractToolDetail(from: update)
             emit(.toolStep(ToolStepUpdate(
@@ -494,12 +494,18 @@ actor AcpDriver: AgentDriver {
             }
             if finished { armPromptSettle() } else { promptSettleTask?.cancel() }
             if !tid.isEmpty {
-                let title = (update["title"]?.stringValue).map { String($0.prefix(80)) }
-                    ?? toolTitlesByID[tid]
-                    ?? "Tool"
+                let explicitTitle = update["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title: String
+                if let explicitTitle, !explicitTitle.isEmpty {
+                    title = String(explicitTitle.prefix(80))
+                } else {
+                    title = toolTitlesByID[tid] ?? String(Self.toolTitle(from: update).prefix(80))
+                }
                 toolTitlesByID[tid] = title
                 let stepStatus: ToolStepStatus = isFailed ? .failed : (isCompleted ? .completed : .running)
-                let summary = Self.extractToolOutputSummary(from: update)
+                // Only extract tool output once finished so streaming partial JSON arguments in `content`
+                // never pollute `outputSummary`.
+                let summary = finished ? Self.extractToolOutputSummary(from: update) : nil
                 emit(.toolStep(ToolStepUpdate(
                     id: tid,
                     title: title,
@@ -544,11 +550,13 @@ actor AcpDriver: AgentDriver {
             )
         }
 
+        let toolCallObj = params["toolCall"]?.objectValue ?? params
+
         if !config.askBeforeAct {
             if let autoOption = options.first(where: { $0.kind == "allow_always" })
                 ?? options.first(where: { $0.kind == "allow_once" })
                 ?? options.first(where: { ($0.kind ?? $0.id).lowercased().hasPrefix("allow") }) {
-                let label = params["toolCall"]?["title"]?.stringValue ?? "Tool"
+                let label = Self.permissionCardTitle(from: toolCallObj)
                 emit(.toolUse(label: String(label.prefix(40))))
                 return .object([
                     "outcome": .object([
@@ -559,12 +567,11 @@ actor AcpDriver: AgentDriver {
             }
         }
 
-        let toolCallObj = params["toolCall"]?.objectValue ?? params
         let card = AskCard(
             id: askID,
             kind: .permission,
-            title: String((toolCallObj["title"]?.stringValue ?? Strings.AgentChat.permissionTitle).prefix(60)),
-            detail: Self.extractToolDetail(from: toolCallObj) ?? "",
+            title: String(Self.permissionCardTitle(from: toolCallObj).prefix(60)),
+            detail: Self.extractPermissionDetail(from: toolCallObj),
             options: options
         )
         return try await withCheckedThrowingContinuation { continuation in
@@ -604,13 +611,49 @@ actor AcpDriver: AgentDriver {
         }
     }
 
-    private static func extractToolDetail(from update: [String: JSONValue]) -> String? {
+    static func toolTitle(from update: [String: JSONValue]) -> String {
+        if let explicit = update["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explicit.isEmpty {
+            return explicit
+        }
+        if let metaTool = update["_meta"]?["codebuddy.ai/toolName"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !metaTool.isEmpty {
+            let input = update["rawInput"]?.objectValue ?? [:]
+            return AgentToolFormatter.label(toolName: metaTool, input: input)
+        }
+        if let name = update["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
+        }
+        return "Tool"
+    }
+
+    static func permissionCardTitle(from toolCall: [String: JSONValue]) -> String {
+        if let explicit = toolCall["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explicit.isEmpty {
+            return explicit
+        }
+        if let metaTool = toolCall["_meta"]?["codebuddy.ai/toolName"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !metaTool.isEmpty {
+            let input = toolCall["rawInput"]?.objectValue ?? [:]
+            return AgentToolFormatter.label(toolName: metaTool, input: input)
+        }
+        return Strings.AgentChat.permissionTitle
+    }
+
+    static func extractToolDetail(from update: [String: JSONValue]) -> String? {
         if let rawInput = update["rawInput"]?.objectValue {
-            if let cmd = rawInput["command"]?.stringValue ?? rawInput["CommandLine"]?.stringValue {
+            if let cmd = rawInput["command"]?.stringValue ?? rawInput["CommandLine"]?.stringValue, !cmd.isEmpty {
                 return String(cmd.prefix(260))
             }
-            if let path = rawInput["path"]?.stringValue ?? rawInput["file_path"]?.stringValue {
+            if let path = rawInput["path"]?.stringValue ?? rawInput["file_path"]?.stringValue, !path.isEmpty {
                 return String(path.prefix(260))
+            }
+            if let pattern = rawInput["pattern"]?.stringValue, !pattern.isEmpty {
+                return String(pattern.prefix(260))
+            }
+            if let query = rawInput["query"]?.stringValue, !query.isEmpty {
+                return String(query.prefix(260))
             }
         }
         if let locs = update["locations"]?.arrayValue,
@@ -620,15 +663,30 @@ actor AcpDriver: AgentDriver {
         return nil
     }
 
-    private static func extractToolOutputSummary(from update: [String: JSONValue]) -> String? {
+    static func extractPermissionDetail(from toolCall: [String: JSONValue]) -> String {
+        if let detail = extractToolDetail(from: toolCall), !detail.isEmpty {
+            return detail
+        }
+        if let rawInput = toolCall["rawInput"]?.objectValue, !rawInput.isEmpty {
+            return String(JSONValue.object(rawInput).compactJSONString.prefix(600))
+        }
+        return ""
+    }
+
+    static func extractToolOutputSummary(from update: [String: JSONValue]) -> String? {
         if let contentArr = update["content"]?.arrayValue {
             let texts = contentArr.compactMap { $0["content"]?["text"]?.stringValue ?? $0["text"]?.stringValue }
             let joined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if !joined.isEmpty { return String(joined.prefix(240)) }
         }
-        if let rawOut = update["rawOutput"]?.stringValue {
-            let clean = rawOut.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !clean.isEmpty { return String(clean.prefix(240)) }
+        if let rawOut = update["rawOutput"] {
+            if let text = rawOut.stringValue {
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { return String(clean.prefix(240)) }
+            } else if let text = rawOut["text"]?.stringValue ?? rawOut["content"]?["text"]?.stringValue {
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { return String(clean.prefix(240)) }
+            }
         }
         return nil
     }

@@ -156,13 +156,13 @@
 //"edge_dock.pomodoro.start" = "Start";
 //"edge_dock.pomodoro.reset" = "Reset";
 
-//"inbox.title" = "Inbox";
+//"inbox.title" = "Unscheduled";
 //"inbox.empty" = "Empty";
 //"inbox.one_item" = "1 item";
 //"inbox.item_count" = "%ld items";
 //"inbox.quick_capture" = "Quick Capture";
-//"inbox.capture_hint" = "Enter to save to Inbox · Esc to close";
-//"inbox.save_failed" = "Couldn’t save to Inbox.";
+//"inbox.capture_hint" = "Enter to save to Unscheduled · Esc to close";
+//"inbox.save_failed" = "Couldn’t save to Unscheduled.";
 //"inbox.pending" = "Pending";
 //"inbox.archive" = "Archive";
 //"inbox.restore" = "Restore";
@@ -170,7 +170,7 @@
 //"inbox.converted.event" = "Event";
 //"inbox.capture_placeholder" = "Capture a thought, URL, or #tag...";
 //"inbox.save_capture" = "Save capture";
-//"inbox.save_capture_help" = "Saves the note to your Margin Inbox";
+//"inbox.save_capture_help" = "Saves the note to your Margin Unscheduled list";
 //"inbox.convert_to_event" = "Convert to Event";
 //"inbox.archive_capture" = "Archive capture";
 //"inbox.delete" = "Delete";
@@ -197,7 +197,7 @@
 
 //"inbox_conversion.capture_unavailable" = "This capture is no longer available to convert.";
 //"inbox_conversion.in_progress" = "This capture is already being converted.";
-//"inbox_conversion.update_failed" = "The system item was created, but the Inbox update could not be saved.";
+//"inbox_conversion.update_failed" = "The system item was created, but the Unscheduled list update could not be saved.";
 
 "settings.menu_bar" = "Γραμμή μενού";
 "settings.menu_bar.auto_launch" = "Εκκίνηση κατά την είσοδο";
@@ -382,7 +382,7 @@
 //"settings.general.dock_visibility.menu_bar_only" = "Menu Bar Only";
 
 //"workspace.capture_placeholder" = "+ Capture thought or task...";
-//"workspace.inbox" = "Inbox";
+//"workspace.inbox" = "Unscheduled";
 //"workspace.today" = "Today";
 //"workspace.completed" = "Completed";
 //"workspace.completed_empty" = "No completed tasks";
@@ -770,13 +770,13 @@
 //"agent_chat.toggle_history_sidebar" = "Toggle Chat History";
 //"agent_chat.history_sidebar_title" = "Conversations";
 //"agent_chat.no_cli_title" = "No Local AI CLI Detected";
-//"agent_chat.no_cli_subtitle" = "Install and sign in to Claude Code (claude), Codex (codex), or Antigravity (agy) on your Mac to chat directly with your existing subscription.";
+//"agent_chat.no_cli_subtitle" = "Install and sign in to Claude Code (claude), Codex (codex), Antigravity (agy), or CodeBuddy (codebuddy) on your Mac to chat directly with your existing subscription.";
 //"agent_chat.empty_title" = "Margin AI Assistant";
 //"agent_chat.empty_subtitle" = "Uses your local logged-in CLI directly. Ask to plan your day, organize tasks, or review focus time.";
 //"agent_chat.starter_plan_day_title" = "Plan Today";
 //"agent_chat.starter_plan_day" = "Plan my remaining day with a 2-hour deep work block and preview before applying.";
-//"agent_chat.starter_organize_inbox_title" = "Triage Inbox";
-//"agent_chat.starter_organize_inbox" = "Review my inbox tasks and suggest how to prioritize them today.";
+//"agent_chat.starter_organize_inbox_title" = "Triage Unscheduled";
+//"agent_chat.starter_organize_inbox" = "Review my unscheduled tasks and suggest how to prioritize them today.";
 //"agent_chat.starter_weekly_focus_title" = "Weekly Focus";
 //"agent_chat.starter_weekly_focus" = "Summarize my focus time and schedule trends this week.";
 //"agent_chat.input_placeholder" = "Ask AI to plan, organize, or inspect your schedule…";
@@ -868,11 +868,11 @@
 //"agent_chat.slash_clear_desc" = "Clear chat and start a fresh session";
 //"agent_chat.slash_today_desc" = "Review today's schedule and unfinished tasks";
 //"agent_chat.slash_plan_desc" = "Plan remaining hours with preview first";
-//"agent_chat.slash_inbox_desc" = "Organize inbox captures and suggest priorities";
+//"agent_chat.slash_inbox_desc" = "Organize unscheduled tasks and suggest priorities";
 //"agent_chat.slash_undo_desc" = "Undo the latest Margin AI write operation";
 //"agent_chat.context_trigger_help" = "Add Margin live context (@)";
 //"agent_chat.context_today" = "Today's Schedule";
-//"agent_chat.context_inbox" = "Inbox Tasks";
+//"agent_chat.context_inbox" = "Unscheduled";
 //"agent_chat.context_focus" = "Weekly Focus";
 //"agent_chat.context_lists" = "Task Lists";
 //"agent_chat.skill_badge_remove" = "Remove skill";
@@ -910,3 +910,34 @@
 //"agent_chat.settings_permission_policy" = "Default permission";
 //"agent_chat.settings_limit_policy" = "When usage limit hits";
 //"agent_chat.settings_fallbacks_label" = "Fallback order";
+//"agent_chat.gen_ui_distribution_title" = "Time Distribution";
+//"agent_chat.gen_ui_open_analytics" = "Open Analytics";
+//"agent_chat.gen_ui_metric_focus" = "Actual Focus";
+//"agent_chat.gen_ui_metric_planned" = "Planned";
+//"agent_chat.gen_ui_metric_completion" = "Completion";
+//"agent_chat.gen_ui_planned_blocks_count" = "%d time block(s)";
+//"agent_chat.gen_ui_tasks_title" = "Task Triage";
+//"agent_chat.gen_ui_choose_option" = "Choose %@";
+//"agent_chat.gen_ui_select_option_prompt" = "Go ahead with %@.";
+//"agent_chat.gen_ui_generating_card" = "Preparing interactive view…";
+//"agent_chat.gen_ui_request_sent" = "Sent to Margin AI";
+//"agent_chat.gen_ui_apply_timeline_prompt" = "Apply these selected time blocks to my calendar: %@";
+//"agent_chat.gen_ui_apply_selected_count" = "Apply to Calendar (%d)";
+//"agent_chat.gen_ui_existing_schedule" = "Scheduled";
+//"agent_chat.gen_ui_no_conflicts" = "No conflicts";
+//"agent_chat.gen_ui_diff_title" = "Changes Summary";
+//"agent_chat.gen_ui_diff_changed" = "Changed";
+//"agent_chat.gen_ui_diff_kept" = "Unchanged";
+//"agent_chat.gen_ui_diff_pending" = "Needs Confirm";
+//"agent_chat.gen_ui_legend_focus" = "Focus";
+//"agent_chat.gen_ui_legend_planned" = "Planned";
+//"agent_chat.gen_ui_empty_analytics_title" = "No Focus or Schedule Yet";
+//"agent_chat.gen_ui_empty_analytics_subtitle" = "Schedule a time block or start a focus session to see your trends here.";
+//"agent_chat.gen_ui_time_block_fallback" = "Time Block";
+//"agent_chat.gen_ui_task_fallback" = "Task";
+//"agent_chat.gen_ui_event_fallback" = "Event";
+//"agent_chat.gen_ui_complete_task" = "Complete “%@”";
+//"agent_chat.gen_ui_reopen_task" = "Reopen “%@”";
+//"agent_chat.gen_ui_unscheduled_section" = "Unscheduled";
+//"agent_chat.gen_ui_add_to_inbox" = "+ Unscheduled";
+//"agent_chat.gen_ui_added_to_inbox" = "Added";

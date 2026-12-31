@@ -100,6 +100,9 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         addSplitViewItem(calendarItem)
 
         if let agentChatViewController {
+            agentChatViewController.onOpenAnalytics = { [weak self] period in
+                self?.showAnalytics(period: period)
+            }
             agentChatViewController.onRevealMarginEntry = { [weak self] entry in
                 guard let self else { return }
                 if entry.targetKind == "task",

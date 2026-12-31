@@ -208,7 +208,7 @@ enum AgentQuotaMath {
 /// Lightweight local CLI quota fetcher (reads only from the user's already-authenticated CLI,
 /// never touching tokens or credentials directly).
 enum AgentQuotaQuickProbe {
-    static func fetch(for provider: AgentProviderKind, executablePath: String) async -> AgentProviderQuota? {
+    static func fetch(for provider: AgentProviderKind, executablePath: String, force: Bool = false) async -> AgentProviderQuota? {
         let path = await ShellPathResolver.shared.resolvedPATH()
         let env = AgentEnvironmentBuilder.build(resolvedPATH: path)
 
@@ -222,6 +222,8 @@ enum AgentQuotaQuickProbe {
             return await fetchAntigravity(executablePath: executablePath, env: env)
         case .claude:
             return await fetchClaude(executablePath: executablePath, env: env)
+        case .codebuddy:
+            return await fetchCodeBuddy(executablePath: executablePath, path: path, force: force)
         }
     }
 
@@ -301,6 +303,22 @@ enum AgentQuotaQuickProbe {
         let windows = AgentQuotaMath.parseClaudeUsage(cleaned)
         let authNeeded = windows.isEmpty && (cleaned.lowercased().contains("login") || cleaned.lowercased().contains("unauth"))
         return AgentProviderQuota(windows: windows, byModelGroup: [:], authNeeded: authNeeded, updatedAt: Date())
+    }
+
+    private static func fetchCodeBuddy(executablePath: String, path: String, force: Bool) async -> AgentProviderQuota? {
+        let status = await AgentCLIDiscovery.probeCodeBuddyStatus(
+            executablePath: executablePath,
+            path: path,
+            forceRefresh: force
+        )
+        switch status {
+        case .ready:
+            return AgentProviderQuota(windows: [], byModelGroup: [:], authNeeded: false, updatedAt: Date())
+        case .authRequired:
+            return AgentProviderQuota(windows: [], byModelGroup: [:], authNeeded: true, updatedAt: Date())
+        case .failed:
+            return nil
+        }
     }
 
     private static func stripANSI(_ text: String) -> String {

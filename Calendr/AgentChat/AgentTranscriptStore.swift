@@ -19,6 +19,7 @@ enum ChatItemKind: String, Codable, Equatable, Sendable {
     case ask
     case note
     case marginAction
+    case genUI
 }
 
 struct ChatToolStep: Codable, Equatable, Identifiable, Sendable {
@@ -83,6 +84,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
     var operationID: String?
     var thinkingDurationSeconds: Double?
     var marginActionCard: MarginActionCardData?
+    var genUIBlocks: [AgentGenUIBlock]?
+    var genUIState: AgentGenUIInteractionState?
 
     init(
         id: String,
@@ -98,7 +101,9 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         attachments: [ChatAttachmentMeta] = [],
         operationID: String? = nil,
         thinkingDurationSeconds: Double? = nil,
-        marginActionCard: MarginActionCardData? = nil
+        marginActionCard: MarginActionCardData? = nil,
+        genUIBlocks: [AgentGenUIBlock]? = nil,
+        genUIState: AgentGenUIInteractionState? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -114,10 +119,12 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         self.operationID = operationID
         self.thinkingDurationSeconds = thinkingDurationSeconds
         self.marginActionCard = marginActionCard
+        self.genUIBlocks = genUIBlocks
+        self.genUIState = genUIState
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID, thinkingDurationSeconds, marginActionCard
+        case id, kind, text, toolLabels, toolSteps, toolCount, askCard, messageKey, timestamp, provider, attachments, operationID, thinkingDurationSeconds, marginActionCard, genUIBlocks, genUIState
     }
 
     init(from decoder: Decoder) throws {
@@ -136,6 +143,8 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
         operationID = try c.decodeIfPresent(String.self, forKey: .operationID)
         thinkingDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingDurationSeconds)
         marginActionCard = try c.decodeIfPresent(MarginActionCardData.self, forKey: .marginActionCard)
+        genUIBlocks = try c.decodeIfPresent([AgentGenUIBlock].self, forKey: .genUIBlocks)
+        genUIState = try c.decodeIfPresent(AgentGenUIInteractionState.self, forKey: .genUIState)
     }
 
     static func user(_ text: String, attachments: [ChatAttachmentMeta] = [], at date: Date = Date()) -> ChatMessageItem {
@@ -214,6 +223,17 @@ struct ChatMessageItem: Codable, Equatable, Identifiable, Sendable {
             kind: .note,
             text: text,
             timestamp: date
+        )
+    }
+
+    static func genUI(_ blocks: [AgentGenUIBlock], provider: AgentProviderKind?, at date: Date = Date()) -> ChatMessageItem {
+        ChatMessageItem(
+            id: UUID().uuidString,
+            kind: .genUI,
+            text: "",
+            timestamp: date,
+            provider: provider,
+            genUIBlocks: blocks
         )
     }
 

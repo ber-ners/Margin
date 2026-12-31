@@ -112,6 +112,8 @@ final class AgentChatCoordinator {
     private var isBootingDriver = false
     private var activeNativeSessionID: String?
     private var dirtyStreamedItemID: String?
+    private var turnGenUIItemID: String?
+    private var turnPlanPreviewItemID: String?
 
     private var pendingLead: String = ""
     private(set) var queuedMessages: [String] = [] {
@@ -206,6 +208,9 @@ final class AgentChatCoordinator {
         }
         self.toolBridge.onActionIntercepted = { [weak self] card in
             self?.appendMarginActionCard(card)
+        }
+        self.toolBridge.onGenUIIntercepted = { [weak self] blocks in
+            self?.appendOrUpdateTurnGenUI(blocks)
         }
         self.limitOrchestrator.restorePendingTimers()
         activeLimitWaitDueAt = self.limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
@@ -517,29 +522,115 @@ final class AgentChatCoordinator {
         activeLimitWaitDueAt = limitOrchestrator.activeWait(for: activeConversationID)?.dueAt
     }
 
-    // MARK: - Margin Native Action Cards
+    // MARK: - Margin Native Action & GenUI Cards
 
     private func appendMarginActionCard(_ card: MarginActionCardData) {
         guard !activeConversationID.isEmpty else { return }
         flushAndPersistStreamedItem()
+
+        // Deduplicate repeated plan.preview calls in the same turn (e.g. schema probes or revisions)
+        // by replacing the active pending preview card in place.
+        if card.kind == .planPreview {
+            if let existingID = turnPlanPreviewItemID,
+               let idx = items.firstIndex(where: {
+                   $0.id == existingID
+                       && $0.kind == .marginAction
+                       && $0.marginActionCard?.kind == .planPreview
+                       && $0.marginActionCard?.state == .pending
+               }) {
+                items[idx].marginActionCard = card
+                items[idx].text = card.title
+                persistItem(items[idx])
+                return
+            }
+            let item = ChatMessageItem.marginAction(card, provider: selectedProvider)
+            turnPlanPreviewItemID = item.id
+            items.append(item)
+            persistItem(item)
+            return
+        }
+
+        // When AI applies a plan directly (e.g. after user clicked Option A or replied in text),
+        // auto-dismiss any stale pending planPreview cards so old Apply buttons never linger.
+        if card.method == "plan.apply" {
+            for idx in items.indices where items[idx].kind == .marginAction
+                && items[idx].marginActionCard?.kind == .planPreview
+                && items[idx].marginActionCard?.state == .pending {
+                items[idx].marginActionCard?.state = .dismissed
+                persistItem(items[idx])
+            }
+            turnPlanPreviewItemID = nil
+        }
+
         let item = ChatMessageItem.marginAction(card, provider: selectedProvider)
         items.append(item)
         persistItem(item)
     }
 
-    func applyMarginPreviewCard(itemID: String) {
+    private func appendOrUpdateTurnGenUI(_ blocks: [AgentGenUIBlock]) {
+        guard !activeConversationID.isEmpty, !blocks.isEmpty else { return }
+        flushAndPersistStreamedItem()
+        if let existingID = turnGenUIItemID,
+           let idx = items.firstIndex(where: { $0.id == existingID && $0.kind == .genUI }) {
+            items[idx].genUIBlocks = blocks
+            persistItem(items[idx])
+            return
+        }
+        let item = ChatMessageItem.genUI(blocks, provider: selectedProvider)
+        turnGenUIItemID = item.id
+        items.append(item)
+        persistItem(item)
+    }
+
+    func updateGenUIState(itemID: String, state: AgentGenUIInteractionState) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[idx].genUIState = state.isEmpty ? nil : state
+        persistItem(items[idx])
+    }
+
+    func addInboxTaskFromGenUI(title: String) -> UUID? {
+        do {
+            return try toolBridge.createInboxTask(title: title)
+        } catch {
+            appendNote(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func applyMarginPreviewCard(itemID: String, selectedOpIndices: Set<Int>? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == itemID }),
               var card = items[idx].marginActionCard,
               card.kind == .planPreview,
               card.state == .pending,
               let rawJSON = card.rawPlanParamsJSON else { return }
         do {
-            let applied = try toolBridge.applyPreviewPlan(rawParamsJSON: rawJSON)
+            let applied = try toolBridge.applyPreviewPlan(
+                rawParamsJSON: rawJSON,
+                selectedOpIndices: selectedOpIndices
+            )
             card.state = .applied
             card.operationID = applied.operationID
+            if let selectedOpIndices {
+                card.entries = card.entries.filter { entry in
+                    let indices = entry.effectiveOpIndices
+                    guard !indices.isEmpty else { return true }
+                    return indices.contains(where: { selectedOpIndices.contains($0) })
+                }
+            }
+            if turnPlanPreviewItemID == itemID {
+                turnPlanPreviewItemID = nil
+            }
             items[idx].marginActionCard = card
             items[idx].operationID = applied.operationID
             persistItem(items[idx])
+        } catch {
+            appendNote(error.localizedDescription)
+        }
+    }
+
+    func toggleMarginTaskCompletion(taskID: UUID, completed: Bool) {
+        do {
+            try toolBridge.setTaskCompleted(taskID: taskID, completed: completed)
         } catch {
             appendNote(error.localizedDescription)
         }
@@ -550,6 +641,9 @@ final class AgentChatCoordinator {
               var card = items[idx].marginActionCard,
               card.state == .pending else { return }
         card.state = .dismissed
+        if turnPlanPreviewItemID == itemID {
+            turnPlanPreviewItemID = nil
+        }
         items[idx].marginActionCard = card
         persistItem(items[idx])
     }
@@ -603,6 +697,8 @@ final class AgentChatCoordinator {
             conversations.insert(meta, at: 0)
             activeConversationID = meta.id
             activeNativeSessionID = nil
+            turnGenUIItemID = nil
+            turnPlanPreviewItemID = nil
             composerSelectedSkill = nil
             composerSelectedContexts = []
             items = []
@@ -627,6 +723,8 @@ final class AgentChatCoordinator {
             selectedModel = meta.model
             selectedEffort = meta.effort
             activeNativeSessionID = meta.nativeSessionID
+            turnGenUIItemID = nil
+            turnPlanPreviewItemID = nil
             composerSelectedSkill = nil
             composerSelectedContexts = []
             let page = store.loadRecentItems(conversationID: meta.id, limit: 80)
@@ -706,6 +804,8 @@ final class AgentChatCoordinator {
                 items = []
                 hasOlderMessages = false
                 activeNativeSessionID = nil
+                turnGenUIItemID = nil
+                turnPlanPreviewItemID = nil
                 composerSelectedSkill = nil
                 composerSelectedContexts = []
                 pendingLead = ""
@@ -758,6 +858,8 @@ final class AgentChatCoordinator {
         statusBanner = nil
         isStuck = false
         recoveryAttemptedThisTurn = false
+        turnGenUIItemID = nil
+        turnPlanPreviewItemID = nil
 
         let visibleBubbleText: String = {
             var parts: [String] = []
@@ -812,7 +914,7 @@ final class AgentChatCoordinator {
                 return
             }
 
-            if phase == .running, selectedProvider == .antigravity {
+            if phase == .running, selectedProvider == .antigravity || selectedProvider == .codebuddy {
                 queuedMessages.append(cliPayload)
                 return
             }
@@ -829,7 +931,7 @@ final class AgentChatCoordinator {
             sendMessage(Strings.AgentChat.slashTodayDesc, contexts: [.today])
         case "plan", "timeblock":
             sendMessage(Strings.AgentChat.starterPlanDay, contexts: [.today, .inbox])
-        case "inbox", "tasks", "triage":
+        case "inbox", "unscheduled", "tasks", "triage":
             sendMessage(Strings.AgentChat.starterOrganizeInbox, contexts: [.inbox])
         case "undo", "revert":
             let outcome = toolBridge.undoLatestOperation()
@@ -1169,7 +1271,7 @@ final class AgentChatCoordinator {
         if let cli = discoveredCLIs.first(where: { $0.kind == expectedProvider }) {
             executablePath = cli.executablePath
         } else if let direct = AgentEnvironmentBuilder.findExecutable(
-            named: expectedProvider.executableName,
+            for: expectedProvider,
             in: resolvedPATH
         ) {
             executablePath = direct
@@ -1237,6 +1339,18 @@ final class AgentChatCoordinator {
                 driver = CodexDriver(config: config)
             case .antigravity:
                 driver = AcpDriver(config: config, tuneMode: .levelSuffix)
+            case .codebuddy:
+                var args = [
+                    "--acp",
+                    "--permission-mode", config.askBeforeAct ? "default" : "bypassPermissions"
+                ]
+                if let model = config.model, !model.isEmpty {
+                    args += ["--model", model]
+                }
+                if let effort = config.effort, !effort.isEmpty {
+                    args += ["--effort", effort]
+                }
+                driver = AcpDriver(config: config, extraArguments: args, tuneMode: .configOption)
             }
         }
 
