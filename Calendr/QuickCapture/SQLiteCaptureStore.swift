@@ -188,7 +188,10 @@ final class SQLiteCaptureStore: CaptureStoring {
     /// good snapshot on the stream instead of terminating it.
     private func reload() {
         do {
-            changes.onNext(try Self.load(database))
+            let loaded = try database.readTransaction { db in
+                try Self.load(db)
+            }
+            changes.onNext(loaded)
         } catch {
             report(error)
         }

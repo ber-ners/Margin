@@ -206,20 +206,7 @@ enum EventTitleParser {
 
     private static func prepareContext(for text: String) -> ParseContext {
         let firstWordRange = firstWordRange(in: text)
-        let calendarMatches =
-            calendarExpression
-            .matches(in: text, range: text.nsRange)
-            .compactMap { match -> CalendarMatch? in
-                guard
-                    let range = validRange(match.range(at: 1)),
-                    !overlaps(range, firstWordRange),
-                    let queryRange = Range(match.range(at: 2), in: text),
-                    let query = String(text[queryRange]).trimmed.notEmpty
-                else {
-                    return nil
-                }
-                return (range, query)
-            }
+        let calendarMatches = findCalendarMatches(in: text, firstWordRange: firstWordRange)
         let calendarMatch = calendarMatches.last
         let calendarRanges = calendarMatches.map(\.range)
         let excludedRanges = calendarRanges + [firstWordRange].compactMap { $0 }
@@ -293,10 +280,83 @@ private func isValid(
 
 private typealias CalendarMatch = (range: NSRange, query: String)
 
-private let calendarExpression = try! NSRegularExpression(
-    pattern: #"(?:^|\s)(/([^/\n]+?))(?=\s+(?=/)|\s*$)"#,
-    options: [.caseInsensitive]
-)
+private let firstWordExpression = try! NSRegularExpression(pattern: #"\S+"#)
+
+/// Single-pass $O(N)$ scanner equivalent to `(?:^|\s)(/([^/\n]+?))(?=\s+(?=/)|\s*$)`,
+/// avoiding quadratic backtracking on adversarial inputs like `" /a" + spaces + "b"`.
+private func findCalendarMatches(in text: String, firstWordRange: NSRange?) -> [CalendarMatch] {
+    let scalars = text.unicodeScalars
+    let whitespace = CharacterSet.whitespacesAndNewlines
+    var matches: [CalendarMatch] = []
+
+    var index = scalars.startIndex
+    var utf16Offset = 0
+    var prevWasBoundary = true
+
+    while index < scalars.endIndex {
+        let scalar = scalars[index]
+
+        guard scalar == "/", prevWasBoundary else {
+            prevWasBoundary = whitespace.contains(scalar)
+            utf16Offset += scalar.utf16.count
+            index = scalars.index(after: index)
+            continue
+        }
+
+        let slashStartUTF16 = utf16Offset
+        utf16Offset += scalar.utf16.count
+        index = scalars.index(after: index)
+
+        let contentStart = index
+        var lastNonWhitespace = contentStart
+        var lastNonWhitespaceUTF16 = utf16Offset
+
+        while index < scalars.endIndex {
+            let current = scalars[index]
+            if current == "/" || current == "\n" {
+                break
+            }
+            let nextUTF16 = utf16Offset + current.utf16.count
+            let nextIndex = scalars.index(after: index)
+            if !whitespace.contains(current) {
+                lastNonWhitespace = nextIndex
+                lastNonWhitespaceUTF16 = nextUTF16
+            }
+            utf16Offset = nextUTF16
+            index = nextIndex
+        }
+
+        let isValidTerminator: Bool
+        if index == scalars.endIndex {
+            isValidTerminator = true
+            prevWasBoundary = false
+        } else if scalars[index] == "/" {
+            let hadPrecedingWhitespace = index > contentStart
+                && whitespace.contains(scalars[scalars.index(before: index)])
+            isValidTerminator = lastNonWhitespace < index && hadPrecedingWhitespace
+            prevWasBoundary = hadPrecedingWhitespace
+        } else {
+            // scalars[index] == "\n": consume all contiguous whitespace (including newlines)
+            // because `\s+(?=/)` and `\s*$` both permit newlines inside whitespace.
+            while index < scalars.endIndex && whitespace.contains(scalars[index]) {
+                utf16Offset += scalars[index].utf16.count
+                index = scalars.index(after: index)
+            }
+            isValidTerminator = index == scalars.endIndex || scalars[index] == "/"
+            prevWasBoundary = true
+        }
+
+        if isValidTerminator, lastNonWhitespace > contentStart {
+            let range = NSRange(location: slashStartUTF16, length: lastNonWhitespaceUTF16 - slashStartUTF16)
+            if !overlaps(range, firstWordRange),
+               let query = String(scalars[contentStart..<lastNonWhitespace]).trimmed.notEmpty {
+                matches.append((range, query))
+            }
+        }
+    }
+
+    return matches
+}
 
 private func removing(tokens: [EventTitleToken], from text: String) -> String {
 
@@ -306,7 +366,7 @@ private func removing(tokens: [EventTitleToken], from text: String) -> String {
 }
 
 private func firstWordRange(in text: String) -> NSRange? {
-    try! NSRegularExpression(pattern: #"\S+"#)
+    firstWordExpression
         .firstMatch(in: text, range: text.nsRange)
         .map(\.range)
 }
@@ -314,8 +374,4 @@ private func firstWordRange(in text: String) -> NSRange? {
 private func overlaps(_ range: NSRange, _ excludedRange: NSRange?) -> Bool {
     guard let excludedRange else { return false }
     return NSIntersectionRange(range, excludedRange).length > 0
-}
-
-private func validRange(_ range: NSRange) -> NSRange? {
-    range.location == NSNotFound ? nil : range
 }

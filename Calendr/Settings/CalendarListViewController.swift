@@ -110,6 +110,7 @@ class CalendarListViewController: NSViewController, SettingsUI {
         super.viewWillAppear()
 
         if source == .menu { contentStackView.scrollTop() }
+        if source == .settings { calendarMirror?.refreshCalendarList() }
     }
 
     override func viewDidAppear() {
@@ -242,8 +243,8 @@ class CalendarListViewController: NSViewController, SettingsUI {
     }
 
     private func bindCalendarMirror(_ mirror: CalendarMirrorControlling) {
-        // Refresh EventKit calendar lists only when configuration or authorization changes,
-        // avoiding synchronous EventKit queries on every `.syncing`/`.synced` status emission.
+        // Refresh EventKit calendar lists asynchronously off the main thread when
+        // binding or when authorization transitions to an authorized state.
         let authTransition = mirror.status
             .map { status -> Bool in
                 switch status {
@@ -255,19 +256,42 @@ class CalendarListViewController: NSViewController, SettingsUI {
             }
             .distinctUntilChanged()
 
+        authTransition
+            .filter { $0 }
+            .observe(on: MainScheduler.instance)
+            .bind { _ in
+                mirror.refreshCalendarList()
+            }
+            .disposed(by: pickerDisposeBag)
+
+        mirror.refreshCalendarList()
+
         Observable
             .combineLatest(
-                mirror.isEnabled,
-                mirror.targetCalendarId,
                 mirror.isImportEnabled,
                 mirror.importSourceIds,
-                authTransition
+                mirror.readableCalendarsStream
             )
             .observe(on: MainScheduler.instance)
-            .bind { [weak self] _, targetId, importEnabled, importIds, _ in
+            .bind { [weak self] importEnabled, importIds, readableCalendars in
                 guard let self else { return }
-                refreshImportCalendarChoices(enabled: importEnabled, selectedIds: Set(importIds), mirror: mirror)
-                refreshMirrorCalendarChoices(selectedId: targetId, mirror: mirror)
+                refreshImportCalendarChoices(
+                    enabled: importEnabled,
+                    selectedIds: Set(importIds),
+                    calendars: readableCalendars
+                )
+            }
+            .disposed(by: pickerDisposeBag)
+
+        Observable
+            .combineLatest(
+                mirror.targetCalendarId,
+                mirror.writableCalendars
+            )
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] targetId, writableCalendars in
+                guard let self else { return }
+                refreshMirrorCalendarChoices(selectedId: targetId, calendars: writableCalendars)
             }
             .disposed(by: pickerDisposeBag)
 
@@ -299,7 +323,7 @@ class CalendarListViewController: NSViewController, SettingsUI {
     private func refreshImportCalendarChoices(
         enabled: Bool,
         selectedIds: Set<String>,
-        mirror: CalendarMirrorControlling
+        calendars: [ExternalCalendarDescriptor]
     ) {
         importCalendarsStack.arrangedSubviews.forEach {
             importCalendarsStack.removeArrangedSubview($0)
@@ -308,7 +332,7 @@ class CalendarListViewController: NSViewController, SettingsUI {
         importCalendarsStack.isHidden = !enabled
         guard enabled else { return }
 
-        importCalendarChoices = mirror.readableCalendars()
+        importCalendarChoices = calendars
         if importCalendarChoices.isEmpty {
             importCalendarsStack.addArrangedSubview(importEmptyLabel)
             return
@@ -335,8 +359,8 @@ class CalendarListViewController: NSViewController, SettingsUI {
         }
     }
 
-    private func refreshMirrorCalendarChoices(selectedId: String?, mirror: CalendarMirrorControlling) {
-        mirrorCalendarChoices = mirror.availableCalendars()
+    private func refreshMirrorCalendarChoices(selectedId: String?, calendars: [MirrorTargetCalendar]) {
+        mirrorCalendarChoices = calendars
         mirrorTargetDropdown.removeAllItems()
 
         if mirrorCalendarChoices.isEmpty {
@@ -428,10 +452,17 @@ class CalendarListViewController: NSViewController, SettingsUI {
 
     @objc private func handleCreateMirrorCalendar() {
         guard let calendarMirror else { return }
-        do {
-            _ = try calendarMirror.createDedicatedMarginCalendar()
-        } catch {
-            NSAlert(error: error).runModal()
+        mirrorCreateButton.isEnabled = false
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.mirrorCreateButton.isEnabled = self.mirrorEnabledCheckbox.state == .on
+            }
+            do {
+                _ = try await calendarMirror.createDedicatedMarginCalendar()
+            } catch {
+                NSAlert(error: error).runModal()
+            }
         }
     }
 

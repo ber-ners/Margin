@@ -75,6 +75,49 @@ struct ManagedMirrorEvent: Equatable, Sendable {
     let isAllDay: Bool
     let notes: String
     let alertOffset: TimeInterval?
+    let alertOffsets: [TimeInterval]
+
+    init(
+        eventIdentifier: String,
+        mirrorKey: String,
+        title: String,
+        startDate: Date,
+        endDate: Date,
+        isAllDay: Bool,
+        notes: String,
+        alertOffset: TimeInterval?,
+        alertOffsets: [TimeInterval]? = nil
+    ) {
+        self.eventIdentifier = eventIdentifier
+        self.mirrorKey = mirrorKey
+        self.title = title
+        self.startDate = startDate
+        self.endDate = endDate
+        self.isAllDay = isAllDay
+        self.notes = notes
+        self.alertOffset = alertOffset ?? alertOffsets?.first
+        if let alertOffsets {
+            self.alertOffsets = alertOffsets
+        } else if let alertOffset {
+            self.alertOffsets = [alertOffset]
+        } else {
+            self.alertOffsets = []
+        }
+    }
+
+    static func normalizedTitle(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func normalizedNotes(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     func matches(_ payload: MirrorEventPayload, calendar: Calendar = .current) -> Bool {
         let datesMatch: Bool
@@ -89,17 +132,18 @@ struct ManagedMirrorEvent: Equatable, Sendable {
             datesMatch = abs(startDate.timeIntervalSince(payload.startDate)) < 1
                 && abs(endDate.timeIntervalSince(payload.endDate)) < 1
         }
-        // When payload specifies no alert, accept either no alarm or an iCloud/server default alarm
-        // once written to avoid infinite EventKit echo loops.
+        // When payload specifies an alert, match against any relative alarm on the EventKit event
+        // so server/calendar default alarms never cause perpetual mismatch. When payload specifies
+        // no alert, accept either no alarm or a server default alarm once written.
         let alertsMatch: Bool = if let expected = payload.alertOffset {
-            alertOffset == expected
+            alertOffsets.contains { abs($0 - expected) < 1 }
         } else {
             true
         }
-        return title == payload.title
+        return Self.normalizedTitle(title) == Self.normalizedTitle(payload.title)
             && datesMatch
             && isAllDay == payload.isAllDay
-            && notes == payload.notes
+            && Self.normalizedNotes(notes) == Self.normalizedNotes(payload.notes)
             && alertsMatch
     }
 
@@ -182,16 +226,19 @@ protocol CalendarMirrorControlling: AnyObject {
     var includeLocalEvents: Observable<Bool> { get }
     var isImportEnabled: Observable<Bool> { get }
     var importSourceIds: Observable<[String]> { get }
+    var writableCalendars: Observable<[MirrorTargetCalendar]> { get }
+    var readableCalendarsStream: Observable<[ExternalCalendarDescriptor]> { get }
 
     func availableCalendars() -> [MirrorTargetCalendar]
     func readableCalendars() -> [ExternalCalendarDescriptor]
+    func refreshCalendarList()
     @MainActor func setEnabled(_ enabled: Bool) async
     @MainActor func selectTargetCalendar(_ id: String?)
     @MainActor func setIncludeLocalEvents(_ include: Bool)
     @MainActor func setImportEnabled(_ enabled: Bool) async
     @MainActor func setImportSourceIds(_ ids: [String])
     @MainActor func toggleImportSourceCalendar(_ id: String)
-    @MainActor func createDedicatedMarginCalendar() throws -> MirrorTargetCalendar
+    @MainActor func createDedicatedMarginCalendar() async throws -> MirrorTargetCalendar
     @MainActor func syncNow()
 }
 
@@ -226,6 +273,7 @@ enum CalendarMirrorMarker {
 final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
 
     private let lock = NSRecursiveLock()
+    private let stateLock = NSLock()
     private var _eventStore: EKEventStore?
     private let storeChangedSubject = PublishSubject<Void>()
     private var storeObserver: NSObjectProtocol?
@@ -244,7 +292,7 @@ final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
                 queue: nil
             ) { [weak self] _ in
                 guard let self else { return }
-                let shouldEmit = self.lock.withLock { Date() >= self.suppressStoreChangedUntil }
+                let shouldEmit = self.stateLock.withLock { Date() >= self.suppressStoreChangedUntil }
                 if shouldEmit {
                     self.storeChangedSubject.onNext(())
                 }
@@ -265,7 +313,9 @@ final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
     }
 
     private func markSelfWriteWindow() {
-        suppressStoreChangedUntil = Date().addingTimeInterval(1.5)
+        stateLock.withLock {
+            suppressStoreChangedUntil = Date().addingTimeInterval(1.5)
+        }
     }
 
     func authorizationStatus() -> CalendarMirrorAuthorizationStatus {
@@ -284,10 +334,14 @@ final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
 
     func requestAccess() async -> Bool {
         if authorizationStatus() == .authorized {
-            prepareObserverIfAuthorized()
+            await Task.detached(priority: .userInitiated) { [weak self] in
+                self?.prepareObserverIfAuthorized()
+            }.value
             return true
         }
-        let eventStore = lock.withLock { store }
+        let eventStore = await Task.detached(priority: .userInitiated) {
+            self.lock.withLock { self.store }
+        }.value
         do {
             return try await eventStore.requestFullAccessToEvents()
         } catch {
@@ -384,7 +438,9 @@ final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
                 guard let key = CalendarMirrorMarker.extractKey(from: event.notes),
                       let eventId = event.eventIdentifier
                 else { return nil }
-                let alertOffset = event.alarms?.first?.relativeOffset
+                let relativeAlertOffsets: [TimeInterval] = (event.alarms ?? []).compactMap { alarm in
+                    alarm.absoluteDate == nil ? alarm.relativeOffset : nil
+                }
                 let normalizedStart: Date
                 let normalizedEnd: Date
                 if event.isAllDay {
@@ -406,7 +462,8 @@ final class EventKitCalendarMirrorStore: SystemCalendarMirroring {
                     endDate: normalizedEnd,
                     isAllDay: event.isAllDay,
                     notes: event.notes ?? "",
-                    alertOffset: alertOffset
+                    alertOffset: relativeAlertOffsets.first,
+                    alertOffsets: relativeAlertOffsets
                 )
             }
         }
@@ -544,6 +601,49 @@ final class CalendarMirrorService: CalendarMirrorControlling {
 
     static let pastWindowDays = 7
     static let futureWindowDays = 60
+    static let identicalPayloadCooldownSeconds: TimeInterval = 60
+    static let maxConsecutiveNonConvergingAttempts = 3
+
+    private struct MirrorPayloadFingerprint: Equatable, Hashable {
+        let targetCalendarId: String
+        let mirrorKey: String
+        let title: String
+        let startSeconds: Int64
+        let endSeconds: Int64
+        let isAllDay: Bool
+        let notes: String
+        let alertOffsetSeconds: Int64?
+        let urlString: String?
+
+        init(payload: MirrorEventPayload, targetCalendarId: String, calendar: Calendar) {
+            self.targetCalendarId = targetCalendarId
+            self.mirrorKey = payload.mirrorKey
+            self.title = ManagedMirrorEvent.normalizedTitle(payload.title)
+            if payload.isAllDay {
+                let start = calendar.startOfDay(for: payload.startDate)
+                let end = ManagedMirrorEvent.normalizedAllDayExclusiveEnd(
+                    start: payload.startDate,
+                    end: payload.endDate,
+                    calendar: calendar
+                )
+                self.startSeconds = Int64(start.timeIntervalSinceReferenceDate.rounded())
+                self.endSeconds = Int64(end.timeIntervalSinceReferenceDate.rounded())
+            } else {
+                self.startSeconds = Int64(payload.startDate.timeIntervalSinceReferenceDate.rounded())
+                self.endSeconds = Int64(payload.endDate.timeIntervalSinceReferenceDate.rounded())
+            }
+            self.isAllDay = payload.isAllDay
+            self.notes = ManagedMirrorEvent.normalizedNotes(payload.notes)
+            self.alertOffsetSeconds = payload.alertOffset.map { Int64($0.rounded()) }
+            self.urlString = payload.url?.absoluteString
+        }
+    }
+
+    private struct UpsertCircuitState {
+        let fingerprint: MirrorPayloadFingerprint
+        let lastAttemptAt: Date
+        let consecutiveAttempts: Int
+    }
 
     private let store: LocalWorkspaceStore
     private let localStorage: LocalStorageProvider
@@ -558,13 +658,22 @@ final class CalendarMirrorService: CalendarMirrorControlling {
     private let includeEventsSubject: BehaviorSubject<Bool>
     private let importEnabledSubject: BehaviorSubject<Bool>
     private let importSourceIdsSubject: BehaviorSubject<[String]>
+    private let writableCalendarsSubject = BehaviorSubject<[MirrorTargetCalendar]>(value: [])
+    private let readableCalendarsSubject = BehaviorSubject<[ExternalCalendarDescriptor]>(value: [])
 
     private let disposeBag = DisposeBag()
     private var changeDisposeBag = DisposeBag()
     private let syncLock = NSLock()
     private var isSyncing = false
     private var needsResync = false
-    private var inboundWriteThread: Thread?
+    private var upsertCircuitByKey: [String: UpsertCircuitState] = [:]
+
+    private let calendarCacheLock = NSLock()
+    private var cachedWritableCalendars: [MirrorTargetCalendar] = []
+    private var cachedReadableCalendars: [ExternalCalendarDescriptor] = []
+    private var hasLoadedCalendarCache = false
+    private var isRefreshingCalendarCache = false
+    private var needsCalendarCacheRefresh = false
 
     var status: Observable<CalendarMirrorStatus> { statusSubject.asObservable().distinctUntilChanged() }
     var isEnabled: Observable<Bool> { enabledSubject.asObservable().distinctUntilChanged() }
@@ -572,6 +681,8 @@ final class CalendarMirrorService: CalendarMirrorControlling {
     var includeLocalEvents: Observable<Bool> { includeEventsSubject.asObservable().distinctUntilChanged() }
     var isImportEnabled: Observable<Bool> { importEnabledSubject.asObservable().distinctUntilChanged() }
     var importSourceIds: Observable<[String]> { importSourceIdsSubject.asObservable().distinctUntilChanged() }
+    var writableCalendars: Observable<[MirrorTargetCalendar]> { writableCalendarsSubject.asObservable().distinctUntilChanged() }
+    var readableCalendarsStream: Observable<[ExternalCalendarDescriptor]> { readableCalendarsSubject.asObservable().distinctUntilChanged() }
 
     init(
         store: LocalWorkspaceStore,
@@ -617,8 +728,9 @@ final class CalendarMirrorService: CalendarMirrorControlling {
             startObservingChanges()
             if let ekStore = mirrorStore as? EventKitCalendarMirrorStore,
                ekStore.authorizationStatus() == .authorized {
-                ekStore.prepareObserverIfAuthorized()
                 Task.detached(priority: .utility) { [weak self] in
+                    ekStore.prepareObserverIfAuthorized()
+                    self?.refreshCalendarCacheNow()
                     _ = self?.performSync()
                 }
             }
@@ -626,11 +738,82 @@ final class CalendarMirrorService: CalendarMirrorControlling {
     }
 
     func availableCalendars() -> [MirrorTargetCalendar] {
-        mirrorStore.writableCalendars()
+        let (cached, needsLoad): ([MirrorTargetCalendar], Bool) = calendarCacheLock.withLock {
+            (cachedWritableCalendars, !hasLoadedCalendarCache)
+        }
+        if needsLoad {
+            refreshCalendarList()
+        }
+        return cached
     }
 
     func readableCalendars() -> [ExternalCalendarDescriptor] {
-        mirrorStore.readableCalendars()
+        let (cached, needsLoad): ([ExternalCalendarDescriptor], Bool) = calendarCacheLock.withLock {
+            (cachedReadableCalendars, !hasLoadedCalendarCache)
+        }
+        if needsLoad {
+            refreshCalendarList()
+        }
+        return cached
+    }
+
+    func refreshCalendarList() {
+        let shouldStart: Bool = calendarCacheLock.withLock {
+            if isRefreshingCalendarCache {
+                needsCalendarCacheRefresh = true
+                return false
+            }
+            isRefreshingCalendarCache = true
+            needsCalendarCacheRefresh = false
+            return true
+        }
+        guard shouldStart else { return }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            while true {
+                self.refreshCalendarCacheNow()
+                let repeatRefresh: Bool = self.calendarCacheLock.withLock {
+                    if self.needsCalendarCacheRefresh {
+                        self.needsCalendarCacheRefresh = false
+                        return true
+                    }
+                    self.isRefreshingCalendarCache = false
+                    return false
+                }
+                if !repeatRefresh { return }
+            }
+        }
+    }
+
+    private func refreshCalendarCacheNow() {
+        guard mirrorStore.authorizationStatus() == .authorized else {
+            updateCalendarCaches(writable: [], readable: [])
+            return
+        }
+        let writable = mirrorStore.writableCalendars()
+        let readable = mirrorStore.readableCalendars()
+        updateCalendarCaches(writable: writable, readable: readable)
+    }
+
+    private func updateCalendarCaches(
+        writable: [MirrorTargetCalendar],
+        readable: [ExternalCalendarDescriptor]
+    ) {
+        calendarCacheLock.withLock {
+            cachedWritableCalendars = writable
+            cachedReadableCalendars = readable
+            hasLoadedCalendarCache = true
+        }
+        writableCalendarsSubject.onNext(writable)
+        readableCalendarsSubject.onNext(readable)
+    }
+
+    private func updateReadableCalendarCache(_ readable: [ExternalCalendarDescriptor]) {
+        calendarCacheLock.withLock {
+            cachedReadableCalendars = readable
+        }
+        readableCalendarsSubject.onNext(readable)
     }
 
     @MainActor
@@ -656,6 +839,7 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         }
         localStorage.calendarMirrorEnabled = true
         enabledSubject.onNext(true)
+        refreshCalendarList()
         startObservingChanges()
         if localStorage.calendarMirrorTargetId == nil && !localStorage.calendarImportEnabled {
             statusSubject.onNext(.needsCalendar)
@@ -691,11 +875,18 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         // First-time convenience: pre-select readable Apple Calendars except the outbound Margin target.
         if localStorage.calendarImportSourceIds.isEmpty {
             let outboundTarget = localStorage.calendarMirrorTargetId
-            let defaults = mirrorStore.readableCalendars()
+            let mirrorStore = self.mirrorStore
+            let (writable, readable) = await Task.detached(priority: .userInitiated) {
+                (mirrorStore.writableCalendars(), mirrorStore.readableCalendars())
+            }.value
+            updateCalendarCaches(writable: writable, readable: readable)
+            let defaults = readable
                 .map(\.id)
                 .filter { $0 != outboundTarget }
             localStorage.calendarImportSourceIds = defaults
             importSourceIdsSubject.onNext(defaults)
+        } else {
+            refreshCalendarList()
         }
 
         startObservingChanges()
@@ -728,6 +919,7 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         let previous = localStorage.calendarMirrorTargetId
         if previous != id {
             localStorage.calendarMirrorEventMap = [:]
+            syncLock.withLock { upsertCircuitByKey.removeAll() }
         }
         localStorage.calendarMirrorTargetId = id
         targetIdSubject.onNext(id)
@@ -750,8 +942,16 @@ final class CalendarMirrorService: CalendarMirrorControlling {
     }
 
     @MainActor
-    func createDedicatedMarginCalendar() throws -> MirrorTargetCalendar {
-        let created = try mirrorStore.createDedicatedCalendar(title: BuildConfig.appName)
+    func createDedicatedMarginCalendar() async throws -> MirrorTargetCalendar {
+        let mirrorStore = self.mirrorStore
+        let title = BuildConfig.appName
+        let (created, writable, readable) = try await Task.detached(priority: .userInitiated) {
+            let created = try mirrorStore.createDedicatedCalendar(title: title)
+            let writable = mirrorStore.writableCalendars()
+            let readable = mirrorStore.readableCalendars()
+            return (created, writable, readable)
+        }.value
+        updateCalendarCaches(writable: writable, readable: readable)
         selectTargetCalendar(created.id)
         return created
     }
@@ -888,17 +1088,16 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         from windowStart: Date,
         to windowEnd: Date
     ) throws -> (created: Int, updated: Int, deleted: Int, total: Int) {
+        let readableCalendars = mirrorStore.readableCalendars()
+        updateReadableCalendarCache(readableCalendars)
         let readableMap = Dictionary(
-            uniqueKeysWithValues: mirrorStore.readableCalendars().map { ($0.id, $0) }
+            uniqueKeysWithValues: readableCalendars.map { ($0.id, $0) }
         )
         let activeCalendars = sourceIds.compactMap { readableMap[$0] }
         let activeSourceIds = activeCalendars.map(\.id)
         let fetchedEvents = activeSourceIds.isEmpty
             ? []
             : mirrorStore.fetchExternalEvents(inCalendarIds: activeSourceIds, from: windowStart, to: windowEnd)
-
-        syncLock.withLock { inboundWriteThread = Thread.current }
-        defer { syncLock.withLock { inboundWriteThread = nil } }
 
         return try store.reconcileImportedAppleEvents(
             calendars: activeCalendars,
@@ -911,12 +1110,53 @@ final class CalendarMirrorService: CalendarMirrorControlling {
 
     @discardableResult
     private func cleanupImportedEvents() throws -> Int {
-        syncLock.withLock { inboundWriteThread = Thread.current }
-        defer { syncLock.withLock { inboundWriteThread = nil } }
-        return try store.removeAllImportedAppleEvents()
+        try store.removeAllImportedAppleEvents()
     }
 
     // MARK: - Outbound Sync (Margin -> Apple Calendar)
+
+    private func shouldSkipUpsert(
+        for key: String,
+        fingerprint: MirrorPayloadFingerprint,
+        now: Date
+    ) -> Bool {
+        syncLock.withLock {
+            guard let state = upsertCircuitByKey[key], state.fingerprint == fingerprint else {
+                return false
+            }
+            if state.consecutiveAttempts >= Self.maxConsecutiveNonConvergingAttempts {
+                return true
+            }
+            let elapsed = now.timeIntervalSince(state.lastAttemptAt)
+            return elapsed >= 0 && elapsed < Self.identicalPayloadCooldownSeconds
+        }
+    }
+
+    private func recordUpsertAttempt(
+        for key: String,
+        fingerprint: MirrorPayloadFingerprint,
+        now: Date
+    ) {
+        syncLock.withLock {
+            let previousAttempts: Int
+            if let existing = upsertCircuitByKey[key], existing.fingerprint == fingerprint {
+                previousAttempts = existing.consecutiveAttempts
+            } else {
+                previousAttempts = 0
+            }
+            upsertCircuitByKey[key] = UpsertCircuitState(
+                fingerprint: fingerprint,
+                lastAttemptAt: now,
+                consecutiveAttempts: previousAttempts + 1
+            )
+        }
+    }
+
+    private func clearUpsertCircuit(for key: String) {
+        syncLock.withLock {
+            upsertCircuitByKey.removeValue(forKey: key)
+        }
+    }
 
     private func reconcileOutbound(
         targetCalendarId: String,
@@ -955,20 +1195,29 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         }
 
         let desiredKeys = Set(desiredPayloads.map(\.mirrorKey))
+        let syncNow = dateProvider.now
 
         for payload in desiredPayloads {
+            let fingerprint = MirrorPayloadFingerprint(
+                payload: payload,
+                targetCalendarId: targetCalendarId,
+                calendar: dateProvider.calendar
+            )
             if let existing = existingByKey[payload.mirrorKey] {
                 storedMap[payload.mirrorKey] = existing.eventIdentifier
-                if !existing.matches(payload, calendar: dateProvider.calendar) {
+                if existing.matches(payload, calendar: dateProvider.calendar) {
+                    clearUpsertCircuit(for: payload.mirrorKey)
+                } else if !shouldSkipUpsert(for: payload.mirrorKey, fingerprint: fingerprint, now: syncNow) {
                     let updatedId = try mirrorStore.upsertEvent(
                         payload,
                         existingIdentifier: existing.eventIdentifier,
                         inCalendarId: targetCalendarId
                     )
                     storedMap[payload.mirrorKey] = updatedId
+                    recordUpsertAttempt(for: payload.mirrorKey, fingerprint: fingerprint, now: syncNow)
                     updatedCount += 1
                 }
-            } else {
+            } else if !shouldSkipUpsert(for: payload.mirrorKey, fingerprint: fingerprint, now: syncNow) {
                 let mappedId = storedMap[payload.mirrorKey]
                 let savedId = try mirrorStore.upsertEvent(
                     payload,
@@ -976,6 +1225,7 @@ final class CalendarMirrorService: CalendarMirrorControlling {
                     inCalendarId: targetCalendarId
                 )
                 storedMap[payload.mirrorKey] = savedId
+                recordUpsertAttempt(for: payload.mirrorKey, fingerprint: fingerprint, now: syncNow)
                 createdCount += 1
             }
         }
@@ -983,6 +1233,7 @@ final class CalendarMirrorService: CalendarMirrorControlling {
         for (key, existing) in existingByKey where !desiredKeys.contains(key) {
             try mirrorStore.deleteEvent(identifier: existing.eventIdentifier, inCalendarId: targetCalendarId)
             storedMap.removeValue(forKey: key)
+            clearUpsertCircuit(for: key)
             deletedCount += 1
         }
 
@@ -1005,10 +1256,12 @@ final class CalendarMirrorService: CalendarMirrorControlling {
                         try? mirrorStore.deleteEvent(identifier: id, inCalendarId: targetCalendarId)
                     }
                     storedMap.removeValue(forKey: key)
+                    clearUpsertCircuit(for: key)
                     deletedCount += 1
                 case .pruneFromMapOnly:
                     // Historical event aged past windowStart: keep in Apple Calendar, stop tracking.
                     storedMap.removeValue(forKey: key)
+                    clearUpsertCircuit(for: key)
                 case .keepInMap:
                     // Future event beyond windowEnd (or transient lookup failure): preserve both.
                     break
@@ -1059,12 +1312,10 @@ final class CalendarMirrorService: CalendarMirrorControlling {
     private func startObservingChanges() {
         changeDisposeBag = DisposeBag()
 
-        let localChanges = store.typedChanges
-            .filter { [weak self] change in
-                guard let self else { return false }
-                let isOwnInboundWrite = self.syncLock.withLock { self.inboundWriteThread === Thread.current }
-                guard !isOwnInboundWrite else { return false }
-                return !change.isDisjoint(with: [.tasks, .timeBlocks, .events, .collections])
+        let localChanges = store.updates
+            .filter { update in
+                guard !update.isMirrorInbound else { return false }
+                return !update.changes.isDisjoint(with: [.tasks, .timeBlocks, .events, .collections])
             }
             .map { _ in () }
 

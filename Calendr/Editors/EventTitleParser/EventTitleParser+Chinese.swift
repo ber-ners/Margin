@@ -137,12 +137,12 @@ private func parseChineseInt(_ raw: String) -> Int? {
 // MARK: - Date Matching
 
 private let compoundDayPeriodExpression = regex(#"(今|明|后|後)(早|晨|晚)"#)
-private let relativeDaysExpression = regex(#"(\d+|[一二两兩三四五六七八九十]{1,3})天[后後]"#)
-private let relativeWeeksExpression = regex(#"(\d+|[一二两兩三四五六七八九十]{1,3})[个個]?(?:周|週|星期|礼拜|禮拜)[后後]"#)
+private let relativeDaysExpression = regex(#"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})天[后後]"#)
+private let relativeWeeksExpression = regex(#"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})[个個]?(?:周|週|星期|礼拜|禮拜)[后後]"#)
 private let simpleDayExpression = regex(#"(大后天|大後天|后天|後天|明天|明日|今天|今日|昨天|昨日|前天)"#)
 private let chineseCalendarDateExpression = regex(#"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号號]"#)
 private let chineseWeekdayExpression = regex(#"(下|本|这|這)?(?:周|週|星期|礼拜|禮拜)([一二三四五六日天])"#)
-private let decimalQuantityExpression = regex(#"\d+\.\d+\s*(?:[个個]?(?:小时|小時|钟头|鐘頭|hrs?|h)|分钟|分鐘|天|周|週|月|年|km|公里|米|元|块|塊|%)"#)
+private let decimalQuantityExpression = regex(#"(?<!\d)\d++\.\d++\s*+(?:[个個]?(?:小时|小時|钟头|鐘頭|hrs?|h)|分钟|分鐘|天|周|週|月|年|km|公里|米|元|块|塊|%)"#)
 
 private func chineseDateMatches(
     in text: String,
@@ -312,13 +312,14 @@ private func chineseWeekdayNumber(_ symbol: String) -> Int? {
 
 private let periodPattern = #"(?:凌晨|清晨|早晨|早上|上午|中午|下午|傍晚|晚上|晚间|晚間|半夜|午夜)"#
 private let singleClockPattern = #"(?:\d{1,2}[:：]\d{2}|(?:\d{1,2}|[一二两兩三四五六七八九十]{1,3})[点點](?:半|一刻|三刻|(?:\d{1,2}|[零一二三四五六七八九十]{1,3})分?)?)"#
+private let periodOrBareClockPattern = "(?:" + periodPattern + #"\s*+"# + singleClockPattern + "|" + singleClockPattern + ")"
 
 private let chineseTimeRangeExpression = regex(
-    #"(?:从|從)?("# + periodPattern + #"?\s*"# + singleClockPattern + #")\s*(?:到|至|-|~|～)\s*("# + periodPattern + #"?\s*"# + singleClockPattern + #")"#
+    #"(?:从|從)?("# + periodOrBareClockPattern + #")\s*+(?:到|至|-|~|～)\s*+("# + periodOrBareClockPattern + #")"#
 )
 
 private let chineseSingleTimeExpression = regex(
-    #"("# + periodPattern + #")?\s*("# + singleClockPattern + #")"#
+    periodOrBareClockPattern
 )
 
 private let standalonePeriodExpression = regex(
@@ -326,7 +327,7 @@ private let standalonePeriodExpression = regex(
 )
 
 private let bareClockAfterCompoundExpression = regex(
-    #"^\s*("# + singleClockPattern + #")(?:\s*(?:到|至|-|~|～)\s*("# + periodPattern + #"?\s*"# + singleClockPattern + #"))?"#
+    #"^\s*+("# + singleClockPattern + #")(?:\s*+(?:到|至|-|~|～)\s*+("# + periodOrBareClockPattern + #"))?"#
 )
 
 private func adjacentClockMatch(
@@ -501,8 +502,8 @@ private func parseChineseTimeValue(
 // MARK: - Relative Start & Duration Matching
 
 private let halfHourLaterExpression = regex(#"半[个個]?(?:小时|小時)[后後]"#)
-private let relativeMinutesLaterExpression = regex(#"(\d+|[一二两兩三四五六七八九十]{1,3})(?:分钟|分鐘|分)[后後]"#)
-private let relativeHoursLaterExpression = regex(#"(\d+|[一二两兩三四五六七八九十]{1,3})[个個]?(?:小时|小時|钟头|鐘頭)[后後]"#)
+private let relativeMinutesLaterExpression = regex(#"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})(?:分钟|分鐘|分)[后後]"#)
+private let relativeHoursLaterExpression = regex(#"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})[个個]?(?:小时|小時|钟头|鐘頭)[后後]"#)
 
 private func relativeStartMatches(
     in text: String,
@@ -547,10 +548,10 @@ private func relativeStartMatches(
 
 private let durationPrefix = #"(?:持续|持續|共|约|約|大概)?"#
 private let halfHourDurationExpression = regex(durationPrefix + #"半[个個]?(?:小时|小時)"#)
-private let decimalHourDurationExpression = regex(durationPrefix + #"(\d+\.\d+)[个個]?(?:小时|小時|hrs?|h)"#)
-private let hourDurationExpression = regex(durationPrefix + #"(\d+|[一二两兩三四五六七八九十]{1,3})[个個]?(?:小时|小時|钟头|鐘頭)"#)
-private let minuteDurationExpression = regex(durationPrefix + #"(\d+|[一二两兩三四五六七八九十]{1,3})(?:分钟|分鐘)"#)
-private let dayDurationExpression = regex(#"(?:持续|持續|共|为期|為期)(\d+|[一二两兩三四五六七八九十]{1,3})天"#)
+private let decimalHourDurationExpression = regex(durationPrefix + #"((?<!\d)\d++\.\d++)[个個]?(?:小时|小時|hrs?|h)"#)
+private let hourDurationExpression = regex(durationPrefix + #"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})[个個]?(?:小时|小時|钟头|鐘頭)"#)
+private let minuteDurationExpression = regex(durationPrefix + #"((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})(?:分钟|分鐘)"#)
+private let dayDurationExpression = regex(#"(?:持续|持續|共|为期|為期)((?<!\d)\d++|[一二两兩三四五六七八九十]{1,3})天"#)
 
 private let allDayExpression = regex(#"(?:一整天|全天|整天)"#)
 

@@ -231,6 +231,11 @@ final class LocalDatabase {
             ON blocks(start + json_extract(payload,'$.alertOffset'))
             WHERE json_extract(payload,'$.alertOffset') IS NOT NULL
             """)
+        try execute("""
+            CREATE INDEX IF NOT EXISTS events_external_key
+            ON events(json_extract(payload, '$.externalEventKey'))
+            WHERE json_extract(payload, '$.externalEventKey') IS NOT NULL
+            """)
     }
 
     // MARK: - Schema migrations
@@ -555,14 +560,22 @@ final class LocalDatabase {
             try execute("DELETE FROM note_files WHERE \(column)=?", [.text(id.uuidString)])
         } else {
             let data = try PropertyListEncoder().encode(files)
-            let _: [String] = try query("INSERT OR REPLACE INTO note_files(\(column),contents) VALUES (?,?)",
-                                        [.text(id.uuidString), .data(data)]) { _ in nil }
+            try execute("INSERT OR REPLACE INTO note_files(\(column),contents) VALUES (?,?)",
+                        [.text(id.uuidString), .data(data)])
         }
+    }
+
+    private static func isPragmaQuery(_ sql: String) -> Bool {
+        let trimmed = sql.drop { $0.isWhitespace }
+        return trimmed.prefix(6).caseInsensitiveCompare("PRAGMA") == .orderedSame
     }
 
     private func query<T>(_ sql: String, _ values: [LocalSQLValue],
                           read: (OpaquePointer) throws -> T?) throws -> [T] {
-        if isInCurrentThreadReadHandle {
+        // Route read-only queries outside an active write transaction onto the WAL readHandle
+        // so UI/main-thread reads never block behind the write lock while preserving
+        // read-your-own-writes inside write transactions and the lock -> readLock ordering.
+        if isInCurrentThreadReadHandle || (!isInCurrentThreadWriteTransaction && !Self.isPragmaQuery(sql)) {
             let readResult: [T]? = try readLock.withLock {
                 guard let rh = readHandle else { return nil }
                 return try query(on: rh, sql, values, read: read)

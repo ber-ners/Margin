@@ -46,6 +46,10 @@ struct QuickCaptureParseResult: Equatable, Sendable {
 
 enum QuickCaptureParser {
 
+    /// Skip live natural-language schedule parsing above this length so huge
+    /// clipboard pastes never stall live typing on the main thread.
+    static let maxLiveParseCharacterCount = 1_024
+
     static func parse(
         _ rawText: String,
         referenceDate: Date = Date(),
@@ -58,6 +62,24 @@ enum QuickCaptureParser {
             return QuickCaptureParseResult(
                 rawText: rawText,
                 cleanedTitle: "",
+                dueDate: nil,
+                isAllDayDue: false,
+                timeBlockStart: nil,
+                timeBlockEnd: nil,
+                listQuery: nil,
+                urls: [],
+                tags: []
+            )
+        }
+
+        if let limitIndex = trimmed.index(
+            trimmed.startIndex,
+            offsetBy: maxLiveParseCharacterCount,
+            limitedBy: trimmed.endIndex
+        ), limitIndex < trimmed.endIndex {
+            return QuickCaptureParseResult(
+                rawText: rawText,
+                cleanedTitle: trimmed,
                 dueDate: nil,
                 isAllDayDue: false,
                 timeBlockStart: nil,

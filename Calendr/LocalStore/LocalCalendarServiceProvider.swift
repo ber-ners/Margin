@@ -80,7 +80,11 @@ final class LocalCalendarServiceProvider: CalendarServiceProviding {
     }
 
     func defaultCalendar(forNew type: CalendarEntityType, includeAccountEmail: Bool) -> CalendarModel? {
-        (try? collectionsSnapshot())?.first { $0.kind == kind(type) && $0.isDefault }.map(calendarModel)
+        let cached = cacheLock.withLock { cachedCollections }
+        let snapshot = cached ?? (try? store.database.readTransaction { _ in
+            try self.collectionsSnapshot()
+        })
+        return snapshot?.first { $0.kind == kind(type) && $0.isDefault }.map(calendarModel)
     }
 
     private func selected(_ ids: [String]) throws -> [UUID: CalendarModel] {

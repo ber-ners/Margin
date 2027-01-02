@@ -57,16 +57,16 @@ private let localeIdentifier = "cs_CZ"
 private let dayPeriods = #"ráno|dopoledne|odpoledne|večer"#
 
 private let timeValuePattern =
-    #"(?:\d{1,2}(?:[.:]\d{2})?\s*(?:(?:a\.?m\.?|p\.?m\.?)|(?:"# + dayPeriods
-    + #"))?|poledne|půlnoc|půlnoci)"#
+    #"(?:\d{1,2}(?:[.:]\d{2})?(?:\s*+(?:(?:a\.?m\.?|p\.?m\.?)|(?:"# + dayPeriods
+    + #")))?|poledne|půlnoc|půlnoci)"#
 
 private let dateExpressions: [(expression: NSRegularExpression, offset: (NSTextCheckingResult, String) -> Int?)] = [
     (
-        regex(#"\bza\s+(?:(?:jeden|1)\s+)?týden\b"#),
+        regex(#"\bza\s++(?:(?:jeden|1)\s++)?týden\b"#),
         { _, _ in 7 }
     ),
     (
-        regex(#"\bza\s+(\d+)\s+(?:den|dny|dnů|dní)\b"#),
+        regex(#"\bza\s++(\d++)\s++(?:den|dny|dnů|dní)\b"#),
         { match, text in
             Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
         }
@@ -77,33 +77,33 @@ private let dateExpressions: [(expression: NSRegularExpression, offset: (NSTextC
 ]
 
 private let timeRangeExpression = regex(
-    #"\b(?:od|v|ve)\s+("# + timeValuePattern + #")\s+do\s+("# + timeValuePattern
+    #"\b(?:od|v|ve)\s++("# + timeValuePattern + #")\s++do\s++("# + timeValuePattern
         + #")(?![\p{L}\p{N}])"#
 )
 
-private let timeExpression = regex(#"\b(?:v|ve)\s+("# + timeValuePattern + #")(?![\p{L}\p{N}])"#)
+private let timeExpression = regex(#"\b(?:v|ve)\s++("# + timeValuePattern + #")(?![\p{L}\p{N}])"#)
 
-private let midnightExpression = regex(#"\bo\s+(půlnoci)\b"#)
+private let midnightExpression = regex(#"\bo\s++(půlnoci)\b"#)
 
-private let linkedDayPeriodExpression = regex(#"\b(?:dnes|zítra|včera)\s+("# + dayPeriods + #")\b"#)
+private let linkedDayPeriodExpression = regex(#"\b(?:dnes|zítra|včera)\s++("# + dayPeriods + #")\b"#)
 
 private let dayPeriodExpression = regex(#"\b("# + dayPeriods + #")\b"#)
 
 private let relativeStartExpression = regex(
-    #"\bza\s+(\d+)\s*(min(?:\.?|ut(?:a|u|y)?)|hod(?:\.?|in(?:a|u|y)?))(?![\p{L}\p{N}])"#
+    #"\bza\s++(\d++)\s*+(min(?:\.?|ut(?:a|u|y)?)|hod(?:\.?|in(?:a|u|y)?))(?![\p{L}\p{N}])"#
 )
 
 private let namedDateExpression = regex(
-    #"(?<![\p{L}\p{N}])(?:dne\s+)?(\d{1,2})\.?\s+([\p{L}.]+)(?:\s+(\d{4}))?\b"#
+    #"(?<![\p{L}\p{N}.])(?:dne\s++)?(\d{1,2})\.?\s++([\p{L}.]++)(?:\s++(\d{4}))?\b"#
 )
 
-private let weekdayExpression = regex(#"\b(v|ve|příští)\s+([\p{L}]+)\b"#)
+private let weekdayExpression = regex(#"\b(v|ve|příští)\s++([\p{L}]++)\b"#)
 
 private let durationExpression = regex(
-    #"\bna\s+(\d+)\s*(min(?:\.?|ut(?:a|u|y)?)|hod(?:\.?|in(?:a|u|y)?)|den|dny|dnů|dní|týden|týdny|týdnů)(?![\p{L}\p{N}])"#
+    #"\bna\s++(\d++)\s*+(min(?:\.?|ut(?:a|u|y)?)|hod(?:\.?|in(?:a|u|y)?)|den|dny|dnů|dní|týden|týdny|týdnů)(?![\p{L}\p{N}])"#
 )
 
-private let allDayExpression = regex(#"\b(?:na\s+celý\s+den|celý\s+den|celodenní)\b"#)
+private let allDayExpression = regex(#"\b(?:na\s++celý\s++den|celý\s++den|celodenní)\b"#)
 
 private let followingWeekdayWord = CzechEventTitleParser.normalizedParserWord("příští")
 

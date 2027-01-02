@@ -53,36 +53,36 @@ private let dateExpressions: [(expression: NSRegularExpression, offset: (NSTextC
 ]
 
 private let timeValuePattern =
-    #"(?:\d{1,2}(?::\d{2})?\s*(?:(?:a\.?m\.?|p\.?m\.?)|(?:in\s+the\s+(?:morning|evening)))?|noon|midnight)"#
+    #"(?:\d{1,2}(?::\d{2})?(?:\s*+(?:(?:a\.?m\.?|p\.?m\.?)|(?:in\s++the\s++(?:morning|evening))))?|noon|midnight)"#
 
 private let timeRangeExpression = regex(
-    #"\b(?:from|at)\s+("# + timeValuePattern + #")\s+(?:to|until)\s+("# + timeValuePattern
+    #"\b(?:from|at)\s++("# + timeValuePattern + #")\s++(?:to|until)\s++("# + timeValuePattern
         + #")(?![\p{L}\p{N}])"#
 )
 
-private let timeExpression = regex(#"\bat\s+("# + timeValuePattern + #")(?![\p{L}\p{N}])"#)
+private let timeExpression = regex(#"\bat\s++("# + timeValuePattern + #")(?![\p{L}\p{N}])"#)
 
 private let linkedDayPeriodExpression = regex(
-    #"\b(?:today|tomorrow|yesterday)\s+(morning|evening)\b"#)
+    #"\b(?:today|tomorrow|yesterday)\s++(morning|evening)\b"#)
 
-private let dayPeriodExpression = regex(#"\bin\s+the\s+(morning|evening)\b"#)
+private let dayPeriodExpression = regex(#"\bin\s++the\s++(morning|evening)\b"#)
 
-private let relativeStartExpression = regex(#"\bin\s+(\d+)\s*(minutes?|mins?|hours?|hrs?)\b"#)
+private let relativeStartExpression = regex(#"\bin\s++(\d++)\s*+(minutes?|mins?|hours?|hrs?)\b"#)
 
 private let namedMonthFirstExpression = regex(
-    #"(?<![\p{L}\p{N}])(?:on\s+)?([\p{L}.]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b"#
+    #"(?<![\p{L}\p{N}.])(?:on\s++)?([\p{L}.]++)\s++(\d{1,2})(?:st|nd|rd|th)?(?:,?\s++(\d{4}))?\b"#
 )
 
 private let namedDayFirstExpression = regex(
-    #"(?<![\p{L}\p{N}])(?:on\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([\p{L}.]+)(?:\s+(\d{4}))?\b"#
+    #"(?<![\p{L}\p{N}])(?:on\s++)?(\d{1,2})(?:st|nd|rd|th)?\s++([\p{L}.]++)(?:\s++(\d{4}))?\b"#
 )
 
-private let weekdayExpression = regex(#"\b(on|at|next)\s+([\p{L}]+)\b"#)
+private let weekdayExpression = regex(#"\b(on|at|next)\s++([\p{L}]++)\b"#)
 
 private let durationExpression = regex(
-    #"\bfor\s+(\d+)\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\b"#)
+    #"\bfor\s++(\d++)\s*+(minutes?|mins?|hours?|hrs?|days?|weeks?)\b"#)
 
-private let allDayExpression = regex(#"\b(?:all|full)\s+day\b"#)
+private let allDayExpression = regex(#"\b(?:all|full)\s++day\b"#)
 
 private func dateMatches(
     in text: String,

@@ -40,7 +40,9 @@ final class FocusStore: FocusStoring, FocusRecording {
             .startWith(())
             .map { _ -> [FocusSession] in
                 do {
-                    let snapshot = try observableStore.allFocusSessions().map(\.asFocusSession)
+                    let snapshot = try observableStore.database.readTransaction { _ in
+                        try observableStore.allFocusSessions().map(\.asFocusSession)
+                    }
                     lastGood.onNext(snapshot)
                     return snapshot
                 } catch {
@@ -63,16 +65,22 @@ final class FocusStore: FocusStoring, FocusRecording {
     }
 
     func allSessions() throws -> [FocusSession] {
-        try store.allFocusSessions().map(\.asFocusSession)
+        try store.database.readTransaction { _ in
+            try store.allFocusSessions().map(\.asFocusSession)
+        }
     }
 
     func sessions(from start: Date, to end: Date) throws -> [FocusSession] {
-        try store.focusSessions(from: start, to: end).map(\.asFocusSession)
+        try store.database.readTransaction { _ in
+            try store.focusSessions(from: start, to: end).map(\.asFocusSession)
+        }
     }
 
     func session(id: UUID) throws -> FocusSession? {
         do {
-            return try store.record(LocalFocusSession.self, id).asFocusSession
+            return try store.database.readTransaction { _ in
+                try store.record(LocalFocusSession.self, id).asFocusSession
+            }
         } catch LocalStoreError.missingRecord {
             return nil
         }

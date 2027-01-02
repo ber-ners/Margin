@@ -10,7 +10,7 @@ import Foundation
 enum DateFormatRenderer {
 
     private static let timeZoneTokenRegex = try? NSRegularExpression(
-        pattern: #"([^\s]+)@(GMT[+-]\d{1,2}(?::\d{2})?)"#,
+        pattern: #"(?<!\S)([^\s@]++)@(GMT[+-]\d{1,2}(?::\d{2})?)"#,
         options: []
     )
 

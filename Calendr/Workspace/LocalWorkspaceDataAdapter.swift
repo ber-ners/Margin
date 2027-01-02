@@ -484,10 +484,12 @@ final class LocalWorkspaceDataAdapter: WorkspaceDataProviding {
     }
 
     func noteFiles(for item: WorkspaceCalendarItem) throws -> [NoteFile] {
-        switch item {
-        case .timeBlock(let block): return try store.database.noteFiles(task: true, id: block.taskId)
-        case .event(let event): return try store.database.noteFiles(task: false, id: event.id)
-        case .focusSession: return []
+        try store.database.readTransaction { db in
+            switch item {
+            case .timeBlock(let block): return try db.noteFiles(task: true, id: block.taskId)
+            case .event(let event): return try db.noteFiles(task: false, id: event.id)
+            case .focusSession: return []
+            }
         }
     }
 

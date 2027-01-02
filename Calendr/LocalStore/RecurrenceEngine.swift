@@ -11,6 +11,8 @@ enum RecurrenceEngine {
 
     static let defaultHorizonDays = 60
     static let defaultMaxOccurrences = 45
+    static let maxAllowedOccurrences = 1_000
+    private static let maxHorizonDays = 3_650
     private static let maxInterval = 366
 
     /// Computes the next occurrence date strictly after `anchor` according to `rule`,
@@ -31,8 +33,13 @@ enum RecurrenceEngine {
             var cursor = anchor
             var remaining = step
             var found: Date?
-            while remaining > 0 {
-                guard let next = adding(.day, value: 1, to: cursor, calendar: calendar) else { return nil }
+            let maxSteps = step * 3 + 7
+            var steps = 0
+            while remaining > 0, steps < maxSteps {
+                steps += 1
+                guard let next = adding(.day, value: 1, to: cursor, calendar: calendar),
+                      next > cursor
+                else { return nil }
                 cursor = next
                 let wd = calendar.component(.weekday, from: cursor)
                 if (2...6).contains(wd) {
@@ -54,7 +61,7 @@ enum RecurrenceEngine {
             candidate = adding(.month, value: step, to: anchor, calendar: calendar)
         }
 
-        guard let candidate else { return nil }
+        guard let candidate, candidate > anchor else { return nil }
         if let endDate = rule.endDate, candidate > endDate {
             return nil
         }
@@ -73,38 +80,51 @@ enum RecurrenceEngine {
         maxCount: Int = defaultMaxOccurrences,
         calendar: Calendar
     ) -> [(start: Date, end: Date)] {
-        guard duration > 0, maxCount > 0, horizonDays > 0 else { return [] }
-        let horizonLimit = calendar.date(byAdding: .day, value: horizonDays, to: startDate) ?? startDate
+        guard duration > 0, duration.isFinite, maxCount > 0, horizonDays > 0 else { return [] }
+        let safeMaxCount = min(maxCount, Self.maxAllowedOccurrences)
+        let safeHorizonDays = min(horizonDays, Self.maxHorizonDays)
+        guard let horizonLimit = calendar.date(byAdding: .day, value: safeHorizonDays, to: startDate),
+              horizonLimit > startDate
+        else { return [] }
         let effectiveEnd = rule.endDate.map { min($0, horizonLimit) } ?? horizonLimit
+        guard effectiveEnd > startDate else { return [] }
         let step = min(maxInterval, max(1, rule.interval))
         let anchorTime = calendar.dateComponents([.hour, .minute, .second], from: startDate)
 
         var results: [(start: Date, end: Date)] = []
+        var cursor = startDate
 
         switch rule.frequency {
         case .daily, .monthly:
             let component: Calendar.Component = rule.frequency == .daily ? .day : .month
-            for n in 1...maxCount {
-                guard let nextStart = adding(component, value: step * n, to: startDate, preserving: anchorTime, calendar: calendar),
+            for n in 1...safeMaxCount {
+                let (offset, overflow) = step.multipliedReportingOverflow(by: n)
+                guard !overflow,
+                      let nextStart = adding(component, value: offset, to: startDate, preserving: anchorTime, calendar: calendar),
+                      nextStart > cursor,
                       nextStart <= effectiveEnd
                 else { break }
                 results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
+                cursor = nextStart
             }
 
         case .weekly where (rule.weekdays?.filter { (1...7).contains($0) } ?? []).isEmpty:
-            for n in 1...maxCount {
-                guard let nextStart = adding(.weekOfYear, value: step * n, to: startDate, preserving: anchorTime, calendar: calendar),
+            for n in 1...safeMaxCount {
+                let (offset, overflow) = step.multipliedReportingOverflow(by: n)
+                guard !overflow,
+                      let nextStart = adding(.weekOfYear, value: offset, to: startDate, preserving: anchorTime, calendar: calendar),
+                      nextStart > cursor,
                       nextStart <= effectiveEnd
                 else { break }
                 results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
+                cursor = nextStart
             }
 
         case .weekdays, .weekly:
-            var cursor = startDate
-            while results.count < maxCount {
+            while results.count < safeMaxCount {
                 guard let rawNext = nextDate(after: cursor, rule: rule, calendar: calendar) else { break }
                 let nextStart = restoringWallClock(anchorTime, onto: rawNext, calendar: calendar)
-                guard nextStart <= effectiveEnd else { break }
+                guard nextStart > cursor, nextStart <= effectiveEnd else { break }
                 results.append((start: nextStart, end: nextStart.addingTimeInterval(duration)))
                 cursor = nextStart
             }

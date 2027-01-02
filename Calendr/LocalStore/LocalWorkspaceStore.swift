@@ -88,9 +88,17 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         let blockID: UUID?
     }
 
+    enum UpdateSource: Equatable, Sendable {
+        case local
+        case mirrorInbound
+    }
+
     struct Update {
         let changes: WorkspaceChange
-        var completion: CompletionChange?
+        var completion: CompletionChange? = nil
+        var source: UpdateSource = .local
+
+        var isMirrorInbound: Bool { source == .mirrorInbound }
     }
     private let updateSubject = PublishSubject<Update>()
 
@@ -234,8 +242,12 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
     /// Some operations (e.g. a replay) can determine changed records only
     /// during the transaction. Deliver notifications only after it commits.
     @discardableResult
-    func mutate<T>(changesForResult: (T) -> WorkspaceChange, _ work: () throws -> T) throws -> T {
-        try mutate(updateForResult: { Update(changes: changesForResult($0)) }, work)
+    func mutate<T>(
+        changesForResult: (T) -> WorkspaceChange,
+        source: UpdateSource = .local,
+        _ work: () throws -> T
+    ) throws -> T {
+        try mutate(updateForResult: { Update(changes: changesForResult($0), source: source) }, work)
     }
 
     // Access only inside database.inTransaction, under its recursive lock.
@@ -248,7 +260,15 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             guard !next.changes.isEmpty else { return }
             if let previous = update {
                 // A completion patch alone cannot describe a compound write.
-                update = Update(changes: previous.changes.union(next.changes))
+                let combinedSource: UpdateSource =
+                    (previous.source == .mirrorInbound && next.source == .mirrorInbound)
+                    ? .mirrorInbound
+                    : .local
+                update = Update(
+                    changes: previous.changes.union(next.changes),
+                    completion: nil,
+                    source: combinedSource
+                )
             } else {
                 update = next
             }
@@ -778,7 +798,20 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
         let activeSourceIds = calendars.map(\.id)
         let activeSourceSet = Set(activeSourceIds)
 
-        return try mutate(changes: [.collections, .events]) {
+        var collectionsChanged = false
+        return try mutate(
+            changesForResult: { result in
+                var changes: WorkspaceChange = []
+                if result.created > 0 || result.updated > 0 || result.deleted > 0 {
+                    changes.insert(.events)
+                }
+                if collectionsChanged {
+                    changes.insert(.collections)
+                }
+                return changes
+            },
+            source: .mirrorInbound
+        ) {
             var collections = try collectionSnapshot()
             var externalCollectionsByCalId: [String: LocalCollection] = [:]
             for col in collections where col.kind == .calendar {
@@ -801,6 +834,7 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
                         existing.updatedAt = timestamp
                         try save(existing)
                         externalCollectionsByCalId[calId] = existing
+                        collectionsChanged = true
                     }
                 } else {
                     let created = LocalCollection(
@@ -820,12 +854,17 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
                     try insert(created)
                     externalCollectionsByCalId[calId] = created
                     collections.append(created)
+                    collectionsChanged = true
                 }
             }
 
-            let allEvents = try all(LocalEvent.self)
+            let importedEvents = try all(
+                LocalEvent.self,
+                "WHERE json_extract(payload, '$.externalEventKey') IS NOT NULL"
+            )
             var existingByExternalKey: [String: LocalEvent] = [:]
-            for event in allEvents {
+            existingByExternalKey.reserveCapacity(importedEvents.count)
+            for event in importedEvents {
                 if let key = event.externalEventKey {
                     existingByExternalKey[key] = event
                 }
@@ -899,9 +938,13 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
             }
 
             for (extCalId, col) in externalCollectionsByCalId where !activeSourceSet.contains(extCalId) {
-                let remaining = try all(LocalEvent.self, "WHERE collection_id = ?", [.text(col.id.uuidString)])
-                if remaining.isEmpty && !col.isDefault {
+                let hasRemaining = try !database.rows(
+                    "SELECT 1 FROM events WHERE collection_id = ? LIMIT 1",
+                    [.text(col.id.uuidString)]
+                ).isEmpty
+                if !hasRemaining && !col.isDefault {
                     try remove(LocalCollection.self, col.id)
+                    collectionsChanged = true
                 }
             }
 
@@ -911,17 +954,39 @@ final class LocalWorkspaceStore: LocalWorkspaceStoring {
 
     @discardableResult
     func removeAllImportedAppleEvents() throws -> Int {
-        try mutate(changes: [.collections, .events]) {
-            var removed = 0
-            let allEvents = try all(LocalEvent.self)
-            for event in allEvents where event.externalEventKey != nil {
-                try remove(LocalEvent.self, event.id)
-                removed += 1
-            }
+        // Fast-path read check so no-op cleanups never acquire a write transaction or emit broadcasts.
+        let hasImportedData: Bool = try database.readTransaction { db in
+            let hasImportedEvent = try !db.rows(
+                "SELECT 1 FROM events WHERE json_extract(payload, '$.externalEventKey') IS NOT NULL LIMIT 1"
+            ).isEmpty
+            if hasImportedEvent { return true }
+            return try !db.rows(
+                "SELECT 1 FROM collections WHERE json_extract(payload, '$.externalCalendarId') IS NOT NULL LIMIT 1"
+            ).isEmpty
+        }
+        guard hasImportedData else { return 0 }
+
+        var collectionsChanged = false
+        return try mutate(
+            changesForResult: { removed in
+                var changes: WorkspaceChange = []
+                if removed > 0 { changes.insert(.events) }
+                if collectionsChanged { changes.insert(.collections) }
+                return changes
+            },
+            source: .mirrorInbound
+        ) {
+            let removed = try database.execute(
+                "DELETE FROM events WHERE json_extract(payload, '$.externalEventKey') IS NOT NULL"
+            )
             for col in try collectionSnapshot() where col.externalCalendarId != nil && !col.isDefault {
-                let remaining = try all(LocalEvent.self, "WHERE collection_id = ?", [.text(col.id.uuidString)])
-                if remaining.isEmpty {
+                let hasRemaining = try !database.rows(
+                    "SELECT 1 FROM events WHERE collection_id = ? LIMIT 1",
+                    [.text(col.id.uuidString)]
+                ).isEmpty
+                if !hasRemaining {
                     try remove(LocalCollection.self, col.id)
+                    collectionsChanged = true
                 }
             }
             return removed
