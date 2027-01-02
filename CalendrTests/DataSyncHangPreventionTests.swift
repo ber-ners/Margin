@@ -405,18 +405,19 @@ struct DataSyncHangPreventionTests {
         )
 
         // Start a background sync that blocks while holding the mirror store lock.
-        let syncStarted = DispatchSemaphore(value: 0)
+        let syncStarted = AsyncTestSignal()
         let releaseSync = DispatchSemaphore(value: 0)
+        defer { releaseSync.signal() }
         blockingMirror.onFetchManagedEnter = {
             syncStarted.signal()
-            _ = releaseSync.wait(timeout: .now() + 5)
+            _ = releaseSync.wait(timeout: .now() + 10)
         }
-        let syncDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        let syncDone = AsyncTestSignal()
+        DispatchQueue(label: "test.mirror.slowSync", qos: .userInitiated).async {
             _ = service.performSync()
             syncDone.signal()
         }
-        #expect(syncStarted.wait(timeout: .now() + 2) == .success)
+        await syncStarted.wait()
 
         // Main-thread UI calendar reads must return immediately from cache without waiting on the lock.
         let readStart = CFAbsoluteTimeGetCurrent()
@@ -427,7 +428,7 @@ struct DataSyncHangPreventionTests {
 
         // Release the background sync and verify async calendar creation executes off the main thread.
         releaseSync.signal()
-        #expect(syncDone.wait(timeout: .now() + 2) == .success)
+        await syncDone.wait()
         blockingMirror.onFetchManagedEnter = nil
 
         let created = try await service.createDedicatedMarginCalendar()
@@ -479,7 +480,7 @@ struct DataSyncHangPreventionTests {
 
     // MARK: - 4. SQLite WAL Concurrent Reads Never Block Behind Write Lock
 
-    @Test func sqliteReads_useWALReadConnectionWithoutBlockingBehindActiveWriteLock() throws {
+    @Test func sqliteReads_useWALReadConnectionWithoutBlockingBehindActiveWriteLock() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WALReadTest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -515,13 +516,13 @@ struct DataSyncHangPreventionTests {
         let blockItem = try #require(adapter.timeBlock(id: block.id))
 
         // Hold the SQLite write lock in an active write transaction on a background thread.
-        let writerEntered = DispatchSemaphore(value: 0)
+        let writerEntered = AsyncTestSignal()
         let releaseWriter = DispatchSemaphore(value: 0)
-        let writerDone = DispatchSemaphore(value: 0)
-        var writerSawOwnUncommittedWrite = false
-        var writerError: Error?
+        defer { releaseWriter.signal() }
+        let writerDone = AsyncTestSignal()
+        let writerState = LockedWriterState()
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue(label: "test.sqlite.walWriter", qos: .userInitiated).async {
             do {
                 try database.inTransaction { db in
                     // Insert an uncommitted focus session visible ONLY to this writer.
@@ -539,19 +540,19 @@ struct DataSyncHangPreventionTests {
                         [.text(uncommitted.id.uuidString), .text(payload)]
                     )
                     // Nested read inside write transaction MUST see uncommitted write.
-                    writerSawOwnUncommittedWrite = (try store.allFocusSessions().count == 2)
+                    writerState.setSawOwnUncommittedWrite(try store.allFocusSessions().count == 2)
 
                     writerEntered.signal()
-                    _ = releaseWriter.wait(timeout: .now() + 5)
+                    _ = releaseWriter.wait(timeout: .now() + 10)
                 }
             } catch {
-                writerError = error
+                writerState.setError(error)
                 writerEntered.signal()
             }
             writerDone.signal()
         }
 
-        #expect(writerEntered.wait(timeout: .now() + 2) == .success)
+        await writerEntered.wait()
 
         // While the writer holds LocalDatabase.lock, all WAL read paths must complete immediately
         // and observe only the committed snapshot!
@@ -575,10 +576,10 @@ struct DataSyncHangPreventionTests {
 
         // Signal writer AFTER all reads finished — proving readers did NOT block on the write lock.
         releaseWriter.signal()
-        #expect(writerDone.wait(timeout: .now() + 2) == .success)
+        await writerDone.wait()
 
-        #expect(writerError == nil)
-        #expect(writerSawOwnUncommittedWrite)
+        #expect(writerState.error == nil)
+        #expect(writerState.sawOwnUncommittedWrite)
         #expect(readMs < 500)
         #expect(allFocus.map(\.id) == [seededSession.id])
         #expect(rangedFocus.map(\.id) == [seededSession.id])
@@ -594,6 +595,55 @@ struct DataSyncHangPreventionTests {
 }
 
 // MARK: - Test Doubles
+
+/// Non-blocking one-shot signal so async Swift Testing tests never stall `@MainActor`
+/// or the Swift Concurrency cooperative thread pool with synchronous `DispatchSemaphore.wait()`.
+private final class AsyncTestSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var signaled = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        let pending: [CheckedContinuation<Void, Never>] = lock.withLock {
+            guard !signaled else { return [] }
+            signaled = true
+            let current = waiters
+            waiters.removeAll()
+            return current
+        }
+        pending.forEach { $0.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alreadySignaled = lock.withLock { () -> Bool in
+                if signaled { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if alreadySignaled {
+                continuation.resume()
+            }
+        }
+    }
+}
+
+private final class LockedWriterState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _sawOwnUncommittedWrite = false
+    private var _error: Error?
+
+    var sawOwnUncommittedWrite: Bool { lock.withLock { _sawOwnUncommittedWrite } }
+    var error: Error? { lock.withLock { _error } }
+
+    func setSawOwnUncommittedWrite(_ value: Bool) {
+        lock.withLock { _sawOwnUncommittedWrite = value }
+    }
+
+    func setError(_ error: Error) {
+        lock.withLock { _error = error }
+    }
+}
 
 private final class DriftMockMirrorStore: SystemCalendarMirroring {
     enum Mode {

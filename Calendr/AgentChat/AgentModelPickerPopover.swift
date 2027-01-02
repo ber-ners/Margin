@@ -360,7 +360,7 @@ enum AgentQuotaQuickProbe {
         maxOutputBytes: Int = 1_048_576
     ) async -> String? {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            DispatchQueue.global(qos: .default).async {
                 let output = runQuickCommandSync(
                     executablePath: executablePath,
                     arguments: arguments,
