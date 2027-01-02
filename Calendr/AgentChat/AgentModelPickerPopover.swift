@@ -447,7 +447,7 @@ enum AgentQuotaQuickProbe {
         var data = Data()
         let readGroup = DispatchGroup()
         readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .default).async {
             defer {
                 Darwin.close(readFD)
                 readGroup.leave()
@@ -473,7 +473,7 @@ enum AgentQuotaQuickProbe {
         let waitSem = DispatchSemaphore(value: 0)
         let statusLock = NSLock()
         var exitStatus: Int32 = -1
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .default).async {
             var st: Int32 = 0
             while waitpid(pid, &st, 0) < 0 {
                 if errno == EINTR { continue }
