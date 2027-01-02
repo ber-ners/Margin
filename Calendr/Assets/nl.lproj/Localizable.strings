@@ -867,6 +867,9 @@
 //"agent_chat.slash_today_desc" = "Review today's schedule and unfinished tasks";
 //"agent_chat.slash_plan_desc" = "Plan remaining hours with preview first";
 //"agent_chat.slash_inbox_desc" = "Organize unscheduled tasks and suggest priorities";
+//"agent_chat.slash_summary_desc" = "Summarize chat as concise Q&A and preview before saving to notes";
+//"agent_chat.slash_summary_placeholder" = "Optional: specify target task/event or scope, or press Enter to preview…";
+//"agent_chat.slash_summary_empty" = "There is no conversation above to summarize yet.";
 //"agent_chat.slash_undo_desc" = "Undo the latest Margin AI write operation";
 //"agent_chat.context_trigger_help" = "Add Margin live context (@)";
 //"agent_chat.context_today" = "Today's Schedule";
@@ -874,6 +877,7 @@
 //"agent_chat.context_focus" = "Weekly Focus";
 //"agent_chat.context_lists" = "Task Lists";
 //"agent_chat.skill_badge_remove" = "Remove skill";
+//"agent_chat.command_badge_remove" = "Remove command";
 //"agent_chat.limit_mode_stop" = "Stop and wait for me";
 //"agent_chat.limit_mode_wait" = "Auto-resume after reset";
 //"agent_chat.limit_mode_switch" = "Auto-switch to fallback model";

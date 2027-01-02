@@ -59,7 +59,7 @@ final class AgentChatCoordinator {
     /// When set (e.g. "Edit & Resend"), the composer adopts this draft text and clears the request.
     var composerDraftInjection: (id: UUID, text: String)?
     /// Preserved across sidebar collapse/unmount cycles so toggling the AI panel never loses active chips.
-    var composerSelectedSkill: String?
+    var composerSelectedSlash: AgentComposerSlashSelection?
     var composerSelectedContexts: [AgentContextMentionKind] = []
     private(set) var isPanelVisible = false
 
@@ -119,6 +119,7 @@ final class AgentChatCoordinator {
     private(set) var queuedMessages: [String] = [] {
         didSet { syncIdleDriverTimer() }
     }
+    private var queuedDisplayLabels: [String] = []
     private var inFlightMessage: String = ""
     private var lastTimeAnchorSentAt: Date?
     private var thinkingStartedAt: Date?
@@ -496,9 +497,29 @@ final class AgentChatCoordinator {
         hasOlderMessages = page.hasMoreOlder
     }
 
+    func queuedDisplayLabel(at index: Int) -> String {
+        if queuedDisplayLabels.indices.contains(index) {
+            return queuedDisplayLabels[index]
+        }
+        return queuedMessages.indices.contains(index) ? queuedMessages[index] : ""
+    }
+
     func removeQueuedMessage(at index: Int) {
         guard queuedMessages.indices.contains(index) else { return }
         queuedMessages.remove(at: index)
+        if queuedDisplayLabels.indices.contains(index) {
+            queuedDisplayLabels.remove(at: index)
+        }
+    }
+
+    private func enqueueMessage(payload: String, displayLabel: String) {
+        queuedMessages.append(payload)
+        queuedDisplayLabels.append(displayLabel)
+    }
+
+    private func clearQueuedMessages() {
+        queuedMessages.removeAll()
+        queuedDisplayLabels.removeAll()
     }
 
     func requestEditAndResend(_ text: String) {
@@ -673,7 +694,7 @@ final class AgentChatCoordinator {
             await teardownDriver()
             guard transitionToken == conversationTransitionGeneration else { return }
             pendingLead = ""
-            queuedMessages.removeAll()
+            clearQueuedMessages()
             inFlightMessage = ""
             authRequiredProvider = nil
             rateLimitFallbackProvider = nil
@@ -699,7 +720,7 @@ final class AgentChatCoordinator {
             activeNativeSessionID = nil
             turnGenUIItemID = nil
             turnPlanPreviewItemID = nil
-            composerSelectedSkill = nil
+            composerSelectedSlash = nil
             composerSelectedContexts = []
             items = []
             hasOlderMessages = false
@@ -725,13 +746,13 @@ final class AgentChatCoordinator {
             activeNativeSessionID = meta.nativeSessionID
             turnGenUIItemID = nil
             turnPlanPreviewItemID = nil
-            composerSelectedSkill = nil
+            composerSelectedSlash = nil
             composerSelectedContexts = []
             let page = store.loadRecentItems(conversationID: meta.id, limit: 80)
             items = page.items
             hasOlderMessages = page.hasMoreOlder
             pendingLead = ""
-            queuedMessages.removeAll()
+            clearQueuedMessages()
             inFlightMessage = ""
             authRequiredProvider = nil
             rateLimitFallbackProvider = nil
@@ -806,10 +827,10 @@ final class AgentChatCoordinator {
                 activeNativeSessionID = nil
                 turnGenUIItemID = nil
                 turnPlanPreviewItemID = nil
-                composerSelectedSkill = nil
+                composerSelectedSlash = nil
                 composerSelectedContexts = []
                 pendingLead = ""
-                queuedMessages.removeAll()
+                clearQueuedMessages()
                 inFlightMessage = ""
                 lastRateLimitReset = nil
                 activePlanSteps = []
@@ -843,10 +864,59 @@ final class AgentChatCoordinator {
     func sendMessage(
         _ rawText: String,
         attachments: [ChatAttachmentMeta] = [],
-        skillName: String? = nil,
+        slashSelection: AgentComposerSlashSelection? = nil,
         contexts: [AgentContextMentionKind] = []
     ) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if case .builtin(let builtinName) = slashSelection {
+            executeBuiltinSlashCommand(
+                builtinName,
+                arguments: text,
+                attachments: attachments,
+                contexts: contexts
+            )
+            return
+        }
+
+        if slashSelection == nil,
+           let parsed = AgentSlashMatcher.parseLeadingBuiltin(from: text, skills: discoveredSkills) {
+            if parsed.command.acceptsArguments || (attachments.isEmpty && contexts.isEmpty) {
+                executeBuiltinSlashCommand(
+                    parsed.command.name,
+                    arguments: parsed.arguments,
+                    attachments: attachments,
+                    contexts: contexts
+                )
+                return
+            }
+        }
+
+        let skillName: String? = {
+            if case .skill(let name) = slashSelection { return name }
+            return nil
+        }()
+
+        dispatchUserMessage(
+            text: text,
+            visibleBubbleOverride: nil,
+            historyEntryOverride: nil,
+            attachments: attachments,
+            skillName: skillName,
+            visibleContexts: contexts,
+            payloadContexts: contexts
+        )
+    }
+
+    private func dispatchUserMessage(
+        text: String,
+        visibleBubbleOverride: String?,
+        historyEntryOverride: String?,
+        attachments: [ChatAttachmentMeta],
+        skillName: String?,
+        visibleContexts: [AgentContextMentionKind],
+        payloadContexts: [AgentContextMentionKind]
+    ) {
         let cleanSkill = skillName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSkill = cleanSkill?.isEmpty == false
         guard !text.isEmpty || !attachments.isEmpty || hasSkill else { return }
@@ -861,13 +931,13 @@ final class AgentChatCoordinator {
         turnGenUIItemID = nil
         turnPlanPreviewItemID = nil
 
-        let visibleBubbleText: String = {
+        let visibleBubbleText: String = visibleBubbleOverride ?? {
             var parts: [String] = []
             if let cleanSkill, !cleanSkill.isEmpty {
                 parts.append("/\(cleanSkill)")
             }
-            if !contexts.isEmpty {
-                parts.append(contexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
+            if !visibleContexts.isEmpty {
+                parts.append(visibleContexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
             }
             if !text.isEmpty {
                 parts.append(text)
@@ -877,12 +947,13 @@ final class AgentChatCoordinator {
 
         let userItem = ChatMessageItem.user(visibleBubbleText, attachments: attachments)
         items.append(userItem)
-        if !text.isEmpty {
-            recordSentInput(text)
+        let historyEntry = historyEntryOverride ?? text
+        if !historyEntry.isEmpty {
+            recordSentInput(historyEntry)
         }
         store.saveDraft(nil, conversationID: activeConversationID)
         if items.filter({ $0.kind == .user }).count == 1 && !hasOlderMessages {
-            let titleSeed = text.isEmpty ? (cleanSkill ?? attachments.first?.name ?? Strings.AgentChat.newConversation) : text
+            let titleSeed = visibleBubbleOverride ?? (text.isEmpty ? (cleanSkill ?? attachments.first?.name ?? Strings.AgentChat.newConversation) : text)
             updateConversationTitle(from: titleSeed)
         }
         persistItem(userItem)
@@ -893,7 +964,7 @@ final class AgentChatCoordinator {
             return "\(prefix)\(cleanSkill)"
         }()
         let combinedLead = [skillLead, text].filter { !$0.isEmpty }.joined(separator: " ")
-        let contextBlock = toolBridge.snapshotLiveContext(for: contexts)
+        let contextBlock = toolBridge.snapshotLiveContext(for: payloadContexts)
         let withContext = contextBlock.isEmpty ? combinedLead : "\(contextBlock)\n\n\(combinedLead)"
         let cliPayload = Self.composePromptWithAttachments(text: withContext, attachments: attachments)
 
@@ -905,17 +976,17 @@ final class AgentChatCoordinator {
                 }
                 // For providers that don't accept free-text answers while awaiting approval (e.g. Codex),
                 // queue the message rather than sending `turn/steer` against a blocked approval request.
-                queuedMessages.append(cliPayload)
+                enqueueMessage(payload: cliPayload, displayLabel: visibleBubbleText)
                 return
             }
 
             if phase == .warming || isBootingDriver {
-                queuedMessages.append(cliPayload)
+                enqueueMessage(payload: cliPayload, displayLabel: visibleBubbleText)
                 return
             }
 
             if phase == .running, selectedProvider == .antigravity || selectedProvider == .codebuddy {
-                queuedMessages.append(cliPayload)
+                enqueueMessage(payload: cliPayload, displayLabel: visibleBubbleText)
                 return
             }
 
@@ -923,22 +994,112 @@ final class AgentChatCoordinator {
         }
     }
 
-    func executeBuiltinSlashCommand(_ name: String) {
+    func executeBuiltinSlashCommand(
+        _ name: String,
+        arguments: String = "",
+        attachments: [ChatAttachmentMeta] = [],
+        contexts: [AgentContextMentionKind] = []
+    ) {
+        let trimmedArgs = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         switch name.lowercased() {
         case "clear", "new", "reset":
             createNewConversation()
         case "today", "schedule", "day":
-            sendMessage(Strings.AgentChat.slashTodayDesc, contexts: [.today])
+            let merged = Self.mergedContexts([.today], with: contexts)
+            dispatchUserMessage(
+                text: Strings.AgentChat.slashTodayDesc,
+                visibleBubbleOverride: nil,
+                historyEntryOverride: nil,
+                attachments: attachments,
+                skillName: nil,
+                visibleContexts: merged,
+                payloadContexts: merged
+            )
         case "plan", "timeblock":
-            sendMessage(Strings.AgentChat.starterPlanDay, contexts: [.today, .inbox])
+            let merged = Self.mergedContexts([.today, .inbox], with: contexts)
+            dispatchUserMessage(
+                text: Strings.AgentChat.starterPlanDay,
+                visibleBubbleOverride: nil,
+                historyEntryOverride: nil,
+                attachments: attachments,
+                skillName: nil,
+                visibleContexts: merged,
+                payloadContexts: merged
+            )
         case "inbox", "unscheduled", "tasks", "triage":
-            sendMessage(Strings.AgentChat.starterOrganizeInbox, contexts: [.inbox])
+            let merged = Self.mergedContexts([.inbox], with: contexts)
+            dispatchUserMessage(
+                text: Strings.AgentChat.starterOrganizeInbox,
+                visibleBubbleOverride: nil,
+                historyEntryOverride: nil,
+                attachments: attachments,
+                skillName: nil,
+                visibleContexts: merged,
+                payloadContexts: merged
+            )
+        case "summary", "qa", "note", "memo", "save-qa":
+            guard hasConversationTurns || hasOlderMessages || !attachments.isEmpty else {
+                appendNote(Strings.AgentChat.slashSummaryEmpty)
+                return
+            }
+            var bubbleParts: [String] = ["/summary"]
+            if !contexts.isEmpty {
+                bubbleParts.append(contexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
+            }
+            if !trimmedArgs.isEmpty {
+                bubbleParts.append(trimmedArgs)
+            }
+            let bubble = bubbleParts.joined(separator: " ")
+            let historyEntry = trimmedArgs.isEmpty ? "/summary" : "/summary \(trimmedArgs)"
+            let prompt = Self.buildSummaryQAPrompt(userInstruction: trimmedArgs)
+            let payloadContexts = Self.mergedContexts(contexts, with: [.today, .inbox])
+            dispatchUserMessage(
+                text: prompt,
+                visibleBubbleOverride: bubble,
+                historyEntryOverride: historyEntry,
+                attachments: attachments,
+                skillName: nil,
+                visibleContexts: contexts,
+                payloadContexts: payloadContexts
+            )
         case "undo", "revert":
             let outcome = toolBridge.undoLatestOperation()
             appendNote(outcome.summary)
         default:
             break
         }
+    }
+
+    nonisolated static func mergedContexts(
+        _ primary: [AgentContextMentionKind],
+        with secondary: [AgentContextMentionKind]
+    ) -> [AgentContextMentionKind] {
+        var out: [AgentContextMentionKind] = []
+        for ctx in primary + secondary where !out.contains(ctx) {
+            out.append(ctx)
+        }
+        return out
+    }
+
+    nonisolated static func buildSummaryQAPrompt(userInstruction: String) -> String {
+        let trimmedInstruction = userInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines: [String] = [
+            "[Margin Built-in Command: /summary — Conversation Q&A Notes Preview]",
+            "Summarize the conversation above into concise Q&A notes to be saved into the corresponding Margin task (time blocks share their linked task's notes) or calendar event.",
+            "Strict rules:",
+            "1. Format as clean Q&A pairs (`Q:` / `A:`) in the same language as the conversation above. Group related follow-ups into clear, non-redundant Q&A items rather than mirroring every single turn.",
+            "2. Keep every `A` highly concise and distilled (core conclusions, key facts, decisions, or 1–3 short bullet takeaways). NEVER copy-paste long passages, verbose explanations, or original replies verbatim.",
+            "3. Identify the corresponding Margin task or calendar event discussed above (prioritizing the user's extra instruction below if provided). Use `\"$MARGINCTL_BIN\"` (`tasks list --json`, `events list --json`, `blocks list --json`, and `tasks get <id> --json` / `events get <id> --json`) to find the exact matching item and inspect its full existing `notes`.",
+            "4. PREVIEW ONLY — DO NOT WRITE YET: Do NOT call `tasks update`, `events update`, `tasks create`, `events create`, or `plan apply` in this turn. Output:",
+            "   - The matched target item (task or calendar event title, plus whether the Q&A will be appended to existing notes without losing old content or written into empty notes). If no single item clearly matches, list the top candidate(s) or offer creating a new task and ask the user to choose.",
+            "   - The complete concise Q&A preview ready to be saved as notes.",
+            "   - Ask the user to confirm before saving. Optionally include a `margin-ui` `actions` widget with 2–3 short follow-up pills in the conversation language (e.g. confirm save to notes, make answers even shorter, choose another item).",
+            "5. Only after the user confirms in a later turn, preserve any existing `notes` by appending the confirmed Q&A cleanly (unless the user explicitly asks to overwrite), update via `\"$MARGINCTL_BIN\" tasks update <id> --input - --json` or `events update <id> --input - --json` with `{\"notes\":\"...\"}`, and report the returned `operationId`."
+        ]
+        if !trimmedInstruction.isEmpty {
+            lines.append("User extra instruction / target preference: \(trimmedInstruction)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     nonisolated static func composePromptWithAttachments(text: String, attachments: [ChatAttachmentMeta]) -> String {
@@ -967,7 +1128,7 @@ final class AgentChatCoordinator {
     }
 
     func stopCurrentTurn() {
-        queuedMessages.removeAll()
+        clearQueuedMessages()
         if let driver = activeDriver {
             Task {
                 await driver.interrupt()
@@ -976,7 +1137,7 @@ final class AgentChatCoordinator {
     }
 
     func forceResetSession() {
-        queuedMessages.removeAll()
+        clearQueuedMessages()
         conversationTransitionGeneration += 1
         let transitionToken = conversationTransitionGeneration
         Task {
@@ -1648,7 +1809,7 @@ final class AgentChatCoordinator {
                 }
                 if !queuedMessages.isEmpty {
                     let combined = queuedMessages.joined(separator: "\n\n")
-                    queuedMessages.removeAll()
+                    clearQueuedMessages()
                     await dispatchToDriver(combined)
                 }
             }

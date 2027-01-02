@@ -869,6 +869,9 @@
 "agent_chat.slash_today_desc" = "查看今日日程与未完成任务";
 "agent_chat.slash_plan_desc" = "规划今日剩余日程并先预览";
 "agent_chat.slash_inbox_desc" = "整理待安排任务并建议优先级";
+"agent_chat.slash_summary_desc" = "将对话总结为精简 Q&A 并预览，确认后保存为备注";
+"agent_chat.slash_summary_placeholder" = "可选：补充目标任务/日程或范围，直接回车即可预览…";
+"agent_chat.slash_summary_empty" = "当前对话还没有可总结的内容，先聊几句再用 /summary。";
 "agent_chat.slash_undo_desc" = "撤销最近一次 Margin AI 修改";
 "agent_chat.context_trigger_help" = "引用 Margin 实时上下文（@）";
 "agent_chat.context_today" = "今天日程";
@@ -876,6 +879,7 @@
 "agent_chat.context_focus" = "本周专注";
 "agent_chat.context_lists" = "任务清单";
 "agent_chat.skill_badge_remove" = "移除技能";
+"agent_chat.command_badge_remove" = "移除命令";
 "agent_chat.limit_mode_stop" = "停下等待人工处理";
 "agent_chat.limit_mode_wait" = "等额度恢复后自动继续";
 "agent_chat.limit_mode_switch" = "自动切换备用模型继续";

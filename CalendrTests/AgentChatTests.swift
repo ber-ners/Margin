@@ -2763,4 +2763,144 @@ final class AgentChatTests: XCTestCase {
         let reloaded = txStore.loadItems(conversationID: coordinator.activeConversationID)
         XCTAssertEqual(reloaded.first(where: { $0.id == targetID })?.genUIState, state)
     }
+
+    // MARK: - /summary Built-in Slash Command
+
+    func testSummarySlashCommandMatchingAndLeadingParser() {
+        let summaryItem = AgentSlashCommandItem.builtins.first { $0.name == "summary" }
+        XCTAssertNotNil(summaryItem)
+        XCTAssertEqual(summaryItem?.isBuiltin, true)
+        XCTAssertEqual(summaryItem?.acceptsArguments, true)
+
+        XCTAssertEqual(AgentSlashMatcher.match(query: "sum", skills: []).first?.name, "summary")
+        XCTAssertEqual(AgentSlashMatcher.match(query: "qa", skills: []).first?.name, "summary")
+        XCTAssertEqual(AgentSlashMatcher.match(query: "note", skills: []).first?.name, "summary")
+
+        let directNoArgs = AgentSlashMatcher.parseLeadingBuiltin(from: "/summary")
+        XCTAssertEqual(directNoArgs?.command.name, "summary")
+        XCTAssertEqual(directNoArgs?.arguments, "")
+
+        let directWithArgs = AgentSlashMatcher.parseLeadingBuiltin(from: "/summary 存到「物理复习」任务")
+        XCTAssertEqual(directWithArgs?.command.name, "summary")
+        XCTAssertEqual(directWithArgs?.arguments, "存到「物理复习」任务")
+
+        let multilineArgs = AgentSlashMatcher.parseLeadingBuiltin(from: "/SUMMARY\n只总结后半段")
+        XCTAssertEqual(multilineArgs?.command.name, "summary")
+        XCTAssertEqual(multilineArgs?.arguments, "只总结后半段")
+
+        let aliasParsed = AgentSlashMatcher.parseLeadingBuiltin(from: "/qa 精简结论")
+        XCTAssertEqual(aliasParsed?.command.name, "summary")
+        XCTAssertEqual(aliasParsed?.arguments, "精简结论")
+
+        // A discovered local skill named `qa` takes precedence over the `/summary` alias,
+        // while `/summary` itself always resolves to the built-in command.
+        let customQASkill = [AgentSlashCommandItem(name: "qa", description: "Custom QA skill", isBuiltin: false)]
+        XCTAssertNil(AgentSlashMatcher.parseLeadingBuiltin(from: "/qa run checks", skills: customQASkill))
+        XCTAssertEqual(AgentSlashMatcher.parseLeadingBuiltin(from: "/summary 任务A", skills: customQASkill)?.command.name, "summary")
+
+        // Non-parameterized built-ins only match when no extra arguments are attached.
+        XCTAssertEqual(AgentSlashMatcher.parseLeadingBuiltin(from: "/clear")?.command.name, "clear")
+        XCTAssertNil(AgentSlashMatcher.parseLeadingBuiltin(from: "/clear my desk"))
+        XCTAssertEqual(AgentSlashMatcher.parseLeadingBuiltin(from: "/undo")?.command.name, "undo")
+        XCTAssertNil(AgentSlashMatcher.parseLeadingBuiltin(from: "/undo something"))
+        XCTAssertNil(AgentSlashMatcher.parseLeadingBuiltin(from: "hello /summary"))
+    }
+
+    func testSummaryQAPromptRulesAndExtraInstruction() {
+        let basePrompt = AgentChatCoordinator.buildSummaryQAPrompt(userInstruction: "")
+        XCTAssertTrue(basePrompt.contains("Q:"))
+        XCTAssertTrue(basePrompt.contains("A:"))
+        XCTAssertTrue(basePrompt.contains("NEVER copy-paste"))
+        XCTAssertTrue(basePrompt.contains("PREVIEW ONLY — DO NOT WRITE YET"))
+        XCTAssertTrue(basePrompt.contains("preserve any existing `notes`"))
+        XCTAssertFalse(basePrompt.contains("User extra instruction"))
+
+        let targetedPrompt = AgentChatCoordinator.buildSummaryQAPrompt(userInstruction: "存到周报任务，重点记录决策")
+        XCTAssertTrue(targetedPrompt.contains("User extra instruction / target preference: 存到周报任务，重点记录决策"))
+    }
+
+    @MainActor
+    func testSummaryCommandEmptyGuardChipAndDirectDispatch() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-summary-cmd-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        prefsStore.save(AgentChatPreferences(defaultProvider: .codebuddy))
+
+        let fakeDriver = FakeBlockingCodeBuddyDriver()
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            driverFactory: { _ in fakeDriver }
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.selectProvider(.codebuddy)
+
+        // 1. Empty conversation shows a helpful note without starting a turn.
+        coordinator.sendMessage("", slashSelection: .builtin("summary"))
+        XCTAssertEqual(coordinator.items.last?.kind, .note)
+        XCTAssertEqual(coordinator.items.last?.text, Strings.AgentChat.slashSummaryEmpty)
+        let sentWhileEmpty = await fakeDriver.sentPayloads.count
+        XCTAssertEqual(sentWhileEmpty, 0)
+
+        // 2. Start a normal conversation turn, then queue `/summary` via chip while running.
+        coordinator.sendMessage("请帮我梳理一下分布式锁的关键坑点")
+        let runningDeadline = Date().addingTimeInterval(5)
+        while coordinator.phase != .running && Date() < runningDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .running)
+
+        coordinator.sendMessage("保存到「系统设计」任务", slashSelection: .builtin("summary"))
+        let queueDeadline = Date().addingTimeInterval(5)
+        while coordinator.queuedMessages.isEmpty && Date() < queueDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(coordinator.queuedDisplayLabel(at: 0), "/summary 保存到「系统设计」任务")
+        XCTAssertEqual(coordinator.items.last(where: { $0.kind == .user })?.text, "/summary 保存到「系统设计」任务")
+        XCTAssertEqual(coordinator.inputHistory.last, "/summary 保存到「系统设计」任务")
+
+        await fakeDriver.finishCurrentTurn()
+        let secondTurnDeadline = Date().addingTimeInterval(5)
+        while await fakeDriver.sentPayloads.count < 2 && Date() < secondTurnDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let sentAfterChip = await fakeDriver.sentPayloads
+        XCTAssertEqual(sentAfterChip.count, 2)
+        XCTAssertTrue(sentAfterChip[1].contains("PREVIEW ONLY — DO NOT WRITE YET"))
+        XCTAssertTrue(sentAfterChip[1].contains("保存到「系统设计」任务"))
+        XCTAssertFalse(sentAfterChip[1].contains("$summary"))
+
+        await fakeDriver.finishCurrentTurn()
+        let doneDeadline = Date().addingTimeInterval(5)
+        while coordinator.phase != .done && Date() < doneDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .done)
+
+        // 3. Typing `/summary ...` directly dispatches the exact same preview workflow.
+        coordinator.sendMessage("/summary 只保留最核心的3条")
+        let thirdTurnDeadline = Date().addingTimeInterval(5)
+        while await fakeDriver.sentPayloads.count < 3 && Date() < thirdTurnDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let allSent = await fakeDriver.sentPayloads
+        XCTAssertEqual(allSent.count, 3)
+        XCTAssertTrue(allSent[2].contains("PREVIEW ONLY — DO NOT WRITE YET"))
+        XCTAssertTrue(allSent[2].contains("只保留最核心的3条"))
+        XCTAssertEqual(coordinator.items.last(where: { $0.kind == .user })?.text, "/summary 只保留最核心的3条")
+    }
+
 }

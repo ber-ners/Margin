@@ -63,7 +63,7 @@ struct AgentChatComposerCard: View {
 
     @State private var draft = ""
     @State private var pendingAttachments: [ChatAttachmentMeta] = []
-    @State private var selectedSkill: String?
+    @State private var selectedSlash: AgentComposerSlashSelection?
     @State private var selectedContexts: [AgentContextMentionKind] = []
     @State private var showContextPopover = false
     @State private var menuSelectedIndex = 0
@@ -79,6 +79,7 @@ struct AgentChatComposerCard: View {
     @State private var isApplyingHistoryStep = false
     @State private var loadedConversationID = ""
     @State private var externalTextRevision: UInt64 = 0
+    @State private var focusRequestRevision: UInt64 = 0
 
     private let minAutoHeight: CGFloat = 32
     private let maxAutoHeight: CGFloat = 128
@@ -129,9 +130,9 @@ struct AgentChatComposerCard: View {
             guard loadedConversationID == coordinator.activeConversationID else { return }
             coordinator.saveDraftForActiveConversation(draft, attachments: newAtts)
         }
-        .onChange(of: selectedSkill) { _, newSkill in
+        .onChange(of: selectedSlash) { _, newSlash in
             guard loadedConversationID == coordinator.activeConversationID else { return }
-            coordinator.composerSelectedSkill = newSkill
+            coordinator.composerSelectedSlash = newSlash
         }
         .onChange(of: selectedContexts) { _, newContexts in
             guard loadedConversationID == coordinator.activeConversationID else { return }
@@ -160,7 +161,8 @@ struct AgentChatComposerCard: View {
     private var activeFloatingMenu: some View {
         let slash = activeSlashItems
         if !slash.isEmpty {
-            let safeIdx = min(menuSelectedIndex, max(0, slash.count - 1))
+            let visibleCount = min(slash.count, SlashCommandMenuView.maxVisibleItems)
+            let safeIdx = min(menuSelectedIndex, max(0, visibleCount - 1))
             SlashCommandMenuView(items: slash, selectedIndex: safeIdx, theme: theme) { item in
                 pickSlashCommand(item)
             }
@@ -183,12 +185,12 @@ struct AgentChatComposerCard: View {
         let borderStyle = StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: isDropTargeted ? [5, 3] : [])
 
         return VStack(spacing: 4) {
-            if selectedSkill != nil || !selectedContexts.isEmpty {
+            if selectedSlash != nil || !selectedContexts.isEmpty {
                 ComposerActiveTagsBar(
-                    selectedSkill: selectedSkill,
+                    selectedSlash: selectedSlash,
                     selectedContexts: selectedContexts,
                     theme: theme,
-                    onRemoveSkill: { selectedSkill = nil },
+                    onRemoveSlash: { selectedSlash = nil },
                     onRemoveContext: { ctx in selectedContexts.removeAll { $0 == ctx } }
                 )
             }
@@ -214,10 +216,17 @@ struct AgentChatComposerCard: View {
         }
     }
 
+    private var editorPlaceholder: String {
+        if selectedSlash == .builtin("summary") {
+            return Strings.AgentChat.slashSummaryPlaceholder
+        }
+        return Strings.AgentChat.inputPlaceholder
+    }
+
     private var editorRegion: some View {
         ZStack(alignment: .topLeading) {
             if draft.isEmpty {
-                Text(Strings.AgentChat.inputPlaceholder)
+                Text(editorPlaceholder)
                     .font(.system(size: 12.5))
                     .foregroundStyle(theme.subtleText)
                     .padding(.leading, 11)
@@ -228,6 +237,7 @@ struct AgentChatComposerCard: View {
             AutoSizingChatTextView(
                 text: $draft,
                 externalTextRevision: externalTextRevision,
+                focusRequestRevision: focusRequestRevision,
                 conversationID: coordinator.activeConversationID,
                 isDark: theme.isDark,
                 minHeight: minAutoHeight,
@@ -350,7 +360,7 @@ struct AgentChatComposerCard: View {
     private var hasDraft: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !pendingAttachments.isEmpty
-            || selectedSkill != nil
+            || selectedSlash != nil
     }
 
     private var canSend: Bool {
@@ -421,9 +431,9 @@ struct AgentChatComposerCard: View {
                     .foregroundStyle(theme.secondaryText)
                 Spacer()
             }
-            ForEach(Array(coordinator.queuedMessages.enumerated()), id: \.offset) { index, message in
+            ForEach(Array(coordinator.queuedMessages.enumerated()), id: \.offset) { index, _ in
                 HStack(spacing: 6) {
-                    Text(message)
+                    Text(coordinator.queuedDisplayLabel(at: index))
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(1)
@@ -508,25 +518,25 @@ struct AgentChatComposerCard: View {
         if pendingAttachments != savedAtts {
             pendingAttachments = savedAtts
         }
-        selectedSkill = coordinator.composerSelectedSkill
+        selectedSlash = coordinator.composerSelectedSlash
         selectedContexts = coordinator.composerSelectedContexts
     }
 
     private func submitDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let atts = pendingAttachments
-        let skill = selectedSkill
+        let slash = selectedSlash
         let contexts = selectedContexts
-        guard (!text.isEmpty || !atts.isEmpty || skill != nil), coordinator.hasInstalledCLIs else { return }
+        guard (!text.isEmpty || !atts.isEmpty || slash != nil), coordinator.hasInstalledCLIs else { return }
         draft = ""
         externalTextRevision &+= 1
         pendingAttachments = []
-        selectedSkill = nil
+        selectedSlash = nil
         selectedContexts = []
-        coordinator.composerSelectedSkill = nil
+        coordinator.composerSelectedSlash = nil
         coordinator.composerSelectedContexts = []
         historyNavigator.reset()
-        coordinator.sendMessage(text, attachments: atts, skillName: skill, contexts: contexts)
+        coordinator.sendMessage(text, attachments: atts, slashSelection: slash, contexts: contexts)
     }
 
     private func pickSlashCommand(_ item: AgentSlashCommandItem) {
@@ -534,10 +544,11 @@ struct AgentChatComposerCard: View {
         externalTextRevision &+= 1
         menuSelectedIndex = 0
         menuDismissedForText = nil
-        if item.isBuiltin {
+        if item.isBuiltin && !item.acceptsArguments {
             coordinator.executeBuiltinSlashCommand(item.name)
         } else {
-            selectedSkill = item.name
+            selectedSlash = item.isBuiltin ? .builtin(item.name) : .skill(item.name)
+            focusRequestRevision &+= 1
         }
     }
 
@@ -556,7 +567,7 @@ struct AgentChatComposerCard: View {
     private func handleMenuKey(_ action: ComposerMenuKeyAction) -> Bool {
         let slash = activeSlashItems
         if !slash.isEmpty {
-            let count = min(slash.count, 8)
+            let count = min(slash.count, SlashCommandMenuView.maxVisibleItems)
             switch action {
             case .up:
                 menuSelectedIndex = (menuSelectedIndex - 1 + count) % count
@@ -591,8 +602,8 @@ struct AgentChatComposerCard: View {
         if let _ = selectedContexts.popLast() {
             return true
         }
-        if selectedSkill != nil {
-            selectedSkill = nil
+        if selectedSlash != nil {
+            selectedSlash = nil
             return true
         }
         return false
@@ -785,6 +796,7 @@ enum ComposerMenuKeyAction {
 private struct AutoSizingChatTextView: NSViewRepresentable {
     @Binding var text: String
     let externalTextRevision: UInt64
+    let focusRequestRevision: UInt64
     let conversationID: String
     let isDark: Bool
     let minHeight: CGFloat
@@ -839,6 +851,7 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
 
         context.coordinator.textView = textView
         context.coordinator.lastAppliedExternalRevision = externalTextRevision
+        context.coordinator.lastAppliedFocusRevision = focusRequestRevision
         context.coordinator.lastConversationID = conversationID
         wireCallbacks(textView, coordinator: context.coordinator)
 
@@ -859,11 +872,15 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
 
         let conversationChanged = context.coordinator.lastConversationID != conversationID
         let externalChanged = context.coordinator.lastAppliedExternalRevision != externalTextRevision
+        let focusRequested = context.coordinator.lastAppliedFocusRevision != focusRequestRevision
         if conversationChanged {
             context.coordinator.lastConversationID = conversationID
         }
         if externalChanged {
             context.coordinator.lastAppliedExternalRevision = externalTextRevision
+        }
+        if focusRequested {
+            context.coordinator.lastAppliedFocusRevision = focusRequestRevision
         }
 
         // Only push SwiftUI's `text` back into `NSTextView` on explicit programmatic changes
@@ -878,6 +895,9 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
             if conversationChanged || text.isEmpty {
                 textView.resetUndoHistory()
             }
+        }
+        if focusRequested, let window = textView.window, window.firstResponder !== textView {
+            window.makeFirstResponder(textView)
         }
     }
 
@@ -914,6 +934,7 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         var parent: AutoSizingChatTextView
         weak var textView: AutoSizingComposerNSTextView?
         var lastAppliedExternalRevision: UInt64 = 0
+        var lastAppliedFocusRevision: UInt64 = 0
         var lastConversationID: String = ""
         private var lastReportedHeight: CGFloat = 0
 

@@ -2,7 +2,7 @@
 //  AgentSlashAndContext.swift
 //  Calendr
 //
-//  Slash commands (/clear, /today, /plan, /inbox, /undo), local SKILL.md
+//  Slash commands (/clear, /today, /plan, /inbox, /summary, /undo), local SKILL.md
 //  discovery, and Margin @context mention pills + floating keyboard-navigable
 //  menus for the built-in AI assistant composer.
 //  Public macOS APIs only.
@@ -13,19 +13,43 @@ import SwiftUI
 
 // MARK: - Slash Commands & Local Skills
 
+enum AgentComposerSlashSelection: Equatable, Sendable {
+    case builtin(String)
+    case skill(String)
+
+    var name: String {
+        switch self {
+        case .builtin(let name), .skill(let name): return name
+        }
+    }
+
+    var isBuiltin: Bool {
+        if case .builtin = self { return true }
+        return false
+    }
+}
+
 struct AgentSlashCommandItem: Equatable, Identifiable, Sendable {
     let id: String
     let name: String
     let description: String
     let isBuiltin: Bool
     let aliases: [String]
+    let acceptsArguments: Bool
 
-    init(name: String, description: String, isBuiltin: Bool, aliases: [String] = []) {
+    init(
+        name: String,
+        description: String,
+        isBuiltin: Bool,
+        aliases: [String] = [],
+        acceptsArguments: Bool? = nil
+    ) {
         self.id = "\(isBuiltin ? "builtin" : "skill"):\(name)"
         self.name = name
         self.description = description
         self.isBuiltin = isBuiltin
         self.aliases = aliases
+        self.acceptsArguments = acceptsArguments ?? !isBuiltin
     }
 
     static var builtins: [AgentSlashCommandItem] {
@@ -53,6 +77,13 @@ struct AgentSlashCommandItem: Equatable, Identifiable, Sendable {
                 description: Strings.AgentChat.slashInboxDesc,
                 isBuiltin: true,
                 aliases: ["unscheduled", "tasks", "triage"]
+            ),
+            AgentSlashCommandItem(
+                name: "summary",
+                description: Strings.AgentChat.slashSummaryDesc,
+                isBuiltin: true,
+                aliases: ["qa", "note", "memo", "save-qa"],
+                acceptsArguments: true
             ),
             AgentSlashCommandItem(
                 name: "undo",
@@ -179,6 +210,38 @@ enum AgentSlashMatcher {
         }
         return scored.sorted { $0.0 < $1.0 }.map(\.1)
     }
+
+    /// Parses a leading built-in slash command (e.g. `/summary` or `/summary target task`)
+    /// so direct typing behaves identically to picking the command from the `/` menu.
+    static func parseLeadingBuiltin(
+        from text: String,
+        skills: [AgentSlashCommandItem] = []
+    ) -> (command: AgentSlashCommandItem, arguments: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let afterSlash = trimmed.dropFirst()
+        guard !afterSlash.isEmpty else { return nil }
+        let tokenEnd = afterSlash.firstIndex(where: \.isWhitespace) ?? afterSlash.endIndex
+        let token = String(afterSlash[..<tokenEnd]).lowercased()
+        let remainder = String(afterSlash[tokenEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let matched: AgentSlashCommandItem? = {
+            if let exact = AgentSlashCommandItem.builtins.first(where: { $0.name.lowercased() == token }) {
+                return exact
+            }
+            let hasSkillWithSameName = skills.contains { $0.name.lowercased() == token }
+            guard !hasSkillWithSameName else { return nil }
+            return AgentSlashCommandItem.builtins.first {
+                $0.aliases.contains(where: { $0.lowercased() == token })
+            }
+        }()
+
+        guard let builtin = matched else { return nil }
+        if !builtin.acceptsArguments && !remainder.isEmpty {
+            return nil
+        }
+        return (builtin, remainder)
+    }
 }
 
 // MARK: - Margin @Context Mentions
@@ -239,26 +302,26 @@ enum AgentContextMentionKind: String, Codable, CaseIterable, Identifiable, Hasha
 // MARK: - Floating Menus & Selected Chips UI
 
 struct ComposerActiveTagsBar: View {
-    let selectedSkill: String?
+    let selectedSlash: AgentComposerSlashSelection?
     let selectedContexts: [AgentContextMentionKind]
     let theme: AgentChatThemeState
-    let onRemoveSkill: () -> Void
+    let onRemoveSlash: () -> Void
     let onRemoveContext: (AgentContextMentionKind) -> Void
 
     var body: some View {
         FlowWrapHStack(spacing: 5) {
-            if let skill = selectedSkill {
+            if let slash = selectedSlash {
                 HStack(spacing: 4) {
-                    Text("/\(skill)")
+                    Text("/\(slash.name)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color.accentColor)
-                    Button(action: onRemoveSkill) {
+                    Button(action: onRemoveSlash) {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                     }
                     .buttonStyle(.plain)
-                    .help(Strings.AgentChat.skillBadgeRemove)
+                    .help(slash.isBuiltin ? Strings.AgentChat.commandBadgeRemove : Strings.AgentChat.skillBadgeRemove)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -295,42 +358,52 @@ struct ComposerActiveTagsBar: View {
 }
 
 struct SlashCommandMenuView: View {
+    static let maxVisibleItems = 12
+
     let items: [AgentSlashCommandItem]
     let selectedIndex: Int
     let theme: AgentChatThemeState
     let onPick: (AgentSlashCommandItem) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 2) {
-                ForEach(Array(items.prefix(8).enumerated()), id: \.element.id) { idx, item in
-                    let isSelected = idx == selectedIndex
-                    Button {
-                        onPick(item)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("/\(item.name)")
-                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(item.isBuiltin ? Color.accentColor : theme.primaryText)
-                            Text(item.description)
-                                .font(.system(size: 11))
-                                .foregroundStyle(theme.secondaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(Array(items.prefix(Self.maxVisibleItems).enumerated()), id: \.element.id) { idx, item in
+                        let isSelected = idx == selectedIndex
+                        Button {
+                            onPick(item)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("/\(item.name)")
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(item.isBuiltin ? Color.accentColor : theme.primaryText)
+                                Text(item.description)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                isSelected ? theme.pillActiveBackground : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(
-                            isSelected ? theme.pillActiveBackground : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .buttonStyle(.plain)
+                        .id(idx)
                     }
-                    .buttonStyle(.plain)
+                }
+                .padding(5)
+            }
+            .onChange(of: selectedIndex) { _, nextIndex in
+                withAnimation(.easeOut(duration: 0.1)) {
+                    proxy.scrollTo(nextIndex, anchor: .center)
                 }
             }
-            .padding(5)
         }
         .frame(maxHeight: 200)
         .background(theme.popoverSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
