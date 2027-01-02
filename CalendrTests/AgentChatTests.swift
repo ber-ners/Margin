@@ -7,7 +7,9 @@
 //  POSIX process-group NDJSON & JSON-RPC transport, transcript & handoff.
 //
 
+import Darwin
 import RxSwift
+import SwiftUI
 import XCTest
 @testable import Calendr
 
@@ -2903,4 +2905,183 @@ final class AgentChatTests: XCTestCase {
         XCTAssertEqual(coordinator.items.last(where: { $0.kind == .user })?.text, "/summary 只保留最核心的3条")
     }
 
+    // MARK: - SwiftUI Layout Loop & Sizing Regression
+
+    @MainActor
+    func testAgentChatPanelHostingSizingOptionsAndMultiTurnLayoutSettlesWithoutCPUSpin() throws {
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-layout-settle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("transcripts", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models-cache.json"), fileManager: fm)
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("workspace", isDirectory: true)
+        )
+
+        let convID = UUID().uuidString
+        let now = Date(timeIntervalSince1970: 1_798_823_500)
+        store.saveConversations([
+            AgentConversationMeta(
+                id: convID,
+                title: "Layout Settle Stress",
+                provider: .codebuddy,
+                model: "",
+                effort: "",
+                nativeSessionID: nil,
+                updatedAt: now,
+                isPinned: false,
+                lastPreview: "Stress conversation"
+            )
+        ])
+
+        var seeded: [ChatMessageItem] = []
+        for turn in 0..<10 {
+            let t = now.addingTimeInterval(Double(turn * 30))
+            seeded.append(.user("第 \(turn + 1) 轮：请帮我梳理任务优先级并给出详细列表。", at: t))
+            seeded.append(.thinking("分析第 \(turn + 1) 轮上下文与日程安排...", key: turn * 10 + 1, provider: .codebuddy, at: t.addingTimeInterval(1)))
+            seeded.append(.tools(firstLabel: "tasks.list", provider: .codebuddy, at: t.addingTimeInterval(2)))
+            seeded.append(.tools(firstLabel: "analytics.report", provider: .codebuddy, at: t.addingTimeInterval(3)))
+            if turn == 0 {
+                let metricsBlocks = AgentGenUIParser.parseBlocks(from: """
+                {"type":"metrics","items":[
+                  {"label":"实际专注","value":"2h","ringProgress":0.7,"ringLabel":"70%","tone":"green"},
+                  {"label":"计划投入","value":"3h","tone":"accent"},
+                  {"label":"达成率","value":"70%","badge":"周","tone":"amber"}
+                ]}
+                """)
+                seeded.append(.genUI(metricsBlocks, provider: .codebuddy, at: t.addingTimeInterval(4)))
+            }
+            let md = """
+            ### 第 \(turn + 1) 轮结论
+
+            - **优先级 A**：先推进核心架构与回归验证，确保主线程不阻塞。
+            - **优先级 B**：复查列表与表格排版，验证长文本自动换行。
+            - [x] 已验证子进程状态正常
+            - [ ] 待完成最终回归检查
+
+            1. **接入层**：管理本地 CLI 进程与流式事件。
+            2. **渲染层**：避免 `LazyVStack` 与 `SelectionOverlay` 互相触发重排。
+
+            | 模块 | 状态 | 备注 |
+            | --- | --- | --- |
+            | Panel | 稳定 | `sizingOptions = []` |
+            | Markdown | 可选中 | 列表使用 top 对齐 |
+
+            ```swift
+            let settled = true
+            print("turn \\(turn)")
+            ```
+
+            ```margin-ui
+            {
+              "type": "options",
+              "title": "排期方案对比",
+              "options": [
+                {"id": "a", "title": "方案 A", "badge": "推荐", "recommended": true, "bullets": [{"icon": "clock", "text": "上午集中推进核心事项"}], "button": "采用 A", "prompt": "采用 A"},
+                {"id": "b", "title": "方案 B", "bullets": [{"icon": "moon", "text": "下午再处理"}], "button": "采用 B", "prompt": "采用 B"}
+              ]
+            }
+            ```
+            """
+            seeded.append(.assistant(md, key: turn * 10 + 5, provider: .codebuddy, at: t.addingTimeInterval(5)))
+        }
+        store.saveItems(seeded, conversationID: convID)
+        store.saveDraft(AgentDraftPayload(text: "/", attachments: []), conversationID: convID)
+        store.flush()
+
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        )
+        defer { coordinator.shutdownSync() }
+
+        let panelVC = AgentChatPanelViewController(
+            coordinator: coordinator,
+            initiallyExpanded: true
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = panelVC
+        defer {
+            window.contentViewController = nil
+            window.orderOut(nil)
+        }
+
+        XCTAssertTrue(panelVC.isHostingViewMounted)
+        XCTAssertEqual(panelVC.hostingSizingOptions, [])
+
+        // Trigger initial layout, narrow/wide resizes, and history sidebar toggle.
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        window.setContentSize(NSSize(width: 680, height: 520))
+        window.layoutIfNeeded()
+        panelVC.toggleHistorySidebar()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        panelVC.setHistorySidebarOpen(false)
+        window.setContentSize(NSSize(width: 960, height: 720))
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // Post-settle idle window: main thread must not spin in a SwiftUI layout loop.
+        let cpuBeforeNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        let cpuElapsedMs = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuBeforeNs) / 1_000_000.0
+        XCTAssertLessThan(
+            cpuElapsedMs,
+            100.0,
+            "AgentChat main thread should settle cleanly after layout instead of spinning (used \(cpuElapsedMs)ms CPU in 250ms wall time)"
+        )
+
+        // Verify Equatable short-circuiting for Markdown & Trace rows ignores closure identity
+        // while invalidating on theme version, text, busy state, or GenUI interaction state changes.
+        let theme = AgentChatThemeState(isDark: true, appearance: .liquidGlass, glassOpacity: 35)
+        let v1 = theme.version
+        let v2 = AgentChatThemeVersion(isDark: false, appearance: .liquidGlass, glassOpacity: 35)
+        let handlerA = AgentGenUIActionHandler(isBusy: false, persistedState: .init(), onStateChange: { _ in }, onSendPrompt: { _ in }, onOpenAnalytics: { _ in }, onRevealTask: { _ in })
+        let handlerB = AgentGenUIActionHandler(isBusy: false, persistedState: .init(), onStateChange: { _ in }, onSendPrompt: { _ in }, onOpenAnalytics: { _ in }, onRevealTask: { _ in })
+        let handlerBusy = AgentGenUIActionHandler(isBusy: true, persistedState: .init(), onStateChange: { _ in }, onSendPrompt: { _ in }, onOpenAnalytics: { _ in }, onRevealTask: { _ in })
+
+        XCTAssertEqual(
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v1, genUIHandler: handlerA),
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v1, genUIHandler: handlerB)
+        )
+        XCTAssertNotEqual(
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v1, genUIHandler: handlerA),
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v2, genUIHandler: handlerA)
+        )
+        XCTAssertNotEqual(
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v1, genUIHandler: handlerA),
+            AgentMarkdownView(text: "hello", theme: theme, themeVersion: v1, genUIHandler: handlerBusy)
+        )
+        XCTAssertNotEqual(
+            AgentMarkdownView(text: "hello", theme: theme, genUIHandler: handlerA),
+            AgentMarkdownView(text: "hello", theme: theme, genUIHandler: handlerB)
+        )
+
+        let traceItems = Array(seeded.prefix(3))
+        XCTAssertEqual(
+            AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v1),
+            AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v1)
+        )
+        XCTAssertNotEqual(
+            AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v1),
+            AgentTurnTraceCardView(items: traceItems, isLive: true, theme: theme, themeVersion: v1)
+        )
+        XCTAssertNotEqual(
+            AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v1),
+            AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v2)
+        )
+    }
 }

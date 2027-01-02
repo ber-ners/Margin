@@ -954,11 +954,12 @@ struct AgentGenUIOptionsGrid: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(option.bullets) { bullet in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
                         Image(systemName: safeSFSymbol(bullet.icon))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(isHighlighted ? Color.accentColor : theme.subtleText)
                             .frame(width: 13)
+                            .padding(.top, 2.5)
                         Text(bullet.text)
                             .font(.system(size: 11.5))
                             .foregroundStyle(theme.secondaryText)
@@ -1119,15 +1120,17 @@ struct AgentGenUIDiffCard: View {
                     .fixedSize()
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
                 if let before = row.before, row.status == .changed {
                     Text(before)
                         .font(.system(size: 11.5))
                         .foregroundStyle(theme.subtleText)
                         .strikethrough(true, color: theme.subtleText)
+                        .padding(.top, 0.5)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(tint)
+                        .padding(.top, 3)
                 }
                 if let after = row.after {
                     Text(after)

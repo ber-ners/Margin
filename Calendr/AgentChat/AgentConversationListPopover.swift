@@ -265,7 +265,7 @@ private struct AgentConversationListBody: View {
                 .frame(minHeight: 160, maxHeight: maxScrollHeight ?? .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(sections) { section in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(section.title)
@@ -280,6 +280,7 @@ private struct AgentConversationListBody: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                 }
                 .frame(maxHeight: maxScrollHeight ?? .infinity)

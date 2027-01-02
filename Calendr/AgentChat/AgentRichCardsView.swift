@@ -572,10 +572,18 @@ enum AgentDisplayStreamBuilder {
 }
 
 /// Compact unified collapsible pill replacing stacked alternating thinking/tool rows.
-struct AgentTurnTraceCardView: View {
+struct AgentTurnTraceCardView: View, Equatable {
     let items: [ChatMessageItem]
     let isLive: Bool
     let theme: AgentChatThemeState
+    var themeVersion: AgentChatThemeVersion? = nil
+
+    nonisolated static func == (lhs: AgentTurnTraceCardView, rhs: AgentTurnTraceCardView) -> Bool {
+        lhs.items == rhs.items
+            && lhs.isLive == rhs.isLive
+            && lhs.themeVersion != nil
+            && lhs.themeVersion == rhs.themeVersion
+    }
 
     @State private var isExpanded = false
     @State private var isHovered = false

@@ -56,6 +56,7 @@ final class AgentChatPanelViewController: NSViewController {
     var onOpenAnalytics: ((AnalyticsPeriod) -> Void)?
 
     var isHostingViewMounted: Bool { hostingView != nil }
+    var hostingSizingOptions: NSHostingSizingOptions? { hostingView?.sizingOptions }
     var isHistorySidebarOpen: Bool { uiState.isHistorySidebarOpen }
 
     init(
@@ -176,6 +177,9 @@ final class AgentChatPanelViewController: NSViewController {
         )
         let hosting = NSHostingView(rootView: rootView)
         hosting.safeAreaRegions = []
+        // Full-pane container is edge-pinned via Auto Layout; disable intrinsic/min/max sizing
+        // so inner ScrollView/text updates never re-trigger AppKit constraint passes & RootGeometry loops.
+        hosting.sizingOptions = []
         hosting.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -636,7 +640,10 @@ private struct AgentChatPanelView: View {
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    // Messages are already paginated (80 recent + 60/page) and per-turn traces
+                    // are collapsed into one pill; VStack avoids macOS SwiftUI LazyLayoutViewCache
+                    // prefetch/AllItemsPhaseMutation infinite layout loops with selectable text.
+                    VStack(alignment: .leading, spacing: 12) {
                         if coordinator.hasOlderMessages {
                             HStack {
                                 Spacer()
@@ -656,6 +663,7 @@ private struct AgentChatPanelView: View {
                             }
                         }
 
+                        let themeVersion = theme.version
                         let displayEntries = AgentDisplayStreamBuilder.project(
                             coordinator.items,
                             isTurnBusy: coordinator.isBusy
@@ -666,8 +674,10 @@ private struct AgentChatPanelView: View {
                                 AgentTurnTraceCardView(
                                     items: traceItems,
                                     isLive: isLive,
-                                    theme: theme
+                                    theme: theme,
+                                    themeVersion: themeVersion
                                 )
+                                .equatable()
                                 .id(entry.id)
 
                             case .single(let item):
@@ -676,6 +686,7 @@ private struct AgentChatPanelView: View {
                                     isLastItem: item.id == coordinator.items.last?.id,
                                     isTurnBusy: coordinator.isBusy,
                                     theme: theme,
+                                    themeVersion: themeVersion,
                                     genUIHandler: genUIHandler(for: item),
                                     canRegenerate: !coordinator.isBusy,
                                     onAnswer: { askID, reply in
@@ -698,6 +709,7 @@ private struct AgentChatPanelView: View {
                                     },
                                     onRevealMarginEntry: onRevealMarginEntry
                                 )
+                                .equatable()
                                 .id(item.id)
                             }
                         }
@@ -721,6 +733,7 @@ private struct AgentChatPanelView: View {
                             .frame(height: 2)
                             .id("scroll-bottom-anchor")
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, sidePad)
                     .padding(.vertical, 16)
                 }
@@ -1054,10 +1067,11 @@ private struct PlanProgressCard: View {
                     .foregroundStyle(theme.secondaryText)
             }
             ForEach(steps) { step in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: iconFor(status: step.status))
                         .font(.system(size: 10))
                         .foregroundStyle(colorFor(status: step.status))
+                        .padding(.top, 2)
                     Text(step.title)
                         .font(.system(size: 11.5))
                         .foregroundStyle(step.status == "completed" ? theme.secondaryText : theme.primaryText)
@@ -1094,11 +1108,12 @@ private struct PlanProgressCard: View {
 
 // MARK: - Message Row
 
-private struct MessageRowView: View {
+private struct MessageRowView: View, Equatable {
     let item: ChatMessageItem
     let isLastItem: Bool
     let isTurnBusy: Bool
     let theme: AgentChatThemeState
+    let themeVersion: AgentChatThemeVersion
     let genUIHandler: AgentGenUIActionHandler
     let canRegenerate: Bool
     let onAnswer: (String, AskReply) -> Void
@@ -1108,6 +1123,14 @@ private struct MessageRowView: View {
     let onDismissMarginPreview: () -> Void
     let onUndoMarginAction: () -> Void
     let onRevealMarginEntry: (MarginActionEntry) -> Void
+
+    nonisolated static func == (lhs: MessageRowView, rhs: MessageRowView) -> Bool {
+        lhs.item == rhs.item
+            && lhs.isLastItem == rhs.isLastItem
+            && lhs.isTurnBusy == rhs.isTurnBusy
+            && lhs.canRegenerate == rhs.canRegenerate
+            && lhs.themeVersion == rhs.themeVersion
+    }
 
     @State private var isHovered = false
     @State private var copied = false
@@ -1165,9 +1188,14 @@ private struct MessageRowView: View {
 
         case .assistant:
             VStack(alignment: .leading, spacing: 6) {
-                AgentMarkdownView(text: item.text, theme: theme, genUIHandler: genUIHandler)
-                    .textSelection(.enabled)
-                    .padding(.vertical, 2)
+                AgentMarkdownView(
+                    text: item.text,
+                    theme: theme,
+                    themeVersion: themeVersion,
+                    genUIHandler: genUIHandler
+                )
+                .equatable()
+                .padding(.vertical, 2)
 
                 HStack(spacing: 6) {
                     if let provider = item.provider {

@@ -807,10 +807,19 @@ enum AgentInlineMarkdown {
 
 // MARK: - SwiftUI Block Renderer
 
-struct AgentMarkdownView: View {
+struct AgentMarkdownView: View, Equatable {
     let text: String
     let theme: AgentChatThemeState
+    var themeVersion: AgentChatThemeVersion? = nil
     var genUIHandler: AgentGenUIActionHandler = .noop
+
+    nonisolated static func == (lhs: AgentMarkdownView, rhs: AgentMarkdownView) -> Bool {
+        lhs.text == rhs.text
+            && lhs.themeVersion != nil
+            && lhs.themeVersion == rhs.themeVersion
+            && lhs.genUIHandler.isBusy == rhs.genUIHandler.isBusy
+            && lhs.genUIHandler.persistedState == rhs.genUIHandler.persistedState
+    }
 
     var body: some View {
         let blocks = AgentMarkdownParser.parse(text)
@@ -834,12 +843,14 @@ struct AgentMarkdownView: View {
             }
             inlineMarkdownText(content, fontSize: size, baseWeight: level <= 2 ? .bold : .semibold)
                 .foregroundStyle(level >= 4 ? theme.primaryText.opacity(0.92) : theme.primaryText)
+                .textSelection(.enabled)
                 .padding(.top, level <= 2 ? 6 : (level == 3 ? 4 : 2))
 
         case .paragraph(_, let content):
             inlineMarkdownText(content, fontSize: 13.0, baseWeight: .regular)
                 .foregroundStyle(theme.primaryText.opacity(0.94))
                 .lineSpacing(3.5)
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
         case .codeBlock(_, let language, let code):
@@ -851,21 +862,26 @@ struct AgentMarkdownView: View {
         case .list(_, let items):
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(items) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // Avoid `.firstTextBaseline` across selectable text (`SelectionOverlay` /
+                    // `FallbackAlignmentProvider` mutates NSTextField during layout passes).
+                    HStack(alignment: .top, spacing: 6) {
                         if let checked = item.checkboxState {
                             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(checked ? theme.healthyGreen : theme.subtleText)
                                 .frame(minWidth: 14, alignment: .trailing)
+                                .padding(.top, 2.5)
                         } else {
                             Text(item.marker)
                                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(theme.secondaryText)
                                 .frame(minWidth: item.marker == "•" ? 8 : 16, alignment: .trailing)
+                                .padding(.top, 0.5)
                         }
                         inlineMarkdownText(item.text, fontSize: 13.0, baseWeight: .regular)
                             .foregroundStyle(item.checkboxState == true ? theme.secondaryText : theme.primaryText.opacity(0.94))
                             .lineSpacing(3.0)
+                            .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.indentLevel) * 14)
@@ -1062,6 +1078,7 @@ private struct MarkdownTableView: View {
                         Text(renderedHeaders[col])
                             .foregroundStyle(theme.primaryText)
                             .tint(Color.accentColor)
+                            .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6.5)
@@ -1080,6 +1097,7 @@ private struct MarkdownTableView: View {
                                 .foregroundStyle(theme.primaryText.opacity(0.88))
                                 .tint(Color.accentColor)
                                 .lineSpacing(1.8)
+                                .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 6)

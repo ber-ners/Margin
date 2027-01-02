@@ -11,12 +11,22 @@ import AppKit
 import Observation
 import SwiftUI
 
+struct AgentChatThemeVersion: Equatable, Sendable {
+    let isDark: Bool
+    let appearance: WorkspaceAppearance
+    let glassOpacity: Int
+}
+
 @MainActor
 @Observable
 final class AgentChatThemeState {
     var isDark: Bool
     var appearance: WorkspaceAppearance
     var glassOpacity: Int
+
+    var version: AgentChatThemeVersion {
+        AgentChatThemeVersion(isDark: isDark, appearance: appearance, glassOpacity: glassOpacity)
+    }
 
     init(
         isDark: Bool = MarginTheme.isDark(),
