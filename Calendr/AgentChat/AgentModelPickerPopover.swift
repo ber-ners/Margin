@@ -376,7 +376,7 @@ enum AgentQuotaQuickProbe {
     /// Spawns the probe in its own POSIX process group (`POSIX_SPAWN_SETPGROUP`), kills the
     /// entire group `-pid` on timeout so grandchildren never hold pipe FDs open, caps captured
     /// stdout/stderr bytes, and closes the read FD strictly inside the reader's `defer`.
-    private static func runQuickCommandSync(
+    static func runQuickCommandSync(
         executablePath: String,
         arguments: [String],
         env: [String: String],

@@ -259,14 +259,21 @@ struct AgentChatUILoopTests {
     @Test func testQuickCommandKillsProcessGroupOnTimeoutAndCapsOutput() async {
         // Spawn a shell that forks a background grandchild inheriting stdout/stderr.
         // Without POSIX_SPAWN_SETPGROUP + kill(-pid), the pipe reader would block for 30s.
-        let timeoutStart = CFAbsoluteTimeGetCurrent()
-        let timedOut = await AgentQuotaQuickProbe.runQuickCommand(
-            executablePath: "/bin/sh",
-            arguments: ["-c", "sleep 30 & wait"],
-            env: ["PATH": "/usr/bin:/bin"],
-            timeoutSeconds: 0.25
-        )
-        let timeoutElapsed = CFAbsoluteTimeGetCurrent() - timeoutStart
+        // Capture elapsed time on the worker thread before resuming so cooperative-pool
+        // contention across parallel test suites never masks or inflates kill latency.
+        let (timedOut, timeoutElapsed): (String?, TimeInterval) = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let timeoutStart = CFAbsoluteTimeGetCurrent()
+                let output = AgentQuotaQuickProbe.runQuickCommandSync(
+                    executablePath: "/bin/sh",
+                    arguments: ["-c", "sleep 30 & wait"],
+                    env: ["PATH": "/usr/bin:/bin"],
+                    timeoutSeconds: 0.25,
+                    maxOutputBytes: 1_048_576
+                )
+                continuation.resume(returning: (output, CFAbsoluteTimeGetCurrent() - timeoutStart))
+            }
+        }
         #expect(timedOut == nil)
         #expect(timeoutElapsed < 3.0, "Timed-out command with grandchild should return promptly, took \(timeoutElapsed)s")
 
