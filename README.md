@@ -12,27 +12,26 @@
 <p align="center">
   <a href="https://github.com/ber-ners/Margin/releases/latest"><img src="https://img.shields.io/github/v/release/ber-ners/Margin?style=flat&amp;label=Release&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOThCN0YwIiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMSAxLjRoNmw2IDUuOC01LjQgNS42TDEgNi45VjEuNHoiLz48Y2lyY2xlIGN4PSI0LjYiIGN5PSI0LjciIHI9Ii42NSIvPjwvZz48L3N2Zz4%3D" alt="Latest release" height="23"></a>
   <a href="#installation"><img src="resources/readme-badges/macos.svg" alt="macOS 15+" height="23"></a>
-  <a href="https://github.com/ber-ners/Margin/stargazers"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat&amp;label=Stars&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRDRBM0JFIiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJtNyAxIDEuOCAzLjkgNC4yLjUtMy4xIDMgMC44IDQuM0w3IDEwLjVsLTMuNyAyLjIuOC00LjMtMy4xLTMgNC4yLS41eiIvPjwvZz48L3N2Zz4%3D" alt="GitHub Stars" height="23"></a><br />
+  <a href="https://github.com/ber-ners/Margin/stargazers"><img src="https://img.shields.io/github/stars/ber-ners/Margin?style=flat&amp;label=Stars&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRDRBM0JFIiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJtNyAxIDEuOCAzLjkgNC4yLjUtMy4xIDMgMC44IDQuM0w3IDEwLjVsLTMuNyAyLjIuOC00LjMtMy4xLTMgNC4yLS41eiIvPjwvZz48L3N2Zz4%3D" alt="GitHub Stars" height="23"></a>
+  <a href="https://github.com/ber-ners/Margin/releases"><img src="https://img.shields.io/github/downloads/ber-ners/Margin/total?style=flat&amp;label=Downloads&amp;labelColor=191F2A&amp;color=191F2A&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNCAxNCI%2BPGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOENDOEI1IiBzdHJva2Utd2lkdGg9IjEuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNNyAxLjV2N20tMi43LTIuN0w3IDguNWwyLjctMi43TTIuNSA5LjVWMTJoOVY5LjUiLz48L2c%2BPC9zdmc%2B" alt="GitHub Downloads" height="23"></a><br />
   <a href="docs/agent-integration.md"><img src="resources/readme-badges/agent-cli.svg" alt="Agent CLI" height="23"></a>
   <a href="https://www.swift.org/"><img src="resources/readme-badges/swift.svg" alt="Swift" height="23"></a>
   <a href="https://sqlite.org/"><img src="resources/readme-badges/sqlite.svg" alt="SQLite" height="23"></a>
 </p>
 
 <p align="center">
-  <a href="#core-features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#installation">Installation</a> ·
-  <a href="#first-launch">First launch</a> ·
-  <a href="#agent-integration--cli">Agent Integration</a> ·
-  <a href="docs/agent-integration.md">Docs</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#core-features">Features</a> ·
+  <a href="#ai-assistant-and-external-agents">AI and agents</a> ·
+  <a href="#guides--reference">Guides</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
----
+Jot down a task when it comes to mind. When you know when to do it, drag it from the sidebar onto your calendar. You can spread one task across several days and compare the time you planned with the time you spent focusing.
 
-Jot down a task when it comes to mind. Once you know when to do it, drag it from the sidebar onto your calendar. You can schedule the same task across several days. Time Analytics keeps the time you planned separate from the time you actually spent focusing.
-
-Requires **macOS 15 or later**.
+Requires **macOS 15 or later**. Everyday planning works offline without an account.
 
 ## Screenshots
 
@@ -49,111 +48,101 @@ Requires **macOS 15 or later**.
   <sub>Edge Dock with the Pomodoro module (left) · menu bar calendar popover (right)</sub>
 </p>
 
-## Core Features
-
-### Workspace
-
-A two-column planner with **Day**, **Week** (5-day or 7-day) and **Month** views.
-
-- Task buckets for **Unscheduled**, **Today**, **Scheduled** and **Completed**, plus **recurring tasks and routine time-block series** (Daily, Weekdays, Weekly, Monthly with *Only This* / *This & Future* edit scopes).
-- **12-colour custom lists** — pin and drag to reorder.
-- Drag-and-drop **time blocking**; multi-day and batch scheduling with `⌘Z` undo and redo.
-- **Bidirectional Apple Calendar / iCloud sync** (opt-in): import events from selected Apple Calendars and optionally mirror Margin time blocks and events back to a dedicated `Margin` calendar.
-- **Built-in Local AI Assistant** (`⌘⇧A`): collapsible native sidebar that drives your locally installed **Claude Code**, **Codex**, or **Antigravity** CLI directly — zero WebView, zero cloud proxy, with live `@today`/`@inbox`/`@focus`/`@lists` context injection, quota rings, and one-click apply/undo schedule cards.
-- Inline **image, file and link notes** (up to 20 MB each).
-- **Quick Command** palette (`⌘K`) with instant search.
-- **Time Analytics** — compare planned hours with recorded Pomodoro focus and completed scheduled tasks across Day, Week and Month, break the result down by list, and switch between a 7-day heatmap and a daily trend line.
-
-### Edge Dock
-
-A non-activating panel that sits on the screen edge, with four modules:
-
-| Module | What it does |
-|---|---|
-| **Date** | Shows the date, with an optional lunar calendar and list-colour dots. |
-| **Tasks & Ideas** | Today and Unscheduled sections with inline quick add. |
-| **Events** | Live countdowns for upcoming events; click to reveal the card in Workspace. |
-| **Pomodoro & Flow Focus** | Flip clock, focus target picker (planned or free focus), short/long breaks, Overflow mode (counts up past `00:00`), retroactive focus logging, and today / week / month stats that open the matching Time Analytics period. |
-
-The dock can auto-hide or stay visible, hide in full screen, and be dragged to either the left or right edge; each display remembers its own position.
-
-### Menu Bar, Desktop Sticky & Quick Capture
-
-- Menu-bar date and agenda popover, plus a live **Focus countdown capsule** while a Pomodoro or break is running.
-- Upcoming event and reminder status items, optional full-screen meeting alerts, and multi-timezone status-bar formatting.
-- **Desktop Sticky** card pinned to the desktop wallpaper layer or floating above windows, with Horizontal 4-Ring Strip, Compact, and Medium layouts.
-- A global **Quick Capture** panel with live natural-language preview chips (Chinese, English, and Czech) that matches `/list` and schedules tasks directly onto your timeline.
-
-### Appearance
-
-Light, Dark and System themes, macOS 26 **Liquid Glass** (`NSGlassEffectView` with macOS 15 frosted fallback) or Solid Workspace backgrounds, Floating Island Edge Dock, and independent blur and tint-opacity sliders for Workspace and Edge Dock.
-
-Everything — modules, appearance sliders, shortcuts and behaviour — is configured in **Preferences** (`⌘,`).
-
 ## Installation
 
-1. Open the [latest Release](https://github.com/ber-ners/Margin/releases/latest) and download the **`Margin-x.y.z.dmg`** file.
-2. Double-click the DMG to open it.
-3. Drag **Margin.app** onto the **Applications** shortcut.
-4. Open **Margin** from Applications.
+1. Download `Margin-x.y.z.dmg` from this repository’s [latest release](https://github.com/ber-ners/Margin/releases/latest). The release also includes a ZIP and SHA-256 checksums for both downloads.
+2. Open the DMG, drag **Margin.app** onto **Applications**, then open Margin from Applications.
 
-> [!WARNING]
-> Only download Margin from this repository's [Releases](https://github.com/ber-ners/Margin/releases). Don't run installers or binaries shared from other sources.
-
-Margin ships as a DMG, with a ZIP and `.sha256` checksums also attached to each release.
-
-## First Launch
+### First Launch
 
 > [!IMPORTANT]
-> Margin is signed with the project's own fixed `Margin Code Signing` certificate, but it is **not notarized by Apple**. macOS Gatekeeper may therefore show a security warning the first time you open the app. Approval is needed once per installation.
+> Margin uses the project’s self-signed `Margin Code Signing` certificate and **is not notarized by Apple**. If macOS cannot verify the app, first confirm that you downloaded it from this repository’s [Releases](https://github.com/ber-ners/Margin/releases).
 
-### Option 1: System Settings (no Terminal)
+Dismiss the warning, open **System Settings → Privacy & Security** and scroll to **Security**. Click **Open Anyway** next to Margin, authenticate and confirm.
 
-1. Try to open **Margin**. macOS shows a warning that it can't verify the app; click **Done** to close it.
-2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
-3. Click **Open Anyway** next to "Margin was blocked to protect your Mac", authenticate, then confirm **Open Anyway** in the dialog that appears.
-4. Margin opens normally. You won't be asked again.
+<details>
+<summary>Terminal alternative for a trusted download</summary>
 
-### Option 2: Terminal
-
-If you prefer, clear the quarantine flag that macOS puts on downloaded apps:
+This removes the download quarantine flag from the entire app bundle. It does not verify the download.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Margin.app
 ```
 
-Then open Margin normally. The in-app updater never runs this command for you.
+</details>
 
-> [!CAUTION]
-> Only run the `xattr` command for software you downloaded from this official repository and trust. It removes macOS's download quarantine for the whole app bundle.
+### Updating
 
-## Updating
+In **Preferences → About**, click **Check for updates**. Downloads can resume after an interruption. You can finish a focus session before choosing **Restart & Update**. Open **What's new** in the same pane to revisit release highlights.
 
-Margin can update itself, so you don't need to download a new DMG every time a release is published.
+Automatic checks run about every 12 hours when enabled. Before installation, Margin checks the version, minimum macOS requirement, archive SHA-256 and bundle signature. It also supports Ed25519 verification of update metadata.
 
-- Open **Preferences → About** and click **Check for Updates**.
-- If a newer release is available, click to download in the background (resumable, with live speed/ETA and release notes). Active focus sessions are preserved until you choose **Restart to Update**.
-- Turn on **Automatically check for updates** to check in the background about every 12 hours (using GitHub ETag caching); when something new is found, Margin posts a notification and shows a **What's New** summary after upgrading.
+## Quick Start
 
-Before replacing **Margin.app**, the updater verifies the release version, minimum macOS requirement, archive `ARCHIVE_SHA256` checksum, optional Ed25519 metadata signature, and bundle code signature. After installing, Margin relaunches itself. Auto-checks are off in Debug builds.
+1. **Capture a task.** Press `⌘⇧F` (the default shortcut) to open the Workspace. Press `⌘N`, type “Write weekly report” and press Return.
+2. **Make time for it.** Drag the task from **Unscheduled** onto the timeline. Drag the top or bottom edge to adjust the hours. To add another session for the same task, hold `Option` and drag the block to another day.
+3. **Start focusing.** Move the pointer to the screen edge, open **Pomodoro** in Edge Dock and press Play. Pick a current plan or start a free focus session.
+4. **Review your time.** Click the bar chart at the top right of the Workspace to open **Time Analytics**. Plans use list colors and recorded focus appears in green. Each new Pomodoro segment needs at least **3 continuous minutes** to be saved. Pausing splits the session into segments. Breaks are excluded.
 
-## Agent Integration & CLI
+Already know the time? Enter `Write weekly report tomorrow from 10 to 12 /work` to schedule the task for tomorrow from 10 am to noon. If you have a Work list, Margin files the task there.
 
-Margin includes an opt-in, local-only Agent Integration so command-line agents can read schedules, plan time, manage tasks and quick captures, and undo operations.
+Press `⌘,` and open **Guide** in Preferences to revisit these steps.
 
-- **Transport:** a loopback-only HTTP / JSON-RPC endpoint (`127.0.0.1`) with bearer-token authentication.
-- **Off by default:** enable it in **Preferences → Agent Integration**, then copy the token or the ready-made `marginctl auth set` command from the same panel.
-- **Permissions:** read-only (default) or read-write, plus a separate "Allow delete operations" switch.
-- **Clients:** the bundled `marginctl` CLI and the universal [`skills/margin`](skills/margin/SKILL.md) skill work with Claude Code, Codex, Nuphos and other agent-agnostic clients.
+## Core Features
 
-Full setup, commands and security model: **[Agent Integration Guide](docs/agent-integration.md)** · **[Margin Skill](skills/margin/SKILL.md)**
+### Workspace
+
+- **Calendar.** Switch between Day, Week (5 or 7 days) and Month. Schedule multiple tasks together or back to back, then undo the drop with `⌘Z`.
+- **Tasks and routines.** Browse Unscheduled, Today, Scheduled and Completed. Repeat tasks daily, on weekdays, weekly or monthly. Completing a recurring task creates its next occurrence. Remove a routine block just once or for this and all future occurrences.
+- **Lists and notes.** Choose from 12 list colors, pin lists and drag to reorder. Add images, files and links to notes. Attachments can total up to 20 MB per note. Press `⌘K` for Quick Command and search.
+- **Apple Calendar.** In **Preferences → Calendars**, select calendars to import. Separately, you can mirror time blocks to a calendar you choose, optionally include events created in Margin, or create a dedicated Margin calendar.
+- **Time Analytics.** Compare plans and recorded focus by day, week, month or list. Switch between a 7-day heatmap and a daily trend line. Completing a scheduled task does not add a focus session.
+- **[AI assistant](#ai-assistant-and-external-agents).** Press `⌘⇧A` to ask about your schedule or preview a plan in the sidebar.
+
+### Edge Dock
+
+Open the panel at either screen edge while keeping your current window active. Edge Dock remembers its position on each display. You can set it to auto-hide, stay visible or hide in full screen.
+
+| Module | What it does |
+|---|---|
+| **Date** | Shows the date, optional lunar calendar and dots in your list colors. |
+| **Tasks & Ideas** | Shows Today and Unscheduled, with a field for adding tasks. |
+| **Events** | Counts down to upcoming events. Click one to reveal it in the Workspace. |
+| **Pomodoro** | Focus on a plan or start a free session. Take short or long breaks, keep counting past zero with Overflow, or log time afterward. Click a day, week or month total to open that period in Time Analytics. |
+
+### Menu Bar, Desktop Sticky & Quick Capture
+
+- Check your agenda, upcoming events, reminders and multiple time zones in the menu bar. A countdown appears during focus sessions and breaks. Full-screen meeting alerts are optional.
+- Pin a Desktop Sticky card to the desktop or float it above windows. Choose a horizontal four-ring strip, Compact or Medium layout.
+- Open Quick Capture from Edge Dock or a global shortcut. Preview dates, times and `/list` matches as you type in English, Chinese or Czech.
+
+### Appearance
+
+Choose Light, Dark or System in **Preferences**. Adjust blur and tint separately for the Workspace and Edge Dock. The Workspace supports solid backgrounds and Liquid Glass on macOS 26, with a frosted fallback on macOS 15.
+
+## AI Assistant and External Agents
+
+### In the Workspace
+
+Install and sign in to **Claude Code**, **Codex**, **Antigravity** or **CodeBuddy** on your Mac. Press `⌘⇧A` to open the assistant sidebar. The built-in assistant works with external Agent Integration switched off.
+
+Try `Look at @today and find a free 30-minute slot. Show me the plan first.` Use `@inbox`, `@focus` and `@lists` to include captures, focus records and lists. Schedule cards let you preview, apply and undo changes.
+
+### Agent Integration & CLI
+
+To access Margin from another tool such as Claude Code, Codex or Nuphos, enable **Preferences → Agent Integration** and copy the authentication command for the bundled `marginctl` CLI. The service is off by default, listens only on `127.0.0.1` and requires a bearer token.
+
+- **Read-Only** is the default. You can inspect your schedule and preview a plan. Applying a plan requires **Read & Write**.
+- CLI deletes and `undo` also require **Allow delete operations**. You can use **Undo Last Operation** in the app without enabling that permission. Undo can stop if affected records have changed since the operation.
+
+[Setup and command examples](docs/agent-integration.md) · [Margin Skill](skills/margin/SKILL.md)
 
 ## Data & Privacy
 
-- **Local-first.** Lists, tasks, time blocks, events, notes, attachments, focus segments and captures live in a single `margin.sqlite` file under `~/Library/Application Support/Margin/` — no WebView, no Electron, no external backend.
-- **Hardened Runtime & explicit permissions.** Release builds run with Hardened Runtime (with a sandboxed nested login-item helper) so the optional built-in AI assistant can invoke your local CLIs. System calendar and reminder access is opt-in; local-first data stays available either way.
-- **Works offline.** Planning does not need a network connection or an account. Features such as update checks, weather, and optional CLI assistants use the network only when invoked.
-- **You are in control of agent access.** External Agent Integration stays off until you enable it, and only accepts loopback (`127.0.0.1`) connections with bearer authentication.
+- Release builds store workspace data in `~/Library/Application Support/Margin/margin.sqlite`. Assistant conversations and chat attachments live separately in the `agent-chat/` folder alongside the database.
+- Calendar and Reminders access is optional. Items mirrored to an iCloud calendar sync through that account.
+- The assistant runs a CLI on your Mac. Depending on its configuration, the CLI may send prompts, attachments and schedule context to its AI provider.
+- The main app runs outside the App Sandbox with Hardened Runtime so it can launch installed tools. Its login helper is sandboxed.
 
 ## Guides & Reference
 
@@ -171,6 +160,7 @@ Full setup, commands and security model: **[Agent Integration Guide](docs/agent-
 | Global | *Customizable in Preferences → Shortcuts* | Open Quick Capture, Toggle Edge Dock, Edge Dock Quick Add, New Event, New Reminder, Next Event / Reminder actions |
 | Workspace | `⌘N` | Focus sidebar Quick Capture input |
 | Workspace | `⌘K` | Open Quick Command palette & instant search |
+| Workspace | `⌘⇧A` | Show or hide the AI assistant sidebar |
 | Workspace | `⌘Z` / `⌘⇧Z` | Undo / Redo scheduling & timeline edits |
 | Workspace | `⌘,` / `⌘W` | Open Preferences / Close Workspace window |
 | Workspace | `Option`-drag | Duplicate a time block to another slot (or switch batch-drop mode while dragging tasks) |
@@ -180,9 +170,7 @@ Full setup, commands and security model: **[Agent Integration Guide](docs/agent-
 <details>
 <summary><b>Natural-language event entry</b></summary>
 
-In the **Event** and **Reminder** editors, you can type a title together with optional date, time, duration, all-day and calendar instructions. Margin highlights recognised instructions as you type, updates the fields immediately and strips them from the saved title.
-
-Example: `Pickleball with Tom next Friday from 10 to 12 /sport`
+In the **Event** and **Reminder** editors, you can type a title together with optional date, time, duration, all-day and calendar instructions. Margin highlights recognized instructions as you type, updates the fields and removes the instructions from the saved title. Try `Pickleball with Tom next Friday from 10 to 12 /sport`.
 
 - **Dates:** `today`, `tomorrow`, `yesterday`, `in a week`, `in 3 days`, `on Friday`, `at Friday`, `next Friday`, `August 12`
 - **Times:** `at 14`, `at 2pm`, `at noon`, `tomorrow morning`, `from 10 to 12`, `at 22 until 1`
@@ -190,14 +178,14 @@ Example: `Pickleball with Tom next Friday from 10 to 12 /sport`
 - **All-day:** `all day` or `full day`
 - **Calendars:** add `/` plus part of a calendar name (e.g. `/sport`) to fuzzy-match and select it
 
-English, Chinese (Simplified & Traditional), and Czech parsers are built in. The parser follows Margin's preferred language automatically; other localizations can opt in to the English parser in **Preferences → General**. Numeric dates follow the active locale's date order, and the first word is always kept as title text.
+Margin supports English, Simplified and Traditional Chinese, and Czech. The editor follows the app language. For other languages, you can enable English parsing in **Preferences → General**. Numeric dates follow the active locale’s date order.
 
 </details>
 
 <details>
-<summary><b>Hidden features</b></summary>
+<summary><b>Time zones and date links</b></summary>
 
-**Display multiple timezones in the menu bar**
+**Display multiple time zones in the menu bar**
 
 - Format: `HH:mm | HH:mm@GMT+2 'LT' | HH:mm@GMT-3 'BR'`
 - Result: `15:00 | 17:00 LT | 12:00 BR`
@@ -210,23 +198,22 @@ English, Chinese (Simplified & Traditional), and Czech parsers are built in. The
 | `feb 10 2025` | `margin://date/feb%2010%202025` |
 | `2nd of September 2025` | `margin://date/2nd%20of%20September%202025` |
 
-Limited relative dates are supported (`today`, `yesterday`, `tomorrow`), but not `next week`, `last month`, etc. — that's `NSDataDetector` for you ¯\\\_(ツ)\_/¯ (`calendr://date/...` is also kept for compatibility).
+You can also use `today`, `yesterday` and `tomorrow`. Phrases such as `next week` and `last month` are unsupported. Older `calendr://date/...` links still work.
 
 </details>
 
-<details>
-<summary><b>Moving from an earlier sandboxed Margin build</b></summary>
+### Moving from an earlier Margin build
 
-Current Margin releases store data in `~/Library/Application Support/Margin/`. When upgrading from an earlier sandboxed `io.github.ber-ners.Margin` build, Margin's built-in one-time migrator automatically copies your existing `margin.sqlite` (including WAL), `inbox.json`, and preferences into `~/Library/Application Support/Margin/` while leaving the original container untouched as a backup.
+When you upgrade from a sandboxed `io.github.ber-ners.Margin` build, Margin attempts to copy the database, legacy inbox and preferences to the current installation. The original container stays intact. Migration skips a destination database that already contains user data. Check your tasks, events and focus records before removing any backup.
 
-If you are moving from a very old `br.paker.Calendr` build:
+For older `br.paker.Calendr` builds, follow these steps only if the destination has no data you need to keep. Copying a folder does not merge two workspaces.
 
 1. Quit both apps and disable the old login item.
 2. In Finder, open `~/Library/Containers/br.paker.Calendr/Data/Library/Application Support/Margin/` and back up the entire folder (`margin.sqlite`, `-wal`, `-shm`, and `inbox.json`).
 3. Copy the backed-up `Margin` folder to `~/Library/Application Support/Margin/` (back up any existing folder there first).
 4. Reopen Margin and verify events, tasks, notes and focus records before retiring the old installation.
 
-</details>
+## Development & Contributing
 
 <details>
 <summary><b>Building from source</b></summary>
@@ -238,17 +225,11 @@ xcodebuild -project Calendr.xcodeproj -scheme Calendr -configuration Debug \
   -destination platform=macOS -xcconfig utils/AdHoc.xcconfig build
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for signing, localization and release details.
-
 </details>
 
-## Development & Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) for Xcode setup, signing and releases. Keep the menu bar and Edge Dock native to AppKit, use RxSwift MVVM and preserve local data boundaries.
 
-Contributions are welcome. Margin keeps a native AppKit menu bar and Edge Dock, RxSwift MVVM, and local data boundaries.
-
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, Xcode commands, signing and releases.
-- Work on a topic branch from `master`; use English Conventional Commits and record user-visible changes in [CHANGELOG.md](CHANGELOG.md).
-- CI runs commit checks, release automation tests, and the macOS `UnitTests` plan on every PR.
+Use a topic branch for larger or risky changes. Write English Conventional Commits and record user-visible changes in the [changelog](CHANGELOG.md). Margin CI skips README-only changes.
 
 <p align="center"><a href="#margin">Back to top</a></p>
 
