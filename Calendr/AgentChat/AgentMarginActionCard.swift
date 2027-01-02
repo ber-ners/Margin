@@ -615,7 +615,7 @@ struct MarginActionCardView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(theme.warningAccent)
                     }
-                    ForEach(card.conflictSummaries.prefix(3), id: \.self) { line in
+                    ForEach(Array(card.conflictSummaries.prefix(3).enumerated()), id: \.offset) { _, line in
                         Text("• \(line)")
                             .font(.system(size: 10.5))
                             .foregroundStyle(theme.secondaryText)

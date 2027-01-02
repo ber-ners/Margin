@@ -242,6 +242,7 @@ struct AgentChatComposerCard: View {
                 isDark: theme.isDark,
                 minHeight: minAutoHeight,
                 maxHeight: customHeight ?? maxAutoHeight,
+                isCustomHeight: customHeight != nil,
                 onMeasuredHeightChange: { height in
                     let clamped = max(minAutoHeight, min(maxAutoHeight, height))
                     if abs(measuredHeight - clamped) > 0.5 {
@@ -801,6 +802,7 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
     let isDark: Bool
     let minHeight: CGFloat
     let maxHeight: CGFloat
+    let isCustomHeight: Bool
     let onMeasuredHeightChange: (CGFloat) -> Void
     let onFocusChange: (Bool) -> Void
     let onSubmit: () -> Void
@@ -817,7 +819,8 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = AutoSizingComposerScrollView(frame: NSRect(x: 0, y: 0, width: 280, height: minHeight))
         scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.hasVerticalScroller = isCustomHeight
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
@@ -849,6 +852,7 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: 280, height: CGFloat.greatestFiniteMagnitude)
         textView.string = text
 
+        context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
         context.coordinator.lastAppliedExternalRevision = externalTextRevision
         context.coordinator.lastAppliedFocusRevision = focusRequestRevision
@@ -862,8 +866,17 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.scrollView = scrollView
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+        }
         guard let textView = scrollView.documentView as? AutoSizingComposerNSTextView else { return }
         wireCallbacks(textView, coordinator: context.coordinator)
+
+        let shouldShowScroller = isCustomHeight || context.coordinator.lastMeasuredContentHeight > maxHeight + 0.5
+        if scrollView.hasVerticalScroller != shouldShowScroller {
+            scrollView.hasVerticalScroller = shouldShowScroller
+        }
 
         let desiredColor = MarginTheme.primaryText(isDark: isDark)
         if textView.textColor != desiredColor {
@@ -932,11 +945,14 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: AutoSizingChatTextView
+        weak var scrollView: NSScrollView?
         weak var textView: AutoSizingComposerNSTextView?
         var lastAppliedExternalRevision: UInt64 = 0
         var lastAppliedFocusRevision: UInt64 = 0
         var lastConversationID: String = ""
+        private(set) var lastMeasuredContentHeight: CGFloat = 0
         private var lastReportedHeight: CGFloat = 0
+        private var isHeightMeasurePending = false
 
         init(_ parent: AutoSizingChatTextView) {
             self.parent = parent
@@ -955,8 +971,12 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
         }
 
         func scheduleHeightMeasure() {
+            guard !isHeightMeasurePending else { return }
+            isHeightMeasurePending = true
             DispatchQueue.main.async { [weak self] in
-                self?.measureHeightNow()
+                guard let self else { return }
+                self.isHeightMeasurePending = false
+                self.measureHeightNow()
             }
         }
 
@@ -968,17 +988,40 @@ private struct AutoSizingChatTextView: NSViewRepresentable {
             let usedRect = layoutManager.usedRect(for: textContainer)
             let verticalInset = tv.textContainerInset.height * 2
             let measured = max(parent.minHeight, ceil(usedRect.height + verticalInset))
-            if abs(measured - lastReportedHeight) > 0.5 {
-                lastReportedHeight = measured
-                parent.onMeasuredHeightChange(measured)
+            lastMeasuredContentHeight = measured
+            if let sv = scrollView {
+                let shouldShowScroller = parent.isCustomHeight || measured > parent.maxHeight + 0.5
+                if sv.hasVerticalScroller != shouldShowScroller {
+                    sv.hasVerticalScroller = shouldShowScroller
+                }
+            }
+            let clamped = min(parent.maxHeight, measured)
+            if abs(clamped - lastReportedHeight) > 0.5 {
+                lastReportedHeight = clamped
+                parent.onMeasuredHeightChange(clamped)
             }
         }
     }
 }
 
-private final class AutoSizingComposerScrollView: NSScrollView {
+final class AutoSizingComposerScrollView: NSScrollView {
     var onLayoutWidthChange: (() -> Void)?
     private var lastWidth: CGFloat = 0
+
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        super.scrollerStyle = .overlay
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        super.scrollerStyle = .overlay
+    }
 
     override func mouseDown(with event: NSEvent) {
         if let tv = documentView as? NSTextView {
@@ -990,15 +1033,37 @@ private final class AutoSizingComposerScrollView: NSScrollView {
     }
 
     override func layout() {
+        // Update tv.minSize and width BEFORE super.layout() using exact overlay contentSize
+        // so AppKit tiling never observes a stale taller minSize while auto-shrinking.
+        if let tv = documentView as? NSTextView,
+           bounds.width.isFinite, bounds.height.isFinite,
+           bounds.width > 0, bounds.height > 0 {
+            let expectedContent = NSScrollView.contentSize(
+                forFrameSize: bounds.size,
+                horizontalScrollerClass: nil,
+                verticalScrollerClass: nil,
+                borderType: borderType,
+                controlSize: .regular,
+                scrollerStyle: .overlay
+            )
+            let preTargetHeight = max(expectedContent.height, 32)
+            let preTargetWidth = max(expectedContent.width, 1)
+            if abs(tv.minSize.height - preTargetHeight) > 0.5 {
+                tv.minSize = NSSize(width: 0, height: preTargetHeight)
+            }
+            if abs(tv.frame.width - preTargetWidth) > 0.5 {
+                tv.frame.size.width = preTargetWidth
+            }
+        }
         super.layout()
         if let tv = documentView as? NSTextView {
             let targetWidth = max(contentSize.width, 1)
             let targetHeight = max(contentSize.height, 32)
+            if abs(tv.minSize.height - targetHeight) > 0.5 {
+                tv.minSize = NSSize(width: 0, height: targetHeight)
+            }
             if abs(tv.frame.width - targetWidth) > 0.5 {
                 tv.frame.size.width = targetWidth
-            }
-            if tv.minSize.height != targetHeight {
-                tv.minSize = NSSize(width: 0, height: targetHeight)
             }
             if abs(targetWidth - lastWidth) > 0.5 {
                 lastWidth = targetWidth

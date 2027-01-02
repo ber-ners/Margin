@@ -125,15 +125,20 @@ struct AgentGenUIBlockView: View {
 /// Responsive equal-width, equal-height grid layout safe inside `LazyVStack`.
 /// Automatically wraps into fewer columns when width narrows below `minColumnWidth`
 /// so KPI and A/B option cards never crush into skinny vertical strips.
-private struct EqualHeightRowLayout: Layout {
+struct EqualHeightRowLayout: Layout {
     var spacing: CGFloat = 10
     var minHeight: CGFloat = 0
     var minColumnWidth: CGFloat = 140
 
-    private func columnCount(for width: CGFloat, subviewCount: Int) -> Int {
-        guard subviewCount > 1 else { return 1 }
-        let fit = Int(floor((width + spacing) / max(80, minColumnWidth + spacing)))
-        return max(1, min(subviewCount, fit))
+    func columnCount(for width: CGFloat, subviewCount: Int) -> Int {
+        guard subviewCount > 1, width.isFinite, width > 0 else { return 1 }
+        let safeSpacing = spacing.isFinite ? max(0, spacing) : 0
+        let safeMinCol = minColumnWidth.isFinite ? minColumnWidth : 140
+        let denom = max(80, safeMinCol + safeSpacing)
+        let raw = floor((width + safeSpacing) / denom)
+        guard raw.isFinite else { return 1 }
+        let clamped = min(Double(subviewCount), max(1.0, Double(raw)))
+        return Int(clamped)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -141,21 +146,23 @@ private struct EqualHeightRowLayout: Layout {
         let proposedW = (proposal.width != nil && proposal.width!.isFinite && proposal.width! > 0)
             ? proposal.width!
             : 600
+        let safeSpacing = spacing.isFinite ? max(0, spacing) : 0
+        let safeMinHeight = minHeight.isFinite ? max(0, minHeight) : 0
         let cols = columnCount(for: proposedW, subviewCount: subviews.count)
-        let colWidth = max(80, (proposedW - spacing * CGFloat(max(0, cols - 1))) / CGFloat(cols))
+        let colWidth = max(80, (proposedW - safeSpacing * CGFloat(max(0, cols - 1))) / CGFloat(cols))
 
         var totalH: CGFloat = 0
         var idx = 0
         while idx < subviews.count {
             let rowEnd = min(subviews.count, idx + cols)
-            var rowH = minHeight
+            var rowH = safeMinHeight
             for i in idx..<rowEnd {
                 let sz = subviews[i].sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
                 if sz.height.isFinite {
                     rowH = max(rowH, sz.height)
                 }
             }
-            if idx > 0 { totalH += spacing }
+            if idx > 0 { totalH += safeSpacing }
             totalH += rowH
             idx = rowEnd
         }
@@ -163,15 +170,20 @@ private struct EqualHeightRowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
+        guard !subviews.isEmpty,
+              bounds.width.isFinite, bounds.width > 0,
+              bounds.minX.isFinite, bounds.minY.isFinite else { return }
+        let safeSpacing = spacing.isFinite ? max(0, spacing) : 0
+        let safeMinHeight = minHeight.isFinite ? max(0, minHeight) : 0
         let cols = columnCount(for: bounds.width, subviewCount: subviews.count)
-        let colWidth = max(80, (bounds.width - spacing * CGFloat(max(0, cols - 1))) / CGFloat(cols))
+        let colWidth = max(80, (bounds.width - safeSpacing * CGFloat(max(0, cols - 1))) / CGFloat(cols))
+        guard colWidth.isFinite else { return }
 
         var y = bounds.minY
         var idx = 0
         while idx < subviews.count {
             let rowEnd = min(subviews.count, idx + cols)
-            var rowH = minHeight
+            var rowH = safeMinHeight
             for i in idx..<rowEnd {
                 let sz = subviews[i].sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
                 if sz.height.isFinite {
@@ -182,9 +194,9 @@ private struct EqualHeightRowLayout: Layout {
             var x = bounds.minX
             for i in idx..<rowEnd {
                 subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: childProposal)
-                x += colWidth + spacing
+                x += colWidth + safeSpacing
             }
-            y += rowH + spacing
+            y += rowH + safeSpacing
             idx = rowEnd
         }
     }
@@ -202,7 +214,8 @@ private struct ProportionalBarLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let track = subviews.first else { return }
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width >= 0, bounds.height >= 0,
+              let track = subviews.first else { return }
         track.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),
             anchor: .leading,
@@ -210,7 +223,7 @@ private struct ProportionalBarLayout: Layout {
         )
         guard subviews.count > 1 else { return }
         let fill = subviews[1]
-        let clamped = max(0, min(1, ratio))
+        let clamped = ratio.isFinite ? max(0, min(1, ratio)) : 0
         let fillW: CGFloat = clamped > 0 ? min(bounds.width, max(minFilledWidth, bounds.width * CGFloat(clamped))) : 0
         fill.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),

@@ -455,7 +455,7 @@ private struct AgentChatPanelView: View {
             }
 
             VStack(spacing: 0) {
-                actionBanners
+                AgentChatActionBannersView(coordinator: coordinator, theme: theme)
                 AgentChatComposerCard(coordinator: coordinator, theme: theme)
             }
             .frame(maxWidth: Self.composerMaxWidth)
@@ -803,11 +803,18 @@ private struct AgentChatPanelView: View {
             action()
         }
     }
+}
 
-    // MARK: - Action Banners
+// MARK: - Isolated Action Banners & Turn Status Container
 
-    @ViewBuilder
-    private var actionBanners: some View {
+/// Isolated `@Bindable` subview so frequent `statusBanner` / `activeStepSummary` /
+/// `turnStartedAt` / banner mutations do NOT invalidate `AgentChatPanelView.body`
+/// or re-project the entire message `VStack`.
+private struct AgentChatActionBannersView: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+
+    var body: some View {
         VStack(spacing: 6) {
             if let pending = coordinator.pendingSwitchBanner {
                 bannerPill(icon: "arrow.triangle.2.circlepath", text: pending, buttonTitle: nil, action: nil)
@@ -844,13 +851,7 @@ private struct AgentChatPanelView: View {
             if coordinator.isStuck {
                 stuckBanner
             }
-            if coordinator.isBusy {
-                ActiveTurnStatusBar(
-                    startedAt: coordinator.turnStartedAt ?? Date(),
-                    label: coordinator.activeStepSummary ?? coordinator.statusBanner ?? Strings.AgentChat.thinking,
-                    theme: theme
-                )
-            }
+            AgentChatTurnStatusContainer(coordinator: coordinator, theme: theme)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, hasBanner || coordinator.isBusy ? 6 : 0)
@@ -922,6 +923,44 @@ private struct AgentChatPanelView: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(theme.warningBorder, lineWidth: 1)
         )
+    }
+}
+
+/// Further isolates per-step `activeStepSummary` / `statusBanner` updates and replaces
+/// the 1Hz `TimelineView` + 60Hz `ProgressView` spinner with a static pill during `.asking`.
+private struct AgentChatTurnStatusContainer: View {
+    @Bindable var coordinator: AgentChatCoordinator
+    let theme: AgentChatThemeState
+
+    var body: some View {
+        if coordinator.phase == .asking {
+            let label = coordinator.statusBanner ?? Strings.AgentChat.permissionTitle
+            HStack(spacing: 7) {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 12, height: 12)
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.hairline, lineWidth: 1)
+            )
+        } else if coordinator.isBusy {
+            ActiveTurnStatusBar(
+                startedAt: coordinator.turnStartedAt,
+                label: coordinator.activeStepSummary ?? coordinator.statusBanner ?? Strings.AgentChat.thinking,
+                theme: theme
+            )
+        }
     }
 }
 
@@ -1066,7 +1105,7 @@ private struct PlanProgressCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.secondaryText)
             }
-            ForEach(steps) { step in
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: iconFor(status: step.status))
                         .font(.system(size: 10))
@@ -1192,7 +1231,8 @@ private struct MessageRowView: View, Equatable {
                     text: item.text,
                     theme: theme,
                     themeVersion: themeVersion,
-                    genUIHandler: genUIHandler
+                    genUIHandler: genUIHandler,
+                    isStreaming: isLastItem && isTurnBusy
                 )
                 .equatable()
                 .padding(.vertical, 2)
@@ -1242,7 +1282,7 @@ private struct MessageRowView: View, Equatable {
             )
 
         case .tools:
-            ToolStepsCardView(item: item, theme: theme)
+            ToolStepsCardView(item: item, isLive: isLastItem && isTurnBusy, theme: theme)
 
         case .note:
             HStack {
@@ -1282,25 +1322,6 @@ private struct MessageRowView: View, Equatable {
             if let blocks = item.genUIBlocks, !blocks.isEmpty {
                 AgentGenUIBlockStackView(blocks: blocks, theme: theme, handler: genUIHandler)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func toolStatusIcon(_ status: ToolStepStatus) -> some View {
-        switch status {
-        case .running:
-            ProgressView()
-                .controlSize(.mini)
-                .scaleEffect(0.65)
-                .frame(width: 11, height: 11)
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(theme.healthyGreen)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(theme.stopButtonFill)
         }
     }
 
@@ -1483,12 +1504,12 @@ private struct AskCardView: View {
             }
 
             if card.kind == .question, !card.questions.isEmpty {
-                ForEach(Array(card.questions.enumerated()), id: \.element.id) { index, q in
+                ForEach(Array(card.questions.enumerated()), id: \.offset) { index, q in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(q.question)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(theme.primaryText)
-                        ForEach(q.options) { opt in
+                        ForEach(Array(q.options.enumerated()), id: \.offset) { _, opt in
                             let chosen = selectedByQuestion[index]?.contains(opt.label) == true
                             Button {
                                 if isSingleOneTapQuestion {
@@ -1587,7 +1608,7 @@ private struct AskCardView: View {
                 }
             } else if !card.isResolved {
                 HStack(spacing: 8) {
-                    ForEach(card.options) { opt in
+                    ForEach(Array(card.options.enumerated()), id: \.offset) { _, opt in
                         let isDeny = opt.id == "deny" || opt.kind == "reject_once"
                         if isDeny {
                             Button(opt.label) {

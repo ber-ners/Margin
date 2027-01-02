@@ -9,17 +9,25 @@
 //
 
 import AppKit
+import Darwin
 import SwiftUI
 
 // MARK: - Quota Data Models & Math
 
 struct AgentQuotaWindow: Equatable, Sendable, Identifiable {
+    let id: String
     let key: String // "five", "week", "model"
     let label: String
     let leftPercent: Int
     let resetAt: Date?
 
-    var id: String { "\(key)-\(label)" }
+    init(id: String? = nil, key: String, label: String, leftPercent: Int, resetAt: Date?) {
+        self.id = id ?? "\(key)-\(label)"
+        self.key = key
+        self.label = label
+        self.leftPercent = leftPercent
+        self.resetAt = resetAt
+    }
 }
 
 struct AgentProviderQuota: Equatable, Sendable {
@@ -144,7 +152,7 @@ enum AgentQuotaMath {
                 out.append(AgentQuotaWindow(key: "model", label: scope, leftPercent: left, resetAt: nil))
             }
         }
-        return out
+        return makeUniqueWindows(out)
     }
 
     static func parseAntigravityUsage(_ text: String) -> [String: [AgentQuotaWindow]] {
@@ -181,7 +189,7 @@ enum AgentQuotaMath {
             )
             groups[group, default: []].append(win)
         }
-        return groups
+        return groups.mapValues { makeUniqueWindows($0) }
     }
 
     static func parseCodexRateLimits(_ rateLimits: [String: JSONValue]) -> [AgentQuotaWindow] {
@@ -201,7 +209,26 @@ enum AgentQuotaMath {
                 resetAt: resetAt
             ))
         }
-        return out
+        return makeUniqueWindows(out)
+    }
+
+    /// Guarantees every `AgentQuotaWindow.id` in a list is unique so SwiftUI `ForEach`
+    /// never collides on duplicate buckets, missing durations, or repeated CLI lines.
+    private static func makeUniqueWindows(_ windows: [AgentQuotaWindow]) -> [AgentQuotaWindow] {
+        var counts: [String: Int] = [:]
+        return windows.map { win in
+            let base = win.id
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            guard occurrence > 0 else { return win }
+            return AgentQuotaWindow(
+                id: "\(base)#\(occurrence)",
+                key: win.key,
+                label: win.label,
+                leftPercent: win.leftPercent,
+                resetAt: win.resetAt
+            )
+        }
     }
 }
 
@@ -325,76 +352,164 @@ enum AgentQuotaQuickProbe {
         text.replacingOccurrences(of: #"\u{001B}\[[0-9;]*[A-Za-z]"#, with: "", options: .regularExpression)
     }
 
-    private static func runQuickCommand(
+    static func runQuickCommand(
         executablePath: String,
         arguments: [String],
         env: [String: String],
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        maxOutputBytes: Int = 1_048_576
     ) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let output: String? = {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: executablePath)
-                    process.arguments = arguments
-                    process.environment = env
-                    process.currentDirectoryURL = FileManager.default.temporaryDirectory
-                    let pipe = Pipe()
-                    process.standardOutput = pipe
-                    process.standardError = pipe
-                    process.standardInput = FileHandle.nullDevice
-
-                    let bufferLock = NSLock()
-                    var data = Data()
-                    let readGroup = DispatchGroup()
-                    readGroup.enter()
-                    DispatchQueue.global(qos: .utility).async {
-                        defer { readGroup.leave() }
-                        let handle = pipe.fileHandleForReading
-                        while true {
-                            let chunk = handle.availableData
-                            if chunk.isEmpty { break }
-                            bufferLock.withLock {
-                                if data.count < 1_048_576 {
-                                    data.append(chunk)
-                                }
-                            }
-                        }
-                    }
-
-                    let sem = DispatchSemaphore(value: 0)
-                    process.terminationHandler = { _ in sem.signal() }
-                    do {
-                        try process.run()
-                    } catch {
-                        try? pipe.fileHandleForWriting.close()
-                        try? pipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    // Close parent's write end so reader sees EOF promptly on child exit/kill.
-                    try? pipe.fileHandleForWriting.close()
-                    if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
-                        let pid = process.processIdentifier
-                        process.terminate()
-                        if sem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
-                            _ = Darwin.kill(pid, SIGKILL)
-                            _ = sem.wait(timeout: .now() + .milliseconds(500))
-                        }
-                        _ = readGroup.wait(timeout: .now() + .seconds(1))
-                        try? pipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    _ = readGroup.wait(timeout: .now() + .seconds(2))
-                    try? pipe.fileHandleForReading.close()
-                    let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
-                    guard process.terminationStatus == 0 || !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        return nil
-                    }
-                    return raw
-                }()
+                let output = runQuickCommandSync(
+                    executablePath: executablePath,
+                    arguments: arguments,
+                    env: env,
+                    timeoutSeconds: timeoutSeconds,
+                    maxOutputBytes: maxOutputBytes
+                )
                 continuation.resume(returning: output)
             }
         }
+    }
+
+    /// Spawns the probe in its own POSIX process group (`POSIX_SPAWN_SETPGROUP`), kills the
+    /// entire group `-pid` on timeout so grandchildren never hold pipe FDs open, caps captured
+    /// stdout/stderr bytes, and closes the read FD strictly inside the reader's `defer`.
+    private static func runQuickCommandSync(
+        executablePath: String,
+        arguments: [String],
+        env: [String: String],
+        timeoutSeconds: TimeInterval,
+        maxOutputBytes: Int
+    ) -> String? {
+        var outPipe: [Int32] = [-1, -1]
+        guard Darwin.pipe(&outPipe) == 0 else { return nil }
+        _ = fcntl(outPipe[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(outPipe[1], F_SETFD, FD_CLOEXEC)
+
+        let devNull = Darwin.open("/dev/null", O_RDONLY)
+        if devNull >= 0 {
+            _ = fcntl(devNull, F_SETFD, FD_CLOEXEC)
+        }
+
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+
+        if devNull >= 0 {
+            posix_spawn_file_actions_adddup2(&fileActions, devNull, STDIN_FILENO)
+            posix_spawn_file_actions_addclose(&fileActions, devNull)
+        }
+        posix_spawn_file_actions_adddup2(&fileActions, outPipe[1], STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, outPipe[1], STDERR_FILENO)
+        posix_spawn_file_actions_addclose(&fileActions, outPipe[0])
+        posix_spawn_file_actions_addclose(&fileActions, outPipe[1])
+
+        let workingDir = FileManager.default.temporaryDirectory.path
+        _ = workingDir.withCString { cdir in
+            posix_spawn_file_actions_addchdir_np(&fileActions, cdir)
+        }
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attr, 0)
+
+        let argvStrings = [executablePath] + arguments
+        let envStrings = env.map { "\($0.key)=\($0.value)" }
+        let cArgv = argvStrings.map { strdup($0) } + [nil]
+        let cEnv = envStrings.map { strdup($0) } + [nil]
+        defer {
+            for ptr in cArgv { free(ptr) }
+            for ptr in cEnv { free(ptr) }
+        }
+
+        var pid: pid_t = 0
+        let spawnStatus = posix_spawn(&pid, executablePath, &fileActions, &attr, cArgv, cEnv)
+
+        // Close parent's write end and /dev/null immediately so reader sees EOF when group exits.
+        Darwin.close(outPipe[1])
+        if devNull >= 0 {
+            Darwin.close(devNull)
+        }
+
+        guard spawnStatus == 0, pid > 0 else {
+            Darwin.close(outPipe[0])
+            return nil
+        }
+
+        let readFD = outPipe[0]
+        let capBytes = max(0, maxOutputBytes)
+        let bufferLock = NSLock()
+        var data = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer {
+                Darwin.close(readFD)
+                readGroup.leave()
+            }
+            var chunk = [UInt8](repeating: 0, count: 16_384)
+            while true {
+                let count = Darwin.read(readFD, &chunk, chunk.count)
+                if count > 0 {
+                    bufferLock.withLock {
+                        let remaining = max(0, capBytes - data.count)
+                        if remaining > 0 {
+                            data.append(contentsOf: chunk[0..<min(count, remaining)])
+                        }
+                    }
+                } else if count < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
+        }
+
+        let waitSem = DispatchSemaphore(value: 0)
+        let statusLock = NSLock()
+        var exitStatus: Int32 = -1
+        DispatchQueue.global(qos: .utility).async {
+            var st: Int32 = 0
+            while waitpid(pid, &st, 0) < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            statusLock.withLock { exitStatus = st }
+            waitSem.signal()
+        }
+
+        let clampedTimeout = max(0.05, timeoutSeconds)
+        if waitSem.wait(timeout: .now() + clampedTimeout) == .timedOut {
+            _ = AgentPidRegistry.killProcessGroup(pid, signal: SIGTERM)
+            if waitSem.wait(timeout: .now() + .milliseconds(400)) == .timedOut {
+                _ = AgentPidRegistry.killProcessGroup(pid, signal: SIGKILL)
+                _ = waitSem.wait(timeout: .now() + .milliseconds(500))
+            }
+            // Ensure no grandchildren survive holding the write end open.
+            _ = AgentPidRegistry.killProcessGroup(pid, signal: SIGKILL)
+            _ = readGroup.wait(timeout: .now() + .seconds(1))
+            return nil
+        }
+
+        // Wait briefly for pipe EOF; if a lingering grandchild in pgid == pid still holds stdout/stderr,
+        // kill the remaining process group so the reader drains and closes readFD cleanly.
+        if readGroup.wait(timeout: .now() + .milliseconds(300)) == .timedOut {
+            _ = AgentPidRegistry.killProcessGroup(pid, signal: SIGKILL)
+            _ = readGroup.wait(timeout: .now() + .seconds(1))
+        }
+
+        let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
+        let st = statusLock.withLock { exitStatus }
+        let exitedZero = (st & 0x7f) == 0 && ((st >> 8) & 0xff) == 0
+        guard exitedZero || !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     private static func withTimeout<T: Sendable>(
@@ -753,7 +868,7 @@ struct AgentModelPickerPopoverView: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(models) { model in
+                    ForEach(Array(models.enumerated()), id: \.offset) { _, model in
                         let selected = model.id == activeModel
                         let modelWindows = quota?.windows(forModel: model.id) ?? []
                         PickerOptionRow(isSelected: selected, theme: theme) {
@@ -801,13 +916,14 @@ struct AgentModelPickerPopoverView: View {
         let activeEffort = browsingEffort
         let supported = browsingEfforts
         let allowsAuto = browsingProvider != .antigravity || activeModel.isEmpty || supported.isEmpty
-        let options: [String] = (allowsAuto ? [""] : []) + supported
+        var seenLevels = Set<String>()
+        let options: [String] = ((allowsAuto ? [""] : []) + supported).filter { seenLevels.insert($0).inserted }
 
         return VStack(spacing: 0) {
             columnHeader(Strings.AgentChat.pickerEffort)
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(options, id: \.self) { level in
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, level in
                         let selected = level == activeEffort || (options.count == 1 && level.isEmpty)
                         PickerOptionRow(isSelected: selected, theme: theme) {
                             if browsingProvider == coordinator.selectedProvider && coordinator.pendingSwitchTarget == nil {
@@ -874,7 +990,7 @@ struct AgentModelPickerPopoverView: View {
                 }
             } else if !windows.isEmpty {
                 HStack(spacing: 12) {
-                    ForEach(windows.prefix(2)) { win in
+                    ForEach(Array(windows.prefix(2).enumerated()), id: \.offset) { _, win in
                         quotaBarCell(win)
                     }
                 }

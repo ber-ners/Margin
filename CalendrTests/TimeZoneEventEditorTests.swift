@@ -55,4 +55,16 @@ class TimeZoneEventEditorTests {
             }
         }
     }
+
+    @Test func testDisplayOptions_matchesOptionsAndCachesPerWindow() {
+        TimeZone.resetOptionsCache()
+        let first = TimeZone.cachedOptionsSnapshot(for: now)
+        let second = TimeZone.cachedOptionsSnapshot(for: now.addingTimeInterval(60))
+        #expect(first == second)
+
+        let expected = TimeZone.options(for: now).map {
+            TimeZoneOption(identifier: $0.identifier, displayName: $0.displayName(for: now))
+        }
+        #expect(first.options == expected)
+    }
 }

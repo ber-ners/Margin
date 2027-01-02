@@ -64,15 +64,22 @@ enum AgentMarkdownParser {
         init(_ blocks: [AgentMarkdownBlock]) { self.blocks = blocks }
     }
 
-    private static let blockCache: NSCache<NSString, BlockCacheBox> = {
+    private static let settledBlockCache: NSCache<NSString, BlockCacheBox> = {
         let cache = NSCache<NSString, BlockCacheBox>()
         cache.countLimit = 256
         return cache
     }()
 
-    static func parse(_ source: String) -> [AgentMarkdownBlock] {
+    private static let streamingBlockCache: NSCache<NSString, BlockCacheBox> = {
+        let cache = NSCache<NSString, BlockCacheBox>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    static func parse(_ source: String, isStreaming: Bool = true) -> [AgentMarkdownBlock] {
+        let cache = isStreaming ? streamingBlockCache : settledBlockCache
         let cacheKey = source as NSString
-        if source.count <= 65_536, let cached = blockCache.object(forKey: cacheKey) {
+        if source.count <= 65_536, let cached = cache.object(forKey: cacheKey) {
             return cached.blocks
         }
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
@@ -110,7 +117,11 @@ enum AgentMarkdownParser {
                 let rawBody = codeLines.joined(separator: "\n")
                 if AgentGenUIParser.isGenUILanguage(lang) {
                     if !isClosed {
-                        blocks.append(.genUILoading(id: takeID()))
+                        if isStreaming {
+                            blocks.append(.genUILoading(id: takeID()))
+                        } else {
+                            blocks.append(.codeBlock(id: takeID(), language: lang, code: rawBody))
+                        }
                     } else {
                         let parsed = AgentGenUIParser.parseBlocks(from: rawBody)
                         if !parsed.isEmpty {
@@ -237,7 +248,7 @@ enum AgentMarkdownParser {
         }
 
         if source.count <= 65_536 {
-            blockCache.setObject(BlockCacheBox(blocks), forKey: cacheKey)
+            cache.setObject(BlockCacheBox(blocks), forKey: cacheKey)
         }
         return blocks
     }
@@ -247,7 +258,9 @@ enum AgentMarkdownParser {
     private static func openingFence(_ trimmed: String) -> (marker: Character, count: Int, language: String)? {
         guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
         var count = 0
-        for ch in trimmed where ch == first { count += 1 }
+        for ch in trimmed {
+            if ch == first { count += 1 } else { break }
+        }
         guard count >= 3 else { return nil }
         let rest = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
         // Backtick info string cannot contain backticks (prevents inline ```foo``` false positives).
@@ -277,8 +290,14 @@ enum AgentMarkdownParser {
         guard (1...6).contains(hashes) else { return nil }
         let rest = trimmed.dropFirst(hashes)
         guard rest.first == " " || rest.first == "\t" else { return nil }
-        let title = rest.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: #"\s+#+\s*$"#, with: "", options: .regularExpression)
+        var title = rest.trimmingCharacters(in: .whitespaces)
+        let withoutTrailingHashes = title.reversed().drop(while: { $0 == "#" })
+        if withoutTrailingHashes.count < title.count {
+            let candidate = String(withoutTrailingHashes.reversed())
+            if candidate.isEmpty || candidate.last?.isWhitespace == true {
+                title = candidate.trimmingCharacters(in: .whitespaces)
+            }
+        }
         guard !title.isEmpty else { return nil }
         return (hashes, title)
     }
@@ -394,6 +413,8 @@ enum AgentInlineMarkdown {
         String(attributedString(raw, fontSize: 12, baseWeight: .regular, isDark: true).characters)
     }
 
+    private static let maxInlineParseLength = 16_384
+
     /// Parses inline Markdown (`**bold**`, `__bold__`, `*italic*`, `_italic_`, `***bold italic***`,
     /// `` `code` ``, `~~strike~~`, `[label](url)`, bare `https://...`, and backslash escapes)
     /// without CommonMark's CJK punctuation-flanking bug (e.g. `任务**「标题」**完成`).
@@ -403,24 +424,26 @@ enum AgentInlineMarkdown {
         baseWeight: Font.Weight = .regular,
         isDark: Bool
     ) -> AttributedString {
-        let cacheKey: NSString? = raw.count <= 8_192
-            ? "\(isDark ? 1 : 0)|\(Int((fontSize * 10).rounded()))|\(String(describing: baseWeight))|\(raw)" as NSString
-            : nil
-        if let cacheKey, let cached = inlineCache.object(forKey: cacheKey) {
+        let baseStyle = InlineStyle(bold: baseWeight == .semibold || baseWeight == .bold)
+        // Safe O(1)-guard plain-text fallback for excessively long single inline paragraphs
+        // so huge pasted/streamed lines never stall @MainActor.
+        if raw.utf8.count > maxInlineParseLength && raw.count > maxInlineParseLength {
+            return styledChunk(raw, style: baseStyle, fontSize: fontSize, baseWeight: baseWeight)
+        }
+        let cacheKey = "\(isDark ? 1 : 0)|\(Int((fontSize * 10).rounded()))|\(String(describing: baseWeight))|\(raw)" as NSString
+        if let cached = inlineCache.object(forKey: cacheKey) {
             return cached.attributed
         }
         var result = AttributedString()
         parseSpan(
             raw,
-            style: InlineStyle(bold: baseWeight == .semibold || baseWeight == .bold),
+            style: baseStyle,
             fontSize: fontSize,
             baseWeight: baseWeight,
             isDark: isDark,
             into: &result
         )
-        if let cacheKey {
-            inlineCache.setObject(InlineCacheBox(result), forKey: cacheKey)
-        }
+        inlineCache.setObject(InlineCacheBox(result), forKey: cacheKey)
         return result
     }
 
@@ -447,6 +470,142 @@ enum AgentInlineMarkdown {
     private static let maxParseDepth = 16
     private static let maxDelimiterLookahead = 4096
 
+    private enum DelimiterSlot {
+        case tripleStar
+        case doubleStar
+        case doubleUnderscore
+        case doubleTilde
+        case singleStar
+        case singleUnderscore
+    }
+
+    /// Per-span linear-time scan memoization guaranteeing O(n) worst-case parsing
+    /// on adversarial unclosed `*`, `**`, `***`, `_`, `__`, `~~`, `` ` ``, `[`, and `(`.
+    private struct SpanScanState {
+        struct EmptyRange {
+            var from: Int
+            var to: Int
+        }
+
+        private var noTripleStar: EmptyRange?
+        private var noDoubleStar: EmptyRange?
+        private var noDoubleUnderscore: EmptyRange?
+        private var noDoubleTilde: EmptyRange?
+        private var noSingleStar: EmptyRange?
+        private var noSingleUnderscore: EmptyRange?
+        private var hasTickIndex = false
+        private var tickRunsByLength: [Int: [Int]] = [:]
+
+        private var linkIndexStart = 0
+        private var linkIndexEnd = 0
+        private(set) var bracketMatches: [Int: Int] = [:]
+        private(set) var parenMatches: [Int: Int] = [:]
+
+        func emptyRange(for slot: DelimiterSlot) -> EmptyRange? {
+            switch slot {
+            case .tripleStar: return noTripleStar
+            case .doubleStar: return noDoubleStar
+            case .doubleUnderscore: return noDoubleUnderscore
+            case .doubleTilde: return noDoubleTilde
+            case .singleStar: return noSingleStar
+            case .singleUnderscore: return noSingleUnderscore
+            }
+        }
+
+        mutating func recordNoDelimiter(_ slot: DelimiterSlot, from start: Int, to end: Int) {
+            guard end > start else { return }
+            let merged = Self.merge(existing: emptyRange(for: slot), from: start, to: end)
+            switch slot {
+            case .tripleStar: noTripleStar = merged
+            case .doubleStar: noDoubleStar = merged
+            case .doubleUnderscore: noDoubleUnderscore = merged
+            case .doubleTilde: noDoubleTilde = merged
+            case .singleStar: noSingleStar = merged
+            case .singleUnderscore: noSingleUnderscore = merged
+            }
+        }
+
+        mutating func findClosingTick(in ascii: [UInt8], from start: Int, count: Int, maxLookahead: Int) -> Int? {
+            if !hasTickIndex {
+                hasTickIndex = true
+                var j = 0
+                let n = ascii.count
+                while j < n {
+                    if ascii[j] == 0x60 { // '`'
+                        let runStart = j
+                        while j < n, ascii[j] == 0x60 { j += 1 }
+                        tickRunsByLength[j - runStart, default: []].append(runStart)
+                    } else {
+                        j += 1
+                    }
+                }
+            }
+            guard let positions = tickRunsByLength[count], !positions.isEmpty else { return nil }
+            let limit = min(ascii.count, start + maxLookahead)
+            var lo = 0
+            var hi = positions.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if positions[mid] < start {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            guard lo < positions.count, positions[lo] < limit else { return nil }
+            return positions[lo]
+        }
+
+        private static func merge(existing: EmptyRange?, from start: Int, to end: Int) -> EmptyRange {
+            guard var existing else { return EmptyRange(from: start, to: end) }
+            if start <= existing.to && end >= existing.from {
+                existing.from = min(existing.from, start)
+                existing.to = max(existing.to, end)
+                return existing
+            }
+            return end > existing.to ? EmptyRange(from: start, to: end) : existing
+        }
+
+        mutating func ensureLinkIndex(for chars: [Character], ascii: [UInt8], at index: Int) {
+            if index >= linkIndexStart && index < linkIndexEnd {
+                return
+            }
+            bracketMatches.removeAll(keepingCapacity: true)
+            parenMatches.removeAll(keepingCapacity: true)
+            linkIndexStart = index
+            var j = index
+            let n = ascii.count
+            var bracketStack: [Int] = []
+            var parenStack: [Int] = []
+            while j < n, ascii[j] != 0x0A {
+                let b = ascii[j]
+                if b == 0x5C, j + 1 < n, AgentInlineMarkdown.isEscapableByte(ascii[j + 1]) {
+                    j += 2
+                    continue
+                }
+                if b == 0x5B { // '['
+                    bracketStack.append(j)
+                } else if b == 0x5D { // ']'
+                    if let open = bracketStack.popLast() {
+                        bracketMatches[open] = j
+                    }
+                }
+                if (b != 0 && (b == 32 || b == 9 || b == 13 || b == 11 || b == 12))
+                    || (b == 0 && chars[j].isWhitespace) {
+                    parenStack.removeAll(keepingCapacity: true)
+                } else if b == 0x28 { // '('
+                    parenStack.append(j)
+                } else if b == 0x29 { // ')'
+                    if let open = parenStack.popLast() {
+                        parenMatches[open] = j
+                    }
+                }
+                j += 1
+            }
+            linkIndexEnd = max(j, index + 1)
+        }
+    }
+
     private static func parseSpan(
         _ text: String,
         style: InlineStyle,
@@ -462,44 +621,74 @@ enum AgentInlineMarkdown {
         }
         let chars = Array(text)
         let n = chars.count
+        var ascii = [UInt8](repeating: 0, count: n)
+        for idx in 0..<n {
+            ascii[idx] = chars[idx].asciiValue ?? 0
+        }
+        var scanState = SpanScanState()
         var i = 0
+        var plainStart = 0
         var plainBuffer = ""
 
-        func flushPlain() {
-            guard !plainBuffer.isEmpty else { return }
+        func flushPlain(upTo end: Int) {
+            if plainBuffer.isEmpty {
+                guard plainStart < end else { return }
+                let slice = (plainStart == 0 && end == n) ? text : String(chars[plainStart..<end])
+                out.append(styledChunk(slice, style: style, fontSize: fontSize, baseWeight: baseWeight))
+                plainStart = end
+                return
+            }
+            if plainStart < end {
+                plainBuffer.append(contentsOf: chars[plainStart..<end])
+            }
             out.append(styledChunk(plainBuffer, style: style, fontSize: fontSize, baseWeight: baseWeight))
             plainBuffer.removeAll(keepingCapacity: true)
+            plainStart = end
         }
 
         while i < n {
-            let ch = chars[i]
+            let b = ascii[i]
+
+            // Fast skip for non-delimiter ASCII/Unicode characters (no Unicode grapheme compares).
+            if b == 0 || (b != 0x5C && b != 0x60 && b != 0x5B && b != 0x68 && b != 0x2A && b != 0x5F && b != 0x7E) {
+                i += 1
+                continue
+            }
 
             // 1. Backslash escape
-            if ch == "\\", i + 1 < n, isEscapable(chars[i + 1]) {
+            if b == 0x5C, i + 1 < n, isEscapableByte(ascii[i + 1]) {
+                if plainStart < i {
+                    plainBuffer.append(contentsOf: chars[plainStart..<i])
+                }
                 plainBuffer.append(chars[i + 1])
                 i += 2
+                plainStart = i
                 continue
             }
 
             // 2. Inline code (`...` or ``...``)
-            if ch == "`" {
+            if b == 0x60 {
                 var tickCount = 0
-                while i + tickCount < n, chars[i + tickCount] == "`" { tickCount += 1 }
-                if let closeIdx = findClosingTicks(chars: chars, from: i + tickCount, count: tickCount) {
-                    flushPlain()
+                while i + tickCount < n, ascii[i + tickCount] == 0x60 { tickCount += 1 }
+                if let closeIdx = findClosingTicks(ascii: ascii, from: i + tickCount, count: tickCount, scanState: &scanState) {
+                    flushPlain(upTo: i)
                     var codeText = String(chars[(i + tickCount)..<closeIdx])
                     if codeText.count >= 2, codeText.first == " ", codeText.last == " ", !codeText.trimmingCharacters(in: .whitespaces).isEmpty {
                         codeText = String(codeText.dropFirst().dropLast())
                     }
                     out.append(styledCode(codeText, style: style, fontSize: fontSize, isDark: isDark))
                     i = closeIdx + tickCount
+                    plainStart = i
                     continue
                 }
+                // Advance past the entire unmatched backtick run so runs of N backticks stay O(N).
+                i += tickCount
+                continue
             }
 
             // 3. Markdown link [label](url) — strictly allow http/https/mailto only
-            if ch == "[", let (label, urlStr, nextIndex) = parseMarkdownLink(chars: chars, from: i) {
-                flushPlain()
+            if b == 0x5B, let (label, urlStr, nextIndex) = parseMarkdownLink(chars: chars, ascii: ascii, from: i, scanState: &scanState) {
+                flushPlain(upTo: i)
                 var linkAttr = AttributedString()
                 parseSpan(label, style: style, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &linkAttr)
                 if let url = safeExternalURL(from: urlStr) {
@@ -508,13 +697,14 @@ enum AgentInlineMarkdown {
                 }
                 out.append(linkAttr)
                 i = nextIndex
+                plainStart = i
                 continue
             }
 
             // 4. Bare http(s):// URL
-            if ch == "h",
+            if b == 0x68,
                let (urlStr, nextIndex) = parseBareURL(chars: chars, from: i) {
-                flushPlain()
+                flushPlain(upTo: i)
                 var linkAttr = styledChunk(urlStr, style: style, fontSize: fontSize, baseWeight: baseWeight)
                 if let url = safeExternalURL(from: urlStr) {
                     linkAttr.link = url
@@ -522,95 +712,101 @@ enum AgentInlineMarkdown {
                 }
                 out.append(linkAttr)
                 i = nextIndex
+                plainStart = i
                 continue
             }
 
             // 5. Bold + Italic (***...***)
-            if ch == "*", i + 2 < n, chars[i + 1] == "*", chars[i + 2] == "*",
-               !isSpaceOrNewline(chars[safe: i + 3]),
-               let closeIdx = findClosingDelimiter(chars: chars, from: i + 3, delimiter: "***", allowNewlines: false) {
-                flushPlain()
+            if b == 0x2A, i + 2 < n, ascii[i + 1] == 0x2A, ascii[i + 2] == 0x2A,
+               !isSpaceOrNewline(at: i + 3, chars: chars, ascii: ascii),
+               let closeIdx = findClosingDelimiter(chars: chars, ascii: ascii, from: i + 3, delimByte: 0x2A, delimLen: 3, slot: .tripleStar, allowNewlines: false, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 3)..<closeIdx])
                 var nextStyle = style
                 nextStyle.bold = true
                 nextStyle.italic = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 3
+                plainStart = i
                 continue
             }
 
             // 6. Bold (**...**) — CJK-punctuation friendly (only requires non-whitespace inner edge)
-            if ch == "*", i + 1 < n, chars[i + 1] == "*",
-               !isSpaceOrNewline(chars[safe: i + 2]),
-               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "**", allowNewlines: false) {
-                flushPlain()
+            if b == 0x2A, i + 1 < n, ascii[i + 1] == 0x2A,
+               !isSpaceOrNewline(at: i + 2, chars: chars, ascii: ascii),
+               let closeIdx = findClosingDelimiter(chars: chars, ascii: ascii, from: i + 2, delimByte: 0x2A, delimLen: 2, slot: .doubleStar, allowNewlines: false, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.bold = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
+                plainStart = i
                 continue
             }
 
             // 7. Bold (__...__) when not intraword
-            if ch == "_", i + 1 < n, chars[i + 1] == "_",
-               !isASCIIWord(chars[safe: i - 1]),
-               !isSpaceOrNewline(chars[safe: i + 2]),
-               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "__", allowNewlines: false, requireWordBoundaryAfter: true) {
-                flushPlain()
+            if b == 0x5F, i + 1 < n, ascii[i + 1] == 0x5F,
+               !(i > 0 && isASCIIWordByte(ascii[i - 1])),
+               !isSpaceOrNewline(at: i + 2, chars: chars, ascii: ascii),
+               let closeIdx = findClosingDelimiter(chars: chars, ascii: ascii, from: i + 2, delimByte: 0x5F, delimLen: 2, slot: .doubleUnderscore, allowNewlines: false, requireWordBoundaryAfter: true, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.bold = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
+                plainStart = i
                 continue
             }
 
             // 8. Strikethrough (~~...~~)
-            if ch == "~", i + 1 < n, chars[i + 1] == "~",
-               !isSpaceOrNewline(chars[safe: i + 2]),
-               let closeIdx = findClosingDelimiter(chars: chars, from: i + 2, delimiter: "~~", allowNewlines: false) {
-                flushPlain()
+            if b == 0x7E, i + 1 < n, ascii[i + 1] == 0x7E,
+               !isSpaceOrNewline(at: i + 2, chars: chars, ascii: ascii),
+               let closeIdx = findClosingDelimiter(chars: chars, ascii: ascii, from: i + 2, delimByte: 0x7E, delimLen: 2, slot: .doubleTilde, allowNewlines: false, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 2)..<closeIdx])
                 var nextStyle = style
                 nextStyle.strikethrough = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 2
+                plainStart = i
                 continue
             }
 
             // 9. Italic (*...*)
-            if ch == "*", chars[safe: i + 1] != "*",
-               !isSpaceOrNewline(chars[safe: i + 1]),
-               let closeIdx = findClosingSingleStar(chars: chars, from: i + 1) {
-                flushPlain()
+            if b == 0x2A, (i + 1 >= n || ascii[i + 1] != 0x2A),
+               !isSpaceOrNewline(at: i + 1, chars: chars, ascii: ascii),
+               let closeIdx = findClosingSingleStar(chars: chars, ascii: ascii, from: i + 1, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 1)..<closeIdx])
                 var nextStyle = style
                 nextStyle.italic = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 1
+                plainStart = i
                 continue
             }
 
             // 10. Italic (_..._) only at ASCII word boundaries (preserves snake_case identifiers)
-            if ch == "_", chars[safe: i + 1] != "_",
-               !isASCIIWord(chars[safe: i - 1]),
-               !isSpaceOrNewline(chars[safe: i + 1]),
-               let closeIdx = findClosingDelimiter(chars: chars, from: i + 1, delimiter: "_", allowNewlines: false, requireWordBoundaryAfter: true) {
-                flushPlain()
+            if b == 0x5F, (i + 1 >= n || ascii[i + 1] != 0x5F),
+               !(i > 0 && isASCIIWordByte(ascii[i - 1])),
+               !isSpaceOrNewline(at: i + 1, chars: chars, ascii: ascii),
+               let closeIdx = findClosingDelimiter(chars: chars, ascii: ascii, from: i + 1, delimByte: 0x5F, delimLen: 1, slot: .singleUnderscore, allowNewlines: false, requireWordBoundaryAfter: true, scanState: &scanState) {
+                flushPlain(upTo: i)
                 let inner = String(chars[(i + 1)..<closeIdx])
                 var nextStyle = style
                 nextStyle.italic = true
                 parseSpan(inner, style: nextStyle, fontSize: fontSize, baseWeight: baseWeight, isDark: isDark, depth: depth + 1, into: &out)
                 i = closeIdx + 1
+                plainStart = i
                 continue
             }
 
-            plainBuffer.append(ch)
             i += 1
         }
 
-        flushPlain()
+        flushPlain(upTo: n)
     }
 
     private static func styledChunk(
@@ -651,137 +847,183 @@ enum AgentInlineMarkdown {
         return attr
     }
 
-    private static func isEscapable(_ ch: Character) -> Bool {
-        #"\\`*_{}[]()#+-.!~"#.contains(ch)
+    private static func isEscapableByte(_ b: UInt8) -> Bool {
+        switch b {
+        case 0x5C, 0x60, 0x2A, 0x5F, 0x7B, 0x7D, 0x5B, 0x5D,
+             0x28, 0x29, 0x23, 0x2B, 0x2D, 0x2E, 0x21, 0x7E:
+            return true
+        default:
+            return false
+        }
     }
 
-    private static func isSpaceOrNewline(_ ch: Character?) -> Bool {
-        guard let ch else { return true }
-        return ch.isWhitespace || ch.isNewline
+    private static func isSpaceOrNewline(at idx: Int, chars: [Character], ascii: [UInt8]) -> Bool {
+        guard idx >= 0 && idx < ascii.count else { return true }
+        let b = ascii[idx]
+        if b != 0 {
+            return b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12
+        }
+        return chars[idx].isWhitespace || chars[idx].isNewline
+    }
+
+    private static func isASCIIWordByte(_ b: UInt8) -> Bool {
+        (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
     }
 
     private static func isASCIIWord(_ ch: Character?) -> Bool {
         guard let ch, let ascii = ch.asciiValue else { return false }
-        return (ascii >= 48 && ascii <= 57) || (ascii >= 65 && ascii <= 90) || (ascii >= 97 && ascii <= 122)
+        return isASCIIWordByte(ascii)
     }
 
-    private static func findClosingTicks(chars: [Character], from start: Int, count: Int) -> Int? {
-        let limit = min(chars.count, start + maxDelimiterLookahead)
-        var j = start
-        while j < limit {
-            if chars[j] == "`" {
-                var run = 0
-                while j + run < chars.count, chars[j + run] == "`" { run += 1 }
-                if run == count { return j }
-                j += run
-                continue
-            }
-            j += 1
-        }
-        return nil
+    private static func findClosingTicks(
+        ascii: [UInt8],
+        from start: Int,
+        count: Int,
+        scanState: inout SpanScanState
+    ) -> Int? {
+        scanState.findClosingTick(in: ascii, from: start, count: count, maxLookahead: maxDelimiterLookahead)
     }
 
     private static func findClosingDelimiter(
         chars: [Character],
+        ascii: [UInt8],
         from start: Int,
-        delimiter: String,
+        delimByte: UInt8,
+        delimLen: Int,
+        slot: DelimiterSlot,
         allowNewlines: Bool,
-        requireWordBoundaryAfter: Bool = false
+        requireWordBoundaryAfter: Bool = false,
+        scanState: inout SpanScanState
     ) -> Int? {
-        let dChars = Array(delimiter)
-        let dLen = dChars.count
-        let limit = min(chars.count, start + maxDelimiterLookahead)
+        let n = ascii.count
+        let limit = min(n, start + maxDelimiterLookahead)
+        let empty = scanState.emptyRange(for: slot)
         var j = start
-        while j + dLen <= limit {
-            let c = chars[j]
-            if !allowNewlines && c == "\n" { return nil }
-            if c == "\\", j + 1 < chars.count {
+        if let empty, j >= empty.from, j < empty.to {
+            j = empty.to
+        }
+        while j + delimLen <= limit {
+            if let empty, j >= empty.from, j < empty.to {
+                j = empty.to
+                continue
+            }
+            let b = ascii[j]
+            if !allowNewlines && b == 0x0A {
+                scanState.recordNoDelimiter(slot, from: start + 1, to: j)
+                return nil
+            }
+            if b == 0x5C, j + 1 < n, isEscapableByte(ascii[j + 1]) {
                 j += 2
                 continue
             }
-            if c == "`" {
+            if b == 0x60 {
                 var ticks = 0
-                while j + ticks < chars.count, chars[j + ticks] == "`" { ticks += 1 }
-                if let endTick = findClosingTicks(chars: chars, from: j + ticks, count: ticks) {
+                while j + ticks < n, ascii[j + ticks] == 0x60 { ticks += 1 }
+                if let endTick = findClosingTicks(ascii: ascii, from: j + ticks, count: ticks, scanState: &scanState) {
                     j = endTick + ticks
                     continue
                 }
+                // Advance past the entire unmatched backtick run instead of +1.
+                j += ticks
+                continue
             }
-            var matched = true
-            for k in 0..<dLen where chars[j + k] != dChars[k] {
-                matched = false
-                break
-            }
-            if matched, j > start, !isSpaceOrNewline(chars[j - 1]) {
-                if !requireWordBoundaryAfter || !isASCIIWord(chars[safe: j + dLen]) {
-                    return j
+            if b == delimByte {
+                var matched = true
+                if delimLen > 1 {
+                    for k in 1..<delimLen where ascii[j + k] != delimByte {
+                        matched = false
+                        break
+                    }
+                }
+                if matched, j > start, !isSpaceOrNewline(at: j - 1, chars: chars, ascii: ascii) {
+                    let afterByte: UInt8 = (j + delimLen < n) ? ascii[j + delimLen] : 0
+                    if !requireWordBoundaryAfter || !isASCIIWordByte(afterByte) {
+                        return j
+                    }
                 }
             }
             j += 1
         }
+        scanState.recordNoDelimiter(slot, from: start + 1, to: j)
         return nil
     }
 
-    private static func findClosingSingleStar(chars: [Character], from start: Int) -> Int? {
+    private static func findClosingSingleStar(
+        chars: [Character],
+        ascii: [UInt8],
+        from start: Int,
+        scanState: inout SpanScanState
+    ) -> Int? {
+        let n = ascii.count
+        let limit = min(n, start + maxDelimiterLookahead)
+        let empty = scanState.emptyRange(for: .singleStar)
         var j = start
-        while j < chars.count {
-            let c = chars[j]
-            if c == "\n" { return nil }
-            if c == "\\", j + 1 < chars.count {
+        if let empty, j >= empty.from, j < empty.to {
+            j = empty.to
+        }
+        while j < limit {
+            if let empty, j >= empty.from, j < empty.to {
+                j = empty.to
+                continue
+            }
+            let b = ascii[j]
+            if b == 0x0A {
+                scanState.recordNoDelimiter(.singleStar, from: start + 1, to: j)
+                return nil
+            }
+            if b == 0x5C, j + 1 < n, isEscapableByte(ascii[j + 1]) {
                 j += 2
                 continue
             }
-            if c == "`" {
+            if b == 0x60 {
                 var ticks = 0
-                while j + ticks < chars.count, chars[j + ticks] == "`" { ticks += 1 }
-                if let endTick = findClosingTicks(chars: chars, from: j + ticks, count: ticks) {
+                while j + ticks < n, ascii[j + ticks] == 0x60 { ticks += 1 }
+                if let endTick = findClosingTicks(ascii: ascii, from: j + ticks, count: ticks, scanState: &scanState) {
                     j = endTick + ticks
                     continue
                 }
+                // Advance past the entire unmatched backtick run instead of +1.
+                j += ticks
+                continue
             }
-            if c == "*" {
+            if b == 0x2A {
                 // Skip ** spans inside italic so `*foo **bar** baz*` doesn't terminate early.
-                if chars[safe: j + 1] == "*" {
+                if j + 1 < n && ascii[j + 1] == 0x2A {
                     j += 2
                     continue
                 }
-                if j > start, !isSpaceOrNewline(chars[j - 1]) {
+                if j > start, !isSpaceOrNewline(at: j - 1, chars: chars, ascii: ascii) {
                     return j
                 }
             }
             j += 1
         }
+        scanState.recordNoDelimiter(.singleStar, from: start + 1, to: j)
         return nil
     }
 
-    private static func parseMarkdownLink(chars: [Character], from start: Int) -> (label: String, url: String, nextIndex: Int)? {
-        var j = start + 1
-        var bracketDepth = 1
-        while j < chars.count && bracketDepth > 0 {
-            if chars[j] == "\\", j + 1 < chars.count { j += 2; continue }
-            if chars[j] == "\n" { return nil }
-            if chars[j] == "[" { bracketDepth += 1 }
-            else if chars[j] == "]" { bracketDepth -= 1 }
-            j += 1
+    private static func parseMarkdownLink(
+        chars: [Character],
+        ascii: [UInt8],
+        from start: Int,
+        scanState: inout SpanScanState
+    ) -> (label: String, url: String, nextIndex: Int)? {
+        scanState.ensureLinkIndex(for: chars, ascii: ascii, at: start)
+        guard let labelEnd = scanState.bracketMatches[start],
+              labelEnd - start <= maxDelimiterLookahead else {
+            return nil
         }
-        guard bracketDepth == 0 else { return nil }
-        let labelEnd = j - 1
-        guard j < chars.count, chars[j] == "(" else { return nil }
-        j += 1
-        let urlStart = j
-        var parenDepth = 1
-        while j < chars.count && parenDepth > 0 {
-            if chars[j] == "\n" || chars[j].isWhitespace { return nil }
-            if chars[j] == "(" { parenDepth += 1 }
-            else if chars[j] == ")" { parenDepth -= 1 }
-            j += 1
+        let openParen = labelEnd + 1
+        guard openParen < ascii.count,
+              ascii[openParen] == 0x28,
+              let urlEnd = scanState.parenMatches[openParen],
+              urlEnd - openParen <= maxDelimiterLookahead else {
+            return nil
         }
-        guard parenDepth == 0 else { return nil }
-        let urlEnd = j - 1
         let label = String(chars[(start + 1)..<labelEnd])
-        let url = String(chars[urlStart..<urlEnd])
+        let url = String(chars[(openParen + 1)..<urlEnd])
         guard !label.isEmpty, !url.isEmpty else { return nil }
-        return (label, url, j)
+        return (label, url, urlEnd + 1)
     }
 
     private static func parseBareURL(chars: [Character], from start: Int) -> (url: String, nextIndex: Int)? {
@@ -812,9 +1054,11 @@ struct AgentMarkdownView: View, Equatable {
     let theme: AgentChatThemeState
     var themeVersion: AgentChatThemeVersion? = nil
     var genUIHandler: AgentGenUIActionHandler = .noop
+    var isStreaming: Bool = false
 
     nonisolated static func == (lhs: AgentMarkdownView, rhs: AgentMarkdownView) -> Bool {
         lhs.text == rhs.text
+            && lhs.isStreaming == rhs.isStreaming
             && lhs.themeVersion != nil
             && lhs.themeVersion == rhs.themeVersion
             && lhs.genUIHandler.isBusy == rhs.genUIHandler.isBusy
@@ -822,7 +1066,7 @@ struct AgentMarkdownView: View, Equatable {
     }
 
     var body: some View {
-        let blocks = AgentMarkdownParser.parse(text)
+        let blocks = AgentMarkdownParser.parse(text, isStreaming: isStreaming)
         VStack(alignment: .leading, spacing: 9) {
             ForEach(blocks) { block in
                 renderBlock(block)
@@ -857,7 +1101,7 @@ struct AgentMarkdownView: View, Equatable {
             MarkdownCodeBlockView(language: language, code: code, theme: theme)
 
         case .table(_, let headers, let rows):
-            MarkdownTableView(headers: headers, rows: rows, theme: theme)
+            MarkdownTableView(headers: headers, rows: rows, isStreaming: isStreaming, theme: theme)
 
         case .list(_, let items):
             VStack(alignment: .leading, spacing: 5) {
@@ -1025,8 +1269,13 @@ private struct MarkdownBlockquoteView: View {
 // MARK: - GFM Table View
 
 private struct MarkdownTableView: View {
+    private static let maxRenderedColumns = 32
+    private static let maxRenderedRows = 250
+    private static let maxSelectableCells = 120
+
     let headers: [String]
     let rows: [[String]]
+    let isStreaming: Bool
     let theme: AgentChatThemeState
 
     private func computedColumnWidths(
@@ -1057,12 +1306,15 @@ private struct MarkdownTableView: View {
     }
 
     var body: some View {
-        let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
+        let rawColCount = max(headers.count, rows.map(\.count).max() ?? 0)
+        let colCount = min(rawColCount, Self.maxRenderedColumns)
+        let visibleRows = rows.prefix(Self.maxRenderedRows)
+        let enableCellSelection = !isStreaming && ((visibleRows.count + 1) * colCount <= Self.maxSelectableCells)
         let renderedHeaders = (0..<colCount).map { col -> AttributedString in
             let title = col < headers.count ? headers[col] : ""
             return AgentInlineMarkdown.attributedString(title, fontSize: 11.2, baseWeight: .semibold, isDark: theme.isDark)
         }
-        let renderedRows = rows.map { row in
+        let renderedRows = visibleRows.map { row in
             (0..<colCount).map { col -> AttributedString in
                 let val = col < row.count ? row[col] : ""
                 return AgentInlineMarkdown.attributedString(val, fontSize: 11.5, baseWeight: .regular, isDark: theme.isDark)
@@ -1075,10 +1327,9 @@ private struct MarkdownTableView: View {
                 // Header row
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<colCount, id: \.self) { col in
-                        Text(renderedHeaders[col])
+                        tableCellText(renderedHeaders[col], selectable: enableCellSelection)
                             .foregroundStyle(theme.primaryText)
                             .tint(Color.accentColor)
-                            .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6.5)
@@ -1093,11 +1344,10 @@ private struct MarkdownTableView: View {
                 ForEach(Array(renderedRows.enumerated()), id: \.offset) { rowIdx, row in
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(0..<colCount, id: \.self) { col in
-                            Text(row[col])
+                            tableCellText(row[col], selectable: enableCellSelection)
                                 .foregroundStyle(theme.primaryText.opacity(0.88))
                                 .tint(Color.accentColor)
                                 .lineSpacing(1.8)
-                                .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 6)
@@ -1105,7 +1355,7 @@ private struct MarkdownTableView: View {
                         }
                     }
                     .background(rowIdx % 2 == 1 ? theme.surfaceCard.opacity(0.55) : Color.clear)
-                    if rowIdx < rows.count - 1 {
+                    if rowIdx < renderedRows.count - 1 {
                         Rectangle().fill(theme.hairline.opacity(0.6)).frame(height: 1)
                     }
                 }
@@ -1116,6 +1366,15 @@ private struct MarkdownTableView: View {
                     .strokeBorder(theme.hairline, lineWidth: 1)
             )
             .padding(.bottom, 6)
+        }
+    }
+
+    @ViewBuilder
+    private func tableCellText(_ attributed: AttributedString, selectable: Bool) -> some View {
+        if selectable {
+            Text(attributed).textSelection(.enabled)
+        } else {
+            Text(attributed)
         }
     }
 }

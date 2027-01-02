@@ -101,13 +101,14 @@ struct ThinkingCardView: View {
 
 struct ToolStepsCardView: View {
     let item: ChatMessageItem
+    var isLive: Bool = false
     let theme: AgentChatThemeState
 
     @State private var isExpanded = false
     @State private var expandedStepIDs: Set<String> = []
 
     var body: some View {
-        let runningStep = item.toolSteps.last(where: { $0.status == .running })
+        let runningStep = isLive ? item.toolSteps.last(where: { $0.status == .running }) : nil
         let totalDuration = item.toolSteps.compactMap(\.durationSeconds).reduce(0, +)
 
         VStack(alignment: .leading, spacing: 5) {
@@ -209,7 +210,7 @@ struct ToolStepsCardView: View {
                     statusGlyph(step.status)
                     Text(step.title)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(step.status == .running ? theme.primaryText : theme.secondaryText)
+                        .foregroundStyle((isLive && step.status == .running) ? theme.primaryText : theme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
@@ -259,10 +260,16 @@ struct ToolStepsCardView: View {
     private func statusGlyph(_ status: ToolStepStatus) -> some View {
         switch status {
         case .running:
-            ProgressView()
-                .controlSize(.mini)
-                .scaleEffect(0.6)
-                .frame(width: 11, height: 11)
+            if isLive {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.6)
+                    .frame(width: 11, height: 11)
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(theme.subtleText)
+            }
         case .completed:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 10))
@@ -290,13 +297,20 @@ struct ToolStepsCardView: View {
 // MARK: - Live Elapsed Status Bar
 
 struct ActiveTurnStatusBar: View {
-    let startedAt: Date
+    let startedAt: Date?
     let label: String
     let theme: AgentChatThemeState
 
+    @State private var fallbackStartDate = Date()
+
+    private var effectiveStartDate: Date {
+        startedAt ?? fallbackStartDate
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
-            let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+        let anchor = effectiveStartDate
+        TimelineView(.periodic(from: anchor, by: 1.0)) { context in
+            let elapsed = max(0, Int(context.date.timeIntervalSince(anchor)))
             let clockText = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
 
             HStack(spacing: 7) {
@@ -605,7 +619,8 @@ struct AgentTurnTraceCardView: View, Equatable {
     }
 
     private var runningStep: ChatToolStep? {
-        allToolSteps.last(where: { $0.status == .running })
+        guard isLive else { return nil }
+        return allToolSteps.last(where: { $0.status == .running })
     }
 
     private var hasFailure: Bool {
@@ -631,7 +646,7 @@ struct AgentTurnTraceCardView: View, Equatable {
                 withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    if isLive || runningStep != nil {
+                    if isLive {
                         ProgressView()
                             .controlSize(.mini)
                             .scaleEffect(0.62)
@@ -677,7 +692,7 @@ struct AgentTurnTraceCardView: View, Equatable {
                 )
                 .overlay(
                     Capsule().strokeBorder(
-                        (isLive || runningStep != nil) ? Color.accentColor.opacity(0.32) : theme.hairline,
+                        isLive ? Color.accentColor.opacity(0.32) : theme.hairline,
                         lineWidth: 1
                     )
                 )
@@ -712,7 +727,11 @@ struct AgentTurnTraceCardView: View, Equatable {
                                 theme: theme
                             )
                         } else if item.kind == .tools {
-                            ToolStepsCardView(item: item, theme: theme)
+                            ToolStepsCardView(
+                                item: item,
+                                isLive: isLive && item.id == items.last?.id,
+                                theme: theme
+                            )
                         }
                     }
                 }
