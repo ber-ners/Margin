@@ -301,4 +301,72 @@ struct AgentIPCServerTests {
         #expect(NSDictionary(dictionary: firstResult) == NSDictionary(dictionary: replayResult))
         #expect(try h.store.taskSnapshot().count == 1)
     }
+
+    @Test func readOnlyRpcRunsOffMainQueueAndBoundedDateQueriesWork() async throws {
+        let h = try Harness()
+        defer { h.server.stop() }
+        let headers = ["Content-Type": "application/json", "Authorization": "Bearer \(Self.token)"]
+
+        // Seed events and blocks across different months to verify SQL date window bounds.
+        _ = try h.service.handle(method: "events.create", params: [
+            "title": .string("Far past event"),
+            "startDate": .string("2025-01-10T10:00:00Z"),
+            "endDate": .string("2025-01-10T11:00:00Z")
+        ])
+        _ = try h.service.handle(method: "events.create", params: [
+            "title": .string("Target window event"),
+            "startDate": .string("2026-06-15T10:00:00Z"),
+            "endDate": .string("2026-06-15T11:00:00Z")
+        ])
+        let taskRes = try h.service.handle(method: "tasks.create", params: ["title": .string("Scoped task")])
+        let taskID = try #require(taskRes.response.data["task"]?["id"]?.stringValue)
+        _ = try h.service.handle(method: "blocks.create", params: [
+            "taskId": .string(taskID),
+            "startDate": .string("2025-01-10T13:00:00Z"),
+            "endDate": .string("2025-01-10T14:00:00Z"),
+            "conflictPolicy": .string("allow")
+        ])
+        _ = try h.service.handle(method: "blocks.create", params: [
+            "taskId": .string(taskID),
+            "startDate": .string("2026-06-15T13:00:00Z"),
+            "endDate": .string("2026-06-15T14:00:00Z"),
+            "conflictPolicy": .string("allow")
+        ])
+
+        final class ThreadFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            var readRanOnMain: Bool?
+            func record(_ isMain: Bool) { lock.withLock { readRanOnMain = isMain } }
+            var value: Bool? { lock.withLock { readRanOnMain } }
+        }
+        let flag = ThreadFlag()
+        let service = h.service
+        h.server.configure { method, params, actor in
+            if method == "events.list" {
+                flag.record(Thread.isMainThread)
+            }
+            return try service.handle(method: method, params: params, actor: actor)
+        }
+
+        let eventsResp = try await post(h, body: Self.rpc("events.list", params: [
+            "from": "2026-06-15T00:00:00Z",
+            "to": "2026-06-16T00:00:00Z"
+        ]), headers: headers)
+        #expect(eventsResp.status == 200)
+        #expect(flag.value == false, "Read-only RPCs should execute off the main thread")
+        let evResult = try #require(eventsResp.json["result"] as? [String: Any])
+        let evData = try #require(evResult["data"] as? [String: Any])
+        let events = try #require(evData["events"] as? [[String: Any]])
+        #expect(events.map { $0["title"] as? String } == ["Target window event"])
+
+        let blocksResp = try await post(h, body: Self.rpc("blocks.list", params: [
+            "from": "2026-06-15T00:00:00Z",
+            "to": "2026-06-16T00:00:00Z"
+        ]), headers: headers)
+        #expect(blocksResp.status == 200)
+        let blkResult = try #require(blocksResp.json["result"] as? [String: Any])
+        let blkData = try #require(blkResult["data"] as? [String: Any])
+        let blocks = try #require(blkData["blocks"] as? [[String: Any]])
+        #expect(blocks.count == 1)
+    }
 }

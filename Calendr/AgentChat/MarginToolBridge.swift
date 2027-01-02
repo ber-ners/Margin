@@ -13,13 +13,28 @@ import Foundation
 import Security
 
 final class MarginToolBridge {
+    /// Only `plan.preview` and mutating methods produce a `MarginActionCardData`.
+    /// Read-only calls (`tasks.list`, `events.list`, `blocks.list`, `lists.list`,
+    /// `system.status`, `captures.list`, `history.list`, `schema.get`, `*.get`) must
+    /// never execute `buildPlanContext(service:)`.
+    private static let actionCardMethods: Set<String> = [
+        "plan.preview", "plan.apply",
+        "lists.create", "lists.update", "lists.delete",
+        "blocks.create", "blocks.move", "blocks.setCompleted", "blocks.delete",
+        "events.create", "events.update", "events.delete",
+        "tasks.create", "tasks.update", "tasks.setCompleted", "tasks.delete",
+        "captures.add", "captures.update", "captures.convert", "captures.archive", "captures.restore", "captures.delete"
+    ]
+
     private let serviceProvider: () -> MarginAgentService?
     private let allowDeleteProvider: () -> Bool
     private let cliPathProvider: () -> String
     private let workspaceDirectory: URL
+    private let ipcPort: Int
 
     private var server: AgentIPCServer?
     private var sessionToken: String?
+    private var startupWaiters: [(id: UUID, continuation: CheckedContinuation<Int?, Never>)] = []
     private let lock = NSLock()
     private var _onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)?
     var onActionIntercepted: (@MainActor (MarginActionCardData) -> Void)? {
@@ -40,12 +55,14 @@ final class MarginToolBridge {
         },
         workspaceDirectory: URL = BuildConfig.dataRootURL
             .appendingPathComponent("agent-chat", isDirectory: true)
-            .appendingPathComponent("workspace", isDirectory: true)
+            .appendingPathComponent("workspace", isDirectory: true),
+        ipcPort: Int = 0
     ) {
         self.serviceProvider = serviceProvider
         self.allowDeleteProvider = allowDeleteProvider
         self.cliPathProvider = cliPathProvider
         self.workspaceDirectory = workspaceDirectory
+        self.ipcPort = ipcPort
     }
 
     struct ConnectionContext: Sendable {
@@ -91,14 +108,59 @@ final class MarginToolBridge {
     }
 
     func stop() {
-        lock.withLock {
-            server?.stop()
+        let (serverToStop, waiters) = lock.withLock { () -> (AgentIPCServer?, [CheckedContinuation<Int?, Never>]) in
+            let s = server
             server = nil
             sessionToken = nil
+            let w = startupWaiters.map(\.continuation)
+            startupWaiters.removeAll()
+            return (s, w)
+        }
+        serverToStop?.stop()
+        for cont in waiters {
+            cont.resume(returning: nil)
         }
     }
 
-    private func ensureServerPort() async -> Int? {
+    private func resumeAllStartupWaiters(with port: Int?) {
+        let waiters = lock.withLock { () -> [CheckedContinuation<Int?, Never>] in
+            let copy = startupWaiters.map(\.continuation)
+            startupWaiters.removeAll()
+            return copy
+        }
+        for cont in waiters {
+            cont.resume(returning: port)
+        }
+    }
+
+    private func handleServerStatus(_ status: AgentRuntimeServerStatus, for ipc: AgentIPCServer) {
+        switch status.state {
+        case .listening:
+            let port = status.port ?? ipc.boundPort
+            resumeAllStartupWaiters(with: port)
+        case .failed:
+            let shouldStop: Bool = lock.withLock {
+                guard self.server === ipc else { return false }
+                self.server = nil
+                self.sessionToken = nil
+                return true
+            }
+            if shouldStop {
+                NSLog("MarginToolBridge internal loopback server failed: %@", status.message ?? "unknown")
+            }
+            resumeAllStartupWaiters(with: nil)
+        case .stopped:
+            lock.withLock {
+                if self.server === ipc {
+                    self.server = nil
+                    self.sessionToken = nil
+                }
+            }
+            resumeAllStartupWaiters(with: nil)
+        }
+    }
+
+    func ensureServerPort(timeoutSeconds: TimeInterval = 1.5) async -> Int? {
         if let existingPort = lock.withLock({ server?.boundPort }) {
             return existingPort
         }
@@ -110,9 +172,14 @@ final class MarginToolBridge {
             return generated
         }
 
+        var newlyCreatedIPC: AgentIPCServer?
+        final class WeakIPCBox: @unchecked Sendable {
+            weak var ipc: AgentIPCServer?
+        }
         let startedServer: AgentIPCServer? = lock.withLock {
             if let existing = server { return existing }
             do {
+                let ipcBox = WeakIPCBox()
                 let ipc = try AgentIPCServer(
                     tokenProvider: { token },
                     policyProvider: { [weak self] in
@@ -123,11 +190,15 @@ final class MarginToolBridge {
                             port: AgentIntegrationPolicy.defaultPortForBuild
                         )
                     },
-                    port: 0, // Ephemeral loopback port owned exclusively by the built-in chat assistant.
+                    port: ipcPort, // Ephemeral loopback port (0) owned exclusively by the built-in chat assistant.
                     defaultActor: "builtin-chat",
                     handlerQueue: .main,
-                    statusHandler: { _ in }
+                    statusHandler: { [weak self] status in
+                        guard let self, let ipc = ipcBox.ipc else { return }
+                        self.handleServerStatus(status, for: ipc)
+                    }
                 )
+                ipcBox.ipc = ipc
                 ipc.configure { [weak self] method, params, actor in
                     guard let self, let service = self.serviceProvider() else {
                         throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
@@ -148,7 +219,8 @@ final class MarginToolBridge {
                                 }
                             }
                         }
-                    } else {
+                    } else if Self.actionCardMethods.contains(method),
+                              !(params?["dryRun"] == .bool(true) && method != "plan.preview") {
                         let planContext = Self.buildPlanContext(service: service)
                         if var card = MarginActionCardBuilder.build(
                             method: method,
@@ -173,21 +245,83 @@ final class MarginToolBridge {
                     }
                     return result
                 }
-                try ipc.start()
                 self.server = ipc
+                newlyCreatedIPC = ipc
                 return ipc
             } catch {
+                self.sessionToken = nil
+                NSLog("MarginToolBridge failed to create internal loopback server: %@", error.localizedDescription)
+                return nil
+            }
+        }
+
+        if let newlyCreatedIPC {
+            do {
+                try newlyCreatedIPC.start()
+            } catch {
+                let shouldClear = lock.withLock { () -> Bool in
+                    guard self.server === newlyCreatedIPC else { return false }
+                    self.server = nil
+                    self.sessionToken = nil
+                    return true
+                }
+                if shouldClear {
+                    newlyCreatedIPC.stop()
+                }
+                resumeAllStartupWaiters(with: nil)
                 NSLog("MarginToolBridge failed to start internal loopback server: %@", error.localizedDescription)
                 return nil
             }
         }
 
         guard let startedServer else { return nil }
-        for _ in 0..<25 {
-            if let port = startedServer.boundPort {
-                return port
+        if let port = startedServer.boundPort {
+            return port
+        }
+
+        let waiterID = UUID()
+        let port: Int? = await withCheckedContinuation { continuation in
+            let immediate: (resolved: Bool, port: Int?) = lock.withLock {
+                if self.server !== startedServer {
+                    return (true, nil)
+                }
+                if let port = startedServer.boundPort {
+                    return (true, port)
+                }
+                self.startupWaiters.append((id: waiterID, continuation: continuation))
+                return (false, nil)
             }
-            try? await Task.sleep(nanoseconds: 40_000_000)
+            if immediate.resolved {
+                continuation.resume(returning: immediate.port)
+                return
+            }
+            let clampedTimeout = max(0.05, timeoutSeconds)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(clampedTimeout * 1_000_000_000))
+                guard let self else { return }
+                let timedOutCont: CheckedContinuation<Int?, Never>? = self.lock.withLock {
+                    guard let idx = self.startupWaiters.firstIndex(where: { $0.id == waiterID }) else { return nil }
+                    return self.startupWaiters.remove(at: idx).continuation
+                }
+                timedOutCont?.resume(returning: startedServer.boundPort)
+            }
+        }
+
+        if let port {
+            return port
+        }
+
+        // Clear any stuck/unready server on startup failure or timeout so future boots
+        // recover cleanly instead of spinning against a dead server instance.
+        let staleServer: AgentIPCServer? = lock.withLock {
+            guard self.server === startedServer, startedServer.boundPort == nil else { return nil }
+            self.server = nil
+            self.sessionToken = nil
+            return startedServer
+        }
+        if let staleServer {
+            staleServer.stop()
+            resumeAllStartupWaiters(with: nil)
         }
         return startedServer.boundPort
     }

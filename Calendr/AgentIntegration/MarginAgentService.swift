@@ -147,9 +147,20 @@ final class MarginAgentService {
         "events.list", "events.get", "blocks.list", "blocks.get", "captures.list",
         "plan.preview", "analytics.summary", "analytics.report", "history.list"
     ]
+    private static let dryRunMethods: Set<String> = [
+        "events.create", "events.update", "blocks.create", "blocks.move"
+    ]
     private static let deleteMethods: Set<String> = [
         "lists.delete", "tasks.delete", "events.delete", "blocks.delete", "captures.delete"
     ]
+
+    /// Returns true when the call will execute exclusively inside a read-only transaction
+    /// without mutating SQLite or publishing RxSwift workspace changes.
+    static func isReadOnlyCall(method: String, params: [String: JSONValue]?) -> Bool {
+        if readMethods.contains(method) { return true }
+        if dryRunMethods.contains(method), params?["dryRun"] == .bool(true) { return true }
+        return false
+    }
 
     private static func permissionTier(for method: String) -> Tier {
         if readMethods.contains(method) { return .read }
@@ -911,7 +922,16 @@ extension MarginAgentService {
     private func conflicts(for start: Date, end: Date, excluded: UUID?) throws -> [AgentConflictWarning] {
         let calendar = dateProvider.calendar
         var candidates: [ScheduleCandidate] = []
-        for event in try localWorkspaceStore.all(LocalEvent.self) {
+        // Pad the SQL range by ±48h so all-day events across any timezone or DST boundary
+        // are always included without scanning years of unrelated historical events.
+        let paddedStart = start.addingTimeInterval(-172_800)
+        let paddedEnd = end.addingTimeInterval(172_800)
+        let nearbyEvents = try localWorkspaceStore.all(
+            LocalEvent.self,
+            "WHERE start < ? AND end > ? ORDER BY start, id",
+            [.date(paddedEnd), .date(paddedStart)]
+        )
+        for event in nearbyEvents {
             // All-day events occupy their whole calendar days, matching the calendar UI.
             let range = effectiveEventInterval(start: event.startDate, end: event.endDate,
                                                isAllDay: event.isAllDay, calendar: calendar)
@@ -1000,10 +1020,30 @@ extension MarginAgentService {
         let listId = try optionalUUID(params, "listId")
         let query = try optionalString(params, "query")
         let limit = max(0, try optionalInt(params, "limit", default: 200))
-        var values = try localWorkspaceStore.all(LocalEvent.self)
-        if let from { values = values.filter { $0.endDate > from } }
-        if let to { values = values.filter { $0.startDate < to } }
-        if let listId { values = values.filter { $0.collectionId == listId } }
+        guard limit > 0 else {
+            return AgentDispatchResult(makeResponse(data: .object(["events": JSONValue.array([JSONValue]())])))
+        }
+        var predicates: [String] = []
+        var sqlArgs: [LocalSQLValue] = []
+        if let from {
+            predicates.append("end > ?")
+            sqlArgs.append(.date(from))
+        }
+        if let to {
+            predicates.append("start < ?")
+            sqlArgs.append(.date(to))
+        }
+        if let listId {
+            predicates.append("collection_id = ?")
+            sqlArgs.append(.text(listId.uuidString))
+        }
+        var clause = predicates.isEmpty ? "" : "WHERE " + predicates.joined(separator: " AND ") + " "
+        clause += "ORDER BY start, id"
+        if query == nil {
+            clause += " LIMIT ?"
+            sqlArgs.append(.int64(Int64(limit)))
+        }
+        var values = try localWorkspaceStore.all(LocalEvent.self, clause, sqlArgs)
         if let query {
             values = values.filter { event in
                 let fields = [event.title, event.location ?? "", event.notes ?? ""]
@@ -1012,7 +1052,7 @@ extension MarginAgentService {
                 }
             }
         }
-        let dtos = Array(values.sorted { $0.startDate < $1.startDate }.prefix(limit).map(EventDTO.init))
+        let dtos = Array(values.prefix(limit).map(EventDTO.init))
         return AgentDispatchResult(makeResponse(data: .object(["events": try jsonArray(dtos)])))
     }
 
@@ -1139,13 +1179,25 @@ extension MarginAgentService {
         let taskId = try optionalUUID(params, "taskId")
         let listId = try optionalUUID(params, "listId")
         let includeCompleted = try optionalBool(params, "includeCompleted", default: true)
-        var values = try localWorkspaceStore.all(LocalTimeBlock.self)
-        if let from { values = values.filter { $0.endDate > from } }
-        if let to { values = values.filter { $0.startDate < to } }
-        if let taskId { values = values.filter { $0.taskId == taskId } }
+        var predicates: [String] = []
+        var sqlArgs: [LocalSQLValue] = []
+        if let from {
+            predicates.append("end > ?")
+            sqlArgs.append(.date(from))
+        }
+        if let to {
+            predicates.append("start < ?")
+            sqlArgs.append(.date(to))
+        }
+        if let taskId {
+            predicates.append("task_id = ?")
+            sqlArgs.append(.text(taskId.uuidString))
+        }
+        let whereClause = predicates.isEmpty ? "" : "WHERE " + predicates.joined(separator: " AND ") + " "
+        let values = try localWorkspaceStore.all(LocalTimeBlock.self, "\(whereClause)ORDER BY start, id", sqlArgs)
         let taskIDs = Set(values.compactMap { listId != nil || $0.isCompleted == nil ? $0.taskId : nil })
         let tasks = try localWorkspaceStore.tasks(with: taskIDs)
-        let dtos = values.sorted { $0.startDate < $1.startDate }.compactMap { block -> TimeBlockDTO? in
+        let dtos = values.compactMap { block -> TimeBlockDTO? in
             let task = tasks[block.taskId]
             if let listId, task?.collectionId != listId { return nil }
             let dto = TimeBlockDTO(block, taskCompleted: task?.isCompleted ?? false)
@@ -1514,13 +1566,20 @@ extension MarginAgentService {
         let filterId = try optionalUUID(params, "listId")
         let calendar = dateProvider.calendar
         let collections = try localWorkspaceStore.collectionSnapshot()
-        let tasks = Dictionary(uniqueKeysWithValues: try localWorkspaceStore.taskSnapshot().map { ($0.id, $0) })
+        let periodRange = TimeAnalyticsService.range(for: period, selected: selected, calendar: calendar)
+        let selectedDay = calendar.startOfDay(for: selected)
+        let heatStart = calendar.date(byAdding: .day, value: -7, to: selectedDay) ?? periodRange.start
+        let heatEnd = calendar.date(byAdding: .day, value: 2, to: selectedDay) ?? periodRange.end
+        let windowStart = min(periodRange.start, heatStart)
+        let windowEnd = max(periodRange.end, heatEnd)
+        let rawBlocks = try localWorkspaceStore.intersecting(LocalTimeBlock.self, windowStart, windowEnd)
+        let tasks = try localWorkspaceStore.tasks(with: Set(rawBlocks.map(\.taskId)))
         let lists: [WorkspaceListItem] = collections.map {
             WorkspaceListItem(id: $0.id, title: $0.title, colorHex: $0.colorHex,
                               sortOrder: $0.sortOrder, isDefault: $0.isDefault,
                               isPinned: $0.isPinned ?? false)
         }
-        let blocks: [WorkspaceTimeBlockItem] = try localWorkspaceStore.all(LocalTimeBlock.self).compactMap { block in
+        let blocks: [WorkspaceTimeBlockItem] = rawBlocks.compactMap { block in
             guard let task = tasks[block.taskId] else { return nil }
             return WorkspaceTimeBlockItem(
                 id: block.id, taskId: block.taskId, listId: task.collectionId,
@@ -1529,7 +1588,7 @@ extension MarginAgentService {
                 alertOffset: block.alertOffset
             )
         }
-        let sessions = try focusStore.allSessions()
+        let sessions = try focusStore.sessions(from: windowStart, to: windowEnd)
         let taskLists = Set(collections.filter { $0.kind == .taskList }.map(\.id))
         func makeSnapshot(includeCompletedEstimates: Bool) -> AnalyticsSnapshot {
             let categories = includeCompletedEstimates ? lists : lists.filter { taskLists.contains($0.id) }
@@ -1574,8 +1633,13 @@ extension MarginAgentService {
                     && $0.startDate < snapshot.range.end
             }
             data["focusSessions"] = try jsonArray(sessionsInRange.map(AgentFocusSessionDTO.init))
+            let slotEvents = try localWorkspaceStore.all(
+                LocalEvent.self,
+                "WHERE start < ? AND end > ? ORDER BY start, id",
+                [.date(snapshot.range.end.addingTimeInterval(172_800)), .date(snapshot.range.start.addingTimeInterval(-172_800))]
+            )
             data["freeSlots"] = try jsonArray(freeSlots(in: snapshot.range, calendar: calendar,
-                                                        blocks: blocks, events: try localWorkspaceStore.all(LocalEvent.self)))
+                                                        blocks: blocks, events: slotEvents))
         }
         return AgentDispatchResult(makeResponse(data: .object(data)))
     }

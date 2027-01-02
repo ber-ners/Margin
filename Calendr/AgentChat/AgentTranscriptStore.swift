@@ -353,6 +353,7 @@ final class AgentTranscriptStore: @unchecked Sendable {
     private let decoder: JSONDecoder
     private let ioQueue = DispatchQueue(label: "io.github.ber-ners.Margin.agent.transcript")
     private var appendsSinceCompaction: [String: Int] = [:]
+    private var writeVersionByConversation: [String: Int] = [:]
 
     init(
         rootDirectory: URL = BuildConfig.dataRootURL.appendingPathComponent("agent-chat", isDirectory: true),
@@ -404,24 +405,30 @@ final class AgentTranscriptStore: @unchecked Sendable {
     }
 
     func loadItems(conversationID: String) -> [ChatMessageItem] {
+        var loadedResult: (items: [ChatMessageItem], rawLineCount: Int) = ([], 0)
+        var snapshotVersion = 0
         ioQueue.sync {
-            let loaded = loadAllItemsLocked(conversationID: conversationID)
-            compactIfNeededLocked(loaded, conversationID: conversationID)
-            return loaded.items
+            loadedResult = loadAllItemsLocked(conversationID: conversationID)
+            snapshotVersion = writeVersionByConversation[conversationID] ?? 0
         }
+        scheduleCompactionIfNeeded(loadedResult, snapshotVersion: snapshotVersion, conversationID: conversationID)
+        return loadedResult.items
     }
 
     func loadRecentItems(conversationID: String, limit: Int = 80) -> TranscriptPage {
+        var loadedResult: (items: [ChatMessageItem], rawLineCount: Int) = ([], 0)
+        var snapshotVersion = 0
         ioQueue.sync {
-            let loaded = loadAllItemsLocked(conversationID: conversationID)
-            compactIfNeededLocked(loaded, conversationID: conversationID)
-            let all = loaded.items
-            guard limit > 0, all.count > limit else {
-                return TranscriptPage(items: all, totalCount: all.count, hasMoreOlder: false)
-            }
-            let slice = Array(all.suffix(limit))
-            return TranscriptPage(items: slice, totalCount: all.count, hasMoreOlder: true)
+            loadedResult = loadAllItemsLocked(conversationID: conversationID)
+            snapshotVersion = writeVersionByConversation[conversationID] ?? 0
         }
+        scheduleCompactionIfNeeded(loadedResult, snapshotVersion: snapshotVersion, conversationID: conversationID)
+        let all = loadedResult.items
+        guard limit > 0, all.count > limit else {
+            return TranscriptPage(items: all, totalCount: all.count, hasMoreOlder: false)
+        }
+        let slice = Array(all.suffix(limit))
+        return TranscriptPage(items: slice, totalCount: all.count, hasMoreOlder: true)
     }
 
     func loadOlderItems(conversationID: String, alreadyLoadedFromEnd: Int, limit: Int = 60) -> TranscriptPage {
@@ -447,6 +454,7 @@ final class AgentTranscriptStore: @unchecked Sendable {
 
     func saveItems(_ items: [ChatMessageItem], conversationID: String) {
         ioQueue.sync {
+            writeVersionByConversation[conversationID, default: 0] += 1
             writeAllItemsLocked(items, conversationID: conversationID)
             appendsSinceCompaction[conversationID] = 0
         }
@@ -454,6 +462,7 @@ final class AgentTranscriptStore: @unchecked Sendable {
 
     func deleteConversation(id: String) {
         ioQueue.sync {
+            writeVersionByConversation[id, default: 0] += 1
             try? fileManager.removeItem(at: sessionFileURL(for: id))
             try? fileManager.removeItem(at: draftFileURL(for: id))
             removeConversationArtifactsLocked(id: id)
@@ -633,23 +642,32 @@ final class AgentTranscriptStore: @unchecked Sendable {
 
     private func loadAllItemsLocked(conversationID: String) -> (items: [ChatMessageItem], rawLineCount: Int) {
         let fileURL = sessionFileURL(for: conversationID)
-        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
+        guard let fileData = try? Data(contentsOf: fileURL), !fileData.isEmpty else {
             return ([], 0)
         }
         // Last entry for a given ID wins (supports streaming updates, resolved ask cards & growing tool groups).
         var order: [String] = []
         var byID: [String: ChatMessageItem] = [:]
         var rawLines = 0
-        for line in text.split(whereSeparator: \.isNewline) {
+        for lineSlice in fileData.split(separator: 0x0A, omittingEmptySubsequences: true) {
             rawLines += 1
-            guard let lineData = String(line).data(using: .utf8),
-                  var item = try? decoder.decode(ChatMessageItem.self, from: lineData) else {
+            guard var item = try? decoder.decode(ChatMessageItem.self, from: lineSlice) else {
                 continue
             }
             if item.kind == .ask, var card = item.askCard, !card.isResolved {
                 // Pending ask cards from a previous process can no longer be answered.
                 card.isResolved = true
                 item.askCard = card
+            }
+            if item.kind == .tools, item.toolSteps.contains(where: { $0.status == .running }) {
+                // Tool steps left `.running` in a previous process are no longer executing;
+                // finalize them on load so relaunching never renders stale spinning steps.
+                for idx in item.toolSteps.indices where item.toolSteps[idx].status == .running {
+                    item.toolSteps[idx].status = .completed
+                    if item.toolSteps[idx].finishedAt == nil {
+                        item.toolSteps[idx].finishedAt = item.timestamp
+                    }
+                }
             }
             if byID[item.id] == nil {
                 order.append(item.id)
@@ -659,17 +677,36 @@ final class AgentTranscriptStore: @unchecked Sendable {
         return (order.compactMap { byID[$0] }, rawLines)
     }
 
+    private func needsCompaction(_ loaded: (items: [ChatMessageItem], rawLineCount: Int)) -> Bool {
+        loaded.rawLineCount > max(200, loaded.items.count * 2)
+    }
+
+    private func scheduleCompactionIfNeeded(
+        _ loaded: (items: [ChatMessageItem], rawLineCount: Int),
+        snapshotVersion: Int,
+        conversationID: String
+    ) {
+        guard needsCompaction(loaded) else { return }
+        ioQueue.async { [self] in
+            // Skip compaction if a newer write superseded this snapshot.
+            guard (writeVersionByConversation[conversationID] ?? 0) == snapshotVersion else { return }
+            writeAllItemsLocked(loaded.items, conversationID: conversationID)
+            appendsSinceCompaction[conversationID] = 0
+        }
+    }
+
     private func compactIfNeededLocked(
         _ loaded: (items: [ChatMessageItem], rawLineCount: Int),
         conversationID: String
     ) {
-        if loaded.rawLineCount > max(200, loaded.items.count * 2) {
+        if needsCompaction(loaded) {
             writeAllItemsLocked(loaded.items, conversationID: conversationID)
             appendsSinceCompaction[conversationID] = 0
         }
     }
 
     private func appendItemLocked(_ item: ChatMessageItem, conversationID: String) {
+        writeVersionByConversation[conversationID, default: 0] += 1
         ensurePrivateDirectory(sessionsDirectory)
         let fileURL = sessionFileURL(for: conversationID)
         guard var encoded = try? encoder.encode(item) else { return }

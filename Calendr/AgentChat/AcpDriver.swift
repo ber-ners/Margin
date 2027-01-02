@@ -21,10 +21,11 @@ actor AcpDriver: AgentDriver {
     nonisolated let kind: AgentProviderKind
     nonisolated let events: AsyncStream<AgentEvent>
 
-    private let continuation: AsyncStream<AgentEvent>.Continuation
+    private let eventBuffer: CoalescingAgentEventBuffer
     private let config: AgentDriverConfig
     private let extraArguments: [String]
     private let tuneMode: TuneMode
+    private let driverInstanceID = String(UUID().uuidString.prefix(8)).lowercased()
 
     private var rpc: JsonRpcClient?
     private(set) var nativeSessionID: String?
@@ -37,17 +38,19 @@ actor AcpDriver: AgentDriver {
     private var hasSentNotes = false
     private var isPrompting = false
     private var promptSeq = 0
+    private var settlingPromptSeq: Int?
     private var promptHasAIOutput = false
     private var activeToolIDs = Set<String>()
     private var toolTitlesByID: [String: String] = [:]
     private var thinkingMessageKey: Int?
     private var promptSettleTask: Task<Void, Never>?
+    private var activePromptTask: Task<Void, Never>?
     private var pendingRetune = false
     private var messageCounter = 0
 
     private struct PendingAsk {
         let continuation: CheckedContinuation<JSONValue, Error>
-        let validOptionIDs: Set<String>
+        let optionIDToWireID: [String: String]
         let isStrange: Bool
     }
     private var pendingAsks: [String: PendingAsk] = [:]
@@ -64,9 +67,9 @@ actor AcpDriver: AgentDriver {
         self.nativeSessionID = config.resumeSessionID
         self.currentModel = config.model
         self.currentEffort = config.effort
-        var cont: AsyncStream<AgentEvent>.Continuation!
-        self.events = AsyncStream { cont = $0 }
-        self.continuation = cont
+        let buffer = CoalescingAgentEventBuffer()
+        self.eventBuffer = buffer
+        self.events = buffer.stream
     }
 
     func start() async throws {
@@ -160,8 +163,16 @@ actor AcpDriver: AgentDriver {
             throw PosixProcessError.processNotRunning
         }
 
+        // Guard against overlapping session/prompt RPCs if a previous prompt is still lingering.
+        if let existingTask = activePromptTask {
+            await rpc.notify(method: "session/cancel", params: ["sessionId": .string(sessionID)])
+            existingTask.cancel()
+            activePromptTask = nil
+        }
+
         promptSettleTask?.cancel()
         promptSettleTask = nil
+        settlingPromptSeq = nil
         activeToolIDs.removeAll()
         toolTitlesByID.removeAll()
         thinkingMessageKey = nil
@@ -184,7 +195,7 @@ actor AcpDriver: AgentDriver {
             promptText = text
         }
 
-        Task { [weak self] in
+        activePromptTask = Task { [weak self] in
             do {
                 let result = try await rpc.call(method: "session/prompt", params: [
                     "sessionId": .string(sessionID),
@@ -205,11 +216,11 @@ actor AcpDriver: AgentDriver {
             } else {
                 pending.continuation.resume(throwing: JsonRpcError(code: -32000, message: "User declined", data: nil))
             }
-        } else if let picked = reply.optionID, pending.validOptionIDs.contains(picked) {
+        } else if let picked = reply.optionID, let wireOptionID = pending.optionIDToWireID[picked] {
             pending.continuation.resume(returning: .object([
                 "outcome": .object([
                     "outcome": .string("selected"),
-                    "optionId": .string(picked)
+                    "optionId": .string(wireOptionID)
                 ])
             ]))
         } else {
@@ -262,10 +273,13 @@ actor AcpDriver: AgentDriver {
     func close() async {
         promptSettleTask?.cancel()
         promptSettleTask = nil
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        settlingPromptSeq = nil
         failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: false)
         await rpc?.close()
         rpc = nil
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     private func failAllPendingAsks(with error: Error, notifyResolved: Bool) {
@@ -285,11 +299,19 @@ actor AcpDriver: AgentDriver {
         guard seq == promptSeq else { return }
         promptSettleTask?.cancel()
         promptSettleTask = nil
+        activePromptTask = nil
+        let wasSettling = (settlingPromptSeq == seq)
+        settlingPromptSeq = nil
         activeToolIDs.removeAll()
         isPrompting = false
         if pendingRetune {
             pendingRetune = false
             await applyTune()
+        }
+        if wasSettling {
+            hasSentNotes = true
+            emit(.turnPhase(phase: .done))
+            return
         }
         if let error {
             let raw = error.localizedDescription
@@ -313,7 +335,7 @@ actor AcpDriver: AgentDriver {
         guard isPrompting, promptHasAIOutput, activeToolIDs.isEmpty, pendingAsks.isEmpty else { return }
         let seq = promptSeq
         promptSettleTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard !Task.isCancelled else { return }
             await self?.settleStalledPrompt(seq: seq)
         }
@@ -321,6 +343,18 @@ actor AcpDriver: AgentDriver {
 
     private func settleStalledPrompt(seq: Int) async {
         guard isPrompting, seq == promptSeq, activeToolIDs.isEmpty, pendingAsks.isEmpty else { return }
+        settlingPromptSeq = seq
+        if let sessionID = nativeSessionID {
+            // Send session/cancel before settling so a follow-up session/prompt can never overlap
+            // an in-flight RPC on the ACP server.
+            await rpc?.notify(method: "session/cancel", params: ["sessionId": .string(sessionID)])
+        }
+        // Give the server a brief window to reply cleanly to the cancelled prompt RPC.
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard isPrompting, seq == promptSeq, activeToolIDs.isEmpty, pendingAsks.isEmpty else { return }
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        settlingPromptSeq = nil
         promptSeq += 1
         isPrompting = false
         hasSentNotes = true
@@ -522,7 +556,7 @@ actor AcpDriver: AgentDriver {
     }
 
     private func handleRequest(method: String, params: [String: JSONValue], requestID: JSONValue) async throws -> JSONValue {
-        let askID = "acp-\(requestID.compactJSONString)"
+        let askID = "acp-\(driverInstanceID)-\(requestID.compactJSONString)"
 
         if method != "session/request_permission" {
             let card = AskCard(
@@ -535,33 +569,30 @@ actor AcpDriver: AgentDriver {
                     AskOption(id: "deny", label: Strings.AgentChat.deny)
                 ]
             )
-            return try await withCheckedThrowingContinuation { continuation in
-                pendingAsks[askID] = PendingAsk(continuation: continuation, validOptionIDs: ["allow", "deny"], isStrange: true)
-                emit(.ask(card))
-            }
-        }
-
-        let options: [AskOption] = (params["options"]?.arrayValue ?? []).map { opt in
-            let oid = opt["optionId"]?.stringValue ?? ""
-            return AskOption(
-                id: oid,
-                label: opt["name"]?.stringValue ?? oid,
-                kind: opt["kind"]?.stringValue
+            return try await waitForAsk(
+                card: card,
+                optionIDToWireID: ["allow": "allow", "deny": "deny"],
+                isStrange: true
             )
         }
+
+        let parsedOptions = Self.parsePermissionOptions(params["options"]?.arrayValue ?? [])
+        let options = parsedOptions.options
+        let optionIDToWireID = parsedOptions.optionIDToWireID
 
         let toolCallObj = params["toolCall"]?.objectValue ?? params
 
         if !config.askBeforeAct {
             if let autoOption = options.first(where: { $0.kind == "allow_always" })
                 ?? options.first(where: { $0.kind == "allow_once" })
-                ?? options.first(where: { ($0.kind ?? $0.id).lowercased().hasPrefix("allow") }) {
+                ?? options.first(where: { ($0.kind ?? $0.id).lowercased().hasPrefix("allow") }),
+               let wireOptionID = optionIDToWireID[autoOption.id] {
                 let label = Self.permissionCardTitle(from: toolCallObj)
                 emit(.toolUse(label: String(label.prefix(40))))
                 return .object([
                     "outcome": .object([
                         "outcome": .string("selected"),
-                        "optionId": .string(autoOption.id)
+                        "optionId": .string(wireOptionID)
                     ])
                 ])
             }
@@ -574,28 +605,72 @@ actor AcpDriver: AgentDriver {
             detail: Self.extractPermissionDetail(from: toolCallObj),
             options: options
         )
+        return try await waitForAsk(
+            card: card,
+            optionIDToWireID: optionIDToWireID,
+            isStrange: false
+        )
+    }
+
+    private func waitForAsk(
+        card: AskCard,
+        optionIDToWireID: [String: String],
+        isStrange: Bool
+    ) async throws -> JSONValue {
+        if let existing = pendingAsks.removeValue(forKey: card.id) {
+            if existing.isStrange {
+                existing.continuation.resume(throwing: CancellationError())
+            } else {
+                existing.continuation.resume(returning: .object([
+                    "outcome": .object(["outcome": .string("cancelled")])
+                ]))
+            }
+            emit(.askResolved(id: card.id))
+        }
         return try await withCheckedThrowingContinuation { continuation in
-            pendingAsks[askID] = PendingAsk(
+            pendingAsks[card.id] = PendingAsk(
                 continuation: continuation,
-                validOptionIDs: Set(options.map(\.id)),
-                isStrange: false
+                optionIDToWireID: optionIDToWireID,
+                isStrange: isStrange
             )
             emit(.ask(card))
         }
     }
 
+    static func parsePermissionOptions(_ rawOptions: [JSONValue]) -> (options: [AskOption], optionIDToWireID: [String: String]) {
+        var seen = Set<String>()
+        var options: [AskOption] = []
+        var optionIDToWireID: [String: String] = [:]
+        for (idx, opt) in rawOptions.enumerated() {
+            let wireID = opt["optionId"]?.stringValue ?? ""
+            let baseID = wireID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "opt-\(idx)" : wireID
+            let uniqueID = seen.insert(baseID).inserted ? baseID : "\(baseID)#\(idx)"
+            let label = opt["name"]?.stringValue ?? (wireID.isEmpty ? uniqueID : wireID)
+            options.append(AskOption(
+                id: uniqueID,
+                label: label,
+                kind: opt["kind"]?.stringValue
+            ))
+            optionIDToWireID[uniqueID] = wireID
+        }
+        return (options, optionIDToWireID)
+    }
+
     private func handleExit(_ info: ProcessExitInfo) {
         promptSettleTask?.cancel()
         promptSettleTask = nil
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        settlingPromptSeq = nil
         failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: true)
         emit(.log("ACP (\(kind.rawValue)) exited: \(info.summaryLine)"))
         let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
         emit(.exited(error: errorText))
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     private func emit(_ event: AgentEvent) {
-        continuation.yield(event)
+        eventBuffer.yield(event)
     }
 
     static func parsePlanEntries(_ entries: [JSONValue]) -> [AgentPlanStep] {

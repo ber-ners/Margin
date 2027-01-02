@@ -14,8 +14,9 @@ actor CodexDriver: AgentDriver {
     nonisolated let kind: AgentProviderKind = .codex
     nonisolated let events: AsyncStream<AgentEvent>
 
-    private let continuation: AsyncStream<AgentEvent>.Continuation
+    private let eventBuffer: CoalescingAgentEventBuffer
     private let config: AgentDriverConfig
+    private let driverInstanceID = String(UUID().uuidString.prefix(8)).lowercased()
     private var rpc: JsonRpcClient?
     private(set) var nativeSessionID: String?
 
@@ -41,9 +42,9 @@ actor CodexDriver: AgentDriver {
         self.nativeSessionID = config.resumeSessionID
         self.currentModel = config.model
         self.currentEffort = config.effort
-        var cont: AsyncStream<AgentEvent>.Continuation!
-        self.events = AsyncStream { cont = $0 }
-        self.continuation = cont
+        let buffer = CoalescingAgentEventBuffer()
+        self.eventBuffer = buffer
+        self.events = buffer.stream
     }
 
     func start() async throws {
@@ -131,7 +132,8 @@ actor CodexDriver: AgentDriver {
             } catch {
                 emit(.log("Codex steer fallback: \(error.localizedDescription)"))
                 if activeTurnID != nil {
-                    emit(.turnPhase(phase: .error, error: error.localizedDescription))
+                    // Do not emit .turnPhase(.error) while the active turn is still running;
+                    // doing so would prematurely tear down UI turn state and drain queued messages.
                     return
                 }
             }
@@ -194,7 +196,7 @@ actor CodexDriver: AgentDriver {
         failAllPendingAsks(with: PosixProcessError.processNotRunning, notifyResolved: false)
         await rpc?.close()
         rpc = nil
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     private func failAllPendingAsks(with error: Error, notifyResolved: Bool) {
@@ -211,7 +213,7 @@ actor CodexDriver: AgentDriver {
     // MARK: - RPC Handlers
 
     private func handleRequest(method: String, params: [String: JSONValue], requestID: JSONValue) async throws -> JSONValue {
-        let askID = "codex-\(requestID.compactJSONString)"
+        let askID = "codex-\(driverInstanceID)-\(requestID.compactJSONString)"
 
         if !config.askBeforeAct {
             if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
@@ -281,25 +283,15 @@ actor CodexDriver: AgentDriver {
 
         if method == "item/tool/requestUserInput" {
             let rawQuestions = params["questions"]?.arrayValue ?? []
-            let questions: [AskQuestion] = rawQuestions.map { q in
-                let opts = (q["options"]?.arrayValue ?? []).map { o in
-                    let lbl = o["label"]?.stringValue ?? ""
-                    return AskOption(id: lbl, label: lbl, description: o["description"]?.stringValue ?? "")
-                }
-                return AskQuestion(
-                    id: q["id"]?.stringValue ?? UUID().uuidString,
-                    header: q["header"]?.stringValue ?? "",
-                    question: q["question"]?.stringValue ?? "",
-                    multiSelect: false,
-                    options: opts
-                )
-            }
+            let parsed = Self.parseUserInputQuestions(rawQuestions)
+            let questions = parsed.questions
+            let rawQuestionIDs = parsed.rawQuestionIDs
             let card = AskCard(id: askID, kind: .question, title: Strings.AgentChat.questionTitle, questions: questions)
             return try await waitForAsk(card: card) { reply in
                 var answers: [String: JSONValue] = [:]
-                for (index, q) in questions.enumerated() {
+                for (index, wireID) in rawQuestionIDs.enumerated() {
                     let picked = index < reply.answers.count ? reply.answers[index] : []
-                    answers[q.id] = .object(["answers": .array(picked.map { .string($0) })])
+                    answers[wireID] = .object(["answers": .array(picked.map { .string($0) })])
                 }
                 return .object(["answers": .object(answers)])
             }
@@ -329,10 +321,44 @@ actor CodexDriver: AgentDriver {
         card: AskCard,
         buildReply: @escaping @Sendable (AskReply) throws -> JSONValue
     ) async throws -> JSONValue {
-        try await withCheckedThrowingContinuation { continuation in
+        if let existing = pendingAsks.removeValue(forKey: card.id) {
+            existing.continuation.resume(throwing: CancellationError())
+            emit(.askResolved(id: card.id))
+        }
+        return try await withCheckedThrowingContinuation { continuation in
             pendingAsks[card.id] = PendingAsk(continuation: continuation, buildReply: buildReply)
             emit(.ask(card))
         }
+    }
+
+    static func parseUserInputQuestions(_ rawQuestions: [JSONValue]) -> (questions: [AskQuestion], rawQuestionIDs: [String]) {
+        var seenQuestionIDs = Set<String>()
+        var questions: [AskQuestion] = []
+        var rawQuestionIDs: [String] = []
+        for (qIndex, q) in rawQuestions.enumerated() {
+            let wireID = q["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let effectiveWireID = wireID.isEmpty ? "q-\(qIndex)" : wireID
+            let uniqueQID = seenQuestionIDs.insert(effectiveWireID).inserted
+                ? effectiveWireID
+                : "\(effectiveWireID)#\(qIndex)"
+
+            var seenOptionIDs = Set<String>()
+            let opts: [AskOption] = (q["options"]?.arrayValue ?? []).enumerated().map { oIndex, o in
+                let lbl = o["label"]?.stringValue ?? ""
+                let baseOID = lbl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "opt-\(oIndex)" : lbl
+                let uniqueOID = seenOptionIDs.insert(baseOID).inserted ? baseOID : "\(baseOID)#\(oIndex)"
+                return AskOption(id: uniqueOID, label: lbl, description: o["description"]?.stringValue ?? "")
+            }
+            questions.append(AskQuestion(
+                id: uniqueQID,
+                header: q["header"]?.stringValue ?? "",
+                question: q["question"]?.stringValue ?? "",
+                multiSelect: false,
+                options: opts
+            ))
+            rawQuestionIDs.append(effectiveWireID)
+        }
+        return (questions, rawQuestionIDs)
     }
 
     private func handleNotify(method: String, params: [String: JSONValue]) {
@@ -420,7 +446,7 @@ actor CodexDriver: AgentDriver {
             }
         case "serverRequest/resolved":
             if let reqID = params["requestId"] {
-                let askID = "codex-\(reqID.compactJSONString)"
+                let askID = "codex-\(driverInstanceID)-\(reqID.compactJSONString)"
                 if let pending = pendingAsks.removeValue(forKey: askID) {
                     pending.continuation.resume(throwing: CancellationError())
                     emit(.askResolved(id: askID))
@@ -472,11 +498,11 @@ actor CodexDriver: AgentDriver {
         emit(.log("Codex exited: \(info.summaryLine)"))
         let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
         emit(.exited(error: errorText))
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     private func emit(_ event: AgentEvent) {
-        continuation.yield(event)
+        eventBuffer.yield(event)
     }
 
     private static func isRateLimitError(_ err: [String: JSONValue], rateLimitFull: Bool) -> Bool {

@@ -19,10 +19,11 @@ actor ClaudeDriver: AgentDriver {
         case exited(ProcessExitInfo)
     }
 
-    private let continuation: AsyncStream<AgentEvent>.Continuation
+    private let eventBuffer: CoalescingAgentEventBuffer
     private let config: AgentDriverConfig
+    private let driverInstanceID = String(UUID().uuidString.prefix(8)).lowercased()
     private var process: PosixLineProcess?
-    private var incomingContinuation: AsyncStream<IncomingFrame>.Continuation?
+    private var incomingQueue: BoundedFrameQueue<IncomingFrame>?
     private var incomingTask: Task<Void, Never>?
     private(set) var nativeSessionID: String?
 
@@ -58,9 +59,9 @@ actor ClaudeDriver: AgentDriver {
     init(config: AgentDriverConfig) {
         self.config = config
         self.nativeSessionID = config.resumeSessionID
-        var cont: AsyncStream<AgentEvent>.Continuation!
-        self.events = AsyncStream { cont = $0 }
-        self.continuation = cont
+        let buffer = CoalescingAgentEventBuffer()
+        self.eventBuffer = buffer
+        self.events = buffer.stream
     }
 
     func start() async throws {
@@ -92,7 +93,7 @@ actor ClaudeDriver: AgentDriver {
             args += ["--resume", resume]
         }
 
-        let (stream, inCont) = AsyncStream<IncomingFrame>.makeStream()
+        let frameQueue = BoundedFrameQueue<IncomingFrame>(capacity: 2048)
 
         let proc: PosixLineProcess
         do {
@@ -102,26 +103,27 @@ actor ClaudeDriver: AgentDriver {
                 workingDirectory: config.workingDirectory,
                 environment: config.environment,
                 onJSON: { msg in
-                    inCont.yield(.json(msg))
+                    frameQueue.enqueue(.json(msg))
                 },
                 onNonJSON: { [weak self] line in
                     Task { await self?.emit(.log("Claude non-JSON: \(line.prefix(240))")) }
                 },
                 onExit: { info in
-                    inCont.yield(.exited(info))
-                    inCont.finish()
+                    frameQueue.enqueueTerminal(.exited(info))
                 }
             )
         } catch {
-            inCont.finish()
+            frameQueue.close()
             throw error
         }
 
-        self.incomingContinuation = inCont
+        self.incomingQueue = frameQueue
         self.process = proc
 
         self.incomingTask = Task { [weak self] in
-            for await frame in stream {
+            defer { frameQueue.close() }
+            for await frame in frameQueue.stream {
+                frameQueue.didConsumeOne()
                 guard let self else { break }
                 switch frame {
                 case .json(let msg):
@@ -183,6 +185,7 @@ actor ClaudeDriver: AgentDriver {
 
     func answer(askID: String, reply: AskReply) async -> Bool {
         guard let pending = pendingAsks.removeValue(forKey: askID) else { return false }
+        let wireReqID = pending.requestID
         let payload: JSONValue
         if pending.isStrange {
             if reply.optionID == "allow" {
@@ -193,7 +196,7 @@ actor ClaudeDriver: AgentDriver {
                     "type": .string("control_response"),
                     "response": .object([
                         "subtype": .string("success"),
-                        "request_id": .string(askID),
+                        "request_id": .string(wireReqID),
                         "response": inner
                     ])
                 ])
@@ -202,7 +205,7 @@ actor ClaudeDriver: AgentDriver {
                     "type": .string("control_response"),
                     "response": .object([
                         "subtype": .string("error"),
-                        "request_id": .string(askID),
+                        "request_id": .string(wireReqID),
                         "error": .string("User declined")
                     ])
                 ])
@@ -219,7 +222,7 @@ actor ClaudeDriver: AgentDriver {
                 "type": .string("control_response"),
                 "response": .object([
                     "subtype": .string("success"),
-                    "request_id": .string(askID),
+                    "request_id": .string(wireReqID),
                     "response": .object([
                         "behavior": .string("allow"),
                         "updatedInput": .object(updatedInput)
@@ -232,7 +235,7 @@ actor ClaudeDriver: AgentDriver {
                 "type": .string("control_response"),
                 "response": .object([
                     "subtype": .string("success"),
-                    "request_id": .string(askID),
+                    "request_id": .string(wireReqID),
                     "response": .object([
                         "behavior": .string("deny"),
                         "message": .string(msg)
@@ -251,7 +254,7 @@ actor ClaudeDriver: AgentDriver {
                 "type": .string("control_response"),
                 "response": .object([
                     "subtype": .string("success"),
-                    "request_id": .string(askID),
+                    "request_id": .string(wireReqID),
                     "response": .object(resp)
                 ])
             ])
@@ -263,9 +266,9 @@ actor ClaudeDriver: AgentDriver {
 
     func answerWithFreeText(_ text: String) async -> Bool {
         guard !pendingAsks.isEmpty else { return false }
-        let items = Array(pendingAsks.values)
+        let items = Array(pendingAsks)
         pendingAsks.removeAll()
-        for pending in items {
+        for (askID, pending) in items {
             let payload: JSONValue
             if pending.isStrange {
                 payload = .object([
@@ -290,7 +293,7 @@ actor ClaudeDriver: AgentDriver {
                 ])
             }
             try? process?.writeJSON(payload)
-            emit(.askResolved(id: pending.requestID))
+            emit(.askResolved(id: askID))
         }
         isInTurn = true
         emit(.turnPhase(phase: .running))
@@ -303,9 +306,9 @@ actor ClaudeDriver: AgentDriver {
     }
 
     func interrupt() async {
-        let items = Array(pendingAsks.values)
+        let items = Array(pendingAsks)
         pendingAsks.removeAll()
-        for pending in items {
+        for (askID, pending) in items {
             let payload: JSONValue
             if pending.isStrange {
                 payload = .object([
@@ -331,7 +334,7 @@ actor ClaudeDriver: AgentDriver {
                 ])
             }
             try? process?.writeJSON(payload)
-            emit(.askResolved(id: pending.requestID))
+            emit(.askResolved(id: askID))
         }
         try? process?.writeJSON(.object([
             "type": .string("control_request"),
@@ -346,13 +349,13 @@ actor ClaudeDriver: AgentDriver {
             cont.resume(throwing: CancellationError())
         }
         pendingAsks.removeAll()
+        incomingQueue?.close()
+        incomingQueue = nil
         process?.terminate()
         process = nil
-        incomingContinuation?.finish()
-        incomingContinuation = nil
         incomingTask?.cancel()
         incomingTask = nil
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     // MARK: - Message Handling
@@ -385,8 +388,11 @@ actor ClaudeDriver: AgentDriver {
         }
 
         if type == "control_cancel_request" {
-            if let reqID = msg["request_id"]?.stringValue, pendingAsks.removeValue(forKey: reqID) != nil {
-                emit(.askResolved(id: reqID))
+            if let reqID = msg["request_id"]?.stringValue {
+                let askID = "claude-\(driverInstanceID)-\(reqID)"
+                if pendingAsks.removeValue(forKey: askID) != nil {
+                    emit(.askResolved(id: askID))
+                }
             }
             return
         }
@@ -612,6 +618,7 @@ actor ClaudeDriver: AgentDriver {
     private func handleControlRequest(_ msg: JSONValue) {
         guard let reqID = msg["request_id"]?.stringValue,
               let req = msg["request"]?.objectValue else { return }
+        let askID = "claude-\(driverInstanceID)-\(reqID)"
         let subtype = req["subtype"]?.stringValue ?? ""
         let toolName = req["tool_name"]?.stringValue
         let input = req["input"]?.objectValue ?? [:]
@@ -619,7 +626,7 @@ actor ClaudeDriver: AgentDriver {
         if subtype != "can_use_tool" || (toolName == "AskUserQuestion" && (input["questions"]?.arrayValue?.isEmpty ?? true)) {
             let detail = String(JSONValue.object(req).compactJSONString.prefix(1500))
             let card = AskCard(
-                id: reqID,
+                id: askID,
                 kind: .other,
                 title: toolName ?? subtype,
                 detail: detail,
@@ -628,7 +635,7 @@ actor ClaudeDriver: AgentDriver {
                     AskOption(id: "deny", label: Strings.AgentChat.deny)
                 ]
             )
-            pendingAsks[reqID] = PendingAsk(
+            pendingAsks[askID] = PendingAsk(
                 requestID: reqID, subtype: subtype, toolName: toolName,
                 input: input, permissionSuggestions: nil, questions: [], isStrange: true
             )
@@ -637,20 +644,9 @@ actor ClaudeDriver: AgentDriver {
         }
 
         if toolName == "AskUserQuestion" {
-            let parsedQuestions: [AskQuestion] = (input["questions"]?.arrayValue ?? []).map { q in
-                let opts = (q["options"]?.arrayValue ?? []).map { opt in
-                    let lbl = opt["label"]?.stringValue ?? ""
-                    return AskOption(id: lbl, label: lbl, description: opt["description"]?.stringValue ?? "")
-                }
-                return AskQuestion(
-                    header: q["header"]?.stringValue ?? "",
-                    question: q["question"]?.stringValue ?? "",
-                    multiSelect: q["multiSelect"]?.boolValue == true,
-                    options: opts
-                )
-            }
-            let card = AskCard(id: reqID, kind: .question, title: Strings.AgentChat.questionTitle, questions: parsedQuestions)
-            pendingAsks[reqID] = PendingAsk(
+            let parsedQuestions = Self.parseAskUserQuestions(input["questions"]?.arrayValue ?? [])
+            let card = AskCard(id: askID, kind: .question, title: Strings.AgentChat.questionTitle, questions: parsedQuestions)
+            pendingAsks[askID] = PendingAsk(
                 requestID: reqID, subtype: subtype, toolName: toolName,
                 input: input, permissionSuggestions: nil, questions: parsedQuestions, isStrange: false
             )
@@ -660,7 +656,7 @@ actor ClaudeDriver: AgentDriver {
 
         if toolName == "ExitPlanMode" {
             let card = AskCard(
-                id: reqID,
+                id: askID,
                 kind: .plan,
                 title: Strings.AgentChat.planApprovalTitle,
                 detail: input["plan"]?.stringValue ?? "",
@@ -669,7 +665,7 @@ actor ClaudeDriver: AgentDriver {
                     AskOption(id: "deny", label: Strings.AgentChat.deny)
                 ]
             )
-            pendingAsks[reqID] = PendingAsk(
+            pendingAsks[askID] = PendingAsk(
                 requestID: reqID, subtype: subtype, toolName: toolName,
                 input: input, permissionSuggestions: nil, questions: [], isStrange: false
             )
@@ -702,18 +698,42 @@ actor ClaudeDriver: AgentDriver {
         options.append(AskOption(id: "deny", label: Strings.AgentChat.deny))
 
         let card = AskCard(
-            id: reqID,
+            id: askID,
             kind: .permission,
             title: AgentToolFormatter.label(toolName: toolName ?? "Tool", input: input),
             detail: detail,
             options: options
         )
-        pendingAsks[reqID] = PendingAsk(
+        pendingAsks[askID] = PendingAsk(
             requestID: reqID, subtype: subtype, toolName: toolName,
             input: input, permissionSuggestions: req["permission_suggestions"],
             questions: [], isStrange: false
         )
         emit(.ask(card))
+    }
+
+    static func parseAskUserQuestions(_ rawQuestions: [JSONValue]) -> [AskQuestion] {
+        var seenQuestionIDs = Set<String>()
+        return rawQuestions.enumerated().map { qIndex, q in
+            let rawQID = q["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let baseQID = rawQID.isEmpty ? "q-\(qIndex)" : rawQID
+            let uniqueQID = seenQuestionIDs.insert(baseQID).inserted ? baseQID : "\(baseQID)#\(qIndex)"
+
+            var seenOptionIDs = Set<String>()
+            let opts: [AskOption] = (q["options"]?.arrayValue ?? []).enumerated().map { oIndex, opt in
+                let lbl = opt["label"]?.stringValue ?? ""
+                let baseOID = lbl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "opt-\(oIndex)" : lbl
+                let uniqueOID = seenOptionIDs.insert(baseOID).inserted ? baseOID : "\(baseOID)#\(oIndex)"
+                return AskOption(id: uniqueOID, label: lbl, description: opt["description"]?.stringValue ?? "")
+            }
+            return AskQuestion(
+                id: uniqueQID,
+                header: q["header"]?.stringValue ?? "",
+                question: q["question"]?.stringValue ?? "",
+                multiSelect: q["multiSelect"]?.boolValue == true,
+                options: opts
+            )
+        }
     }
 
     private func handleExit(_ info: ProcessExitInfo) {
@@ -724,11 +744,11 @@ actor ClaudeDriver: AgentDriver {
         }
         let errorText: String? = (info.exitCode ?? 0) != 0 ? info.summaryLine : info.spawnError
         emit(.exited(error: errorText))
-        continuation.finish()
+        eventBuffer.finish()
     }
 
     private func emit(_ event: AgentEvent) {
-        continuation.yield(event)
+        eventBuffer.yield(event)
     }
 
     private static func expectedWaitMS(toolName: String, input: [String: JSONValue]) -> Int {

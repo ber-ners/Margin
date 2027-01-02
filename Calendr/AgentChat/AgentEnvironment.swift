@@ -346,61 +346,15 @@ actor ShellPathResolver {
 
     private static func probeLoginShellPATH() -> String? {
         let shell = FileManager.default.isExecutableFile(atPath: "/bin/zsh") ? "/bin/zsh" : "/bin/bash"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-lic", "printenv PATH"]
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-
-        let bufferLock = NSLock()
-        var data = Data()
-        let readGroup = DispatchGroup()
-        readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            defer { readGroup.leave() }
-            let handle = outPipe.fileHandleForReading
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                bufferLock.withLock {
-                    if data.count < 262_144 {
-                        data.append(chunk)
-                    }
-                }
-            }
-        }
-
-        let semaphore = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in semaphore.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            try? outPipe.fileHandleForWriting.close()
-            try? outPipe.fileHandleForReading.close()
+        guard let output = PosixBoundedCommand.run(
+            executablePath: shell,
+            arguments: ["-lic", "printenv PATH"],
+            timeoutSeconds: 4.0,
+            maxStdoutBytes: 256 * 1024
+        ), !output.timedOut, output.exitCode == 0 else {
             return nil
         }
-        try? outPipe.fileHandleForWriting.close()
-
-        let waitResult = semaphore.wait(timeout: .now() + .seconds(4))
-        if waitResult == .timedOut {
-            let pid = process.processIdentifier
-            process.terminate()
-            if semaphore.wait(timeout: .now() + .milliseconds(400)) == .timedOut {
-                _ = Darwin.kill(pid, SIGKILL)
-                _ = semaphore.wait(timeout: .now() + .milliseconds(400))
-            }
-            _ = readGroup.wait(timeout: .now() + .seconds(1))
-            try? outPipe.fileHandleForReading.close()
-            return nil
-        }
-
-        _ = readGroup.wait(timeout: .now() + .seconds(2))
-        try? outPipe.fileHandleForReading.close()
-        guard process.terminationStatus == 0 else { return nil }
-        let raw = bufferLock.withLock { String(decoding: data, as: UTF8.self) }
+        let raw = String(decoding: output.stdout, as: UTF8.self)
             .split(whereSeparator: \.isNewline)
             .last
             .map(String.init)?
@@ -768,10 +722,12 @@ enum AgentCLIDiscovery {
               let rawModels = root["models"]?.arrayValue else {
             return []
         }
+        var seen = Set<String>()
         var out: [AgentModelOption] = []
         for item in rawModels {
             guard item["visibility"]?.stringValue == "list",
-                  let slug = item["slug"]?.stringValue, !slug.isEmpty else { continue }
+                  let slug = item["slug"]?.stringValue, !slug.isEmpty,
+                  seen.insert(slug).inserted else { continue }
             let rawName = item["display_name"]?.stringValue ?? slug
             let name = normalizeModelName(id: slug, name: rawName)
             let efforts = AgentEffortDisplay.sort(
@@ -782,6 +738,32 @@ enum AgentCLIDiscovery {
             out.append(AgentModelOption(id: slug, name: name, efforts: efforts))
         }
         return sortModelsByFamilyAndCapability(out)
+    }
+
+    private static func readBoundedSample(url: URL, maxBytes: Int = 64 * 1024) -> String? {
+        guard maxBytes > 0, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let endOffset = try? handle.seekToEnd(), endOffset > 0 else { return nil }
+        if endOffset <= UInt64(maxBytes) {
+            try? handle.seek(toOffset: 0)
+            guard let data = try? handle.read(upToCount: maxBytes) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+        // Sample both head (startup auth) and tail (re-auth) while strictly capping total read to `maxBytes`.
+        let half = maxBytes / 2
+        var combined = Data()
+        combined.reserveCapacity(maxBytes + 1)
+        try? handle.seek(toOffset: 0)
+        if let headData = try? handle.read(upToCount: half) {
+            combined.append(headData)
+        }
+        combined.append(0x0A)
+        let tailOffset = endOffset > UInt64(half) ? endOffset - UInt64(half) : 0
+        try? handle.seek(toOffset: tailOffset)
+        if let tailData = try? handle.read(upToCount: half) {
+            combined.append(tailData)
+        }
+        return String(decoding: combined, as: UTF8.self)
     }
 
     /// Detects whether Antigravity has an active local sign-in without triggering an OAuth browser popup.
@@ -799,7 +781,7 @@ enum AgentCLIDiscovery {
         }
 
         let authStateURL = homeURL.appendingPathComponent("cache/acp-auth-state.json")
-        if let stateText = try? String(contentsOf: authStateURL, encoding: .utf8) {
+        if let stateText = readBoundedSample(url: authStateURL, maxBytes: 64 * 1024) {
             let lowered = stateText.lowercased()
             if lowered.contains("\"authenticated\":true")
                 || lowered.contains("\"authenticated\": true")
@@ -832,7 +814,7 @@ enum AgentCLIDiscovery {
 
         for entry in sorted {
             let fileURL = logDir.appendingPathComponent(entry.name)
-            if let text = try? String(contentsOf: fileURL, encoding: .utf8),
+            if let text = readBoundedSample(url: fileURL, maxBytes: 64 * 1024),
                text.contains("authenticated successfully") {
                 return true
             }
@@ -861,64 +843,22 @@ enum AgentCLIDiscovery {
             return cached
         }
 
+        let env = AgentEnvironmentBuilder.build(resolvedPATH: path)
         let probed: [AgentModelOption]? = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let result: [AgentModelOption]? = {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: agyPath)
-                    process.arguments = ["models"]
-                    process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
-                    let pipe = Pipe()
-                    process.standardOutput = pipe
-                    process.standardError = FileHandle.nullDevice
-                    process.standardInput = FileHandle.nullDevice
-
-                    // Continuously drain stdout in the background so large output never deadlocks.
-                    let bufferLock = NSLock()
-                    var stdoutData = Data()
-                    let readDone = DispatchGroup()
-                    readDone.enter()
-                    DispatchQueue.global(qos: .utility).async {
-                        let handle = pipe.fileHandleForReading
-                        while true {
-                            let chunk = handle.availableData
-                            if chunk.isEmpty { break }
-                            bufferLock.withLock { stdoutData.append(chunk) }
-                        }
-                        readDone.leave()
-                    }
-
-                    let exitSem = DispatchSemaphore(value: 0)
-                    process.terminationHandler = { _ in exitSem.signal() }
-                    do {
-                        try process.run()
-                    } catch {
-                        try? pipe.fileHandleForWriting.close()
-                        try? pipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    try? pipe.fileHandleForWriting.close()
-
-                    let waitResult = exitSem.wait(timeout: .now() + timeoutSeconds)
-                    if waitResult == .timedOut {
-                        let pid = process.processIdentifier
-                        process.terminate()
-                        if exitSem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
-                            _ = Darwin.kill(pid, SIGKILL)
-                            _ = exitSem.wait(timeout: .now() + .milliseconds(500))
-                        }
-                        _ = readDone.wait(timeout: .now() + .seconds(1))
-                        try? pipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    _ = readDone.wait(timeout: .now() + .seconds(2))
-                    try? pipe.fileHandleForReading.close()
-                    guard process.terminationStatus == 0 else { return nil }
-                    let raw = bufferLock.withLock { String(decoding: stdoutData, as: UTF8.self) }
-                    let parsed = Self.parseAntigravityModels(raw)
-                    return parsed.isEmpty ? nil : parsed
-                }()
-                continuation.resume(returning: result)
+                guard let output = PosixBoundedCommand.run(
+                    executablePath: agyPath,
+                    arguments: ["models"],
+                    environment: env,
+                    timeoutSeconds: timeoutSeconds,
+                    maxStdoutBytes: 512 * 1024
+                ), !output.timedOut, output.exitCode == 0 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let raw = String(decoding: output.stdout, as: UTF8.self)
+                let parsed = Self.parseAntigravityModels(raw)
+                continuation.resume(returning: parsed.isEmpty ? nil : parsed)
             }
         }
 
@@ -1296,76 +1236,26 @@ enum AgentCLIDiscovery {
         path: String,
         timeoutSeconds: TimeInterval = 3.0
     ) async -> String? {
-        await withCheckedContinuation { continuation in
+        let env = AgentEnvironmentBuilder.build(resolvedPATH: path)
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let version: String? = {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: executablePath)
-                    process.arguments = ["--version"]
-                    process.environment = AgentEnvironmentBuilder.build(resolvedPATH: path)
-                    let outPipe = Pipe()
-                    let errPipe = Pipe()
-                    process.standardOutput = outPipe
-                    process.standardError = errPipe
-                    process.standardInput = FileHandle.nullDevice
-
-                    let bufferLock = NSLock()
-                    var outData = Data()
-                    var errData = Data()
-                    let readGroup = DispatchGroup()
-                    for (pipe, isErr) in [(outPipe, false), (errPipe, true)] {
-                        readGroup.enter()
-                        DispatchQueue.global(qos: .utility).async {
-                            let handle = pipe.fileHandleForReading
-                            while true {
-                                let chunk = handle.availableData
-                                if chunk.isEmpty { break }
-                                bufferLock.withLock {
-                                    if isErr { errData.append(chunk) } else { outData.append(chunk) }
-                                }
-                            }
-                            readGroup.leave()
-                        }
-                    }
-
-                    let exitSem = DispatchSemaphore(value: 0)
-                    process.terminationHandler = { _ in exitSem.signal() }
-                    do {
-                        try process.run()
-                    } catch {
-                        try? outPipe.fileHandleForWriting.close()
-                        try? errPipe.fileHandleForWriting.close()
-                        try? outPipe.fileHandleForReading.close()
-                        try? errPipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    try? outPipe.fileHandleForWriting.close()
-                    try? errPipe.fileHandleForWriting.close()
-
-                    if exitSem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
-                        let pid = process.processIdentifier
-                        process.terminate()
-                        if exitSem.wait(timeout: .now() + .milliseconds(500)) == .timedOut {
-                            _ = Darwin.kill(pid, SIGKILL)
-                            _ = exitSem.wait(timeout: .now() + .milliseconds(500))
-                        }
-                        _ = readGroup.wait(timeout: .now() + .seconds(1))
-                        try? outPipe.fileHandleForReading.close()
-                        try? errPipe.fileHandleForReading.close()
-                        return nil
-                    }
-                    _ = readGroup.wait(timeout: .now() + .seconds(1))
-                    try? outPipe.fileHandleForReading.close()
-                    try? errPipe.fileHandleForReading.close()
-                    let combined = bufferLock.withLock {
-                        let primary = String(decoding: outData, as: UTF8.self)
-                        return primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? String(decoding: errData, as: UTF8.self)
-                            : primary
-                    }
-                    return Self.parseVersionOutput(combined)
-                }()
-                continuation.resume(returning: version)
+                guard let output = PosixBoundedCommand.run(
+                    executablePath: executablePath,
+                    arguments: ["--version"],
+                    environment: env,
+                    timeoutSeconds: timeoutSeconds,
+                    maxStdoutBytes: 32 * 1024,
+                    maxStderrBytes: 32 * 1024,
+                    captureStderr: true
+                ), !output.timedOut else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let primary = String(decoding: output.stdout, as: UTF8.self)
+                let combined = primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? String(decoding: output.stderr, as: UTF8.self)
+                    : primary
+                continuation.resume(returning: Self.parseVersionOutput(combined))
             }
         }
     }

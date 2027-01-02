@@ -79,25 +79,29 @@ final class AgentIPCServer {
     private let tokenProvider: () -> String?
     private let policyProvider: () -> AgentIntegrationPolicy
     private let handlerQueue: DispatchQueue
+    private let readHandlerQueue: DispatchQueue
     private let statusHandler: StatusHandler
     private let requestedPort: Int
     private let defaultActor: String
     private let queue = DispatchQueue(label: "io.github.ber-ners.Margin.agent.ipc", qos: .userInitiated)
     // Listeners and connections are owned by the serial Network callback queue.
     private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private let activeConnectionsLock = NSLock()
+    private var activeConnectionIDs: Set<ObjectIdentifier> = []
     private var listener: NWListener?
     /// Optional IPv6 loopback listener (`::1`) sharing the IPv4 port so
     /// `http://localhost` and `http://[::1]` clients connect too.
     private var ipv6Listener: NWListener?
     private let portLock = NSLock()
     private var readyPort: Int?
+    private var listenerActive = false
 
     // Settings and tests read this off queue. Never advertise a port before
     // NWListener reports ready, even if a fixed port was requested.
     var boundPort: Int? { portLock.withLock { readyPort } }
 
     func isConfigured(forPort port: Int) -> Bool {
-        queue.sync { listener != nil && (requestedPort == port || boundPort == port) }
+        portLock.withLock { listenerActive && (requestedPort == port || readyPort == port) }
     }
 
     init(
@@ -106,6 +110,10 @@ final class AgentIPCServer {
         port: Int = AgentIntegrationPolicy.defaultPortForBuild,
         defaultActor: String = "agent",
         handlerQueue: DispatchQueue = .main,
+        readHandlerQueue: DispatchQueue = DispatchQueue(
+            label: "io.github.ber-ners.Margin.agent.ipc.read",
+            qos: .userInitiated
+        ),
         statusHandler: @escaping StatusHandler = { _ in }
     ) throws {
         self.tokenProvider = tokenProvider
@@ -113,6 +121,7 @@ final class AgentIPCServer {
         self.requestedPort = port
         self.defaultActor = defaultActor
         self.handlerQueue = handlerQueue
+        self.readHandlerQueue = readHandlerQueue
         self.statusHandler = statusHandler
     }
 
@@ -157,6 +166,7 @@ final class AgentIPCServer {
                 self.accept(connection)
             }
             listener = newListener
+            portLock.withLock { listenerActive = true }
             newListener.start(queue: queue)
         }
     }
@@ -193,13 +203,18 @@ final class AgentIPCServer {
     }
 
     private func cancelListenersAndConnections() {
-        portLock.withLock { readyPort = nil }
+        portLock.withLock {
+            readyPort = nil
+            listenerActive = false
+        }
         listener?.cancel()
         listener = nil
         ipv6Listener?.cancel()
         ipv6Listener = nil
-        for connection in connections.values { connection.cancel() }
+        let existing = Array(connections.values)
         connections.removeAll()
+        activeConnectionsLock.withLock { activeConnectionIDs.removeAll() }
+        for connection in existing { connection.cancel() }
     }
 
     // MARK: - Connection lifecycle
@@ -209,14 +224,18 @@ final class AgentIPCServer {
             connection.cancel()
             return
         }
-        connections[ObjectIdentifier(connection)] = connection
+        let connID = ObjectIdentifier(connection)
+        connections[connID] = connection
+        activeConnectionsLock.withLock { _ = activeConnectionIDs.insert(connID) }
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection else { return }
             if case .failed(let error) = state {
                 self.finish(connection, error: error)
             } else if case .cancelled = state {
-                self.connections.removeValue(forKey: ObjectIdentifier(connection))
+                let id = ObjectIdentifier(connection)
+                self.connections.removeValue(forKey: id)
+                self.activeConnectionsLock.withLock { _ = self.activeConnectionIDs.remove(id) }
             }
         }
         connection.start(queue: queue)
@@ -444,16 +463,24 @@ final class AgentIPCServer {
             ))
             return
         }
-        handlerQueue.async { [weak self] in
-            // A fully received write can sit on the main queue while Settings
-            // stops or replaces the listener. Never dispatch a retired request.
-            guard let self, self.queue.sync(execute: {
-                self.connections[ObjectIdentifier(connection)] === connection
+        let connID = ObjectIdentifier(connection)
+        let targetQueue = MarginAgentService.isReadOnlyCall(method: request.method, params: params)
+            ? readHandlerQueue
+            : handlerQueue
+        targetQueue.async { [weak self] in
+            // A fully received write can sit on the handler queue while Settings
+            // stops or replaces the listener. Check active connection IDs via lock
+            // so the main thread never blocks behind AgentIPCServer.queue I/O.
+            guard let self, self.activeConnectionsLock.withLock({
+                self.activeConnectionIDs.contains(connID)
             }) else { return }
             do {
                 let result = try serviceHandler(request.method, params, self.defaultActor)
                 let response = JSONRPCResponse.success(id: request.id, result: result.response)
-                self.queue.async { self.send(connection, status: 200, json: response) }
+                self.queue.async {
+                    guard self.connections[connID] === connection else { return }
+                    self.send(connection, status: 200, json: response)
+                }
             } catch let error as AgentServiceError {
                 var errorData: [String: JSONValue] = [
                     "errorCode": .string(error.code.rawValue),
@@ -466,14 +493,20 @@ final class AgentIPCServer {
                 let response = JSONRPCResponse.failure(
                     id: request.id, code: error.code.rpcCode, message: error.message, data: data
                 )
-                self.queue.async { self.send(connection, status: 200, json: response) }
+                self.queue.async {
+                    guard self.connections[connID] === connection else { return }
+                    self.send(connection, status: 200, json: response)
+                }
             } catch {
                 let response = JSONRPCResponse.failure(
                     id: request.id, code: AgentErrorCode.internalError.rpcCode,
                     message: error.localizedDescription,
                     data: Self.errorData(code: .internalError)
                 )
-                self.queue.async { self.send(connection, status: 200, json: response) }
+                self.queue.async {
+                    guard self.connections[connID] === connection else { return }
+                    self.send(connection, status: 200, json: response)
+                }
             }
         }
     }
@@ -601,7 +634,9 @@ final class AgentIPCServer {
         if let error {
             NSLog("Margin agent IPC connection error: \(error.localizedDescription)")
         }
-        connections.removeValue(forKey: ObjectIdentifier(connection))
+        let id = ObjectIdentifier(connection)
+        connections.removeValue(forKey: id)
+        activeConnectionsLock.withLock { _ = activeConnectionIDs.remove(id) }
         connection.cancel()
     }
 

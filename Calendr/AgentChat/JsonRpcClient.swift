@@ -45,7 +45,7 @@ actor JsonRpcClient {
     }
 
     private var process: PosixLineProcess?
-    private var incomingContinuation: AsyncStream<IncomingFrame>.Continuation?
+    private var incomingQueue: BoundedFrameQueue<IncomingFrame>?
     private var incomingTask: Task<Void, Never>?
     private var nextID: Int = 0
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
@@ -70,7 +70,7 @@ actor JsonRpcClient {
         workingDirectory: String,
         environment: [String: String]
     ) throws {
-        let (stream, cont) = AsyncStream<IncomingFrame>.makeStream()
+        let frameQueue = BoundedFrameQueue<IncomingFrame>(capacity: 2048)
 
         let proc: PosixLineProcess
         do {
@@ -80,26 +80,27 @@ actor JsonRpcClient {
                 workingDirectory: workingDirectory,
                 environment: environment,
                 onJSON: { message in
-                    cont.yield(.json(message))
+                    frameQueue.enqueue(.json(message))
                 },
                 onNonJSON: onNonJSON,
                 onExit: { info in
-                    cont.yield(.exited(info))
-                    cont.finish()
+                    frameQueue.enqueueTerminal(.exited(info))
                 }
             )
         } catch {
-            cont.finish()
+            frameQueue.close()
             throw error
         }
 
-        self.incomingContinuation = cont
+        self.incomingQueue = frameQueue
         self.process = proc
 
         // Single FIFO consumer loop guarantees stdout lines and exit events are
         // processed in exact emission order (never scrambled by unstructured Tasks).
         self.incomingTask = Task { [weak self] in
-            for await frame in stream {
+            defer { frameQueue.close() }
+            for await frame in frameQueue.stream {
+                frameQueue.didConsumeOne()
                 guard let self else { break }
                 switch frame {
                 case .json(let msg):
@@ -175,10 +176,10 @@ actor JsonRpcClient {
         for continuation in waiting.values {
             continuation.resume(throwing: CancellationError())
         }
+        incomingQueue?.close()
+        incomingQueue = nil
         process?.terminate()
         process = nil
-        incomingContinuation?.finish()
-        incomingContinuation = nil
         incomingTask?.cancel()
         incomingTask = nil
     }

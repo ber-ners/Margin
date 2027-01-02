@@ -3084,4 +3084,680 @@ final class AgentChatTests: XCTestCase {
             AgentTurnTraceCardView(items: traceItems, isLive: false, theme: theme, themeVersion: v2)
         )
     }
+
+    // MARK: - Runtime Reliability Regressions (Process Group, Scanning, Ask IDs, Limits, Boot, Bridge)
+
+    func testPosixLineProcessReleasedAfterTerminateStillClosesStdinAndSigkillsIgnoredSigterm() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-proc-term-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let readyURL = tempDir.appendingPathComponent("ready")
+        let eofURL = tempDir.appendingPathComponent("stdin-eof")
+        let script = """
+        import os, signal, sys, time
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        with open(\(String(reflecting: readyURL.path)), "w") as f:
+            f.write(str(os.getpid()))
+        sys.stdin.read()
+        with open(\(String(reflecting: eofURL.path)), "w") as f:
+            f.write("eof")
+        time.sleep(60)
+        """
+
+        let childPid: Int32
+        do {
+            var proc: PosixLineProcess? = try PosixLineProcess(
+                executablePath: "/usr/bin/python3",
+                arguments: ["-u", "-c", script],
+                workingDirectory: tempDir.path,
+                environment: ["PATH": "/usr/bin:/bin"],
+                onJSON: { _ in }
+            )
+            childPid = proc!.pid
+
+            let readyDeadline = Date().addingTimeInterval(3.0)
+            while !fm.fileExists(atPath: readyURL.path) && Date() < readyDeadline {
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTAssertTrue(fm.fileExists(atPath: readyURL.path), "Child should have installed SIGTERM ignore handler")
+
+            // Terminate and IMMEDIATELY drop the last strong reference to PosixLineProcess.
+            proc?.terminate(graceSeconds: 0.25)
+            proc = nil
+        }
+
+        // 1. Stdin must still have been closed after release so child sees EOF.
+        let eofDeadline = Date().addingTimeInterval(2.0)
+        while !fm.fileExists(atPath: eofURL.path) && Date() < eofDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: eofURL.path), "closeStdin() must run even when PosixLineProcess is released immediately")
+
+        // 2. Process ignoring SIGTERM must still be SIGKILLed and reaped after grace period.
+        let killDeadline = Date().addingTimeInterval(3.0)
+        var gone = false
+        while Date() < killDeadline {
+            if Darwin.kill(childPid, 0) != 0 && errno == ESRCH {
+                gone = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        XCTAssertTrue(gone, "Process ignoring SIGTERM should be SIGKILLed and reaped even after PosixLineProcess deinit")
+    }
+
+    func testPosixLineProcessLargeAndOversizedStdoutLinesRecoverCleanly() async throws {
+        // 1. Pure O(N) LineBufferSplitter test with a 2 MB single line and oversized recovery.
+        var splitter = LineBufferSplitter(maxLineBytes: 4096)
+        var lines: [Data] = []
+        var droppedCounts: [Int] = []
+        let payload = Data("{\"a\":1}\n".utf8)
+            + Data(repeating: UInt8(ascii: "x"), count: 12_000) + Data([0x0A])
+            + Data("{\"b\":2}\n".utf8)
+        payload.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            var offset = 0
+            while offset < buf.count {
+                let end = min(buf.count, offset + 1024)
+                let slice = UnsafeBufferPointer(start: buf.baseAddress!.advanced(by: offset), count: end - offset)
+                splitter.feed(slice, onLine: { lines.append($0) }, onOversizedDropped: { droppedCounts.append($0) })
+                offset = end
+            }
+        }
+        splitter.finish(onLine: { lines.append($0) }, onOversizedDropped: { droppedCounts.append($0) })
+        XCTAssertEqual(lines.map { String(decoding: $0, as: UTF8.self) }, ["{\"a\":1}", "{\"b\":2}"])
+        XCTAssertEqual(droppedCounts, [12_000])
+
+        // 2. End-to-end PosixLineProcess test with oversized line + recovery at next newline.
+        let script = """
+        import json, sys
+        sys.stdout.write(json.dumps({"seq": 1}) + "\\n")
+        sys.stdout.write("A" * 40000 + "\\n")
+        sys.stdout.write(json.dumps({"seq": 2}) + "\\n")
+        sys.stdout.flush()
+        """
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            var jsons: [JSONValue] = []
+            var nonJSONs: [String] = []
+            var exited = false
+            func addJSON(_ v: JSONValue) { lock.withLock { jsons.append(v) } }
+            func addNonJSON(_ s: String) { lock.withLock { nonJSONs.append(s) } }
+            func markExited() { lock.withLock { exited = true } }
+            func snapshot() -> ([JSONValue], [String], Bool) { lock.withLock { (jsons, nonJSONs, exited) } }
+        }
+        let collector = Collector()
+        let started = Date()
+        let proc = try PosixLineProcess(
+            executablePath: "/usr/bin/python3",
+            arguments: ["-u", "-c", script],
+            workingDirectory: "/tmp",
+            environment: ["PATH": "/usr/bin:/bin"],
+            maxLineBytes: 8192,
+            onJSON: { collector.addJSON($0) },
+            onNonJSON: { collector.addNonJSON($0) },
+            onExit: { _ in collector.markExited() }
+        )
+        _ = proc
+
+        let deadline = Date().addingTimeInterval(5.0)
+        while !collector.snapshot().2 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        let (jsons, nonJSONs, exited) = collector.snapshot()
+        XCTAssertTrue(exited)
+        XCTAssertLessThan(elapsed, 3.0)
+        XCTAssertEqual(jsons.compactMap { $0["seq"]?.intValue }, [1, 2])
+        XCTAssertEqual(nonJSONs.count, 1)
+        XCTAssertTrue(nonJSONs.first?.contains("dropped oversized stdout line: 40000 bytes") == true)
+    }
+
+    func testAskIDsAreUniqueAcrossRestartsCollisionsDoNotLeakContinuationsAndOptionsDeduplicate() async throws {
+        // 1. Verify option/question ID deduplication across all three driver parsers.
+        let claudeQuestions = ClaudeDriver.parseAskUserQuestions([
+            .object([
+                "id": .string("same"),
+                "question": .string("Q1"),
+                "options": .array([
+                    .object(["label": .string("Yes")]),
+                    .object(["label": .string("Yes")]),
+                    .object(["label": .string("")])
+                ])
+            ]),
+            .object([
+                "id": .string("same"),
+                "question": .string("Q2"),
+                "options": .array([.object(["label": .string("")])])
+            ])
+        ])
+        XCTAssertEqual(Set(claudeQuestions.map(\.id)).count, 2)
+        XCTAssertEqual(Set(claudeQuestions[0].options.map(\.id)).count, 3)
+
+        let codexParsed = CodexDriver.parseUserInputQuestions([
+            .object(["id": .string("dup"), "question": .string("A"), "options": .array([.object(["label": .string("X")]), .object(["label": .string("X")])])]),
+            .object(["id": .string("dup"), "question": .string("B"), "options": .array([])])
+        ])
+        XCTAssertEqual(Set(codexParsed.questions.map(\.id)).count, 2)
+        XCTAssertEqual(Set(codexParsed.questions[0].options.map(\.id)).count, 2)
+
+        let acpParsed = AcpDriver.parsePermissionOptions([
+            .object(["optionId": .string("allow"), "name": .string("Allow")]),
+            .object(["optionId": .string("allow"), "name": .string("Allow 2")]),
+            .object(["optionId": .string(""), "name": .string("Blank")])
+        ])
+        XCTAssertEqual(Set(acpParsed.options.map(\.id)).count, 3)
+        XCTAssertEqual(acpParsed.optionIDToWireID[acpParsed.options[1].id], "allow")
+
+        // 2. Verify two AcpDriver restarts produce distinct AskCard IDs for identical request ID 1,
+        // and colliding request IDs within one session resume the prior continuation cleanly.
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-acp-ask-uniq-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let scriptURL = tempDir.appendingPathComponent("mock-acp-asks.py")
+        let script = """
+        import json, sys
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        prompt_id = None
+        responses_seen = 0
+        for raw in sys.stdin:
+            raw = raw.strip()
+            if not raw: continue
+            msg = json.loads(raw)
+            method = msg.get("method")
+            req_id = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "s1"}})
+            elif method == "session/prompt":
+                prompt_id = req_id
+                # Emit two colliding requests with identical id=1 to prove no CheckedContinuation leak.
+                for idx in (1, 2):
+                    send({"jsonrpc": "2.0", "id": 1, "method": "session/request_permission", "params": {
+                        "sessionId": "s1",
+                        "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}],
+                        "toolCall": {"title": f"Step {idx}"}
+                    }})
+            elif req_id == 1 and ("result" in msg or "error" in msg):
+                responses_seen += 1
+                if responses_seen >= 2 and prompt_id is not None:
+                    send({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}})
+        """
+        try Data(script.utf8).write(to: scriptURL)
+
+        func runSessionAndCollectAskIDs() async throws -> [String] {
+            let config = AgentDriverConfig(
+                kind: .codebuddy,
+                executablePath: "/usr/bin/python3",
+                workingDirectory: tempDir.path,
+                environment: ProcessInfo.processInfo.environment,
+                resumeSessionID: nil,
+                model: nil,
+                effort: nil,
+                askBeforeAct: true,
+                systemNotes: ""
+            )
+            let driver = AcpDriver(config: config, extraArguments: ["-u", scriptURL.path], tuneMode: .configOption)
+            var askIDs: [String] = []
+            var done = false
+            let reader = Task {
+                for await ev in driver.events {
+                    switch ev {
+                    case .ask(let card):
+                        askIDs.append(card.id)
+                        if askIDs.count == 2 {
+                            _ = await driver.answer(askID: card.id, reply: AskReply(optionID: "allow"))
+                        }
+                    case .turnPhase(let p, _, _):
+                        if p == .done { done = true; return }
+                    default:
+                        break
+                    }
+                }
+            }
+            try await driver.start()
+            try await driver.send("go")
+            let deadline = Date().addingTimeInterval(5.0)
+            while !done && Date() < deadline {
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            XCTAssertTrue(done, "Colliding ask continuations should both resolve so prompt finishes cleanly")
+            await driver.close()
+            reader.cancel()
+            return askIDs
+        }
+
+        let firstRunIDs = try await runSessionAndCollectAskIDs()
+        let secondRunIDs = try await runSessionAndCollectAskIDs()
+        XCTAssertEqual(firstRunIDs.count, 2)
+        XCTAssertEqual(secondRunIDs.count, 2)
+        XCTAssertNotEqual(firstRunIDs.first, secondRunIDs.first, "Driver restarts must produce distinct ask card IDs")
+    }
+
+    private actor FakeRuntimeEdgeDriver: AgentDriver {
+        nonisolated let kind: AgentProviderKind
+        nonisolated let events: AsyncStream<AgentEvent>
+        private let buffer = CoalescingAgentEventBuffer()
+        private(set) var nativeSessionID: String? = "edge-sess"
+        private(set) var sentPayloads: [String] = []
+        private(set) var closeCount = 0
+        private(set) var didBeginStart = false
+        private let startDelayNanos: UInt64
+
+        init(kind: AgentProviderKind = .codebuddy, startDelayNanos: UInt64 = 0) {
+            self.kind = kind
+            self.startDelayNanos = startDelayNanos
+            self.events = buffer.stream
+        }
+
+        func start() async throws {
+            didBeginStart = true
+            if startDelayNanos > 0 {
+                try await Task.sleep(nanoseconds: startDelayNanos)
+            }
+            buffer.yield(.nativeSessionID("edge-sess"))
+        }
+
+        func send(_ text: String) async throws {
+            sentPayloads.append(text)
+            buffer.yield(.turnPhase(phase: .running))
+        }
+
+        func emit(_ event: AgentEvent) {
+            buffer.yield(event)
+        }
+
+        func answer(askID: String, reply: AskReply) async -> Bool {
+            buffer.yield(.askResolved(id: askID))
+            return true
+        }
+        func answerWithFreeText(_ text: String) async -> Bool { false }
+        func retune(model: String?, effort: String?) async -> Bool { true }
+        func interrupt() async {}
+        func close() async {
+            closeCount += 1
+            buffer.finish()
+        }
+    }
+
+    @MainActor
+    func testStaleRunningToolStepsFinalizeOnTurnEndAndTranscriptReloadAndTurnStartedAtPersistsDuringAsking() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-tools-finalize-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let convID = "conv-stale-tools"
+        let runningStep = ChatToolStep(id: "s-disk", title: "Run tests", status: .running, finishedAt: nil)
+        store.saveItems([.tools(firstStep: runningStep, provider: .codex)], conversationID: convID)
+        let reloaded = store.loadItems(conversationID: convID)
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded[0].toolSteps.first?.status, .completed)
+        XCTAssertNotNil(reloaded[0].toolSteps.first?.finishedAt)
+
+        // Live coordinator: running tool steps finalize on .done and .error, duplicate ask IDs stay unique,
+        // and turnStartedAt stays non-nil while phase == .asking.
+        let fakeDriver = FakeRuntimeEdgeDriver(kind: .codex)
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("ws", isDirectory: true)
+        )
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        prefsStore.save(AgentChatPreferences(defaultProvider: .codex))
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            driverFactory: { _ in fakeDriver }
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.selectProvider(.codex)
+        coordinator.sendMessage("check schedule")
+        let runDeadline = Date().addingTimeInterval(3.0)
+        while coordinator.phase != .running && Date() < runDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        await fakeDriver.emit(.toolStep(ToolStepUpdate(id: "t-live", title: "List tasks", status: .running)))
+        await fakeDriver.emit(.ask(AskCard(id: "dup-ask", kind: .permission, title: "Allow 1")))
+        await fakeDriver.emit(.ask(AskCard(id: "dup-ask", kind: .permission, title: "Allow 2")))
+        let askDeadline = Date().addingTimeInterval(3.0)
+        while (coordinator.phase != .asking || coordinator.items.filter({ $0.kind == .ask }).count < 2) && Date() < askDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .asking)
+        XCTAssertNotNil(coordinator.turnStartedAt, "turnStartedAt must remain non-nil while awaiting user ask reply")
+        let askItems = coordinator.items.filter { $0.kind == .ask }
+        XCTAssertEqual(askItems.count, 2)
+        XCTAssertEqual(Set(askItems.map(\.id)).count, 2, "Coordinator must never append duplicate ChatMessageItem.id")
+
+        await fakeDriver.emit(.turnPhase(phase: .done))
+        let doneDeadline = Date().addingTimeInterval(3.0)
+        while coordinator.phase != .done && Date() < doneDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(coordinator.turnStartedAt)
+        let toolStep = coordinator.items.first(where: { $0.kind == .tools })?.toolSteps.first(where: { $0.id == "t-live" })
+        XCTAssertEqual(toolStep?.status, .completed)
+        XCTAssertNotNil(toolStep?.finishedAt)
+    }
+
+    @MainActor
+    func testLimitOrchestratorCapsRetriesNormalizesFallbackKeysAndStopsPermanentBilling() async {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-limit-cap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let orchestrator = AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm)
+        defer { orchestrator.stopAll() }
+
+        let quota = AgentQuotaService(ttl: 60, probeHandler: { _, _, _ in nil })
+        let clis = [
+            DiscoveredAgentCLI(kind: .claude, executablePath: "/nonexistent/claude", models: []),
+            DiscoveredAgentCLI(kind: .codex, executablePath: "/nonexistent/codex", models: [])
+        ]
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // 1. Normalized key avoids "claude:opus" -> "claude:" ping-pong and preserves visited across wait.
+        let d1 = await orchestrator.handleRateLimit(
+            conversationID: "conv-norm",
+            currentProvider: .claude,
+            currentModel: "opus",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: ["claude:", "Claude:Opus", "codex:gpt-5"],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now
+        )
+        XCTAssertEqual(d1, .switchTo(AgentFallbackSpec(provider: .codex, model: "gpt-5", effort: "")))
+
+        let d2 = await orchestrator.handleRateLimit(
+            conversationID: "conv-norm",
+            currentProvider: .codex,
+            currentModel: "gpt-5",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: ["claude:", "Claude:Opus", "codex:gpt-5"],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now.addingTimeInterval(10)
+        )
+        if case .waitingUntil = d2 {} else {
+            XCTFail("Expected degradation to wait after exhausting fallbacks, got \(d2)")
+        }
+
+        // Subsequent rate limit after wait must NOT wipe triedFallbacks and ping-pong back to claude.
+        let d3 = await orchestrator.handleRateLimit(
+            conversationID: "conv-norm",
+            currentProvider: .codex,
+            currentModel: "gpt-5",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: ["claude:", "Claude:Opus", "codex:gpt-5"],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now.addingTimeInterval(20)
+        )
+        if case .waitingUntil = d3 {} else {
+            XCTFail("Expected continued wait instead of ping-ponging back to claude, got \(d3)")
+        }
+
+        // 2. Max consecutive auto-retries caps infinite loop in .wait mode.
+        for attempt in 1...AgentLimitOrchestrator.maxConsecutiveAutoRetries {
+            let dec = await orchestrator.handleRateLimit(
+                conversationID: "conv-cap",
+                currentProvider: .claude,
+                currentModel: "opus",
+                resetAt: nil,
+                mode: .wait,
+                fallbacks: [],
+                discoveredCLIs: clis,
+                quotaService: quota,
+                now: now.addingTimeInterval(Double(attempt * 10))
+            )
+            if case .waitingUntil = dec {} else {
+                XCTFail("Attempt \(attempt) should schedule wait, got \(dec)")
+            }
+        }
+        let capped = await orchestrator.handleRateLimit(
+            conversationID: "conv-cap",
+            currentProvider: .claude,
+            currentModel: "opus",
+            resetAt: nil,
+            mode: .wait,
+            fallbacks: [],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            now: now.addingTimeInterval(100)
+        )
+        XCTAssertEqual(capped, .stopped, "Consecutive rate-limit retries must cap at maxConsecutiveAutoRetries")
+
+        // 3. Permanent credit/billing exhaustion must not enter infinite auto-wait.
+        let billingWait = await orchestrator.handleRateLimit(
+            conversationID: "conv-billing",
+            currentProvider: .claude,
+            currentModel: "opus",
+            resetAt: nil,
+            mode: .wait,
+            fallbacks: [],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            rawError: "Error: You are out of credits. Please top up your credit balance.",
+            now: now
+        )
+        XCTAssertEqual(billingWait, .stopped)
+
+        // Permanent credit exhaustion in .switchFallback can still switch to a different provider.
+        let billingSwitch = await orchestrator.handleRateLimit(
+            conversationID: "conv-billing-switch",
+            currentProvider: .claude,
+            currentModel: "opus",
+            resetAt: nil,
+            mode: .switchFallback,
+            fallbacks: ["claude:sonnet", "codex:gpt-5"],
+            discoveredCLIs: clis,
+            quotaService: quota,
+            rawError: "Insufficient credits",
+            now: now
+        )
+        XCTAssertEqual(billingSwitch, .switchTo(AgentFallbackSpec(provider: .codex, model: "gpt-5", effort: "")))
+    }
+
+    @MainActor
+    func testBootDriverCancelOnStopAndConversationSwitchDoesNotStrandQueuedMessages() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-boot-cancel-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        prefsStore.save(AgentChatPreferences(defaultProvider: .codebuddy))
+
+        final class DriverSequence: @unchecked Sendable {
+            private let lock = NSLock()
+            var drivers: [FakeRuntimeEdgeDriver] = []
+            var slowBoot = true
+            func setSlowBoot(_ enabled: Bool) { lock.withLock { slowBoot = enabled } }
+            func make() -> FakeRuntimeEdgeDriver {
+                lock.withLock {
+                    let delay: UInt64 = slowBoot ? 10_000_000_000 : 0
+                    let d = FakeRuntimeEdgeDriver(kind: .codebuddy, startDelayNanos: delay)
+                    drivers.append(d)
+                    return d
+                }
+            }
+            func latestDriver() -> FakeRuntimeEdgeDriver? {
+                lock.withLock { drivers.last }
+            }
+            func count() -> Int {
+                lock.withLock { drivers.count }
+            }
+            func allDrivers() -> [FakeRuntimeEdgeDriver] {
+                lock.withLock { drivers }
+            }
+        }
+        let seq = DriverSequence()
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("ws", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: store,
+            preferencesStore: prefsStore,
+            modelCacheStore: AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models.json"), fileManager: fm),
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            driverFactory: { _ in seq.make() }
+        )
+        defer { coordinator.shutdownSync() }
+
+        coordinator.selectProvider(.codebuddy)
+
+        // 1. Stop during active slow driver.start() cancels boot immediately and never sends the cancelled prompt.
+        seq.setSlowBoot(true)
+        coordinator.sendMessage("cancelled during warm")
+        let start1Deadline = Date().addingTimeInterval(5.0)
+        while Date() < start1Deadline {
+            if let d = seq.latestDriver(), await d.didBeginStart { break }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .warming)
+        let cancelledDriver = try XCTUnwrap(seq.latestDriver())
+
+        coordinator.stopCurrentTurn()
+        XCTAssertEqual(coordinator.phase, .idle)
+        XCTAssertNil(coordinator.turnStartedAt)
+        XCTAssertTrue(coordinator.queuedMessages.isEmpty)
+
+        // 2. Start another slow boot in Conv A, then switch to a new Conv B and send a message immediately.
+        let countBeforeA = seq.count()
+        coordinator.sendMessage("conv A slow boot")
+        let start2Deadline = Date().addingTimeInterval(5.0)
+        while Date() < start2Deadline {
+            if seq.count() > countBeforeA, let d = seq.latestDriver(), await d.didBeginStart { break }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        let convAID = coordinator.activeConversationID
+        seq.setSlowBoot(false)
+        coordinator.createNewConversation()
+        let switchDeadline = Date().addingTimeInterval(5.0)
+        while coordinator.activeConversationID == convAID && Date() < switchDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertNotEqual(coordinator.activeConversationID, convAID)
+
+        coordinator.sendMessage("conv B prompt")
+        let runBDeadline = Date().addingTimeInterval(5.0)
+        while coordinator.phase != .running && Date() < runBDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(coordinator.phase, .running)
+        XCTAssertTrue(coordinator.queuedMessages.isEmpty)
+        let activeDriver = try XCTUnwrap(seq.latestDriver())
+        let sentToB = await activeDriver.sentPayloads
+        XCTAssertEqual(sentToB.count, 1)
+        XCTAssertTrue(sentToB[0].contains("conv B prompt"))
+
+        // Cancelled driver from step 1 must never have received its prompt.
+        let sentToCancelled = await cancelledDriver.sentPayloads
+        XCTAssertTrue(sentToCancelled.isEmpty)
+    }
+
+    func testMarginToolBridgeEnsureServerPortClearsFailedServerAndRecovers() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-bridge-fail-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // Bind a real POSIX TCP socket on 127.0.0.1:0 so its port is occupied (EADDRINUSE).
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(sock, 0)
+        var sockOpen = true
+        defer { if sockOpen { Darwin.close(sock) } }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindRes, 0)
+        XCTAssertEqual(Darwin.listen(sock, 4), 0)
+
+        var boundAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameRes = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(sock, $0, &addrLen)
+            }
+        }
+        XCTAssertEqual(nameRes, 0)
+        let occupiedPort = Int(UInt16(bigEndian: boundAddr.sin_port))
+        XCTAssertGreaterThan(occupiedPort, 1024)
+
+        let bridge = MarginToolBridge(
+            serviceProvider: { nil },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir,
+            ipcPort: occupiedPort
+        )
+        defer { bridge.stop() }
+
+        let startedFail = Date()
+        let failedPort = await bridge.ensureServerPort(timeoutSeconds: 1.5)
+        let failElapsed = Date().timeIntervalSince(startedFail)
+        XCTAssertNil(failedPort)
+        XCTAssertFalse(bridge.isServerRunning, "Failed server must be cleared instead of retained")
+        XCTAssertLessThan(failElapsed, 1.0, "Failure notification should wake continuation promptly instead of spinning")
+
+        // Release the occupied port; a subsequent ensureServerPort() must cleanly boot a fresh server.
+        Darwin.close(sock)
+        sockOpen = false
+
+        let recoveredPort = await bridge.ensureServerPort(timeoutSeconds: 2.0)
+        XCTAssertEqual(recoveredPort, occupiedPort)
+        XCTAssertTrue(bridge.isServerRunning)
+    }
+
+    func testQuotaServiceNegativeCachingPreventsProbeStorms() async {
+        final class ProbeCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var count = 0
+            func increment() { lock.withLock { count += 1 } }
+            var value: Int { lock.withLock { count } }
+        }
+        let counter = ProbeCounter()
+        let service = AgentQuotaService(ttl: 180) { _, _, _ in
+            counter.increment()
+            return nil
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let q1 = await service.quota(for: .claude, executablePath: "/nonexistent/claude", force: false, now: t0)
+        let q2 = await service.quota(for: .claude, executablePath: "/nonexistent/claude", force: false, now: t0.addingTimeInterval(10))
+        XCTAssertNil(q1)
+        XCTAssertNil(q2)
+        XCTAssertEqual(counter.value, 1, "Failed probe should be negative-cached during backoff window")
+
+        // Explicit force bypasses negative cache.
+        _ = await service.quota(for: .claude, executablePath: "/nonexistent/claude", force: true, now: t0.addingTimeInterval(15))
+        XCTAssertEqual(counter.value, 2)
+    }
 }

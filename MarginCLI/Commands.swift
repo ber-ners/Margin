@@ -156,27 +156,7 @@ struct Commands {
             return (path as NSString).resolvingSymlinksInPath
         }
         let argv0 = CommandLine.arguments.first ?? "marginctl"
-        let url = URL(fileURLWithPath: argv0)
-        if url.isFileURL {
-            return url.standardizedFileURL.path
-        }
-        if let which = which("marginctl") { return which }
-        return url.standardizedFileURL.path
-    }
-
-    private func which(_ name: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
-        process.arguments = [name]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try? process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0,
-              let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !path.isEmpty else { return nil }
-        return path
+        return (URL(fileURLWithPath: argv0).standardizedFileURL.path as NSString).resolvingSymlinksInPath
     }
 
     // MARK: - Lists
@@ -626,19 +606,40 @@ struct Commands {
 // MARK: - Input file handling
 
 enum InputReader {
+    static let maxInputBytes = StdinReader.maxBytes
+
     static func read(_ path: String) throws -> [String: JSONValue] {
         let data: Data
         if path == "-" {
-            data = FileHandle.standardInput.readDataToEndOfFile()
+            data = try StdinReader.readBounded(
+                maxBytes: maxInputBytes,
+                rejectInteractiveTTY: true,
+                ttyErrorMessage: "Refusing to read --input - from an interactive terminal (stdin is a TTY).",
+                ttyHint: "Pipe JSON into stdin (e.g. printf '{...}' | marginctl ... --input -) or pass a file path."
+            )
         } else {
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw CLIError.invalidParams("Input file not found: \(path).", hint: "Pass --input <path|->.")
             }
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > maxInputBytes {
+                throw CLIError.invalidParams(
+                    "Input file \(path) exceeds the 4 MB maximum request size.",
+                    hint: "Reduce the JSON payload to at most 4 MB."
+                )
+            }
             do {
                 data = try Data(contentsOf: url)
             } catch {
                 throw CLIError.invalidParams("Cannot read input file \(path): \(error.localizedDescription)")
+            }
+            guard data.count <= maxInputBytes else {
+                throw CLIError.invalidParams(
+                    "Input file \(path) exceeds the 4 MB maximum request size.",
+                    hint: "Reduce the JSON payload to at most 4 MB."
+                )
             }
         }
         do {

@@ -12,24 +12,44 @@
 import Foundation
 
 actor AgentQuotaService {
+    typealias ProbeHandler = @Sendable (_ provider: AgentProviderKind, _ executablePath: String, _ force: Bool) async -> AgentProviderQuota?
+
     private struct CacheEntry {
         let quota: AgentProviderQuota
         let fetchedAt: Date
     }
 
+    private struct NegativeCacheEntry {
+        let consecutiveFailures: Int
+        let retryAfter: Date
+    }
+
+    private static let initialNegativeBackoffSeconds: TimeInterval = 45
+    private static let maxNegativeBackoffSeconds: TimeInterval = 600
+
     private let ttl: TimeInterval
+    private let probeHandler: ProbeHandler
     private var cache: [AgentProviderKind: CacheEntry] = [:]
+    private var negativeCache: [AgentProviderKind: NegativeCacheEntry] = [:]
     private var inFlight: [AgentProviderKind: Task<AgentProviderQuota?, Never>] = [:]
 
-    init(ttl: TimeInterval = 180) {
+    init(
+        ttl: TimeInterval = 180,
+        probeHandler: @escaping ProbeHandler = { provider, executablePath, force in
+            await AgentQuotaService.probeProvider(provider, executablePath: executablePath, force: force)
+        }
+    ) {
         self.ttl = ttl
+        self.probeHandler = probeHandler
     }
 
     func invalidate(provider: AgentProviderKind? = nil) {
         if let provider {
             cache.removeValue(forKey: provider)
+            negativeCache.removeValue(forKey: provider)
         } else {
             cache.removeAll()
+            negativeCache.removeAll()
         }
     }
 
@@ -47,23 +67,42 @@ actor AgentQuotaService {
             }
         }
 
+        if !force, let failure = negativeCache[provider], now < failure.retryAfter {
+            return cache[provider]?.quota
+        }
+
+        if force {
+            negativeCache.removeValue(forKey: provider)
+        }
+
         if let existingTask = inFlight[provider] {
             return await existingTask.value
         }
 
         let previous = cache[provider]?.quota
+        let probe = self.probeHandler
         let task = Task<AgentProviderQuota?, Never> {
-            let fresh = await Self.probeProvider(provider, executablePath: executablePath, force: force)
-            return fresh
+            await probe(provider, executablePath, force)
         }
         inFlight[provider] = task
         let fetched = await task.value
         inFlight[provider] = nil
 
         if let fetched {
-            cache[provider] = CacheEntry(quota: fetched, fetchedAt: Date())
+            negativeCache.removeValue(forKey: provider)
+            cache[provider] = CacheEntry(quota: fetched, fetchedAt: now)
             return fetched
         }
+        // Negative-cache backoff so failed CLI probes do not spawn probe storms on every panel focus.
+        let failures = (negativeCache[provider]?.consecutiveFailures ?? 0) + 1
+        let backoff = min(
+            Self.maxNegativeBackoffSeconds,
+            Self.initialNegativeBackoffSeconds * pow(2.0, Double(failures - 1))
+        )
+        negativeCache[provider] = NegativeCacheEntry(
+            consecutiveFailures: failures,
+            retryAfter: now.addingTimeInterval(backoff)
+        )
         // Preserve previous snapshot on transient failure instead of flashing empty UI.
         return previous
     }

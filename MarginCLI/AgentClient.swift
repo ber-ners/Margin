@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -464,11 +465,53 @@ enum AppLauncher {
     }
 }
 
+// MARK: - Bounded stdin reading
+
+enum StdinReader {
+    /// Matches `AgentIPCServer.maxBodyBytes` (4 MB).
+    static let maxBytes = 4 * 1024 * 1024
+    private static let chunkSize = 64 * 1024
+
+    static func readBounded(
+        maxBytes: Int = StdinReader.maxBytes,
+        rejectInteractiveTTY: Bool = false,
+        ttyErrorMessage: String = "Stdin is an interactive terminal.",
+        ttyHint: String? = nil
+    ) throws -> Data {
+        if rejectInteractiveTTY && Darwin.isatty(STDIN_FILENO) != 0 {
+            throw CLIError.invalidParams(ttyErrorMessage, hint: ttyHint)
+        }
+
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+            if count > 0 {
+                if result.count + count > maxBytes {
+                    throw CLIError.invalidParams(
+                        "Input from stdin exceeds the 4 MB maximum size.",
+                        hint: "Reduce the piped payload to at most 4 MB."
+                    )
+                }
+                result.append(contentsOf: buffer[0..<count])
+            } else if count == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                let message = String(cString: strerror(errno))
+                throw CLIError.invalidParams("Failed to read from stdin: \(message)")
+            }
+        }
+        return result
+    }
+}
+
 // MARK: - Token handling
 
 enum TokenIO {
     static func readStdin() throws -> String {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let data = try StdinReader.readBounded(maxBytes: StdinReader.maxBytes, rejectInteractiveTTY: false)
         guard let text = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             throw CLIError.invalidParams("No token was read from stdin.", hint: "Pipe a token: printf '%s' TOKEN | marginctl auth set --token-stdin")
