@@ -233,12 +233,13 @@ struct DataSyncHangPreventionTests {
             alertOffset: -600
         )
 
+        let syncScheduler = HistoricalScheduler(initialClock: startNow)
         let service = CalendarMirrorService(
             store: store,
             localStorage: localStorage,
             mirrorStore: mockMirror,
             dateProvider: dateProvider,
-            syncScheduler: MainScheduler.instance,
+            syncScheduler: syncScheduler,
             debounceMilliseconds: 0
         )
 
@@ -251,6 +252,7 @@ struct DataSyncHangPreventionTests {
         // Delayed EKEventStoreChanged arrives -> must converge with zero writes!
         dateProvider.now = startNow.addingTimeInterval(3)
         mockMirror.emitStoreChanged()
+        syncScheduler.start()
         #expect(mockMirror.upsertCalls == 1)
 
         // Phase B: Server permanently mutates title so it never converges -> cooldown + circuit breaker.
@@ -258,12 +260,14 @@ struct DataSyncHangPreventionTests {
         var editedTask = try store.record(LocalTask.self, task.id)
         editedTask.title = "Focus Sprint v2"
         try store.updateTask(editedTask)
+        syncScheduler.start()
         // Updating task triggered localChanges sync (attempt 1 for v2).
         #expect(mockMirror.upsertCalls == 2)
 
         // Immediate delayed echo at +5s (within 60s cooldown) -> skipped!
         dateProvider.now = startNow.addingTimeInterval(8)
         mockMirror.emitStoreChanged()
+        syncScheduler.start()
         #expect(mockMirror.upsertCalls == 2)
 
         // After 65s cooldown -> attempt 2
@@ -284,6 +288,7 @@ struct DataSyncHangPreventionTests {
         // Genuine local payload change resets the circuit breaker and writes immediately!
         editedTask.title = "Focus Sprint v3"
         try store.updateTask(editedTask)
+        syncScheduler.start()
         #expect(mockMirror.upsertCalls == 5)
     }
 
@@ -341,17 +346,19 @@ struct DataSyncHangPreventionTests {
             )
         ]
 
+        let syncScheduler = HistoricalScheduler(initialClock: now)
         let service = CalendarMirrorService(
             store: store,
             localStorage: localStorage,
             mirrorStore: mockMirror,
             dateProvider: dateProvider,
-            syncScheduler: MainScheduler.instance,
+            syncScheduler: syncScheduler,
             debounceMilliseconds: 0
         )
 
         // First sync imports 1 event and tags the update as .mirrorInbound (so zero echo resync!).
         let first = try #require(service.performSync())
+        syncScheduler.start()
         #expect(first.importedCreated == 1)
         #expect(updates.count == 1)
         #expect(updates[0].source == .mirrorInbound)
