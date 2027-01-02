@@ -2814,10 +2814,16 @@ final class AgentChatTests: XCTestCase {
         XCTAssertTrue(basePrompt.contains("A:"))
         XCTAssertTrue(basePrompt.contains("NEVER copy-paste"))
         XCTAssertTrue(basePrompt.contains("PREVIEW ONLY — DO NOT WRITE YET"))
-        XCTAssertTrue(basePrompt.contains("preserve any existing `notes`"))
+        XCTAssertTrue(basePrompt.contains("note_preview"))
+        XCTAssertTrue(basePrompt.contains("existing notes are preserved"))
         XCTAssertFalse(basePrompt.contains("User extra instruction"))
 
-        let targetedPrompt = AgentChatCoordinator.buildSummaryQAPrompt(userInstruction: "存到周报任务，重点记录决策")
+        let entity = AgentMentionEntity(kind: .task, id: UUID(), title: "周报任务", hasNotes: true)
+        let targetedPrompt = AgentChatCoordinator.buildSummaryQAPrompt(
+            userInstruction: "存到周报任务，重点记录决策",
+            attachedEntities: [entity]
+        )
+        XCTAssertTrue(targetedPrompt.contains(entity.id.uuidString))
         XCTAssertTrue(targetedPrompt.contains("User extra instruction / target preference: 存到周报任务，重点记录决策"))
     }
 
@@ -3759,5 +3765,323 @@ final class AgentChatTests: XCTestCase {
         // Explicit force bypasses negative cache.
         _ = await service.quota(for: .claude, executablePath: "/nonexistent/claude", force: true, now: t0.addingTimeInterval(15))
         XCTAssertEqual(counter.value, 2)
+    }
+
+    // MARK: - Phase A: Note Preview Card, @Entity Mentions, Workspace Handoff & /resume
+
+    func testNotePreviewGenUIParserAndLegacyInteractionStateDecoding() throws {
+        let taskID = UUID()
+        let altID = UUID()
+        let json = """
+        {
+          "type": "note_preview",
+          "title": "Q&A 备注预览",
+          "targetKind": "task",
+          "targetId": "\(taskID.uuidString)",
+          "targetTitle": "分布式系统复习",
+          "mode": "append",
+          "content": "Q: Raft 为什么需要任期号？\\nA: 用于识别过期 Leader，避免脑裂写入。",
+          "candidates": [
+            {"kind": "event", "id": "\(altID.uuidString)", "title": "组会讨论"}
+          ]
+        }
+        """
+        let blocks = AgentGenUIParser.parseBlocks(from: json)
+        XCTAssertEqual(blocks.count, 1)
+        guard case .notePreview(let preview) = blocks[0] else {
+            return XCTFail("Expected .notePreview block")
+        }
+        XCTAssertEqual(preview.targetKind, .task)
+        XCTAssertEqual(preview.targetID, taskID.uuidString)
+        XCTAssertEqual(preview.targetTitle, "分布式系统复习")
+        XCTAssertEqual(preview.suggestedMode, .append)
+        XCTAssertTrue(preview.content.contains("Q: Raft"))
+        XCTAssertEqual(preview.candidates.count, 1)
+        XCTAssertEqual(preview.candidates[0].kind, .event)
+        XCTAssertEqual(preview.candidates[0].id, altID.uuidString)
+
+        // Lenient fallback: structured `qa` array also formats into clean Q:/A: notes.
+        let qaArrayJSON = """
+        {
+          "type": "note_preview",
+          "targetTitle": "新任务标题",
+          "qa": [
+            {"q": "核心结论？", "a": "优先做本地直写预览卡。"},
+            {"q": "如何防误覆写？", "a": "默认追加，覆盖放次级菜单并支持 Undo。"}
+          ]
+        }
+        """
+        let qaBlocks = AgentGenUIParser.parseBlocks(from: qaArrayJSON)
+        guard case .notePreview(let qaPreview) = qaBlocks.first else {
+            return XCTFail("Expected .notePreview from qa array")
+        }
+        XCTAssertNil(qaPreview.targetID)
+        XCTAssertTrue(qaPreview.content.contains("Q: 核心结论？\nA: 优先做本地直写预览卡。"))
+
+        // Backward compatibility: older persisted AgentGenUIInteractionState JSON without
+        // `noteOutcomeByBlockID` must still decode cleanly.
+        let legacyJSON = #"{"chosenOptionByBlockID":{"o1":"a"},"checkedTaskIDsByBlockID":{},"createdTaskIDsByRowID":{},"appliedTimelineBlockIDs":[]}"#
+        let decodedLegacy = try JSONDecoder().decode(AgentGenUIInteractionState.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.chosenOptionByBlockID["o1"], "a")
+        XCTAssertTrue(decodedLegacy.noteOutcomeByBlockID.isEmpty)
+
+        // Round-trip noteOutcomeByBlockID.
+        var nextState = decodedLegacy
+        nextState.noteOutcomeByBlockID["note-preview-0"] = AgentGenUINoteOutcome(
+            status: .applied,
+            mode: .append,
+            targetKind: .task,
+            targetID: taskID.uuidString,
+            targetTitle: "分布式系统复习",
+            operationID: "op-123",
+            savedContent: preview.content
+        )
+        let encoded = try JSONEncoder().encode(nextState)
+        let decoded = try JSONDecoder().decode(AgentGenUIInteractionState.self, from: encoded)
+        XCTAssertEqual(decoded.noteOutcomeByBlockID["note-preview-0"]?.operationID, "op-123")
+        XCTAssertEqual(decoded.noteOutcomeByBlockID["note-preview-0"]?.status, .applied)
+    }
+
+    @MainActor
+    func testMarginToolBridgeEntityMentionsDirectNoteApplyAndUndo() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-phase-a-bridge-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let db = try LocalDatabase(path: ":memory:")
+        let store = try LocalWorkspaceStore(database: db, now: { now })
+        let dateProvider = MockDateProvider(now: now)
+        let captureStore = SQLiteCaptureStore(database: db, dateProvider: dateProvider)
+        let focusStore = FocusStore(store: store, recoverInterruptedOnLaunch: false, scheduler: HistoricalScheduler())
+        let operationStore = AgentOperationStore(database: db)
+
+        let policy = AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: false, port: 47822)
+        let service = MarginAgentService(
+            localWorkspaceStore: store,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { policy }
+        )
+        let bridge = MarginToolBridge(
+            serviceProvider: { service },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir
+        )
+
+        // Seed a task with existing notes and a calendar event.
+        let taskRes = try service.handle(
+            method: "tasks.create",
+            params: [
+                "title": .string("物理复习"),
+                "notes": .string("已有要点：牛顿定律")
+            ],
+            actor: "builtin-chat"
+        )
+        let taskID = try XCTUnwrap(UUID(uuidString: taskRes.response.data["task"]?["id"]?.stringValue ?? ""))
+
+        let iso = ISO8601DateFormatter()
+        let evRes = try service.handle(
+            method: "events.create",
+            params: [
+                "title": .string("周五组会"),
+                "startDate": .string(iso.string(from: now.addingTimeInterval(3600))),
+                "endDate": .string(iso.string(from: now.addingTimeInterval(7200))),
+                "notes": .string("议程 v1")
+            ],
+            actor: "builtin-chat"
+        )
+        let eventID = try XCTUnwrap(UUID(uuidString: evRes.response.data["event"]?["id"]?.stringValue ?? ""))
+
+        // 1. Live mentionable entities discovery & fuzzy matching.
+        let entities = bridge.listMentionableEntities(now: now)
+        XCTAssertTrue(entities.contains(where: { $0.kind == .task && $0.id == taskID && $0.hasNotes }))
+        XCTAssertTrue(entities.contains(where: { $0.kind == .event && $0.id == eventID && $0.hasNotes }))
+
+        let matchedPhysics = AgentContextMentionMatcher.match(query: "物理", entities: entities)
+        XCTAssertEqual(matchedPhysics.first?.entityValue?.id, taskID)
+
+        let matchedDefault = AgentContextMentionMatcher.match(query: "", entities: entities)
+        XCTAssertEqual(matchedDefault.prefix(4).compactMap(\.bucketValue), AgentContextMentionKind.allCases)
+        XCTAssertTrue(matchedDefault.contains(where: { $0.entityValue?.id == taskID }))
+
+        // 2. Full entity live context snapshot includes exact ID and existing notes.
+        let entitySnap = bridge.snapshotLiveContext(
+            for: [
+                .entity(AgentMentionEntity(kind: .task, id: taskID, title: "物理复习", hasNotes: true)),
+                .entity(AgentMentionEntity(kind: .event, id: eventID, title: "周五组会", hasNotes: true))
+            ],
+            now: now
+        )
+        XCTAssertTrue(entitySnap.contains(taskID.uuidString))
+        XCTAssertTrue(entitySnap.contains("已有要点：牛顿定律"))
+        XCTAssertTrue(entitySnap.contains(eventID.uuidString))
+        XCTAssertTrue(entitySnap.contains("议程 v1"))
+
+        // 3. Direct append preserves old notes and returns undoable operationId.
+        let appendResult = try bridge.applyNoteUpdate(
+            targetKind: .task,
+            targetID: taskID,
+            newTaskTitle: nil,
+            content: "Q: 动量守恒条件？\nA: 合外力为零。",
+            mode: .append
+        )
+        XCTAssertEqual(appendResult.targetID, taskID)
+        XCTAssertNotNil(appendResult.operationID)
+        let inspectedAfterAppend = try XCTUnwrap(bridge.inspectNoteTarget(kind: .task, id: taskID))
+        XCTAssertEqual(inspectedAfterAppend.existingNotes, "已有要点：牛顿定律\n\nQ: 动量守恒条件？\nA: 合外力为零。")
+
+        // 4. Undo restores exact previous notes.
+        try bridge.undoOperation(operationID: try XCTUnwrap(appendResult.operationID))
+        let inspectedAfterUndo = try XCTUnwrap(bridge.inspectNoteTarget(kind: .task, id: taskID))
+        XCTAssertEqual(inspectedAfterUndo.existingNotes, "已有要点：牛顿定律")
+
+        // 5. Replace mode overwrites event notes cleanly and inspect exposes event startDate.
+        let replaceResult = try bridge.applyNoteUpdate(
+            targetKind: .event,
+            targetID: eventID,
+            newTaskTitle: nil,
+            content: "Q: 汇报重点？\nA: 仅展示回归结果。",
+            mode: .replace
+        )
+        XCTAssertNotNil(replaceResult.operationID)
+        let inspectedEvent = try XCTUnwrap(bridge.inspectNoteTarget(kind: .event, id: eventID))
+        XCTAssertEqual(inspectedEvent.existingNotes, "Q: 汇报重点？\nA: 仅展示回归结果。")
+        XCTAssertNotNil(inspectedEvent.startDate)
+
+        // 6. Creating a brand-new task with notes when targetID is nil.
+        let createdResult = try bridge.applyNoteUpdate(
+            targetKind: .task,
+            targetID: nil,
+            newTaskTitle: "新建总结任务",
+            content: "Q: 下一步？\nA: 明天完成验证。",
+            mode: .replace
+        )
+        XCTAssertEqual(createdResult.targetKind, .task)
+        XCTAssertEqual(createdResult.targetTitle, "新建总结任务")
+        let inspectedNew = try XCTUnwrap(bridge.inspectNoteTarget(kind: .task, id: createdResult.targetID))
+        XCTAssertEqual(inspectedNew.existingNotes, "Q: 下一步？\nA: 明天完成验证。")
+    }
+
+    @MainActor
+    func testResumeSlashCommandWorkspaceHandoffAndNotePreviewCardLayout() async throws {
+        // 1. `/resume` slash command matching & parser.
+        let resumeItem = AgentSlashCommandItem.builtins.first { $0.name == "resume" }
+        XCTAssertNotNil(resumeItem)
+        XCTAssertEqual(resumeItem?.acceptsArguments, true)
+        XCTAssertEqual(AgentSlashMatcher.match(query: "res", skills: []).first?.name, "resume")
+        XCTAssertEqual(AgentSlashMatcher.parseLeadingBuiltin(from: "/resume 物理复习")?.command.name, "resume")
+        XCTAssertEqual(AgentSlashMatcher.parseLeadingBuiltin(from: "/continue 周报")?.arguments, "周报")
+
+        // 2. Coordinator Workspace handoff (`stageWorkspaceEntityInComposer` & `triggerResumeForWorkspaceEntity`).
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("margin-phase-a-coord-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let db = try LocalDatabase(path: ":memory:")
+        let localStore = try LocalWorkspaceStore(database: db, now: { now })
+        let dateProvider = MockDateProvider(now: now)
+        let captureStore = SQLiteCaptureStore(database: db, dateProvider: dateProvider)
+        let focusStore = FocusStore(store: localStore, recoverInterruptedOnLaunch: false, scheduler: HistoricalScheduler())
+        let operationStore = AgentOperationStore(database: db)
+        let policy = AgentIntegrationPolicy(enabled: true, accessMode: .readWrite, allowDelete: false, port: 47822)
+        let service = MarginAgentService(
+            localWorkspaceStore: localStore,
+            captureStore: captureStore,
+            focusStore: focusStore,
+            dateProvider: dateProvider,
+            operationStore: operationStore,
+            policyProvider: { policy }
+        )
+        let created = try service.handle(
+            method: "tasks.create",
+            params: ["title": .string("跨天项目"), "notes": .string("上次停在接口联调，待确认错误码")],
+            actor: "builtin-chat"
+        )
+        let taskID = try XCTUnwrap(UUID(uuidString: created.response.data["task"]?["id"]?.stringValue ?? ""))
+        let entity = AgentMentionEntity(kind: .task, id: taskID, title: "跨天项目", hasNotes: true)
+
+        let txStore = AgentTranscriptStore(rootDirectory: tempDir.appendingPathComponent("tx", isDirectory: true), fileManager: fm)
+        let prefsStore = AgentPreferencesStore(fileURL: tempDir.appendingPathComponent("prefs.json"), fileManager: fm)
+        let modelCache = AgentModelCacheStore(fileURL: tempDir.appendingPathComponent("models.json"), fileManager: fm)
+        prefsStore.save(AgentChatPreferences(defaultProvider: .codebuddy))
+
+        let fakeDriver = FakeBlockingCodeBuddyDriver()
+        let bridge = MarginToolBridge(
+            serviceProvider: { service },
+            allowDeleteProvider: { false },
+            workspaceDirectory: tempDir.appendingPathComponent("ws", isDirectory: true)
+        )
+        let coordinator = AgentChatCoordinator(
+            toolBridge: bridge,
+            store: txStore,
+            preferencesStore: prefsStore,
+            modelCacheStore: modelCache,
+            limitOrchestrator: AgentLimitOrchestrator(fileURL: tempDir.appendingPathComponent("waits.json"), fileManager: fm),
+            driverFactory: { _ in fakeDriver }
+        )
+        defer { coordinator.shutdownSync() }
+        coordinator.selectProvider(.codebuddy)
+
+        // Stage entity for composer handoff (non-resume).
+        coordinator.stageWorkspaceEntityInComposer(entity)
+        XCTAssertEqual(coordinator.composerSelectedContexts, [.entity(entity)])
+        XCTAssertEqual(coordinator.composerContextHandoff?.entity, entity)
+
+        // Trigger instant `/resume` from Workspace.
+        coordinator.triggerResumeForWorkspaceEntity(entity)
+        let sentDeadline = Date().addingTimeInterval(5)
+        while await fakeDriver.sentPayloads.count < 1 && Date() < sentDeadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let sent = await fakeDriver.sentPayloads
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(sent[0].contains("Cross-Day Progress & Context Recovery"))
+        XCTAssertTrue(sent[0].contains("上次停在接口联调，待确认错误码"))
+        XCTAssertTrue(sent[0].contains(taskID.uuidString))
+        XCTAssertEqual(coordinator.items.last(where: { $0.kind == .user })?.text, "/resume @跨天项目")
+
+        // Apply note preview directly through coordinator and undo it.
+        let outcome = try XCTUnwrap(coordinator.applyNotePreviewFromGenUI(AgentNoteApplyRequest(
+            targetKind: .task,
+            targetID: taskID,
+            newTaskTitle: nil,
+            content: "Q: 下次先测什么？\nA: 先验证 429 重试逻辑。",
+            mode: .append
+        )))
+        XCTAssertEqual(outcome.status, .applied)
+        XCTAssertNotNil(outcome.operationID)
+        XCTAssertTrue(bridge.inspectNoteTarget(kind: .task, id: taskID)?.existingNotes?.contains("先验证 429 重试逻辑") == true)
+        XCTAssertTrue(coordinator.undoNoteOperationFromGenUI(operationID: try XCTUnwrap(outcome.operationID)))
+        XCTAssertEqual(bridge.inspectNoteTarget(kind: .task, id: taskID)?.existingNotes, "上次停在接口联调，待确认错误码")
+
+        // 3. Render `AgentGenUINotePreviewCard` in a live NSHostingView (pending + applied) to ensure clean layout.
+        let theme = AgentChatThemeState(isDark: true, appearance: .liquidGlass, glassOpacity: 35)
+        let previewData = AgentGenUINotePreviewData(
+            id: "note-preview-0",
+            title: "Q&A 备注预览",
+            targetKind: .task,
+            targetID: taskID.uuidString,
+            targetTitle: "跨天项目",
+            content: "Q: 关键点？\nA: 保留旧备注并支持一键撤销。",
+            suggestedMode: .append
+        )
+        let handler = AgentGenUIActionHandler(
+            isBusy: false,
+            persistedState: .init(),
+            onStateChange: { _ in },
+            onSendPrompt: { _ in },
+            onOpenAnalytics: { _ in },
+            onRevealTask: { _ in },
+            onListNoteTargets: { coordinator.listNoteTargetsForGenUI() },
+            onInspectNoteTarget: { k, id in coordinator.inspectNoteTargetForGenUI(kind: k, id: id) }
+        )
+        let host = NSHostingView(rootView: AgentGenUINotePreviewCard(data: previewData, theme: theme, handler: handler))
+        host.frame = NSRect(x: 0, y: 0, width: 520, height: 340)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 100)
     }
 }

@@ -97,6 +97,7 @@ final class WorkspaceLeftSidebarViewController: NSViewController, NSPopoverDeleg
     var listColorsById: [UUID: NSColor] = [:]
     private var pendingRevealID: UUID?
     var onRevealSession: ((WorkspaceTimeBlockItem) -> Void)?
+    var onAskAI: ((WorkspaceTaskItem, Bool) -> Void)?
     var schedules: [WorkspaceTaskSchedule] = [] {
         didSet { currentTasks = schedules.map(\.task) }
     }

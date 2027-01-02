@@ -51,6 +51,7 @@ enum AgentGenUIBlock: Codable, Equatable, Identifiable, Sendable {
     case diff(AgentGenUIDiffData)
     case callout(AgentGenUICalloutData)
     case actions(AgentGenUIActionsData)
+    case notePreview(AgentGenUINotePreviewData)
 
     var id: String {
         switch self {
@@ -62,28 +63,98 @@ enum AgentGenUIBlock: Codable, Equatable, Identifiable, Sendable {
         case .diff(let d): return d.id
         case .callout(let d): return d.id
         case .actions(let d): return d.id
+        case .notePreview(let d): return d.id
         }
     }
 }
 
+enum AgentNoteWriteMode: String, Codable, Equatable, Sendable {
+    case append
+    case replace
+
+    init(flexible raw: String?) {
+        switch (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "replace", "overwrite", "set":
+            self = .replace
+        default:
+            self = .append
+        }
+    }
+}
+
+struct AgentGenUINoteOutcome: Codable, Equatable, Sendable {
+    enum Status: String, Codable, Equatable, Sendable {
+        case applied
+        case dismissed
+        case undone
+    }
+
+    var status: Status
+    var mode: AgentNoteWriteMode
+    var targetKind: AgentMentionEntityKind
+    var targetID: String
+    var targetTitle: String
+    var operationID: String?
+    var savedContent: String?
+
+    init(
+        status: Status,
+        mode: AgentNoteWriteMode = .append,
+        targetKind: AgentMentionEntityKind = .task,
+        targetID: String = "",
+        targetTitle: String = "",
+        operationID: String? = nil,
+        savedContent: String? = nil
+    ) {
+        self.status = status
+        self.mode = mode
+        self.targetKind = targetKind
+        self.targetID = targetID
+        self.targetTitle = targetTitle
+        self.operationID = operationID
+        self.savedContent = savedContent
+    }
+}
+
 /// Persisted per-message interaction state so checkbox toggles, selected A/B
-/// options, and one-click inbox additions survive pane switches and app relaunches.
+/// options, note preview saves, and one-click inbox additions survive pane switches
+/// and app relaunches.
 struct AgentGenUIInteractionState: Codable, Equatable, Sendable {
     var chosenOptionByBlockID: [String: String]
     var checkedTaskIDsByBlockID: [String: [String]]
     var createdTaskIDsByRowID: [String: String]
     var appliedTimelineBlockIDs: [String]
+    var noteOutcomeByBlockID: [String: AgentGenUINoteOutcome]
 
     init(
         chosenOptionByBlockID: [String: String] = [:],
         checkedTaskIDsByBlockID: [String: [String]] = [:],
         createdTaskIDsByRowID: [String: String] = [:],
-        appliedTimelineBlockIDs: [String] = []
+        appliedTimelineBlockIDs: [String] = [],
+        noteOutcomeByBlockID: [String: AgentGenUINoteOutcome] = [:]
     ) {
         self.chosenOptionByBlockID = chosenOptionByBlockID
         self.checkedTaskIDsByBlockID = checkedTaskIDsByBlockID
         self.createdTaskIDsByRowID = createdTaskIDsByRowID
         self.appliedTimelineBlockIDs = appliedTimelineBlockIDs
+        self.noteOutcomeByBlockID = noteOutcomeByBlockID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case chosenOptionByBlockID
+        case checkedTaskIDsByBlockID
+        case createdTaskIDsByRowID
+        case appliedTimelineBlockIDs
+        case noteOutcomeByBlockID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        chosenOptionByBlockID = try c.decodeIfPresent([String: String].self, forKey: .chosenOptionByBlockID) ?? [:]
+        checkedTaskIDsByBlockID = try c.decodeIfPresent([String: [String]].self, forKey: .checkedTaskIDsByBlockID) ?? [:]
+        createdTaskIDsByRowID = try c.decodeIfPresent([String: String].self, forKey: .createdTaskIDsByRowID) ?? [:]
+        appliedTimelineBlockIDs = try c.decodeIfPresent([String].self, forKey: .appliedTimelineBlockIDs) ?? []
+        noteOutcomeByBlockID = try c.decodeIfPresent([String: AgentGenUINoteOutcome].self, forKey: .noteOutcomeByBlockID) ?? [:]
     }
 
     var isEmpty: Bool {
@@ -91,6 +162,7 @@ struct AgentGenUIInteractionState: Codable, Equatable, Sendable {
             && checkedTaskIDsByBlockID.isEmpty
             && createdTaskIDsByRowID.isEmpty
             && appliedTimelineBlockIDs.isEmpty
+            && noteOutcomeByBlockID.isEmpty
     }
 }
 
@@ -512,6 +584,69 @@ struct AgentGenUIActionsData: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+// MARK: - Concept 4: Interactive Note Preview & Direct Save Card
+
+struct AgentGenUINoteTarget: Codable, Equatable, Identifiable, Hashable, Sendable {
+    let kind: AgentMentionEntityKind
+    let id: String
+    let title: String
+    let subtitle: String?
+    let colorHex: String?
+    let hasExistingNotes: Bool?
+
+    var compositeID: String { "\(kind.rawValue):\(id)" }
+
+    init(
+        kind: AgentMentionEntityKind,
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        colorHex: String? = nil,
+        hasExistingNotes: Bool? = nil
+    ) {
+        self.kind = kind
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.colorHex = colorHex
+        self.hasExistingNotes = hasExistingNotes
+    }
+}
+
+struct AgentGenUINotePreviewData: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let targetKind: AgentMentionEntityKind?
+    let targetID: String?
+    let targetTitle: String?
+    let existingNotesPreview: String?
+    let content: String
+    let suggestedMode: AgentNoteWriteMode
+    let candidates: [AgentGenUINoteTarget]
+
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        targetKind: AgentMentionEntityKind? = nil,
+        targetID: String? = nil,
+        targetTitle: String? = nil,
+        existingNotesPreview: String? = nil,
+        content: String,
+        suggestedMode: AgentNoteWriteMode = .append,
+        candidates: [AgentGenUINoteTarget] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.targetKind = targetKind
+        self.targetID = targetID
+        self.targetTitle = targetTitle
+        self.existingNotesPreview = existingNotesPreview
+        self.content = content
+        self.suggestedMode = suggestedMode
+        self.candidates = candidates
+    }
+}
+
 // MARK: - Lenient Parser for ```margin-ui JSON Blocks
 
 enum AgentGenUIParser {
@@ -570,6 +705,8 @@ enum AgentGenUIParser {
             return parseCallout(obj, index: index)
         case "actions", "quick_actions", "buttons":
             return parseActions(obj, index: index)
+        case "note_preview", "notes_preview", "note", "notes", "summary_note":
+            return parseNotePreview(obj, index: index)
         default:
             return nil
         }
@@ -819,6 +956,98 @@ enum AgentGenUIParser {
         }
         guard !items.isEmpty else { return nil }
         return .actions(AgentGenUIActionsData(id: "actions-\(index)", items: Array(items.prefix(5))))
+    }
+
+    private static func parseNotePreview(_ obj: [String: JSONValue], index: Int) -> AgentGenUIBlock? {
+        let content: String? = {
+            if let direct = nonEmpty(
+                obj["content"]?.stringValue
+                    ?? obj["notes"]?.stringValue
+                    ?? obj["markdown"]?.stringValue
+                    ?? obj["body"]?.stringValue
+                    ?? obj["text"]?.stringValue
+            ) {
+                return direct
+            }
+            if let qaList = obj["qa"]?.arrayValue ?? obj["pairs"]?.arrayValue ?? obj["items"]?.arrayValue {
+                let formatted = qaList.compactMap { entry -> String? in
+                    guard let o = entry.objectValue,
+                          let q = nonEmpty(o["q"]?.stringValue ?? o["question"]?.stringValue),
+                          let a = nonEmpty(o["a"]?.stringValue ?? o["answer"]?.stringValue) else { return nil }
+                    return "Q: \(q)\nA: \(a)"
+                }
+                if !formatted.isEmpty {
+                    return formatted.joined(separator: "\n\n")
+                }
+            }
+            return nil
+        }()
+        guard let content else { return nil }
+
+        let title = nonEmpty(obj["title"]?.stringValue) ?? Strings.AgentChat.notePreviewTitle
+        let rawKind = (obj["targetKind"]?.stringValue ?? obj["entityKind"]?.stringValue ?? obj["targetType"]?.stringValue)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let explicitTaskID = nonEmpty(obj["taskId"]?.stringValue ?? obj["taskID"]?.stringValue)
+        let explicitEventID = nonEmpty(obj["eventId"]?.stringValue ?? obj["eventID"]?.stringValue)
+        let rawTargetID = nonEmpty(obj["targetId"]?.stringValue ?? obj["targetID"]?.stringValue)
+            ?? explicitTaskID
+            ?? explicitEventID
+        let targetID = rawTargetID.flatMap { UUID(uuidString: $0)?.uuidString }
+
+        let targetKind: AgentMentionEntityKind? = {
+            if rawKind == "event" || rawKind == "calendar_event" { return .event }
+            if rawKind == "task" || rawKind == "block" || rawKind == "timeblock" { return .task }
+            if explicitEventID != nil { return .event }
+            if explicitTaskID != nil || targetID != nil { return .task }
+            return nil
+        }()
+
+        let targetTitle = nonEmpty(
+            obj["targetTitle"]?.stringValue
+                ?? obj["targetName"]?.stringValue
+                ?? obj["target"]?.stringValue
+        )
+        let existingPreview = nonEmpty(
+            obj["existingNotes"]?.stringValue
+                ?? obj["existingNotesPreview"]?.stringValue
+                ?? obj["existing"]?.stringValue
+        )
+        let mode = AgentNoteWriteMode(flexible: obj["mode"]?.stringValue ?? obj["writeMode"]?.stringValue)
+
+        let rawCandidates = obj["candidates"]?.arrayValue ?? obj["targets"]?.arrayValue ?? []
+        var candidates: [AgentGenUINoteTarget] = []
+        var seen = Set<String>()
+        for val in rawCandidates {
+            guard let o = val.objectValue,
+                  let rawID = nonEmpty(o["id"]?.stringValue ?? o["targetId"]?.stringValue ?? o["taskId"]?.stringValue ?? o["eventId"]?.stringValue),
+                  let uuid = UUID(uuidString: rawID),
+                  let cTitle = nonEmpty(o["title"]?.stringValue ?? o["name"]?.stringValue) else { continue }
+            let cKindRaw = (o["kind"]?.stringValue ?? o["type"]?.stringValue ?? "").lowercased()
+            let cKind: AgentMentionEntityKind = (cKindRaw == "event" || o["eventId"] != nil) ? .event : .task
+            let key = "\(cKind.rawValue):\(uuid.uuidString)"
+            guard seen.insert(key).inserted else { continue }
+            candidates.append(AgentGenUINoteTarget(
+                kind: cKind,
+                id: uuid.uuidString,
+                title: cTitle,
+                subtitle: nonEmpty(o["subtitle"]?.stringValue),
+                colorHex: nonEmpty(o["colorHex"]?.stringValue ?? o["color"]?.stringValue),
+                hasExistingNotes: o["hasNotes"]?.boolValue ?? o["hasExistingNotes"]?.boolValue
+            ))
+        }
+
+        return .notePreview(AgentGenUINotePreviewData(
+            id: "note-preview-\(index)",
+            title: title,
+            targetKind: targetKind,
+            targetID: targetID,
+            targetTitle: targetTitle,
+            existingNotesPreview: existingPreview,
+            content: content,
+            suggestedMode: mode,
+            candidates: Array(candidates.prefix(8))
+        ))
     }
 
     private static func nonEmpty(_ s: String?) -> String? {

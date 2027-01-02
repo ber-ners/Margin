@@ -19,6 +19,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
     let calendarViewController: WorkspaceCalendarViewController
     private let rightPane: WorkspaceRightPaneViewController
     private var agentChatViewController: AgentChatPanelViewController?
+    private let agentChatCoordinator: AgentChatCoordinator?
 
     /// Real onboarding targets exposed to the interactive guide.
     var onboardingTaskInputView: NSView? { sidebarViewController.onboardingTaskInputView }
@@ -39,6 +40,7 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         agentChatCoordinator: AgentChatCoordinator? = nil
     ) {
         self.viewModel = viewModel
+        self.agentChatCoordinator = agentChatCoordinator
         self.sidebarViewController = WorkspaceLeftSidebarViewController(viewModel: viewModel)
         self.calendarViewController = WorkspaceCalendarViewController(viewModel: viewModel)
         let analyticsViewController = AnalyticsWorkspaceViewController(
@@ -119,6 +121,58 @@ final class WorkspaceSplitViewController: NSSplitViewController {
                     self.calendarViewController.revealAgentTarget(id: itemId, date: entry.targetDate)
                 }
             }
+            sidebarViewController.onAskAI = { [weak self] task, resume in
+                guard let self else { return }
+                let list = self.sidebarViewController.currentLists.first { $0.id == task.listId }
+                let entity = AgentMentionEntity(
+                    kind: .task,
+                    id: task.id,
+                    title: task.title,
+                    colorHex: list?.colorHex,
+                    subtitle: list?.title,
+                    hasNotes: !(task.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                    isCompleted: task.isCompleted
+                )
+                self.openAgentChat(with: entity, resume: resume)
+            }
+            calendarViewController.onAskAI = { [weak self] item, resume in
+                guard let self else { return }
+                let entity: AgentMentionEntity?
+                switch item {
+                case .timeBlock(let block):
+                    let list = self.sidebarViewController.currentLists.first { $0.id == block.listId }
+                    entity = AgentMentionEntity(
+                        kind: .task,
+                        id: block.taskId,
+                        title: block.title,
+                        colorHex: list?.colorHex,
+                        subtitle: WorkspaceViewModel.formattedTimeRange(
+                            start: block.startDate,
+                            end: block.endDate,
+                            calendar: self.viewModel.dateProvider.calendar
+                        ),
+                        hasNotes: !(block.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                        isCompleted: block.isCompleted
+                    )
+                case .event(let event):
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = "MM-dd HH:mm"
+                    entity = AgentMentionEntity(
+                        kind: .event,
+                        id: event.id,
+                        title: event.title,
+                        colorHex: nil,
+                        subtitle: formatter.string(from: event.startDate),
+                        hasNotes: !(event.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                        isCompleted: false
+                    )
+                case .focusSession:
+                    entity = nil
+                }
+                if let entity {
+                    self.openAgentChat(with: entity, resume: resume)
+                }
+            }
         }
         calendarViewController.sidebarDropTarget = sidebarViewController.view
 
@@ -146,6 +200,17 @@ final class WorkspaceSplitViewController: NSSplitViewController {
 
     func setAgentChatVisible(_ visible: Bool) {
         rightPane.setAgentChatVisible(visible)
+    }
+
+    func openAgentChat(with entity: AgentMentionEntity, resume: Bool = false) {
+        guard let coordinator = agentChatCoordinator else { return }
+        if resume {
+            setAgentChatVisible(true)
+            coordinator.triggerResumeForWorkspaceEntity(entity)
+        } else {
+            coordinator.stageWorkspaceEntityInComposer(entity)
+            setAgentChatVisible(true)
+        }
     }
 
     func toggleAgentChatHistorySidebar() {

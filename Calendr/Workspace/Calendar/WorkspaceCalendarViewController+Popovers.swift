@@ -101,6 +101,7 @@ final class CalendarItemInspectorViewController: NSViewController {
     private var listChoices: [UUID?] = []
     private let onSave: (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void
     private let onDelete: () -> Void
+    private let onAskAI: ((Bool) -> Void)?
 
     private let titleField = NSTextField()
     private let listPopup = NSPopUpButton()
@@ -117,6 +118,7 @@ final class CalendarItemInspectorViewController: NSViewController {
         calendar: Calendar,
         onSave: @escaping (String, UUID, Date, Date, String?, TimeInterval?, [NoteFile]?) throws -> Void,
         onUpdateRecurrence: ((LocalRecurrenceRule?) -> Void)? = nil,
+        onAskAI: ((Bool) -> Void)? = nil,
         onDelete: @escaping () -> Void
     ) {
         self.item = item
@@ -125,6 +127,7 @@ final class CalendarItemInspectorViewController: NSViewController {
         self.calendar = calendar
         self.onSave = onSave
         self.onUpdateRecurrence = onUpdateRecurrence
+        self.onAskAI = onAskAI
         if case .timeBlock(let block) = item {
             self.initialRecurrence = block.recurrenceRule
         } else {
@@ -162,6 +165,31 @@ final class CalendarItemInspectorViewController: NSViewController {
             timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             timeLabel.textColor = .secondaryLabelColor
             headerRow = NSStackView(views: [kindLabel, .spacer, timeLabel]).with(alignment: .centerY)
+        } else if onAskAI != nil {
+            var headerViews: [NSView] = [kindLabel, .spacer]
+            if !(item.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                let resumeButton = NSButton(
+                    image: NSImage(systemSymbolName: "arrow.uturn.forward.circle", accessibilityDescription: Strings.AgentChat.workspaceResumeAI) ?? NSImage(),
+                    target: self,
+                    action: #selector(handleResumeAI)
+                )
+                resumeButton.bezelStyle = .accessoryBarAction
+                resumeButton.isBordered = false
+                resumeButton.contentTintColor = .secondaryLabelColor
+                resumeButton.toolTip = Strings.AgentChat.workspaceResumeAI
+                headerViews.append(resumeButton)
+            }
+            let askButton = NSButton(
+                image: NSImage(systemSymbolName: "sparkles", accessibilityDescription: Strings.AgentChat.workspaceAskAI) ?? NSImage(),
+                target: self,
+                action: #selector(handleAskAI)
+            )
+            askButton.bezelStyle = .accessoryBarAction
+            askButton.isBordered = false
+            askButton.contentTintColor = .controlAccentColor
+            askButton.toolTip = Strings.AgentChat.workspaceAskAI
+            headerViews.append(askButton)
+            headerRow = NSStackView(views: headerViews).with(alignment: .centerY).with(spacing: 4)
         } else {
             headerRow = kindLabel
         }
@@ -269,6 +297,14 @@ final class CalendarItemInspectorViewController: NSViewController {
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    @objc private func handleAskAI() {
+        onAskAI?(false)
+    }
+
+    @objc private func handleResumeAI() {
+        onAskAI?(true)
     }
 
     @objc private func handleDelete() {

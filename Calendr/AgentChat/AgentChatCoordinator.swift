@@ -21,6 +21,7 @@ final class AgentChatCoordinator {
 
     private(set) var discoveredCLIs: [DiscoveredAgentCLI] = []
     private(set) var discoveredSkills: [AgentSlashCommandItem] = []
+    private(set) var mentionableEntities: [AgentMentionEntity] = []
     private(set) var isDiscovering = false
     private(set) var conversations: [AgentConversationMeta] = []
     private(set) var activeConversationID: String = ""
@@ -56,11 +57,21 @@ final class AgentChatCoordinator {
     private(set) var pendingSwitchBanner: String?
     private(set) var quotaByProvider: [AgentProviderKind: AgentProviderQuota] = [:]
     private(set) var isFetchingQuota = false
+    struct ComposerContextHandoff: Equatable, Sendable {
+        let id: UUID
+        let entity: AgentMentionEntity
+        let slash: AgentComposerSlashSelection?
+        let draftText: String?
+    }
+
     /// When set (e.g. "Edit & Resend"), the composer adopts this draft text and clears the request.
     var composerDraftInjection: (id: UUID, text: String)?
+    /// When set from Workspace (e.g. right-click task -> "Ask Margin AI"), the composer attaches
+    /// the entity chip and focuses the text input.
+    var composerContextHandoff: ComposerContextHandoff?
     /// Preserved across sidebar collapse/unmount cycles so toggling the AI panel never loses active chips.
     var composerSelectedSlash: AgentComposerSlashSelection?
-    var composerSelectedContexts: [AgentContextMentionKind] = []
+    var composerSelectedContexts: [AgentContextReference] = []
     private(set) var isPanelVisible = false
 
     var hasActiveDriver: Bool { activeDriver != nil }
@@ -780,11 +791,102 @@ final class AgentChatCoordinator {
 
     func addInboxTaskFromGenUI(title: String) -> UUID? {
         do {
-            return try toolBridge.createInboxTask(title: title)
+            let id = try toolBridge.createInboxTask(title: title)
+            refreshMentionableEntities()
+            return id
         } catch {
             appendNote(error.localizedDescription)
             return nil
         }
+    }
+
+    func refreshMentionableEntities() {
+        let fresh = toolBridge.listMentionableEntities()
+        if mentionableEntities != fresh {
+            mentionableEntities = fresh
+        }
+    }
+
+    func listNoteTargetsForGenUI() -> [AgentMentionEntity] {
+        let fresh = toolBridge.listMentionableEntities()
+        if mentionableEntities != fresh {
+            mentionableEntities = fresh
+        }
+        return fresh
+    }
+
+    func inspectNoteTargetForGenUI(
+        kind: AgentMentionEntityKind,
+        id: UUID
+    ) -> MarginToolBridge.MarginNoteTargetInspection? {
+        toolBridge.inspectNoteTarget(kind: kind, id: id)
+    }
+
+    func applyNotePreviewFromGenUI(_ request: AgentNoteApplyRequest) -> AgentGenUINoteOutcome? {
+        do {
+            let result = try toolBridge.applyNoteUpdate(
+                targetKind: request.targetKind,
+                targetID: request.targetID,
+                newTaskTitle: request.newTaskTitle,
+                content: request.content,
+                mode: request.mode
+            )
+            refreshMentionableEntities()
+            return AgentGenUINoteOutcome(
+                status: .applied,
+                mode: request.mode,
+                targetKind: result.targetKind,
+                targetID: result.targetID.uuidString,
+                targetTitle: result.targetTitle,
+                operationID: result.operationID,
+                savedContent: request.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        } catch {
+            appendNote(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func undoNoteOperationFromGenUI(operationID: String) -> Bool {
+        do {
+            try toolBridge.undoOperation(operationID: operationID)
+            refreshMentionableEntities()
+            return true
+        } catch {
+            appendNote(error.localizedDescription)
+            return false
+        }
+    }
+
+    func stageWorkspaceEntityInComposer(
+        _ entity: AgentMentionEntity,
+        slash: AgentComposerSlashSelection? = nil,
+        draftText: String? = nil
+    ) {
+        let ref = AgentContextReference.entity(entity)
+        if !composerSelectedContexts.contains(ref) {
+            composerSelectedContexts.append(ref)
+        }
+        if let slash {
+            composerSelectedSlash = slash
+        }
+        composerContextHandoff = ComposerContextHandoff(
+            id: UUID(),
+            entity: entity,
+            slash: slash,
+            draftText: draftText
+        )
+        refreshMentionableEntities()
+    }
+
+    func triggerResumeForWorkspaceEntity(_ entity: AgentMentionEntity) {
+        refreshMentionableEntities()
+        executeBuiltinSlashCommand(
+            "resume",
+            arguments: "",
+            attachments: [],
+            contexts: [.entity(entity)]
+        )
     }
 
     func applyMarginPreviewCard(itemID: String, selectedOpIndices: Set<Int>? = nil) {
@@ -1048,7 +1150,7 @@ final class AgentChatCoordinator {
         _ rawText: String,
         attachments: [ChatAttachmentMeta] = [],
         slashSelection: AgentComposerSlashSelection? = nil,
-        contexts: [AgentContextMentionKind] = []
+        contexts: [AgentContextReference] = []
     ) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1097,12 +1199,12 @@ final class AgentChatCoordinator {
         historyEntryOverride: String?,
         attachments: [ChatAttachmentMeta],
         skillName: String?,
-        visibleContexts: [AgentContextMentionKind],
-        payloadContexts: [AgentContextMentionKind]
+        visibleContexts: [AgentContextReference],
+        payloadContexts: [AgentContextReference]
     ) {
         let cleanSkill = skillName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSkill = cleanSkill?.isEmpty == false
-        guard !text.isEmpty || !attachments.isEmpty || hasSkill else { return }
+        guard !text.isEmpty || !attachments.isEmpty || hasSkill || !visibleContexts.isEmpty else { return }
 
         turnGeneration += 1
         cancelPendingRateLimit()
@@ -1138,7 +1240,7 @@ final class AgentChatCoordinator {
         }
         store.saveDraft(nil, conversationID: activeConversationID)
         if items.filter({ $0.kind == .user }).count == 1 && !hasOlderMessages {
-            let titleSeed = visibleBubbleOverride ?? (text.isEmpty ? (cleanSkill ?? attachments.first?.name ?? Strings.AgentChat.newConversation) : text)
+            let titleSeed = visibleBubbleOverride ?? (text.isEmpty ? (cleanSkill ?? visibleContexts.first?.displayTitle ?? attachments.first?.name ?? Strings.AgentChat.newConversation) : text)
             updateConversationTitle(from: titleSeed)
         }
         persistItem(userItem)
@@ -1150,7 +1252,7 @@ final class AgentChatCoordinator {
         }()
         let combinedLead = [skillLead, text].filter { !$0.isEmpty }.joined(separator: " ")
         let contextBlock = toolBridge.snapshotLiveContext(for: payloadContexts)
-        let withContext = contextBlock.isEmpty ? combinedLead : "\(contextBlock)\n\n\(combinedLead)"
+        let withContext = contextBlock.isEmpty ? combinedLead : (combinedLead.isEmpty ? contextBlock : "\(contextBlock)\n\n\(combinedLead)")
         let cliPayload = Self.composePromptWithAttachments(text: withContext, attachments: attachments)
 
         let expectedConvID = activeConversationID
@@ -1189,14 +1291,14 @@ final class AgentChatCoordinator {
         _ name: String,
         arguments: String = "",
         attachments: [ChatAttachmentMeta] = [],
-        contexts: [AgentContextMentionKind] = []
+        contexts: [AgentContextReference] = []
     ) {
         let trimmedArgs = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         switch name.lowercased() {
         case "clear", "new", "reset":
             createNewConversation()
         case "today", "schedule", "day":
-            let merged = Self.mergedContexts([.today], with: contexts)
+            let merged = Self.mergedContexts([.bucket(.today)], with: contexts)
             dispatchUserMessage(
                 text: Strings.AgentChat.slashTodayDesc,
                 visibleBubbleOverride: nil,
@@ -1207,7 +1309,7 @@ final class AgentChatCoordinator {
                 payloadContexts: merged
             )
         case "plan", "timeblock":
-            let merged = Self.mergedContexts([.today, .inbox], with: contexts)
+            let merged = Self.mergedContexts([.bucket(.today), .bucket(.inbox)], with: contexts)
             dispatchUserMessage(
                 text: Strings.AgentChat.starterPlanDay,
                 visibleBubbleOverride: nil,
@@ -1218,7 +1320,7 @@ final class AgentChatCoordinator {
                 payloadContexts: merged
             )
         case "inbox", "unscheduled", "tasks", "triage":
-            let merged = Self.mergedContexts([.inbox], with: contexts)
+            let merged = Self.mergedContexts([.bucket(.inbox)], with: contexts)
             dispatchUserMessage(
                 text: Strings.AgentChat.starterOrganizeInbox,
                 visibleBubbleOverride: nil,
@@ -1233,6 +1335,7 @@ final class AgentChatCoordinator {
                 appendNote(Strings.AgentChat.slashSummaryEmpty)
                 return
             }
+            let attachedEntities = contexts.compactMap(\.entityValue)
             var bubbleParts: [String] = ["/summary"]
             if !contexts.isEmpty {
                 bubbleParts.append(contexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
@@ -1242,8 +1345,40 @@ final class AgentChatCoordinator {
             }
             let bubble = bubbleParts.joined(separator: " ")
             let historyEntry = trimmedArgs.isEmpty ? "/summary" : "/summary \(trimmedArgs)"
-            let prompt = Self.buildSummaryQAPrompt(userInstruction: trimmedArgs)
-            let payloadContexts = Self.mergedContexts(contexts, with: [.today, .inbox])
+            let prompt = Self.buildSummaryQAPrompt(
+                userInstruction: trimmedArgs,
+                attachedEntities: attachedEntities
+            )
+            let payloadContexts = attachedEntities.isEmpty
+                ? Self.mergedContexts(contexts, with: [.bucket(.today), .bucket(.inbox)])
+                : contexts
+            dispatchUserMessage(
+                text: prompt,
+                visibleBubbleOverride: bubble,
+                historyEntryOverride: historyEntry,
+                attachments: attachments,
+                skillName: nil,
+                visibleContexts: contexts,
+                payloadContexts: payloadContexts
+            )
+        case "resume", "continue", "pickup", "recover":
+            let attachedEntities = contexts.compactMap(\.entityValue)
+            var bubbleParts: [String] = ["/resume"]
+            if !contexts.isEmpty {
+                bubbleParts.append(contexts.map { "@\($0.displayTitle)" }.joined(separator: " "))
+            }
+            if !trimmedArgs.isEmpty {
+                bubbleParts.append(trimmedArgs)
+            }
+            let bubble = bubbleParts.joined(separator: " ")
+            let historyEntry = trimmedArgs.isEmpty ? "/resume" : "/resume \(trimmedArgs)"
+            let prompt = Self.buildResumePrompt(
+                userInstruction: trimmedArgs,
+                attachedEntities: attachedEntities
+            )
+            let payloadContexts = attachedEntities.isEmpty
+                ? Self.mergedContexts(contexts, with: [.bucket(.today), .bucket(.inbox)])
+                : contexts
             dispatchUserMessage(
                 text: prompt,
                 visibleBubbleOverride: bubble,
@@ -1262,17 +1397,20 @@ final class AgentChatCoordinator {
     }
 
     nonisolated static func mergedContexts(
-        _ primary: [AgentContextMentionKind],
-        with secondary: [AgentContextMentionKind]
-    ) -> [AgentContextMentionKind] {
-        var out: [AgentContextMentionKind] = []
+        _ primary: [AgentContextReference],
+        with secondary: [AgentContextReference]
+    ) -> [AgentContextReference] {
+        var out: [AgentContextReference] = []
         for ctx in primary + secondary where !out.contains(ctx) {
             out.append(ctx)
         }
         return out
     }
 
-    nonisolated static func buildSummaryQAPrompt(userInstruction: String) -> String {
+    nonisolated static func buildSummaryQAPrompt(
+        userInstruction: String,
+        attachedEntities: [AgentMentionEntity] = []
+    ) -> String {
         let trimmedInstruction = userInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         var lines: [String] = [
             "[Margin Built-in Command: /summary — Conversation Q&A Notes Preview]",
@@ -1280,15 +1418,46 @@ final class AgentChatCoordinator {
             "Strict rules:",
             "1. Format as clean Q&A pairs (`Q:` / `A:`) in the same language as the conversation above. Group related follow-ups into clear, non-redundant Q&A items rather than mirroring every single turn.",
             "2. Keep every `A` highly concise and distilled (core conclusions, key facts, decisions, or 1–3 short bullet takeaways). NEVER copy-paste long passages, verbose explanations, or original replies verbatim.",
-            "3. Identify the corresponding Margin task or calendar event discussed above (prioritizing the user's extra instruction below if provided). Use `\"$MARGINCTL_BIN\"` (`tasks list --json`, `events list --json`, `blocks list --json`, and `tasks get <id> --json` / `events get <id> --json`) to find the exact matching item and inspect its full existing `notes`.",
-            "4. PREVIEW ONLY — DO NOT WRITE YET: Do NOT call `tasks update`, `events update`, `tasks create`, `events create`, or `plan apply` in this turn. Output:",
-            "   - The matched target item (task or calendar event title, plus whether the Q&A will be appended to existing notes without losing old content or written into empty notes). If no single item clearly matches, list the top candidate(s) or offer creating a new task and ask the user to choose.",
-            "   - The complete concise Q&A preview ready to be saved as notes.",
-            "   - Ask the user to confirm before saving. Optionally include a `margin-ui` `actions` widget with 2–3 short follow-up pills in the conversation language (e.g. confirm save to notes, make answers even shorter, choose another item).",
-            "5. Only after the user confirms in a later turn, preserve any existing `notes` by appending the confirmed Q&A cleanly (unless the user explicitly asks to overwrite), update via `\"$MARGINCTL_BIN\" tasks update <id> --input - --json` or `events update <id> --input - --json` with `{\"notes\":\"...\"}`, and report the returned `operationId`."
+            "3. Target resolution: if an explicit `@task` or `@event` is already attached in `[Margin Live Context]` above, prioritize it as the target unless the user's extra instruction specifies otherwise. Otherwise use `\"$MARGINCTL_BIN\"` (`tasks list --json`, `events list --json`, `blocks list --json`, and `tasks get <id> --json` / `events get <id> --json`) to find the exact matching item and inspect its existing `notes`.",
+            "4. PREVIEW ONLY — DO NOT WRITE YET: Do NOT call `tasks update`, `events update`, `tasks create`, `events create`, or `plan apply` in this turn. Instead, emit a single fenced ```margin-ui JSON block with `\"type\":\"note_preview\"` so Margin renders a native one-click Save preview card (with inline editing, target switcher, append/replace safety, and Undo — no second AI turn needed):",
+            "   ```margin-ui",
+            "   {\"type\":\"note_preview\",\"title\":\"Q&A 备注预览\",\"targetKind\":\"task\",\"targetId\":\"<real uuid or omit if creating new>\",\"targetTitle\":\"<matched or suggested title>\",\"mode\":\"append\",\"content\":\"Q: ...\\nA: ...\",\"candidates\":[{\"kind\":\"task\",\"id\":\"<optional alternative uuid>\",\"title\":\"...\"}]}",
+            "   ```",
+            "   - Keep prose outside the `margin-ui` block to 1–2 short sentences (do NOT repeat the full Q&A text again outside the card).",
+            "   - Always use `\"mode\":\"append\"` by default so existing notes are preserved (only use `\"replace\"` if the user explicitly requested overwriting).",
+            "   - If no existing task/event clearly matches, omit `targetId`, provide a concise suggested `targetTitle`, and include up to 4 plausible `candidates` if any exist."
         ]
+        if let firstEntity = attachedEntities.first {
+            lines.append("Attached target from user: \(firstEntity.kind.rawValue) \"\(firstEntity.title)\" (id: \(firstEntity.id.uuidString)).")
+        }
         if !trimmedInstruction.isEmpty {
             lines.append("User extra instruction / target preference: \(trimmedInstruction)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    nonisolated static func buildResumePrompt(
+        userInstruction: String,
+        attachedEntities: [AgentMentionEntity] = []
+    ) -> String {
+        let trimmedInstruction = userInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines: [String] = [
+            "[Margin Built-in Command: /resume — Cross-Day Progress & Context Recovery]",
+            "Help the user pick up right where they left off on a Margin task or calendar event.",
+            "Strict rules:",
+            "1. Target resolution: if an explicit `@task` or `@event` is already attached in `[Margin Live Context]` above, use it directly. Otherwise match the user's extra instruction below via `\"$MARGINCTL_BIN\"` (`tasks list --json`, `events list --json`, `blocks list --json`). If no target was specified, inspect today's unfinished tasks and recent tasks with non-empty `notes` (`tasks list --json`) and pick the clearest in-progress item (or briefly list top 2–3 candidates if ambiguous).",
+            "2. Always read the target's full `notes` (including prior `/summary` Q&A takeaways, stop points, links, or open questions) and linked time blocks (`tasks get <id> --include-blocks --json` or `events get <id> --json`) if not already present in `[Margin Live Context]`.",
+            "3. Reply concisely in the same language as the user/notes using 3 compact sections (no walls of text):",
+            "   - **上次进度 / 核心结论**：distilled state from notes & recent blocks",
+            "   - **待解问题 / 卡点**：unresolved questions or missing prerequisites (omit or mark none if clear)",
+            "   - **今日建议第一步**：one concrete, immediately actionable next step with a realistic suggested duration",
+            "4. READ-ONLY in this turn: do NOT create/update tasks, notes, or time blocks yet. Optionally include a compact fenced ```margin-ui `actions` widget with 2–3 short next-step pills in the user's language (e.g. schedule a 30m/45m focus block today, continue discussing the open question, switch to another task)."
+        ]
+        if let firstEntity = attachedEntities.first {
+            lines.append("Attached target from user: \(firstEntity.kind.rawValue) \"\(firstEntity.title)\" (id: \(firstEntity.id.uuidString)).")
+        }
+        if !trimmedInstruction.isEmpty {
+            lines.append("User target / constraint: \(trimmedInstruction)")
         }
         return lines.joined(separator: "\n")
     }

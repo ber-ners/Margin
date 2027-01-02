@@ -159,6 +159,7 @@ final class AgentChatPanelViewController: NSViewController {
             }
             coordinator.bootstrapIfNeeded()
             coordinator.refreshQuotaIfNeeded(force: false)
+            coordinator.refreshMentionableEntities()
         } else {
             unmountHostingView()
         }
@@ -325,11 +326,35 @@ private struct AgentChatPanelView: View {
                     targetUUID: uuid.uuidString
                 ))
             },
+            onRevealEntity: { kind, uuid in
+                let targetDate: Date? = (kind == .event)
+                    ? coordinator.inspectNoteTargetForGenUI(kind: .event, id: uuid)?.startDate
+                    : nil
+                onRevealMarginEntry(MarginActionEntry(
+                    badge: kind == .event ? "Event" : "Task",
+                    title: "",
+                    targetKind: kind == .event ? "event" : "task",
+                    targetUUID: uuid.uuidString,
+                    targetDate: targetDate
+                ))
+            },
             onToggleTaskCompletion: { uuid, completed in
                 coordinator.toggleMarginTaskCompletion(taskID: uuid, completed: completed)
             },
             onAddInboxTask: { title in
                 coordinator.addInboxTaskFromGenUI(title: title)
+            },
+            onListNoteTargets: {
+                coordinator.listNoteTargetsForGenUI()
+            },
+            onInspectNoteTarget: { kind, id in
+                coordinator.inspectNoteTargetForGenUI(kind: kind, id: id)
+            },
+            onApplyNotePreview: { request in
+                coordinator.applyNotePreviewFromGenUI(request)
+            },
+            onUndoNoteOperation: { opID in
+                coordinator.undoNoteOperationFromGenUI(operationID: opID)
             }
         )
     }

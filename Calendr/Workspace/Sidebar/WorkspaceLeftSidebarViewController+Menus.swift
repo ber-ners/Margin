@@ -62,6 +62,32 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
         assignItem.submenu = listMenu
         menu.addItem(assignItem)
 
+        if onAskAI != nil {
+            menu.addItem(.separator())
+
+            let askAIItem = NSMenuItem(
+                title: Strings.AgentChat.workspaceAskAI,
+                action: #selector(contextAskAI(_:)),
+                keyEquivalent: ""
+            )
+            askAIItem.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: Strings.AgentChat.workspaceAskAI)
+            askAIItem.representedObject = task
+            askAIItem.target = self
+            menu.addItem(askAIItem)
+
+            if !(task.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                let resumeAIItem = NSMenuItem(
+                    title: Strings.AgentChat.workspaceResumeAI,
+                    action: #selector(contextResumeAI(_:)),
+                    keyEquivalent: ""
+                )
+                resumeAIItem.image = NSImage(systemSymbolName: "arrow.uturn.forward.circle", accessibilityDescription: Strings.AgentChat.workspaceResumeAI)
+                resumeAIItem.representedObject = task
+                resumeAIItem.target = self
+                menu.addItem(resumeAIItem)
+            }
+        }
+
         menu.addItem(.separator())
 
         let deleteItem = NSMenuItem(title: Strings.Workspace.deleteTask, action: #selector(contextDeleteTask(_:)), keyEquivalent: "")
@@ -116,6 +142,16 @@ extension WorkspaceLeftSidebarViewController: NSMenuDelegate {
         do {
             try viewModel.dataProvider.tryUpdateTask(id: pair.0, title: nil, notes: nil, listId: pair.1, dueDate: nil)
         } catch { viewModel.reportPersistenceError(error) }
+    }
+
+    @objc private func contextAskAI(_ sender: NSMenuItem) {
+        guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
+        onAskAI?(task, false)
+    }
+
+    @objc private func contextResumeAI(_ sender: NSMenuItem) {
+        guard let task = sender.representedObject as? WorkspaceTaskItem else { return }
+        onAskAI?(task, true)
     }
 
     @objc private func contextDeleteTask(_ sender: NSMenuItem) {

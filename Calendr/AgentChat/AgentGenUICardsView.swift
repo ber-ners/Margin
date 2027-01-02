@@ -14,6 +14,14 @@ import SwiftUI
 
 // MARK: - Unified Callbacks
 
+struct AgentNoteApplyRequest: Equatable, Sendable {
+    let targetKind: AgentMentionEntityKind
+    let targetID: UUID?
+    let newTaskTitle: String?
+    let content: String
+    let mode: AgentNoteWriteMode
+}
+
 struct AgentGenUIActionHandler {
     var isBusy: Bool = false
     var persistedState: AgentGenUIInteractionState = AgentGenUIInteractionState()
@@ -21,8 +29,13 @@ struct AgentGenUIActionHandler {
     var onSendPrompt: (String) -> Void
     var onOpenAnalytics: (AnalyticsPeriod) -> Void
     var onRevealTask: (UUID) -> Void
-    var onToggleTaskCompletion: ((UUID, Bool) -> Void)?
-    var onAddInboxTask: ((String) -> UUID?)?
+    var onRevealEntity: ((AgentMentionEntityKind, UUID) -> Void)? = nil
+    var onToggleTaskCompletion: ((UUID, Bool) -> Void)? = nil
+    var onAddInboxTask: ((String) -> UUID?)? = nil
+    var onListNoteTargets: (() -> [AgentMentionEntity])? = nil
+    var onInspectNoteTarget: ((AgentMentionEntityKind, UUID) -> MarginToolBridge.MarginNoteTargetInspection?)? = nil
+    var onApplyNotePreview: ((AgentNoteApplyRequest) -> AgentGenUINoteOutcome?)? = nil
+    var onUndoNoteOperation: ((String) -> Bool)? = nil
 
     static let noop = AgentGenUIActionHandler(
         isBusy: false,
@@ -31,8 +44,13 @@ struct AgentGenUIActionHandler {
         onSendPrompt: { _ in },
         onOpenAnalytics: { _ in },
         onRevealTask: { _ in },
+        onRevealEntity: nil,
         onToggleTaskCompletion: nil,
-        onAddInboxTask: nil
+        onAddInboxTask: nil,
+        onListNoteTargets: nil,
+        onInspectNoteTarget: nil,
+        onApplyNotePreview: nil,
+        onUndoNoteOperation: nil
     )
 }
 
@@ -116,6 +134,8 @@ struct AgentGenUIBlockView: View {
             AgentGenUICalloutCard(data: data, theme: theme)
         case .actions(let data):
             AgentGenUIActionsRow(data: data, theme: theme, handler: handler)
+        case .notePreview(let data):
+            AgentGenUINotePreviewCard(data: data, theme: theme, handler: handler)
         }
     }
 }
@@ -1273,5 +1293,597 @@ struct AgentGenUIActionsRow: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Concept 4: Interactive Note Preview & Direct Save Card
+
+struct AgentGenUINotePreviewCard: View {
+    let data: AgentGenUINotePreviewData
+    let theme: AgentChatThemeState
+    let handler: AgentGenUIActionHandler
+
+    @State private var draftContent: String = ""
+    @State private var isEditing: Bool = false
+    @State private var selectedTarget: AgentGenUINoteTarget?
+    @State private var createNewTaskMode: Bool = false
+    @State private var newTaskTitle: String = ""
+    @State private var availableTargets: [AgentGenUINoteTarget] = []
+    @State private var liveInspection: MarginToolBridge.MarginNoteTargetInspection?
+    @State private var didInitialize = false
+    @State private var isPrimaryHovered = false
+    @State private var isDismissHovered = false
+    @State private var isUndoHovered = false
+
+    private var outcome: AgentGenUINoteOutcome? {
+        handler.persistedState.noteOutcomeByBlockID[data.id]
+    }
+
+    var body: some View {
+        Group {
+            if let outcome {
+                resolvedCard(outcome)
+            } else {
+                pendingCard
+            }
+        }
+        .onAppear {
+            initializeIfNeeded()
+        }
+        .onChange(of: selectedTarget?.compositeID) { _, _ in
+            refreshInspection()
+        }
+    }
+
+    private func initializeIfNeeded() {
+        guard !didInitialize else { return }
+        didInitialize = true
+        draftContent = data.content
+
+        let liveEntities = handler.onListNoteTargets?() ?? []
+        var merged: [AgentGenUINoteTarget] = []
+        var seen = Set<String>()
+
+        func appendUnique(_ item: AgentGenUINoteTarget) {
+            guard seen.insert(item.compositeID).inserted else { return }
+            merged.append(item)
+        }
+
+        if let rawID = data.targetID, let uuid = UUID(uuidString: rawID) {
+            let kind = data.targetKind ?? .task
+            let liveMatch = liveEntities.first { $0.kind == kind && $0.id == uuid }
+            let resolvedTitle = liveMatch?.title ?? data.targetTitle ?? Strings.AgentChat.genUITaskFallback
+            let primary = AgentGenUINoteTarget(
+                kind: kind,
+                id: uuid.uuidString,
+                title: resolvedTitle,
+                subtitle: liveMatch?.subtitle,
+                colorHex: liveMatch?.colorHex,
+                hasExistingNotes: liveMatch?.hasNotes
+            )
+            appendUnique(primary)
+            selectedTarget = primary
+            createNewTaskMode = false
+        }
+
+        for candidate in data.candidates {
+            let liveMatch = liveEntities.first { $0.kind == candidate.kind && $0.id.uuidString == candidate.id }
+            appendUnique(AgentGenUINoteTarget(
+                kind: candidate.kind,
+                id: candidate.id,
+                title: liveMatch?.title ?? candidate.title,
+                subtitle: liveMatch?.subtitle ?? candidate.subtitle,
+                colorHex: liveMatch?.colorHex ?? candidate.colorHex,
+                hasExistingNotes: liveMatch?.hasNotes ?? candidate.hasExistingNotes
+            ))
+        }
+
+        for entity in liveEntities.prefix(30) {
+            appendUnique(AgentGenUINoteTarget(
+                kind: entity.kind,
+                id: entity.id.uuidString,
+                title: entity.title,
+                subtitle: entity.subtitle,
+                colorHex: entity.colorHex,
+                hasExistingNotes: entity.hasNotes
+            ))
+        }
+
+        availableTargets = merged
+
+        if selectedTarget == nil {
+            if let suggestedTitle = data.targetTitle, !suggestedTitle.isEmpty {
+                // Check exact title match in live workspace first.
+                if let exact = merged.first(where: { $0.title.caseInsensitiveCompare(suggestedTitle) == .orderedSame }) {
+                    selectedTarget = exact
+                    createNewTaskMode = false
+                } else {
+                    newTaskTitle = suggestedTitle
+                    createNewTaskMode = true
+                }
+            } else if let firstCandidate = data.candidates.first,
+                      let matched = merged.first(where: { $0.compositeID == firstCandidate.compositeID }) {
+                selectedTarget = matched
+                createNewTaskMode = false
+            } else {
+                newTaskTitle = data.title
+                createNewTaskMode = true
+            }
+        }
+
+        refreshInspection()
+    }
+
+    private func refreshInspection() {
+        guard !createNewTaskMode,
+              let target = selectedTarget,
+              let uuid = UUID(uuidString: target.id) else {
+            liveInspection = nil
+            return
+        }
+        liveInspection = handler.onInspectNoteTarget?(target.kind, uuid)
+    }
+
+    private var effectiveHasExistingNotes: Bool {
+        if createNewTaskMode { return false }
+        if let liveInspection { return liveInspection.hasExistingNotes }
+        if let targetHas = selectedTarget?.hasExistingNotes { return targetHas }
+        return !(data.existingNotesPreview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    private var existingNotesLength: Int {
+        if let raw = liveInspection?.existingNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw.count
+        }
+        if let preview = data.existingNotesPreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+            return preview.count
+        }
+        return 0
+    }
+
+    private var existingNotesSnippet: String? {
+        let raw = (liveInspection?.existingNotes ?? data.existingNotesPreview)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, !raw.isEmpty else { return nil }
+        let singleLine = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "  ", with: " ")
+        if singleLine.count <= 96 { return singleLine }
+        return "…" + String(singleLine.suffix(92))
+    }
+
+    private var canApply: Bool {
+        let hasText = !draftContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasText else { return false }
+        if createNewTaskMode {
+            return !newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return selectedTarget.flatMap({ UUID(uuidString: $0.id) }) != nil
+    }
+
+    // MARK: - Pending Preview State
+
+    private var pendingCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 8) {
+                Image(systemName: "note.text.badge.plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(data.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                GenUIPillMicroButton(
+                    title: isEditing ? Strings.AgentChat.notePreviewDoneEdit : Strings.AgentChat.notePreviewEdit,
+                    theme: theme
+                ) {
+                    isEditing.toggle()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            // Target selector & existing-notes hint
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Text(Strings.AgentChat.notePreviewTargetLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.subtleText)
+                        .fixedSize()
+
+                    Menu {
+                        if !availableTargets.isEmpty {
+                            ForEach(availableTargets, id: \.compositeID) { target in
+                                Button {
+                                    createNewTaskMode = false
+                                    selectedTarget = target
+                                } label: {
+                                    let prefix = target.kind == .event ? "[\(Strings.AgentChat.entityKindEvent)] " : "[\(Strings.AgentChat.entityKindTask)] "
+                                    Text("\(prefix)\(target.title)")
+                                }
+                            }
+                            Divider()
+                        }
+                        Button {
+                            createNewTaskMode = true
+                            if newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                newTaskTitle = data.targetTitle ?? ""
+                            }
+                        } label: {
+                            SwiftUI.Label(Strings.AgentChat.notePreviewCreateNewTask, systemImage: "plus.circle")
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if createNewTaskMode {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(Strings.AgentChat.notePreviewCreateNewTask)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineLimit(1)
+                            } else if let target = selectedTarget {
+                                Circle()
+                                    .fill(agentGenUIColor(
+                                        hex: liveInspection?.colorHex ?? target.colorHex,
+                                        fallbackTone: .accent,
+                                        theme: theme
+                                    ))
+                                    .frame(width: 7, height: 7)
+                                Text(target.kind.badgeTitle)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(theme.subtleText)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(theme.pillBackground, in: Capsule())
+                                Text(liveInspection?.title ?? target.title)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            } else {
+                                Text(Strings.AgentChat.notePreviewChooseTarget)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(theme.warningAccent)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(theme.subtleText)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(theme.pillBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(theme.hairline, lineWidth: 1)
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                }
+
+                if createNewTaskMode {
+                    TextField(Strings.AgentChat.notePreviewNewTaskPlaceholder, text: $newTaskTitle)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.primaryText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(theme.composerSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(theme.elevatedHairline, lineWidth: 1)
+                        )
+                } else {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: effectiveHasExistingNotes ? "text.append" : "doc.badge.plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(effectiveHasExistingNotes ? theme.healthyGreen : theme.subtleText)
+                            .padding(.top, 1.5)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                effectiveHasExistingNotes
+                                    ? Strings.AgentChat.notePreviewExistingAppendHint(existingNotesLength)
+                                    : Strings.AgentChat.notePreviewEmptyHint
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.secondaryText)
+                            if effectiveHasExistingNotes, let snippet = existingNotesSnippet {
+                                Text(snippet)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(theme.subtleText)
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Rectangle().fill(theme.hairline.opacity(0.75)).frame(height: 1)
+
+            // Editable or read-only Q&A note body
+            Group {
+                if isEditing {
+                    TextEditor(text: $draftContent)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.primaryText)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 110, maxHeight: 240)
+                        .padding(8)
+                        .background(theme.composerSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                } else {
+                    ScrollView {
+                        Text(draftContent)
+                            .font(.system(size: 12.2))
+                            .foregroundStyle(theme.primaryText)
+                            .lineSpacing(3.5)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                    }
+                    .frame(maxHeight: 260)
+                }
+            }
+
+            Rectangle().fill(theme.hairline).frame(height: 1)
+
+            // Safe-by-default action footer
+            HStack(spacing: 8) {
+                Button {
+                    applyNote(mode: .append)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: effectiveHasExistingNotes ? "text.append" : "checkmark")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text(
+                            createNewTaskMode
+                                ? Strings.AgentChat.notePreviewSaveNewTask
+                                : (effectiveHasExistingNotes ? Strings.AgentChat.notePreviewAppendAction : Strings.AgentChat.notePreviewSaveAction)
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Color.accentColor.opacity(canApply ? (isPrimaryHovered ? 0.92 : 1.0) : 0.35),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canApply)
+                .onHover { isPrimaryHovered = $0 }
+
+                if effectiveHasExistingNotes && !createNewTaskMode {
+                    Menu {
+                        Button(role: .destructive) {
+                            applyNote(mode: .replace)
+                        } label: {
+                            SwiftUI.Label(Strings.AgentChat.notePreviewReplaceAction, systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                            .frame(width: 26, height: 26)
+                            .background(theme.pillBackground, in: Circle())
+                            .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 1))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .disabled(!canApply)
+                    .help(Strings.AgentChat.notePreviewMoreActions)
+                }
+
+                Button {
+                    dismissNote()
+                } label: {
+                    Text(Strings.AgentChat.cardCancelPlan)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isDismissHovered ? theme.primaryText : theme.secondaryText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            isDismissHovered ? theme.pillHoverBackground : theme.pillBackground,
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .onHover { isDismissHovered = $0 }
+
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(theme.rimGradient(), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Applied / Undone / Dismissed State
+
+    private func resolvedCard(_ outcome: AgentGenUINoteOutcome) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: outcomeIcon(outcome.status))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(outcomeTint(outcome.status))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(outcomeTitle(outcome))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.primaryText)
+                        .lineLimit(1)
+                    if !outcome.targetTitle.isEmpty {
+                        Text("\(outcome.targetKind.badgeTitle) · \(outcome.targetTitle)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if outcome.status == .applied {
+                    if let uuid = UUID(uuidString: outcome.targetID) {
+                        GenUIPillMicroButton(
+                            title: Strings.AgentChat.cardRevealInWorkspace,
+                            theme: theme
+                        ) {
+                            if let reveal = handler.onRevealEntity {
+                                reveal(outcome.targetKind, uuid)
+                            } else if outcome.targetKind == .task {
+                                handler.onRevealTask(uuid)
+                            }
+                        }
+                    }
+
+                    if let opID = outcome.operationID, !opID.isEmpty {
+                        Button {
+                            undoNote(outcome: outcome, operationID: opID)
+                        } label: {
+                            Text(Strings.AgentChat.cardUndoOperation)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isUndoHovered ? theme.primaryText : theme.secondaryText)
+                                .padding(.horizontal, 8.5)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    isUndoHovered ? theme.pillHoverBackground : theme.pillBackground,
+                                    in: Capsule()
+                                )
+                                .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { isUndoHovered = $0 }
+                        .fixedSize()
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            if outcome.status == .applied, let saved = outcome.savedContent, !saved.isEmpty {
+                Rectangle().fill(theme.hairline.opacity(0.65)).frame(height: 1)
+                Text(saved)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineSpacing(3)
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+            }
+        }
+        .background(theme.surfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(theme.rimGradient(), lineWidth: 1)
+        )
+    }
+
+    private func outcomeIcon(_ status: AgentGenUINoteOutcome.Status) -> String {
+        switch status {
+        case .applied: return "checkmark.circle.fill"
+        case .undone: return "arrow.uturn.backward.circle.fill"
+        case .dismissed: return "xmark.circle"
+        }
+    }
+
+    private func outcomeTint(_ status: AgentGenUINoteOutcome.Status) -> Color {
+        switch status {
+        case .applied: return theme.healthyGreen
+        case .undone: return theme.warningAccent
+        case .dismissed: return theme.subtleText
+        }
+    }
+
+    private func outcomeTitle(_ outcome: AgentGenUINoteOutcome) -> String {
+        switch outcome.status {
+        case .applied:
+            return outcome.mode == .replace
+                ? Strings.AgentChat.notePreviewReplaced
+                : Strings.AgentChat.notePreviewSaved
+        case .undone:
+            return Strings.AgentChat.cardUndone
+        case .dismissed:
+            return Strings.AgentChat.notePreviewDismissed
+        }
+    }
+
+    // MARK: - Actions
+
+    private func applyNote(mode: AgentNoteWriteMode) {
+        let request: AgentNoteApplyRequest
+        if createNewTaskMode {
+            request = AgentNoteApplyRequest(
+                targetKind: .task,
+                targetID: nil,
+                newTaskTitle: newTaskTitle,
+                content: draftContent,
+                mode: .replace
+            )
+        } else if let target = selectedTarget, let uuid = UUID(uuidString: target.id) {
+            request = AgentNoteApplyRequest(
+                targetKind: target.kind,
+                targetID: uuid,
+                newTaskTitle: nil,
+                content: draftContent,
+                mode: mode
+            )
+        } else {
+            return
+        }
+
+        guard let applied = handler.onApplyNotePreview?(request) else { return }
+        var next = handler.persistedState
+        next.noteOutcomeByBlockID[data.id] = applied
+        isEditing = false
+        handler.onStateChange(next)
+    }
+
+    private func dismissNote() {
+        let targetKind = selectedTarget?.kind ?? data.targetKind ?? .task
+        let targetID = selectedTarget?.id ?? data.targetID ?? ""
+        let targetTitle = selectedTarget?.title ?? data.targetTitle ?? ""
+        var next = handler.persistedState
+        next.noteOutcomeByBlockID[data.id] = AgentGenUINoteOutcome(
+            status: .dismissed,
+            mode: data.suggestedMode,
+            targetKind: targetKind,
+            targetID: targetID,
+            targetTitle: targetTitle
+        )
+        isEditing = false
+        handler.onStateChange(next)
+    }
+
+    private func undoNote(outcome: AgentGenUINoteOutcome, operationID: String) {
+        guard handler.onUndoNoteOperation?(operationID) == true else { return }
+        var next = handler.persistedState
+        var updated = outcome
+        updated.status = .undone
+        next.noteOutcomeByBlockID[data.id] = updated
+        handler.onStateChange(next)
     }
 }

@@ -64,8 +64,9 @@ struct AgentChatComposerCard: View {
     @State private var draft = ""
     @State private var pendingAttachments: [ChatAttachmentMeta] = []
     @State private var selectedSlash: AgentComposerSlashSelection?
-    @State private var selectedContexts: [AgentContextMentionKind] = []
+    @State private var selectedContexts: [AgentContextReference] = []
     @State private var showContextPopover = false
+    @State private var wasMentionQueryActive = false
     @State private var menuSelectedIndex = 0
     @State private var menuDismissedForText: String?
     @State private var isDropTargeted = false
@@ -104,6 +105,7 @@ struct AgentChatComposerCard: View {
         .padding(.bottom, 10)
         .onAppear {
             syncDraftForConversation(coordinator.activeConversationID)
+            consumeContextHandoffIfNeeded()
         }
         .onChange(of: coordinator.activeConversationID) { _, nextID in
             syncDraftForConversation(nextID)
@@ -115,6 +117,9 @@ struct AgentChatComposerCard: View {
             externalTextRevision &+= 1
             coordinator.composerDraftInjection = nil
         }
+        .onChange(of: coordinator.composerContextHandoff?.id) { _, _ in
+            consumeContextHandoffIfNeeded()
+        }
         .onChange(of: draft) { _, newValue in
             guard loadedConversationID == coordinator.activeConversationID else { return }
             if !isApplyingHistoryStep, historyNavigator.isBrowsing {
@@ -124,7 +129,17 @@ struct AgentChatComposerCard: View {
                 menuDismissedForText = nil
                 menuSelectedIndex = 0
             }
+            let mentionActive = AgentContextMentionKind.extractQuery(from: newValue) != nil
+            if mentionActive && !wasMentionQueryActive {
+                coordinator.refreshMentionableEntities()
+            }
+            wasMentionQueryActive = mentionActive
             coordinator.saveDraftForActiveConversation(newValue, attachments: pendingAttachments)
+        }
+        .onChange(of: showContextPopover) { _, open in
+            if open {
+                coordinator.refreshMentionableEntities()
+            }
         }
         .onChange(of: pendingAttachments) { _, newAtts in
             guard loadedConversationID == coordinator.activeConversationID else { return }
@@ -148,13 +163,13 @@ struct AgentChatComposerCard: View {
         return AgentSlashMatcher.match(query: query, skills: coordinator.discoveredSkills)
     }
 
-    private var activeContextItems: [AgentContextMentionKind] {
+    private var activeContextItems: [AgentContextReference] {
         guard menuDismissedForText != draft,
               activeSlashItems.isEmpty,
               let query = AgentContextMentionKind.extractQuery(from: draft) else {
             return []
         }
-        return AgentContextMentionKind.match(query: query)
+        return AgentContextMentionMatcher.match(query: query, entities: coordinator.mentionableEntities)
     }
 
     @ViewBuilder
@@ -169,7 +184,8 @@ struct AgentChatComposerCard: View {
         } else {
             let ctxs = activeContextItems
             if !ctxs.isEmpty {
-                let safeIdx = min(menuSelectedIndex, max(0, ctxs.count - 1))
+                let visibleCount = min(ctxs.count, AgentContextMentionMatcher.maxVisibleItems)
+                let safeIdx = min(menuSelectedIndex, max(0, visibleCount - 1))
                 ContextMentionMenuView(items: ctxs, selectedIndex: safeIdx, theme: theme) { ctx in
                     pickContextMention(ctx, stripFromDraft: true)
                 }
@@ -219,6 +235,9 @@ struct AgentChatComposerCard: View {
     private var editorPlaceholder: String {
         if selectedSlash == .builtin("summary") {
             return Strings.AgentChat.slashSummaryPlaceholder
+        }
+        if selectedSlash == .builtin("resume") {
+            return Strings.AgentChat.slashResumePlaceholder
         }
         return Strings.AgentChat.inputPlaceholder
     }
@@ -305,11 +324,10 @@ struct AgentChatComposerCard: View {
             .fixedSize()
             .help(Strings.AgentChat.contextTriggerHelp)
             .popover(isPresented: $showContextPopover, arrowEdge: .top) {
-                ContextMentionMenuView(items: AgentContextMentionKind.allCases, selectedIndex: -1, theme: theme) { ctx in
+                ContextMentionPopoverView(entities: coordinator.mentionableEntities, theme: theme) { ctx in
                     pickContextMention(ctx, stripFromDraft: false)
                     showContextPopover = false
                 }
-                .frame(width: 210)
             }
 
             AgentModelTriggerPill(coordinator: coordinator, theme: theme)
@@ -362,6 +380,7 @@ struct AgentChatComposerCard: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !pendingAttachments.isEmpty
             || selectedSlash != nil
+            || !selectedContexts.isEmpty
     }
 
     private var canSend: Bool {
@@ -523,12 +542,30 @@ struct AgentChatComposerCard: View {
         selectedContexts = coordinator.composerSelectedContexts
     }
 
+    private func consumeContextHandoffIfNeeded() {
+        guard let handoff = coordinator.composerContextHandoff else { return }
+        coordinator.composerContextHandoff = nil
+        let ref = AgentContextReference.entity(handoff.entity)
+        if !selectedContexts.contains(ref) {
+            selectedContexts.append(ref)
+        }
+        if let slash = handoff.slash {
+            selectedSlash = slash
+        }
+        if let text = handoff.draftText {
+            historyNavigator.reset()
+            draft = text
+            externalTextRevision &+= 1
+        }
+        focusRequestRevision &+= 1
+    }
+
     private func submitDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let atts = pendingAttachments
         let slash = selectedSlash
         let contexts = selectedContexts
-        guard (!text.isEmpty || !atts.isEmpty || slash != nil), coordinator.hasInstalledCLIs else { return }
+        guard (!text.isEmpty || !atts.isEmpty || slash != nil || !contexts.isEmpty), coordinator.hasInstalledCLIs else { return }
         draft = ""
         externalTextRevision &+= 1
         pendingAttachments = []
@@ -553,7 +590,7 @@ struct AgentChatComposerCard: View {
         }
     }
 
-    private func pickContextMention(_ ctx: AgentContextMentionKind, stripFromDraft: Bool) {
+    private func pickContextMention(_ ctx: AgentContextReference, stripFromDraft: Bool) {
         if stripFromDraft {
             draft = AgentContextMentionKind.removingTrailingQuery(from: draft)
             externalTextRevision &+= 1
@@ -563,6 +600,7 @@ struct AgentChatComposerCard: View {
         if !selectedContexts.contains(ctx) {
             selectedContexts.append(ctx)
         }
+        focusRequestRevision &+= 1
     }
 
     private func handleMenuKey(_ action: ComposerMenuKeyAction) -> Bool {
@@ -583,7 +621,7 @@ struct AgentChatComposerCard: View {
         }
         let ctxs = activeContextItems
         if !ctxs.isEmpty {
-            let count = ctxs.count
+            let count = min(ctxs.count, AgentContextMentionMatcher.maxVisibleItems)
             switch action {
             case .up:
                 menuSelectedIndex = (menuSelectedIndex - 1 + count) % count

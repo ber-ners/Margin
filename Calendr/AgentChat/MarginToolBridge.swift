@@ -339,7 +339,12 @@ final class MarginToolBridge {
     /// Builds a concise, bounded live snapshot from MarginAgentService for `@context` mentions.
     @MainActor
     func snapshotLiveContext(for kinds: [AgentContextMentionKind], now: Date = Date()) -> String {
-        guard !kinds.isEmpty, let service = serviceProvider() else { return "" }
+        snapshotLiveContext(for: kinds.map(AgentContextReference.bucket), now: now)
+    }
+
+    @MainActor
+    func snapshotLiveContext(for references: [AgentContextReference], now: Date = Date()) -> String {
+        guard !references.isEmpty, let service = serviceProvider() else { return "" }
         let dayFormatter = DateFormatter()
         dayFormatter.locale = Locale(identifier: "en_US_POSIX")
         dayFormatter.dateFormat = "yyyy-MM-dd"
@@ -347,43 +352,423 @@ final class MarginToolBridge {
         let weekAgo = Calendar.current.date(byAdding: .day, value: -6, to: now) ?? now
         let weekAgoStr = dayFormatter.string(from: weekAgo)
 
+        var listTitleByID: [String: String]?
+        func resolvedListTitle(_ listID: String?) -> String? {
+            guard let listID, !listID.isEmpty else { return nil }
+            if listTitleByID == nil {
+                var map: [String: String] = [:]
+                if let lists = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data["lists"]?.arrayValue {
+                    for l in lists {
+                        if let id = l["id"]?.stringValue, let title = l["title"]?.stringValue {
+                            map[id] = title
+                        }
+                    }
+                }
+                listTitleByID = map
+            }
+            return listTitleByID?[listID]
+        }
+
         var sections: [String] = []
-        for kind in kinds {
-            switch kind {
-            case .today:
-                let events = try? service.handle(method: "events.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
-                let blocks = try? service.handle(method: "blocks.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
-                let tasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("today")], actor: "builtin-chat").response.data
-                let chunk = [
-                    events.map { "events: \($0.compactJSONString)" },
-                    blocks.map { "blocks: \($0.compactJSONString)" },
-                    tasks.map { "todayTasks: \($0.compactJSONString)" }
-                ].compactMap { $0 }.joined(separator: "\n")
-                if !chunk.isEmpty {
-                    sections.append("### @today (\(todayStr))\n\(String(chunk.prefix(1600)))")
+        for reference in references {
+            switch reference {
+            case .bucket(let kind):
+                switch kind {
+                case .today:
+                    let events = try? service.handle(method: "events.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
+                    let blocks = try? service.handle(method: "blocks.list", params: ["from": .string(todayStr), "to": .string(todayStr)], actor: "builtin-chat").response.data
+                    let tasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("today")], actor: "builtin-chat").response.data
+                    let chunk = [
+                        events.map { "events: \($0.compactJSONString)" },
+                        blocks.map { "blocks: \($0.compactJSONString)" },
+                        tasks.map { "todayTasks: \($0.compactJSONString)" }
+                    ].compactMap { $0 }.joined(separator: "\n")
+                    if !chunk.isEmpty {
+                        sections.append("### @today (\(todayStr))\n\(String(chunk.prefix(1600)))")
+                    }
+                case .inbox:
+                    let inboxTasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("inbox")], actor: "builtin-chat").response.data
+                    let captures = try? service.handle(method: "captures.list", params: [:], actor: "builtin-chat").response.data
+                    let chunk = [
+                        inboxTasks.map { "inboxTasks: \($0.compactJSONString)" },
+                        captures.map { "captures: \($0.compactJSONString)" }
+                    ].compactMap { $0 }.joined(separator: "\n")
+                    if !chunk.isEmpty {
+                        sections.append("### @inbox\n\(String(chunk.prefix(1400)))")
+                    }
+                case .focus:
+                    if let res = try? service.handle(method: "analytics.summary", params: ["from": .string(weekAgoStr), "to": .string(todayStr)], actor: "builtin-chat").response.data {
+                        sections.append("### @focus (\(weekAgoStr)..\(todayStr))\n\(String(res.compactJSONString.prefix(1200)))")
+                    }
+                case .lists:
+                    if let res = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data {
+                        sections.append("### @lists\n\(String(res.compactJSONString.prefix(1000)))")
+                    }
                 }
-            case .inbox:
-                let inboxTasks = try? service.handle(method: "tasks.list", params: ["bucket": .string("inbox")], actor: "builtin-chat").response.data
-                let captures = try? service.handle(method: "captures.list", params: [:], actor: "builtin-chat").response.data
-                let chunk = [
-                    inboxTasks.map { "inboxTasks: \($0.compactJSONString)" },
-                    captures.map { "captures: \($0.compactJSONString)" }
-                ].compactMap { $0 }.joined(separator: "\n")
-                if !chunk.isEmpty {
-                    sections.append("### @inbox\n\(String(chunk.prefix(1400)))")
-                }
-            case .focus:
-                if let res = try? service.handle(method: "analytics.summary", params: ["from": .string(weekAgoStr), "to": .string(todayStr)], actor: "builtin-chat").response.data {
-                    sections.append("### @focus (\(weekAgoStr)..\(todayStr))\n\(String(res.compactJSONString.prefix(1200)))")
-                }
-            case .lists:
-                if let res = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data {
-                    sections.append("### @lists\n\(String(res.compactJSONString.prefix(1000)))")
+
+            case .entity(let entity):
+                switch entity.kind {
+                case .task:
+                    guard let data = try? service.handle(
+                        method: "tasks.get",
+                        params: ["id": .string(entity.id.uuidString), "includeBlocks": .bool(true)],
+                        actor: "builtin-chat"
+                    ).response.data,
+                          let task = data["task"]?.objectValue else {
+                        sections.append("### @task \"\(entity.title)\" (id: \(entity.id.uuidString))\n(not found in current store)")
+                        continue
+                    }
+                    let title = task["title"]?.stringValue ?? entity.title
+                    let completed = task["isCompleted"]?.boolValue == true ? "completed" : "active"
+                    var lines: [String] = [
+                        "### @task \"\(title)\" (id: \(entity.id.uuidString))",
+                        "kind: task",
+                        "status: \(completed)"
+                    ]
+                    if let listTitle = resolvedListTitle(task["listId"]?.stringValue) {
+                        lines.append("list: \(listTitle)")
+                    }
+                    if let due = task["dueDate"]?.stringValue, !due.isEmpty {
+                        lines.append("dueDate: \(due)")
+                    }
+                    if let blocks = data["blocks"]?.arrayValue, !blocks.isEmpty {
+                        let summary = blocks.prefix(6).compactMap { b -> String? in
+                            guard let s = b["startDate"]?.stringValue, let e = b["endDate"]?.stringValue else { return nil }
+                            return "\(s) .. \(e)"
+                        }.joined(separator: "; ")
+                        if !summary.isEmpty {
+                            lines.append("scheduledBlocks: \(summary)")
+                        }
+                    }
+                    let existingNotes = task["notes"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if existingNotes.isEmpty {
+                        lines.append("existingNotes: (empty)")
+                    } else {
+                        lines.append("existingNotes:\n\(String(existingNotes.prefix(4000)))")
+                    }
+                    sections.append(lines.joined(separator: "\n"))
+
+                case .event:
+                    guard let data = try? service.handle(
+                        method: "events.get",
+                        params: ["id": .string(entity.id.uuidString)],
+                        actor: "builtin-chat"
+                    ).response.data,
+                          let ev = data["event"]?.objectValue else {
+                        sections.append("### @event \"\(entity.title)\" (id: \(entity.id.uuidString))\n(not found in current store)")
+                        continue
+                    }
+                    let title = ev["title"]?.stringValue ?? entity.title
+                    var lines: [String] = [
+                        "### @event \"\(title)\" (id: \(entity.id.uuidString))",
+                        "kind: event"
+                    ]
+                    if let listTitle = resolvedListTitle(ev["listId"]?.stringValue) {
+                        lines.append("calendar: \(listTitle)")
+                    }
+                    if let start = ev["startDate"]?.stringValue, let end = ev["endDate"]?.stringValue {
+                        lines.append("time: \(start) .. \(end)")
+                    }
+                    if let loc = ev["location"]?.stringValue, !loc.isEmpty {
+                        lines.append("location: \(loc)")
+                    }
+                    if let url = ev["url"]?.stringValue, !url.isEmpty {
+                        lines.append("url: \(url)")
+                    }
+                    let existingNotes = ev["notes"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if existingNotes.isEmpty {
+                        lines.append("existingNotes: (empty)")
+                    } else {
+                        lines.append("existingNotes:\n\(String(existingNotes.prefix(4000)))")
+                    }
+                    sections.append(lines.joined(separator: "\n"))
                 }
             }
         }
         guard !sections.isEmpty else { return "" }
         return "[Margin Live Context]\n" + sections.joined(separator: "\n\n")
+    }
+
+    struct MarginNoteTargetInspection: Equatable, Sendable {
+        let kind: AgentMentionEntityKind
+        let id: UUID
+        let title: String
+        let colorHex: String?
+        let existingNotes: String?
+        let startDate: Date?
+
+        init(
+            kind: AgentMentionEntityKind,
+            id: UUID,
+            title: String,
+            colorHex: String? = nil,
+            existingNotes: String? = nil,
+            startDate: Date? = nil
+        ) {
+            self.kind = kind
+            self.id = id
+            self.title = title
+            self.colorHex = colorHex
+            self.existingNotes = existingNotes
+            self.startDate = startDate
+        }
+
+        var hasExistingNotes: Bool {
+            !(existingNotes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+    }
+
+    struct MarginNoteApplyResult: Equatable, Sendable {
+        let targetKind: AgentMentionEntityKind
+        let targetID: UUID
+        let targetTitle: String
+        let operationID: String?
+        let finalNotes: String
+    }
+
+    @MainActor
+    func listMentionableEntities(now: Date = Date(), limit: Int = 80) -> [AgentMentionEntity] {
+        guard let service = serviceProvider() else { return [] }
+        let cal = Calendar.current
+
+        var listInfoByID: [String: (title: String, colorHex: String?)] = [:]
+        if let listsData = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data,
+           let lists = listsData["lists"]?.arrayValue {
+            for l in lists {
+                guard let o = l.objectValue,
+                      let id = o["id"]?.stringValue,
+                      let title = o["title"]?.stringValue else { continue }
+                listInfoByID[id] = (title, o["colorHex"]?.stringValue)
+            }
+        }
+
+        var rankedTasks: [(priority: Int, sortDate: Date, entity: AgentMentionEntity)] = []
+        if let tasksData = try? service.handle(
+            method: "tasks.list",
+            params: ["includeCompleted": .bool(true), "limit": .int(160)],
+            actor: "builtin-chat"
+        ).response.data,
+           let tasks = tasksData["tasks"]?.arrayValue {
+            for t in tasks {
+                guard let o = t.objectValue,
+                      let rawID = o["id"]?.stringValue,
+                      let uuid = UUID(uuidString: rawID),
+                      let title = o["title"]?.stringValue,
+                      !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let isCompleted = o["isCompleted"]?.boolValue == true
+                let hasNotes = !(o["notes"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let listID = o["listId"]?.stringValue
+                let listInfo = listID.flatMap { listInfoByID[$0] }
+                let updatedAt = Self.parseISO(o["updatedAt"]?.stringValue) ?? .distantPast
+                let dueDate = Self.parseISO(o["dueDate"]?.stringValue)
+                let subtitle = listInfo?.title
+                let priority: Int
+                if !isCompleted && hasNotes {
+                    priority = 0
+                } else if !isCompleted {
+                    priority = 1
+                } else if hasNotes {
+                    priority = 3
+                } else {
+                    priority = 4
+                }
+                let entity = AgentMentionEntity(
+                    kind: .task,
+                    id: uuid,
+                    title: title,
+                    colorHex: listInfo?.colorHex,
+                    subtitle: subtitle,
+                    hasNotes: hasNotes,
+                    isCompleted: isCompleted
+                )
+                rankedTasks.append((priority, dueDate ?? updatedAt, entity))
+            }
+        }
+
+        let dayFmt = DateFormatter()
+        dayFmt.locale = Locale(identifier: "en_US_POSIX")
+        dayFmt.dateFormat = "yyyy-MM-dd"
+        let fromDate = cal.date(byAdding: .day, value: -7, to: now) ?? now
+        let toDate = cal.date(byAdding: .day, value: 30, to: now) ?? now
+
+        let shortDateFmt = DateFormatter()
+        shortDateFmt.dateFormat = "MM-dd HH:mm"
+        let timeOnlyFmt = DateFormatter()
+        timeOnlyFmt.dateFormat = "HH:mm"
+
+        var rankedEvents: [(priority: Int, sortDate: Date, entity: AgentMentionEntity)] = []
+        if let eventsData = try? service.handle(
+            method: "events.list",
+            params: [
+                "from": .string(dayFmt.string(from: fromDate)),
+                "to": .string(dayFmt.string(from: toDate)),
+                "limit": .int(80)
+            ],
+            actor: "builtin-chat"
+        ).response.data,
+           let events = eventsData["events"]?.arrayValue {
+            for ev in events {
+                guard let o = ev.objectValue,
+                      let rawID = o["id"]?.stringValue,
+                      let uuid = UUID(uuidString: rawID),
+                      let title = o["title"]?.stringValue,
+                      !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let hasNotes = !(o["notes"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let listID = o["listId"]?.stringValue
+                let listInfo = listID.flatMap { listInfoByID[$0] }
+                let start = Self.parseISO(o["startDate"]?.stringValue)
+                let subtitle: String? = start.map { s in
+                    cal.isDateInToday(s) ? timeOnlyFmt.string(from: s) : shortDateFmt.string(from: s)
+                } ?? listInfo?.title
+                let isUpcomingOrToday = start.map { $0 >= cal.startOfDay(for: now) } ?? false
+                let priority = isUpcomingOrToday ? (hasNotes ? 1 : 2) : 3
+                let entity = AgentMentionEntity(
+                    kind: .event,
+                    id: uuid,
+                    title: title,
+                    colorHex: listInfo?.colorHex,
+                    subtitle: subtitle,
+                    hasNotes: hasNotes,
+                    isCompleted: false
+                )
+                rankedEvents.append((priority, start ?? .distantPast, entity))
+            }
+        }
+
+        let sortedTasks = rankedTasks.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+            return lhs.sortDate > rhs.sortDate
+        }
+        let sortedEvents = rankedEvents.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+            return lhs.sortDate < rhs.sortDate
+        }
+
+        // Interleave active tasks & upcoming events while honoring overall priority.
+        var combined: [(Int, AgentMentionEntity)] = sortedTasks.map { ($0.priority, $0.entity) }
+            + sortedEvents.map { ($0.priority, $0.entity) }
+        combined.sort { $0.0 < $1.0 }
+        return Array(combined.prefix(limit).map(\.1))
+    }
+
+    @MainActor
+    func inspectNoteTarget(kind: AgentMentionEntityKind, id: UUID) -> MarginNoteTargetInspection? {
+        guard let service = serviceProvider() else { return nil }
+        var listColors: [String: String] = [:]
+        if let lists = try? service.handle(method: "lists.list", params: [:], actor: "builtin-chat").response.data["lists"]?.arrayValue {
+            for l in lists {
+                if let lid = l["id"]?.stringValue, let hex = l["colorHex"]?.stringValue {
+                    listColors[lid] = hex
+                }
+            }
+        }
+        switch kind {
+        case .task:
+            guard let task = try? service.handle(
+                method: "tasks.get",
+                params: ["id": .string(id.uuidString)],
+                actor: "builtin-chat"
+            ).response.data["task"]?.objectValue,
+                  let title = task["title"]?.stringValue else { return nil }
+            let colorHex = task["listId"]?.stringValue.flatMap { listColors[$0] }
+            return MarginNoteTargetInspection(
+                kind: .task,
+                id: id,
+                title: title,
+                colorHex: colorHex,
+                existingNotes: task["notes"]?.stringValue
+            )
+        case .event:
+            guard let ev = try? service.handle(
+                method: "events.get",
+                params: ["id": .string(id.uuidString)],
+                actor: "builtin-chat"
+            ).response.data["event"]?.objectValue,
+                  let title = ev["title"]?.stringValue else { return nil }
+            let colorHex = ev["listId"]?.stringValue.flatMap { listColors[$0] }
+            return MarginNoteTargetInspection(
+                kind: .event,
+                id: id,
+                title: title,
+                colorHex: colorHex,
+                existingNotes: ev["notes"]?.stringValue,
+                startDate: Self.parseISO(ev["startDate"]?.stringValue)
+            )
+        }
+    }
+
+    nonisolated static func mergeNotes(existing: String?, incoming: String, mode: AgentNoteWriteMode) -> String {
+        let cleanIncoming = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard mode == .append else { return cleanIncoming }
+        let cleanExisting = existing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !cleanExisting.isEmpty else { return cleanIncoming }
+        guard !cleanIncoming.isEmpty else { return cleanExisting }
+        return "\(cleanExisting)\n\n\(cleanIncoming)"
+    }
+
+    @MainActor
+    func applyNoteUpdate(
+        targetKind: AgentMentionEntityKind,
+        targetID: UUID?,
+        newTaskTitle: String?,
+        content: String,
+        mode: AgentNoteWriteMode
+    ) throws -> MarginNoteApplyResult {
+        guard let service = serviceProvider() else {
+            throw AgentServiceError(code: .invalidState, message: "Margin service is unavailable")
+        }
+        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedContent.isEmpty else {
+            throw AgentServiceError(code: .invalidParams, message: "Note content cannot be empty")
+        }
+
+        if let targetID {
+            let existing = inspectNoteTarget(kind: targetKind, id: targetID)
+            let merged = Self.mergeNotes(existing: existing?.existingNotes, incoming: trimmedContent, mode: mode)
+            let method = targetKind == .task ? "tasks.update" : "events.update"
+            let result = try service.handle(
+                method: method,
+                params: [
+                    "id": .string(targetID.uuidString),
+                    "notes": .string(merged)
+                ],
+                actor: "builtin-chat"
+            )
+            let key = targetKind == .task ? "task" : "event"
+            let title = result.response.data[key]?["title"]?.stringValue ?? existing?.title ?? ""
+            return MarginNoteApplyResult(
+                targetKind: targetKind,
+                targetID: targetID,
+                targetTitle: title,
+                operationID: result.response.operationId?.uuidString,
+                finalNotes: merged
+            )
+        } else {
+            let cleanTitle = (newTaskTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanTitle.isEmpty else {
+                throw AgentServiceError(code: .invalidParams, message: "Target item or new task title is required")
+            }
+            let result = try service.handle(
+                method: "tasks.create",
+                params: [
+                    "title": .string(cleanTitle),
+                    "notes": .string(trimmedContent)
+                ],
+                actor: "builtin-chat"
+            )
+            guard let rawID = result.response.data["task"]?["id"]?.stringValue,
+                  let uuid = UUID(uuidString: rawID) else {
+                throw AgentServiceError(code: .invalidState, message: "Created task ID missing")
+            }
+            let title = result.response.data["task"]?["title"]?.stringValue ?? cleanTitle
+            return MarginNoteApplyResult(
+                targetKind: .task,
+                targetID: uuid,
+                targetTitle: title,
+                operationID: result.response.operationId?.uuidString,
+                finalNotes: trimmedContent
+            )
+        }
     }
 
     @MainActor
@@ -689,6 +1074,7 @@ final class MarginToolBridge {
                 "  5. `bars`: `{\"type\":\"bars\",\"title\":\"...\",\"items\":[{\"label\":\"...\",\"valueText\":\"8.5h (59%)\",\"ratio\":0.59,\"tone\":\"purple|accent|teal|green\"}]}`",
                 "  6. `actions`: `{\"type\":\"actions\",\"items\":[{\"title\":\"...\",\"prompt\":\"...\"}]}` (1–3 concise follow-up adjustment pills)",
                 "  7. `callout`: `{\"type\":\"callout\",\"title\":\"...\",\"message\":\"...\",\"tone\":\"accent|green|amber|red\"}`",
+                "  8. `note_preview`: `{\"type\":\"note_preview\",\"title\":\"Q&A 备注预览\",\"targetKind\":\"task|event\",\"targetId\":\"<real uuid or omit if creating new>\",\"targetTitle\":\"...\",\"mode\":\"append\",\"content\":\"Q: ...\\nA: ...\",\"candidates\":[{\"kind\":\"task|event\",\"id\":\"<uuid>\",\"title\":\"...\"}]}` (renders an interactive native note-save preview card with inline edit, target switcher, 1-click local Save without another model turn, and Undo)",
                 "- Use GenUI with restraint: plain conversational answers need only clean text; structured summaries, triages, comparisons, diffs, and plans shine with 1–2 focused widgets."
             ]
         } else {

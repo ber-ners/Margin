@@ -16,6 +16,7 @@ final class WorkspaceCalendarViewController: NSViewController {
     var onOpenSettings: (() -> Void)?
     var onToggleAnalytics: (() -> Void)?
     var onToggleAgentChat: (() -> Void)?
+    var onAskAI: ((WorkspaceCalendarItem, Bool) -> Void)?
 
     private let viewModel: WorkspaceViewModel
     private let disposeBag = DisposeBag()
@@ -911,6 +912,10 @@ final class WorkspaceCalendarViewController: NSViewController {
                 if case .timeBlock(let block) = item {
                     self?.viewModel.applyRoutineRecurrence(blockId: block.id, rule: rule)
                 }
+            },
+            onAskAI: onAskAI == nil || item.isFocusSession ? nil : { [weak self, weak panel] resume in
+                panel?.close()
+                self?.onAskAI?(item, resume)
             },
             onDelete: { [weak self, weak panel] in
                 guard let self else { return }
