@@ -19,10 +19,12 @@ final class MotionDisplayClock: NSObject {
     static let shared = MotionDisplayClock()
 
     private struct Client {
-        let tick: (CFTimeInterval) -> Void
+        let token: UInt64
+        let tick: (CFTimeInterval) -> Bool
     }
 
     private var clients: [ObjectIdentifier: Client] = [:]
+    private var nextToken: UInt64 = 0
     private var displayLink: CADisplayLink?
     private var fallbackTimer: Timer?
     private var screenObserver: NSObjectProtocol?
@@ -31,7 +33,11 @@ final class MotionDisplayClock: NSObject {
         displayLink != nil || fallbackTimer?.isValid == true
     }
 
-    private override init() {
+    var activeClientCount: Int {
+        clients.count
+    }
+
+    override init() {
         super.init()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -49,12 +55,33 @@ final class MotionDisplayClock: NSObject {
         stopDriver()
     }
 
-    func register(id: ObjectIdentifier, tick: @escaping (CFTimeInterval) -> Void) {
-        clients[id] = Client(tick: tick)
+    @discardableResult
+    func register(id: ObjectIdentifier, tick: @escaping (CFTimeInterval) -> Bool) -> UInt64 {
+        nextToken &+= 1
+        let token = nextToken
+        clients[id] = Client(token: token, tick: tick)
         startDriverIfNeeded()
+        return token
     }
 
-    func unregister(id: ObjectIdentifier) {
+    @discardableResult
+    func register(id: ObjectIdentifier, tick: @escaping (CFTimeInterval) -> Void) -> UInt64 {
+        register(id: id) { timestamp in
+            tick(timestamp)
+            return true
+        }
+    }
+
+    func unregister(id: ObjectIdentifier, token: UInt64? = nil) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.unregister(id: id, token: token)
+            }
+            return
+        }
+        if let token, let existing = clients[id], existing.token != token {
+            return
+        }
         clients.removeValue(forKey: id)
         if clients.isEmpty {
             stopDriver()
@@ -115,11 +142,17 @@ final class MotionDisplayClock: NSObject {
         let activeIDs = Array(clients.keys)
         for id in activeIDs {
             guard let client = clients[id] else { continue }
-            client.tick(timestamp)
+            if !client.tick(timestamp) {
+                clients.removeValue(forKey: id)
+            }
         }
         if clients.isEmpty {
             stopDriver()
         }
+    }
+
+    func tickOnceForTesting(timestamp: CFTimeInterval = CACurrentMediaTime()) {
+        fire(timestamp: timestamp)
     }
 }
 
@@ -134,11 +167,16 @@ final class MotionRunner {
     }
 
     private var animations: [String: Animation] = [:]
+    private let clock: MotionDisplayClock
     private let reduceMotionProvider: () -> Bool
     private var reduceMotion: Bool
-    private var isRegistered = false
+    private var clockToken: UInt64?
 
-    init(reduceMotionProvider: @escaping () -> Bool = { MarginMotion.reduceMotionEnabled }) {
+    init(
+        clock: MotionDisplayClock = .shared,
+        reduceMotionProvider: @escaping () -> Bool = { MarginMotion.reduceMotionEnabled }
+    ) {
+        self.clock = clock
         self.reduceMotionProvider = reduceMotionProvider
         reduceMotion = reduceMotionProvider()
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -166,7 +204,7 @@ final class MotionRunner {
     ) -> UUID {
         let id = UUID()
 
-        if reduceMotion || timing.duration <= 0 {
+        if reduceMotion || !timing.duration.isFinite || timing.duration <= 0 {
             animations[key] = nil
             update(1)
             completion?()
@@ -200,10 +238,11 @@ final class MotionRunner {
     }
 
     private func registerIfNeeded() {
-        guard !isRegistered else { return }
-        isRegistered = true
-        MotionDisplayClock.shared.register(id: ObjectIdentifier(self)) { [weak self] now in
-            self?.step(at: now)
+        guard clockToken == nil else { return }
+        clockToken = clock.register(id: ObjectIdentifier(self)) { [weak self] now in
+            guard let self else { return false }
+            self.step(at: now)
+            return true
         }
     }
 
@@ -213,9 +252,9 @@ final class MotionRunner {
     }
 
     private func unregisterIfNeeded() {
-        guard isRegistered else { return }
-        isRegistered = false
-        MotionDisplayClock.shared.unregister(id: ObjectIdentifier(self))
+        guard let token = clockToken else { return }
+        clockToken = nil
+        clock.unregister(id: ObjectIdentifier(self), token: token)
     }
 
     private func step(at now: CFTimeInterval) {
@@ -229,8 +268,13 @@ final class MotionRunner {
             // A stale entry can survive one turn if it was replaced from a
             // callback; the UUID guard makes retargeting safe.
             guard let animation = animations[key] else { continue }
-            let raw = CGFloat((now - animation.start) / animation.timing.duration)
-            let progress = min(1, max(0, raw))
+            let progress: CGFloat
+            if !animation.timing.duration.isFinite || animation.timing.duration <= 0 {
+                progress = 1
+            } else {
+                let raw = CGFloat((now - animation.start) / animation.timing.duration)
+                progress = raw.isFinite ? min(1, max(0, raw)) : 1
+            }
             animation.update(animation.timing.easing(progress))
             if progress >= 1, animations[key]?.id == animation.id {
                 animations[key] = nil

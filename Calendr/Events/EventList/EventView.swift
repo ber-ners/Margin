@@ -354,12 +354,17 @@ class EventView: NSView {
 
         if viewModel.type.isEvent {
 
+            let heightObservable = rx.observe(\.frame)
+                .map(\.height)
+                .distinctUntilChanged { abs($0 - $1) < 0.5 }
+
             Observable.combineLatest(
-                viewModel.progress, rx.observe(\.frame)
+                viewModel.progress, heightObservable
             )
-            .compactMap { [progressBallSize] progress, frame in
-                progress.map { max(1, $0 * frame.height - progressBallSize / 2) }
+            .compactMap { [progressBallSize] progress, height in
+                progress.map { max(1, $0 * height - progressBallSize / 2) }
             }
+            .distinctUntilChanged { abs($0 - $1) < 0.5 }
             .bind(to: progressTop.rx.constant)
             .disposed(by: disposeBag)
 

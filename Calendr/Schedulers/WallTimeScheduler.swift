@@ -29,8 +29,10 @@ class WallTimeScheduler: SchedulerType {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(wallDeadline: deadline, leeway: .milliseconds(50))
 
+        var timerReference: DispatchSourceTimer? = timer
         let cancelTimer = Disposables.create {
-            timer.cancel()
+            timerReference?.cancel()
+            timerReference = nil
         }
 
         timer.setEventHandler(handler: {
@@ -45,6 +47,36 @@ class WallTimeScheduler: SchedulerType {
         _ = compositeDisposable.insert(cancelTimer)
 
         return compositeDisposable
+    }
+
+    func schedulePeriodic<StateType>(
+        _ state: StateType,
+        startAfter: RxTimeInterval,
+        period: RxTimeInterval,
+        action: @escaping (StateType) -> StateType
+    ) -> Disposable {
+
+        let initial = DispatchWallTime.now() + startAfter
+        var timerState = state
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: initial, repeating: period, leeway: .milliseconds(50))
+
+        var timerReference: DispatchSourceTimer? = timer
+        let cancelTimer = Disposables.create {
+            timerReference?.cancel()
+            timerReference = nil
+        }
+
+        timer.setEventHandler {
+            if cancelTimer.isDisposed {
+                return
+            }
+            timerState = action(timerState)
+        }
+        timer.resume()
+
+        return cancelTimer
     }
 
     func schedule<StateType>(_ state: StateType, action: @escaping (StateType) -> Disposable) -> Disposable {

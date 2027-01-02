@@ -922,13 +922,13 @@ class NextEventViewModelTests {
         #expect(time == "1m left")
 
         dateProvider.now.addTimeInterval(30)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(30))
 
         #expect(title == "2 events")
         #expect(time == "30s left")
 
         dateProvider.now.addTimeInterval(20)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(20))
 
         #expect(title == "Event 3")
         #expect(time == "10s left")
@@ -978,7 +978,7 @@ class NextEventViewModelTests {
         #expect(time == "in 1m")
 
         dateProvider.now.addTimeInterval(28)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(28))
 
         #expect(time == "in 30s")
     }
@@ -1017,7 +1017,7 @@ class NextEventViewModelTests {
         #expect(time == "in 2m")
 
         dateProvider.now.addTimeInterval(5)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(5))
 
         #expect(time == "in 1m")
     }
@@ -1039,7 +1039,7 @@ class NextEventViewModelTests {
         #expect(time == "in 1h")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "in 59m")
     }
@@ -1061,7 +1061,7 @@ class NextEventViewModelTests {
         #expect(time == "in 1h 40m")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "in 1h 39m")
     }
@@ -1087,12 +1087,12 @@ class NextEventViewModelTests {
         #expect(time == "in 1d")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "in 1d")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "in 23h 59m")
     }
@@ -1141,7 +1141,7 @@ class NextEventViewModelTests {
         #expect(time == "1m left")
 
         dateProvider.now.addTimeInterval(28)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(28))
 
         #expect(time == "30s left")
     }
@@ -1180,7 +1180,7 @@ class NextEventViewModelTests {
         #expect(time == "2m left")
 
         dateProvider.now.addTimeInterval(5)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(5))
 
         #expect(time == "1m left")
     }
@@ -1202,7 +1202,7 @@ class NextEventViewModelTests {
         #expect(time == "1h left")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "59m left")
     }
@@ -1224,7 +1224,7 @@ class NextEventViewModelTests {
         #expect(time == "1h 40m left")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "1h 39m left")
     }
@@ -1298,7 +1298,7 @@ class NextEventViewModelTests {
         #expect(time == "in 1h 40m")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "in 1h 39m")
     }
@@ -1324,7 +1324,7 @@ class NextEventViewModelTests {
         #expect(time == "1h 40m ago")
 
         dateProvider.now.addTimeInterval(60)
-        scheduler.advance(.seconds(1))
+        scheduler.advance(.seconds(60))
 
         #expect(time == "1h 41m ago")
     }

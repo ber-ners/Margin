@@ -75,7 +75,8 @@ class EventViewModel {
         isShowingDetailsModal: AnyObserver<Bool>,
         callback: AnyObserver<ContextCallbackAction>,
         isTodaySelected: Bool,
-        scheduler: SchedulerType
+        scheduler: SchedulerType,
+        isVisible: Observable<Bool> = .just(true)
     ) {
 
         self.source = source
@@ -233,28 +234,55 @@ class EventViewModel {
         let range = event.range(using: dateProvider)
         let total = event.start.distance(to: event.end)
         let maxSpan: TimeInterval = 86_400 * 365
-        let secondsToStart = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.start))))
         let secondsToEnd = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.end))).rounded(.up)) + 1
+
+        let visibility = isVisible
+            .distinctUntilChanged()
+            .share(replay: 1, scope: .whileConnected)
 
         let isPast: Observable<Bool>
         let clock: Observable<Void>
 
         if isTodaySelected, !event.isAllDay, secondsToEnd > 0, event.type != .reminder(completed: true) {
 
-            isPast = Observable<Int>.timer(.seconds(secondsToEnd), scheduler: scheduler)
-                .map(true)
-                .startWith(false)
-                .share(replay: 1)
+            isPast = visibility
+                .flatMapLatest { [dateProvider, event, scheduler] visible -> Observable<Bool> in
+                    let remaining = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.end))).rounded(.up)) + 1
+                    guard remaining > 0 else { return .just(true) }
+                    guard visible else { return .just(false) }
+                    return Observable<Int>.timer(.seconds(remaining), scheduler: scheduler)
+                        .map(true)
+                        .startWith(false)
+                }
+                .distinctUntilChanged()
+                .share(replay: 1, scope: .whileConnected)
 
-            clock = Observable<Int>.timer(.seconds(secondsToStart), scheduler: scheduler)
-                .void()
-                .concat(
-                    Observable<Int>.interval(.seconds(1), scheduler: scheduler)
-                        .void()
-                        .startWith(())
-                )
-                .startWith(())
-                .take(until: isPast.matching(true))
+            clock = visibility
+                .flatMapLatest { [dateProvider, event, scheduler] visible -> Observable<Void> in
+                    guard visible else { return .just(()) }
+                    let toStart = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.start))))
+                    let toEnd = Int(max(-maxSpan, min(maxSpan, dateProvider.now.distance(to: event.end))).rounded(.up)) + 1
+                    guard toEnd > 0 else { return .just(()) }
+
+                    let endSignal = Observable<Int>.timer(.seconds(toEnd), scheduler: scheduler).void()
+                    let tickStream: Observable<Void>
+                    if toStart > 0 {
+                        tickStream = Observable<Int>.timer(.seconds(toStart), scheduler: scheduler)
+                            .void()
+                            .concat(
+                                Observable<Int>.interval(.seconds(1), scheduler: scheduler)
+                                    .void()
+                                    .startWith(())
+                            )
+                            .startWith(())
+                    } else {
+                        tickStream = Observable<Int>.interval(.seconds(1), scheduler: scheduler)
+                            .void()
+                            .startWith(())
+                    }
+                    return tickStream.take(until: endSignal).concat(Observable.just(()))
+                }
+                .share(replay: 1, scope: .whileConnected)
 
         } else {
             isPast = .just(secondsToEnd <= 0)
@@ -278,7 +306,7 @@ class EventViewModel {
                 )
             }
             .distinctUntilChanged()
-            .share(replay: 1)
+            .share(replay: 1, scope: .whileConnected)
         } else {
             relativeDuration = .empty()
         }
@@ -298,9 +326,21 @@ class EventViewModel {
 
                 return CGFloat(ellapsed / total)
             }
-            .distinctUntilChanged()
             .concat(Observable.just(nil))
-            .share(replay: 1)
+            .distinctUntilChanged { lhs, rhs in
+                switch (lhs, rhs) {
+                case (nil, nil):
+                    return true
+                case let (l?, r?):
+                    if (l == 0) != (r == 0) || (l >= 1) != (r >= 1) {
+                        return false
+                    }
+                    return abs(l - r) < 0.005
+                default:
+                    return false
+                }
+            }
+            .share(replay: 1, scope: .whileConnected)
 
         if isDeclined {
             isFaded = .just(true)

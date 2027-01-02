@@ -238,8 +238,12 @@ final class WorkspaceViewModel {
                 if let plannedEnd = state.plannedEndDate {
                     end = plannedEnd
                 } else if state.isOverflowing {
-                    let elapsed = max(60, TimeInterval(state.totalSeconds + state.overflowSeconds))
-                    end = start.addingTimeInterval(elapsed)
+                    let rawElapsed = max(60, state.totalSeconds + state.overflowSeconds)
+                    // Quantize overflow card growth to 30s (0.5 pt at 60 pt/h) so 1 Hz Pomodoro
+                    // ticks don't trigger full calendar layout/redraw storms every second; the live
+                    // clock text repaints independently in TimelineCanvasView.refreshCurrentTimeIndicator.
+                    let quantizedElapsed = TimeInterval((rawElapsed / 30) * 30)
+                    end = start.addingTimeInterval(quantizedElapsed)
                 } else {
                     return nil
                 }

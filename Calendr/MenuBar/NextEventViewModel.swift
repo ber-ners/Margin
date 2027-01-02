@@ -45,6 +45,15 @@ private struct NextEvent: Equatable {
     let isInFullscreenRange: Bool
 }
 
+private struct NextEventTickInput: Equatable {
+    let events: [EventModel]
+    let overdue: [EventModel]
+    let hoursToCheck: Int
+    let fullScreenRange: Int
+    let flashing: Bool
+    let startAt5min: Bool
+}
+
 class NextEventViewModel {
 
     let title: Observable<String>
@@ -175,78 +184,33 @@ class NextEventViewModel {
                 filteredEvents,
                 overdueReminders,
                 settings.eventStatusItemCheckRange,
-                settings.fullScreenEventAlertRange
-            )
-            .distinctUntilChanged(==)
-            .flatMapLatest {
-                [dateProvider] events,
-                overdue,
-                hoursToCheck,
-                fullScreenRange -> Observable<NextEvent?> in
+                settings.fullScreenEventAlertRange,
+                settings.eventStatusItemFlashing,
+                settings.eventStatusItemAttentionStartAt5min
+            ) { events, overdue, hoursToCheck, fullScreenRange, flashing, startAt5min in
+                NextEventTickInput(
+                    events: events,
+                    overdue: overdue,
+                    hoursToCheck: hoursToCheck,
+                    fullScreenRange: fullScreenRange,
+                    flashing: flashing,
+                    startAt5min: startAt5min
+                )
+            }
+            .distinctUntilChanged()
+            .flatMapLatest { [dateProvider, calendarService, workspace, scheduler] input -> Observable<NextEvent?> in
+                guard !input.events.isEmpty || !input.overdue.isEmpty else {
+                    return Observable<NextEvent?>.just(nil)
+                }
 
-                guard !events.isEmpty || !overdue.isEmpty else { return Observable<NextEvent?>.just(nil) }
-
-                return Observable<Int>.interval(.seconds(1), scheduler: scheduler)
-                    .void()
-                    .startWith(())
-                    .map { () -> NextEvent? in
-                        let now = dateProvider.now
-
-                        let eventsInRange = events
-                            .filter { event in
-                                // event has not ended
-                                dateProvider.calendar.isDate(now, lessThan: event.end, granularity: .second)
-                                &&
-                                // event is in the configured range to check
-                                now.distance(to: event.start) <= 3600 * max(0.5, Double(hoursToCheck))
-                            }
-
-                        let eligibleEvents = overdue + eventsInRange
-
-                        guard !eligibleEvents.isEmpty else { return nil }
-
-                        let upcoming = Dictionary(grouping: eligibleEvents, by: \.start)
-                            .sorted {
-                                abs($0.key.distance(to: now))
-                            }
-                            .first!.value
-                            .sorted(by: \.id)
-
-                        let event = if upcoming.count > 1 {
-                            makeEventsGroup(type, upcoming, calendarService, workspace)
-                        } else {
-                            upcoming.first
-                        }
-
-                        guard let event else { return nil }
-
-                        let isInProgress = dateProvider.calendar.isDate(
-                            now,
-                            greaterThanOrEqualTo: event.start,
-                            granularity: .second
-                        )
-
-                        let isInFullscreenRange = if isInProgress { true }
-                        else if fullScreenRange > 0, let start = dateProvider.calendar.date(
-                            byAdding: .minute,
-                            value: -fullScreenRange,
-                            to: event.start
-                        ) {
-                            dateProvider.calendar.isDate(
-                                now,
-                                greaterThanOrEqualTo: start,
-                                granularity: .minute
-                            )
-                        }
-                        else { false }
-
-                        return NextEvent(
-                            event: event,
-                            grouped: upcoming,
-                            isInProgress: isInProgress,
-                            isInFullscreenRange: isInFullscreenRange
-                        )
-                    }
+                return Self.eventDrivenNextEventObservable(
+                    type: type,
+                    input: input,
+                    dateProvider: dateProvider,
+                    calendarService: calendarService,
+                    workspace: workspace,
+                    scheduler: scheduler
+                )
             }
             .share(replay: 1)
 
@@ -608,6 +572,234 @@ class NextEventViewModel {
             refreshScheduler: MainScheduler.instance,
             eventsScheduler: MainScheduler.instance
         )
+    }
+
+    private static func eventDrivenNextEventObservable(
+        type: NextEventType,
+        input: NextEventTickInput,
+        dateProvider: DateProviding,
+        calendarService: CalendarServiceProviding,
+        workspace: WorkspaceServiceProviding,
+        scheduler: SchedulerType
+    ) -> Observable<NextEvent?> {
+        Observable.create { observer in
+            let timerDisposable = SerialDisposable()
+            var isDisposed = false
+            let maxSpan: TimeInterval = 86_400 * 365
+
+            func evaluateAndSchedule() {
+                guard !isDisposed else { return }
+                let now = dateProvider.now
+                let calendar = dateProvider.calendar
+                let checkWindow = 3600 * max(0.5, Double(input.hoursToCheck))
+
+                let eventsInRange = input.events.filter { event in
+                    calendar.isDate(now, lessThan: event.end, granularity: .second)
+                        && now.distance(to: event.start) <= checkWindow
+                }
+                let eligibleEvents = input.overdue + eventsInRange
+
+                let current: NextEvent?
+                if eligibleEvents.isEmpty {
+                    current = nil
+                } else {
+                    let upcoming = Dictionary(grouping: eligibleEvents, by: \.start)
+                        .sorted { abs($0.key.distance(to: now)) }
+                        .first!.value
+                        .sorted(by: \.id)
+
+                    let resolved = upcoming.count > 1
+                        ? makeEventsGroup(type, upcoming, calendarService, workspace)
+                        : upcoming.first
+
+                    if let event = resolved {
+                        let isInProgress = calendar.isDate(
+                            now,
+                            greaterThanOrEqualTo: event.start,
+                            granularity: .second
+                        )
+                        let isInFullscreenRange: Bool
+                        if isInProgress {
+                            isInFullscreenRange = true
+                        } else if input.fullScreenRange > 0, let alertStart = calendar.date(
+                            byAdding: .minute,
+                            value: -input.fullScreenRange,
+                            to: event.start
+                        ) {
+                            isInFullscreenRange = calendar.isDate(
+                                now,
+                                greaterThanOrEqualTo: alertStart,
+                                granularity: .minute
+                            )
+                        } else {
+                            isInFullscreenRange = false
+                        }
+                        current = NextEvent(
+                            event: event,
+                            grouped: upcoming,
+                            isInProgress: isInProgress,
+                            isInFullscreenRange: isInFullscreenRange
+                        )
+                    } else {
+                        current = nil
+                    }
+                }
+
+                observer.onNext(current)
+
+                guard let nextDelay = nextTransitionDelay(
+                    now: now,
+                    calendar: calendar,
+                    input: input,
+                    eligibleEvents: eligibleEvents,
+                    current: current
+                ) else {
+                    return
+                }
+
+                let seconds = max(1, min(Int(maxSpan), Int(ceil(nextDelay - 1e-6))))
+                timerDisposable.disposable = Observable<Int>
+                    .timer(.seconds(seconds), scheduler: scheduler)
+                    .subscribe(onNext: { _ in
+                        evaluateAndSchedule()
+                    })
+            }
+
+            evaluateAndSchedule()
+
+            return Disposables.create {
+                isDisposed = true
+                timerDisposable.dispose()
+            }
+        }
+    }
+
+    private static func nextTransitionDelay(
+        now: Date,
+        calendar: Calendar,
+        input: NextEventTickInput,
+        eligibleEvents: [EventModel],
+        current: NextEvent?
+    ) -> TimeInterval? {
+        let checkWindow = 3600 * max(0.5, Double(input.hoursToCheck))
+        var minDelay: TimeInterval?
+
+        func consider(_ delay: TimeInterval) {
+            guard delay.isFinite else { return }
+            let clamped = max(1, delay)
+            if let existing = minDelay {
+                if clamped < existing { minDelay = clamped }
+            } else {
+                minDelay = clamped
+            }
+        }
+
+        // 1. Future events entering checkWindow, starting, entering fullScreenRange, or ending.
+        for event in input.events {
+            guard calendar.isDate(now, lessThan: event.end, granularity: .second) else { continue }
+
+            let toStart = now.distance(to: event.start)
+            if toStart > checkWindow {
+                consider(toStart - checkWindow)
+            } else {
+                if calendar.isDate(now, lessThan: event.start, granularity: .second) {
+                    consider(toStart)
+                }
+                consider(now.distance(to: event.end))
+
+                if input.fullScreenRange > 0,
+                   let alertStart = calendar.date(byAdding: .minute, value: -input.fullScreenRange, to: event.start),
+                   !calendar.isDate(now, greaterThanOrEqualTo: alertStart, granularity: .minute) {
+                    let alertMinuteStart = calendar.dateInterval(of: .minute, for: alertStart)?.start ?? alertStart
+                    consider(now.distance(to: alertMinuteStart))
+                }
+            }
+        }
+
+        // 2. Midpoint crossover between distinct eligible start times (`abs(start - now)` tiebreak).
+        let distinctStarts = Array(Set(eligibleEvents.map(\.start))).sorted()
+        if distinctStarts.count > 1 {
+            for idx in 0..<(distinctStarts.count - 1) {
+                let midSeconds = (distinctStarts[idx].timeIntervalSinceReferenceDate
+                    + distinctStarts[idx + 1].timeIntervalSinceReferenceDate) / 2
+                let toMid = midSeconds - now.timeIntervalSinceReferenceDate
+                if toMid > 0 {
+                    // Advance just past an exact integer midpoint tie as well.
+                    consider(floor(toMid) + 1)
+                }
+            }
+        }
+
+        // 3. Countdown label and attention/flashing transitions for the currently shown event.
+        if let current {
+            let event = current.event
+            let isInProgress = current.isInProgress
+            let targetDate = isInProgress && !event.type.isReminder ? event.end : event.start
+            let diff = calendar.dateComponents([.day, .minute, .second], from: now, to: targetDate)
+            let days = diff.day ?? 0
+            let minutes = diff.minute ?? 0
+            let seconds = diff.second ?? 0
+
+            if isInProgress && event.type.isReminder {
+                // Past reminder counting upward ("Xs ago" -> "Xm ago" -> "Xd ago").
+                let elapsed = max(0, targetDate.distance(to: now))
+                if abs(days) > 0 {
+                    let remInDay = elapsed.truncatingRemainder(dividingBy: 86_400)
+                    consider(max(1, 86_400 - remInDay))
+                } else if minutes == 0 {
+                    consider(1)
+                } else {
+                    let remInMin = elapsed.truncatingRemainder(dividingBy: 60)
+                    consider(remInMin == 0 ? 60 : (60 - remInMin))
+                }
+            } else {
+                // Countdown to start (upcoming) or end (in-progress event).
+                let remaining = now.distance(to: targetDate)
+                if remaining > 0 {
+                    if days > 0 {
+                        consider((remaining - Double(days) * 86_400) + 1)
+                    } else if minutes == 0 && seconds <= 30 {
+                        consider(1)
+                    } else if minutes == 0 {
+                        consider(remaining - 30)
+                    } else if seconds > 0 {
+                        consider(Double(seconds))
+                    } else if minutes == 1 {
+                        consider(30)
+                    } else {
+                        consider(60)
+                    }
+                }
+            }
+
+            if input.flashing, !isInProgress, event.status != .pending {
+                let toStart = now.distance(to: event.start)
+                if toStart > 0 {
+                    if toStart <= 30 {
+                        consider(1)
+                    } else if input.startAt5min {
+                        if toStart > 359 {
+                            consider(toStart - 359)
+                        } else {
+                            let att = calendar.dateComponents([.minute, .second], from: now, to: event.start)
+                            let attMinutes = att.minute ?? 0
+                            let attSeconds = att.second ?? 0
+                            if attSeconds > 50 || attSeconds == 0 {
+                                consider(1)
+                            } else if attMinutes > 0 {
+                                consider(Double(attSeconds + 1))
+                            } else {
+                                consider(toStart - 30)
+                            }
+                        }
+                    } else {
+                        consider(toStart - 30)
+                    }
+                }
+            }
+        }
+
+        return minDelay
     }
 }
 

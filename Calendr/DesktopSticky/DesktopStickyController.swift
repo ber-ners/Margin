@@ -24,6 +24,14 @@ final class DesktopStickyController: NSObject {
 
     private var panel: DesktopStickyPanel?
     private var contentView: DesktopStickyContentView?
+    private let isPanelVisibleProvider: (NSWindow) -> Bool
+    private var isPanelOccluded = false
+    private var pendingSnapshot: DesktopStickySnapshot?
+
+    var stickyPanelForTesting: DesktopStickyPanel? { panel }
+    var stickyContentViewForTesting: DesktopStickyContentView? { contentView }
+    var isOccludedForTesting: Bool { isPanelOccluded }
+    var hasPendingSnapshotForTesting: Bool { pendingSnapshot != nil }
 
     init(
         dataProvider: WorkspaceDataProviding,
@@ -33,11 +41,13 @@ final class DesktopStickyController: NSObject {
         settingsViewModel: SettingsViewModel,
         localStorage: LocalStorageProvider,
         notificationCenter: NotificationCenter = .default,
-        scheduler: SchedulerType = MainScheduler.instance
+        scheduler: SchedulerType = MainScheduler.instance,
+        isPanelVisibleProvider: @escaping (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     ) {
         self.settingsViewModel = settingsViewModel
         self.localStorage = localStorage
         self.notificationCenter = notificationCenter
+        self.isPanelVisibleProvider = isPanelVisibleProvider
         self.viewModel = DesktopStickyViewModel(
             dataProvider: dataProvider,
             focusStore: focusStore,
@@ -61,6 +71,8 @@ final class DesktopStickyController: NSObject {
         panel?.orderOut(nil)
         panel = nil
         contentView = nil
+        isPanelOccluded = false
+        pendingSnapshot = nil
     }
 
     private func bind() {
@@ -90,7 +102,7 @@ final class DesktopStickyController: NSObject {
         viewModel.snapshot
             .observe(on: MainScheduler.instance)
             .subscribe(onNext: { [weak self] snapshot in
-                self?.contentView?.apply(snapshot: snapshot)
+                self?.handleSnapshot(snapshot)
             })
             .disposed(by: disposeBag)
 
@@ -113,6 +125,8 @@ final class DesktopStickyController: NSObject {
     ) {
         guard enabled else {
             panel?.orderOut(nil)
+            isPanelOccluded = false
+            pendingSnapshot = nil
             return
         }
 
@@ -147,6 +161,30 @@ final class DesktopStickyController: NSObject {
 
         if !stickyPanel.isVisible {
             stickyPanel.orderFrontRegardless()
+        }
+        if !isPanelOccluded, let pending = pendingSnapshot {
+            pendingSnapshot = nil
+            contentView?.apply(snapshot: pending)
+        }
+    }
+
+    private func handleSnapshot(_ snapshot: DesktopStickySnapshot) {
+        guard let panel, panel.isVisible, !isPanelOccluded else {
+            pendingSnapshot = snapshot
+            return
+        }
+        pendingSnapshot = nil
+        contentView?.apply(snapshot: snapshot)
+    }
+
+    @objc private func handlePanelOcclusionStateChanged(_ notification: Notification) {
+        guard let panel else { return }
+        let occluded = !isPanelVisibleProvider(panel)
+        guard isPanelOccluded != occluded else { return }
+        isPanelOccluded = occluded
+        if !occluded, let pending = pendingSnapshot {
+            pendingSnapshot = nil
+            contentView?.apply(snapshot: pending)
         }
     }
 
@@ -194,6 +232,12 @@ final class DesktopStickyController: NSObject {
             self?.saveOrigin(origin)
         }
         newPanel.contentView = content
+        notificationCenter.addObserver(
+            self,
+            selector: #selector(handlePanelOcclusionStateChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: newPanel
+        )
         panel = newPanel
         contentView = content
         return newPanel

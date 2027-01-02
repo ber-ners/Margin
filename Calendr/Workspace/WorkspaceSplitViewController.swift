@@ -152,8 +152,12 @@ final class WorkspaceSplitViewController: NSSplitViewController {
         rightPane.toggleAgentChatHistorySidebar()
     }
 
-    func setWorkspaceWindowVisible(_ visible: Bool) {
+    func setHostWindowVisible(_ visible: Bool) {
         rightPane.setHostWindowVisible(visible)
+    }
+
+    func setWorkspaceWindowVisible(_ visible: Bool) {
+        setHostWindowVisible(visible)
     }
 
     private func setUpWindowBorder() {

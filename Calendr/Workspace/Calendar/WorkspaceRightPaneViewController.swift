@@ -31,6 +31,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
     var onVisibilityChanged: ((Bool) -> Void)?
 
     private let paneMotion = MotionRunner()
+    private var isHostWindowVisible = true
 
     init(
         calendarViewController: WorkspaceCalendarViewController,
@@ -158,6 +159,9 @@ final class WorkspaceRightPaneViewController: NSViewController {
     }
 
     func setHostWindowVisible(_ visible: Bool) {
+        isHostWindowVisible = visible
+        calendarViewController.setHostWindowVisible(visible)
+        analyticsViewController.setPaneVisible(visible && current == .analytics)
         agentChatViewController?.setHostWindowVisible(visible)
     }
 
@@ -171,6 +175,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
         let canAnimate = animated && MarginMotion.canAnimate(in: view)
         calendarViewController.setAnalyticsActive(target == .analytics, animated: canAnimate)
         calendarViewController.setAgentChatActive(target == .agentChat, animated: canAnimate)
+        calendarViewController.setPaneVisible(target == .calendar)
 
         let analyticsView = analyticsViewController.view
         let aiView = agentChatViewController?.view
@@ -187,7 +192,7 @@ final class WorkspaceRightPaneViewController: NSViewController {
 
         if target == .analytics {
             analyticsView.isHidden = false
-            analyticsViewController.setPaneVisible(true)
+            analyticsViewController.setPaneVisible(isHostWindowVisible)
         } else {
             analyticsViewController.setPaneVisible(false)
         }

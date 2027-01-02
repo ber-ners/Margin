@@ -66,6 +66,7 @@ class MainViewController: NSViewController {
     // Reactive
     private let disposeBag = DisposeBag()
     private var popoverDisposeBag = DisposeBag()
+    private let isPopoverVisible = BehaviorSubject<Bool>(value: false)
     private let hoveredDate = BehaviorSubject<Date?>(value: nil)
     private let deeplink: Observable<URL>
 
@@ -296,13 +297,15 @@ class MainViewController: NSViewController {
 
         eventListView = EventListView(
             viewModel: eventListViewModel,
-            padding: Constants.EventListView.padding
+            padding: Constants.EventListView.padding,
+            isVisible: isPopoverVisible
         )
 
         unscheduledListView = EventListView(
             viewModel: eventListViewModel,
             items: eventListViewModel.unscheduledItems,
-            padding: Constants.UnscheduledListView.padding
+            padding: Constants.UnscheduledListView.padding,
+            isVisible: isPopoverVisible
         )
 
         nextEventViewModel = NextEventViewModel(
@@ -522,9 +525,18 @@ class MainViewController: NSViewController {
         .disposed(by: disposeBag)
     }
 
+    override func viewWillAppear() {
+
+        super.viewWillAppear()
+
+        isPopoverVisible.onNext(true)
+    }
+
     override func viewDidDisappear() {
 
         super.viewDidDisappear()
+
+        isPopoverVisible.onNext(false)
 
         mainViewModel.viewDidDisappearObserver.onNext(())
 
@@ -1437,7 +1449,13 @@ class MainViewController: NSViewController {
 
     private func makeEventListSummary() -> NSView {
 
-        EventListSummaryView(summary: eventListViewModel.summary, showSummary: settingsViewModel.showEventListSummary)
+        let gatedSummary = isPopoverVisible
+            .distinctUntilChanged()
+            .flatMapLatest { [eventListViewModel] visible -> Observable<EventListSummary> in
+                visible ? eventListViewModel.summary : .empty()
+            }
+
+        return EventListSummaryView(summary: gatedSummary, showSummary: settingsViewModel.showEventListSummary)
     }
 
     private class EventListScrollView: NSScrollView {
@@ -1468,7 +1486,11 @@ class MainViewController: NSViewController {
         scrollView.contentView.edges(equalTo: unscheduledListView).bottom.priority = .defaultHigh
         scrollView.height(lessThanOrEqualTo: Constants.UnscheduledListView.maxHeight)
 
-        eventListViewModel.unscheduledItems
+        isPopoverVisible
+            .distinctUntilChanged()
+            .flatMapLatest { [eventListViewModel] visible -> Observable<[EventListItem]> in
+                visible ? eventListViewModel.unscheduledItems : .empty()
+            }
             .observe(on: MainScheduler.instance)
             .bind { [weak scrollView, unscheduledListView] items in
                 scrollView?.isHidden = items.isEmpty
@@ -1494,7 +1516,12 @@ class MainViewController: NSViewController {
         scrollView.contentView.edges(equalTo: scrollView)
         scrollView.contentView.edges(equalTo: eventListView).bottom.priority = .dragThatCanResizeWindow
 
-        eventListViewModel.indexToScroll.bind { [eventListView] index in
+        isPopoverVisible
+            .distinctUntilChanged()
+            .flatMapLatest { [eventListViewModel] visible -> Observable<Int> in
+                visible ? eventListViewModel.indexToScroll : .empty()
+            }
+            .bind { [eventListView] index in
 
             guard scrollView.bounds != .zero else {
                 return
@@ -1705,9 +1732,17 @@ extension MainViewController {
 
 extension MainViewController: PopoverDelegate {
 
-    func popoverDidShow() {}
+    func popoverWillShow() {
+        isPopoverVisible.onNext(true)
+    }
 
-    func popoverDidClose() {}
+    func popoverDidShow() {
+        isPopoverVisible.onNext(true)
+    }
+
+    func popoverDidClose() {
+        isPopoverVisible.onNext(false)
+    }
 }
 
 private extension NSMenu {

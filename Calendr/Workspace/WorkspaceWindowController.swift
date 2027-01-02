@@ -20,6 +20,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     private var themeDisposeBag = DisposeBag()
     private var persistenceAlertPending = false
     private var activeWorkspaceStarterTarget: OnboardingWorkspaceStarter.Step?
+    private var hasOrderedWindowFront = false
+    private var occlusionObserver: NSObjectProtocol?
 
     private final class UnifiedBackgroundHost: AppearanceObservingView {
         var onThemeNeeded: (() -> Void)?
@@ -104,6 +106,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
             self?.presentQuickCommand()
         }
         installKeyMonitor()
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncWindowOcclusionVisibility()
+        }
     }
 
     @available(*, unavailable)
@@ -112,6 +121,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     deinit {
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+        }
         if let localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
         }
@@ -147,7 +159,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
-        splitViewController.setWorkspaceWindowVisible(true)
+        hasOrderedWindowFront = true
+        splitViewController.setHostWindowVisible(true)
         onVisibilityChanged?(true)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -234,19 +247,28 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        hasOrderedWindowFront = false
         commandPopover?.close()
-        splitViewController.setWorkspaceWindowVisible(false)
+        splitViewController.setHostWindowVisible(false)
         onWorkspaceStarterHidden?()
         onVisibilityChanged?(false)
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
-        splitViewController.setWorkspaceWindowVisible(false)
+        splitViewController.setHostWindowVisible(false)
         onWorkspaceStarterHidden?()
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
-        splitViewController.setWorkspaceWindowVisible(true)
+        guard let window else { return }
+        let visible = window.isVisible && !window.isMiniaturized
+        splitViewController.setHostWindowVisible(visible)
+    }
+
+    private func syncWindowOcclusionVisibility() {
+        guard let window, hasOrderedWindowFront else { return }
+        let effectiveVisible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        splitViewController.setHostWindowVisible(effectiveVisible)
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

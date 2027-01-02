@@ -19,12 +19,25 @@ extension AppDelegate {
         )
     }
 
+    static func shouldInspectWindowForDesktopClick(
+        windowNumber: Int,
+        eventWindow: NSWindow?,
+        hasOwnWindow: (Int) -> Bool
+    ) -> Bool {
+        guard windowNumber > 0, eventWindow == nil else { return false }
+        return !hasOwnWindow(windowNumber)
+    }
+
     private func resignFocus(event: NSEvent) {
         let activePopovers = NSApp.popovers
         guard
             !activePopovers.isEmpty,
-            event.windowNumber > 0,
             NSApp.keyWindow != nil,
+            Self.shouldInspectWindowForDesktopClick(
+                windowNumber: event.windowNumber,
+                eventWindow: event.window,
+                hasOwnWindow: { NSApp.window(withWindowNumber: $0) != nil }
+            ),
             isDesktop(event.windowNumber)
         else { return }
 
@@ -34,6 +47,7 @@ extension AppDelegate {
     }
 
     private func isDesktop(_ windowNumber: Int) -> Bool {
+        guard NSApp.window(withWindowNumber: windowNumber) == nil else { return false }
         guard
             let infoList = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as NSArray?
         else { return false }

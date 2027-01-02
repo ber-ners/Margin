@@ -274,6 +274,8 @@ final class UpdateProgressBannerView: AppearanceObservingView {
     private var displayedFraction: Double = 0
     private var targetFraction: Double = 0
     private var accessibilityObserver: NSObjectProtocol?
+    private var windowObservers: [NSObjectProtocol] = []
+    private var hasObservedOcclusionState = false
     private var isReleaseNotesExpanded = false
     private var isFocusSessionActive = false
 
@@ -303,6 +305,7 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         if let accessibilityObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
         }
+        removeWindowObservers()
         runner.cancelAll()
     }
 
@@ -528,9 +531,47 @@ final class UpdateProgressBannerView: AppearanceObservingView {
         refreshAnimationActivity()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        removeWindowObservers()
+        hasObservedOcclusionState = false
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        installWindowObservers(for: window)
         refreshAnimationActivity()
+    }
+
+    private func installWindowObservers(for window: NSWindow?) {
+        removeWindowObservers()
+        guard let window else { return }
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification
+        ]
+        windowObservers = names.map { name in
+            NotificationCenter.default.addObserver(
+                forName: name,
+                object: window,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self else { return }
+                if notification.name == NSWindow.didChangeOcclusionStateNotification {
+                    self.hasObservedOcclusionState = true
+                }
+                self.refreshAnimationActivity()
+            }
+        }
+    }
+
+    private func removeWindowObservers() {
+        guard !windowObservers.isEmpty else { return }
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
     }
 
     func setFocusSessionActive(_ active: Bool) {
@@ -756,7 +797,11 @@ final class UpdateProgressBannerView: AppearanceObservingView {
     }
 
     private var canAnimateLocally: Bool {
-        guard let window, window.isVisible, window.alphaValue > 0.01 else { return false }
+        guard let window,
+              window.isVisible,
+              !window.isMiniaturized,
+              (!hasObservedOcclusionState || window.occlusionState.contains(.visible)),
+              window.alphaValue > 0.01 else { return false }
         return !isHiddenOrHasHiddenAncestor && !reduceMotionProvider()
     }
 
@@ -790,6 +835,9 @@ final class UpdateProgressBannerView: AppearanceObservingView {
 
     private func refreshAnimationActivity() {
         let active = canAnimateLocally && presentationState.isVisible
+        if !active {
+            runner.finishAll()
+        }
         emblemView.setAnimationsActive(active)
         trackView.setAnimationsActive(active)
     }
@@ -1663,6 +1711,8 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
     private var state: UpdatePresentationState = .idle
     private var previousProgress: Double?
     private var accessibilityObserver: NSObjectProtocol?
+    private var windowObservers: [NSObjectProtocol] = []
+    private var hasObservedOcclusionState = false
 
     override var isFlipped: Bool { true }
 
@@ -1734,6 +1784,7 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
         if let accessibilityObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
         }
+        removeWindowObservers()
     }
 
     override func layout() {
@@ -1770,9 +1821,47 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
         CATransaction.commit()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        removeWindowObservers()
+        hasObservedOcclusionState = false
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        installWindowObservers(for: window)
         syncOrbitAnimation()
+    }
+
+    private func installWindowObservers(for window: NSWindow?) {
+        removeWindowObservers()
+        guard let window else { return }
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification
+        ]
+        windowObservers = names.map { name in
+            NotificationCenter.default.addObserver(
+                forName: name,
+                object: window,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self else { return }
+                if notification.name == NSWindow.didChangeOcclusionStateNotification {
+                    self.hasObservedOcclusionState = true
+                }
+                self.syncOrbitAnimation()
+            }
+        }
+    }
+
+    private func removeWindowObservers() {
+        guard !windowObservers.isEmpty else { return }
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
     }
 
     override func viewDidHide() {
@@ -1886,7 +1975,11 @@ final class UpdateSidebarIndicatorView: AppearanceObservingView {
     }
 
     private var canAnimateLocally: Bool {
-        guard let window, window.isVisible, window.alphaValue > 0.01 else { return false }
+        guard let window,
+              window.isVisible,
+              !window.isMiniaturized,
+              (!hasObservedOcclusionState || window.occlusionState.contains(.visible)),
+              window.alphaValue > 0.01 else { return false }
         return !isHiddenOrHasHiddenAncestor && !reduceMotionProvider()
     }
 

@@ -22,10 +22,10 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     private let linkBtn = ImageButton()
     private let copyLinkBtn = ImageButton()
 
-    private let titleLabel = Label()
-    private let urlLabel = Label(align: .left)
-    private let locationLabel = Label()
-    private let durationLabel = Label()
+    private let titleLabel: Label
+    private let urlLabel: Label
+    private let locationLabel: Label
+    private let durationLabel: Label
     private let notesTextView = NSTextView()
     private let meetingInfoTextView = NSTextView()
     private let meetingInfoScrollView = NSScrollView()
@@ -34,16 +34,32 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     private let optionsButton = NSButton()
 
     private let viewModel: EventDetailsViewModel
+    private let textScale: CGFloat
+    private let textScaling: Observable<Double>
 
     private lazy var notesHeightConstraint = notesTextView.height(equalTo: 0)
     private lazy var meetingInfoHeightConstraint = meetingInfoTextView.height(equalTo: 0)
     private lazy var meetingInfoScrollViewHeightConstraint = meetingInfoScrollView.contentView.height(lessThanOrEqualTo: 150)
 
+    private var maxPopoverWidth: CGFloat = 0
+    private var minWidthConstraint: NSLayoutConstraint?
     private var hasAppliedInitialScroll = false
 
-    init(viewModel: EventDetailsViewModel) {
+    init(viewModel: EventDetailsViewModel, textScale: CGFloat? = nil) {
 
         self.viewModel = viewModel
+        if let textScale {
+            self.textScale = textScale
+            self.textScaling = .just(Double(textScale))
+        } else {
+            self.textScale = CGFloat(Scaling.current)
+            self.textScaling = Scaling.observable
+        }
+
+        self.titleLabel = Label(scaling: self.textScaling)
+        self.urlLabel = Label(align: .left, scaling: self.textScaling)
+        self.locationLabel = Label(scaling: self.textScaling)
+        self.durationLabel = Label(scaling: self.textScaling)
 
         super.init(nibName: nil, bundle: nil)
 
@@ -54,8 +70,9 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
         super.viewDidLoad()
 
-        view.width(lessThanOrEqualTo: 400 * Scaling.current)
-        view.width(greaterThanOrEqualTo: 250 * Scaling.current)
+        maxPopoverWidth = 400 * textScale
+        view.width(lessThanOrEqualTo: maxPopoverWidth)
+        minWidthConstraint = view.width(greaterThanOrEqualTo: 250 * textScale)
         view.width(greaterThanOrEqualTo: view.heightAnchor, multiplier: 0.5, priority: .dragThatCanResizeWindow)
 
         scrollView.hasVerticalScroller = true
@@ -251,7 +268,8 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
             if let fileSize = attachment.fileSize?.int64Value {
                 let sizeLabel = Label(
                     text: formatter.string(fromByteCount: fileSize),
-                    font: .xsmall
+                    font: .xsmall,
+                    scaling: textScaling
                 )
                 sizeLabel.textColor = .secondaryLabelColor
                 sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -550,7 +568,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
         viewModel.weather
             .observe(on: MainScheduler.instance)
-            .subscribe(onSuccess: { [weak weatherContainer] weather, isAllDay in
+            .subscribe(onSuccess: { [weak weatherContainer, textScaling] weather, isAllDay in
                 guard let weatherContainer, let firstHour = weather.hours.first else { return }
 
                 let temperatures = isAllDay ? [weather.day.lowTemperature, weather.day.highTemperature] : [firstHour.temperature]
@@ -570,7 +588,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
                 let weatherStack = NSStackView(.vertical).with(spacing: 6)
                 weatherStack.addArrangedSubview(NSImageView(image: icon).with(color: .labelColor))
-                weatherStack.addArrangedSubview(Label(text: temps.joined(separator: " "), font: .systemFont(ofSize: temps.count > 1 ? 10 : 12), align: .center))
+                weatherStack.addArrangedSubview(Label(text: temps.joined(separator: " "), font: .systemFont(ofSize: temps.count > 1 ? 10 : 12), align: .center, scaling: textScaling))
 
                 weatherContainer.addSubview(weatherStack)
                 weatherStack.center(in: weatherContainer)
@@ -579,8 +597,8 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
     }
 
     private func addNotes() {
-        addNotes(from: viewModel.notes, to: notesTextView, font: .scaled(.default))
-        addNotes(from: viewModel.meetingInfo, to: meetingInfoTextView, font: .scaled(.small), scrollView: meetingInfoScrollView)
+        addNotes(from: viewModel.notes, to: notesTextView, font: .scaled(.default, by: textScale))
+        addNotes(from: viewModel.meetingInfo, to: meetingInfoTextView, font: .scaled(.small, by: textScale), scrollView: meetingInfoScrollView)
 
         meetingInfoScrollViewHeightConstraint.isActive = !(viewModel.notes?.isEmpty ?? true)
     }
@@ -608,14 +626,76 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        notesHeightConstraint.constant = notesTextView.contentSize.height
-        meetingInfoHeightConstraint.constant = meetingInfoTextView.contentSize.height
+
+        // Make aspect-driven width growth monotonic for the current popover content so
+        // `view.width >= 0.5 * view.height` cannot oscillate with wrapped NSTextView heights.
+        if let minWidthConstraint, maxPopoverWidth > 0 {
+            let clampedWidth = min(maxPopoverWidth, view.bounds.width)
+            if clampedWidth > minWidthConstraint.constant + 0.5 {
+                minWidthConstraint.constant = clampedWidth
+            }
+        }
+
+        updateTextViewHeight(
+            notesTextView,
+            isAttached: notesTextView.superview != nil && notesTextView.isDescendant(of: view),
+            horizontalInset: 24
+        ) {
+            notesHeightConstraint
+        }
+
+        updateTextViewHeight(
+            meetingInfoTextView,
+            isAttached: meetingInfoTextView.superview != nil
+                && meetingInfoScrollView.superview != nil
+                && meetingInfoTextView.isDescendant(of: view),
+            horizontalInset: 34
+        ) {
+            meetingInfoHeightConstraint
+        }
 
         if !hasAppliedInitialScroll {
             hasAppliedInitialScroll = true
-            notesTextView.scrollTop()
-            meetingInfoTextView.scrollTop()
-            participantsStackView.scrollTop()
+            if notesTextView.isDescendant(of: view) {
+                notesTextView.scrollTop()
+            }
+            if meetingInfoTextView.isDescendant(of: view) {
+                meetingInfoTextView.scrollTop()
+            }
+            if participantsStackView.isDescendant(of: view) {
+                participantsStackView.scrollTop()
+            }
+        }
+    }
+
+    private func updateTextViewHeight(
+        _ textView: NSTextView,
+        isAttached: Bool,
+        horizontalInset: CGFloat,
+        constraint: () -> NSLayoutConstraint
+    ) {
+        guard isAttached else { return }
+
+        let measuredHeight: CGFloat
+        if textView.bounds.width > 1 {
+            measuredHeight = textView.contentSize.height
+        } else if view.bounds.width > horizontalInset,
+                  let container = textView.textContainer,
+                  let layoutManager = textView.layoutManager {
+            let targetWidth = max(1, view.bounds.width - horizontalInset)
+            if abs(container.containerSize.width - targetWidth) > 0.5 {
+                container.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+            }
+            layoutManager.ensureLayout(for: container)
+            measuredHeight = layoutManager.usedRect(for: container).size.height
+        } else {
+            return
+        }
+
+        guard measuredHeight.isFinite else { return }
+        let heightConstraint = constraint()
+        if abs(heightConstraint.constant - measuredHeight) > 0.5 {
+            heightConstraint.constant = measuredHeight
         }
     }
 
@@ -654,7 +734,7 @@ class EventDetailsViewController: NSViewController, PopoverDelegate, MKMapViewDe
                 info += " (\(Strings.Event.Details.Participant.me))"
             }
 
-            let label = Label(text: info, font: .small)
+            let label = Label(text: info, font: .small, scaling: textScaling)
             label.lineBreakMode = .byTruncatingMiddle
             label.isSelectable = true
             label.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -773,8 +853,8 @@ private extension NSFont {
     static let small = systemFont(ofSize: 12)
     static let xsmall = systemFont(ofSize: 10)
 
-    static func scaled(_ font: NSFont) -> NSFont {
-        font.withSize(font.pointSize * Scaling.current)
+    static func scaled(_ font: NSFont, by scale: CGFloat) -> NSFont {
+        font.withSize(font.pointSize * scale)
     }
 }
 

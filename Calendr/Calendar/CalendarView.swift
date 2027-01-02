@@ -18,10 +18,20 @@ class CalendarView: NSView {
     private let clickObserver: AnyObserver<Date>
     private let doubleClickObserver: AnyObserver<Date>
 
-    private var gridView: NSGridView?
+    private var gridView: OutlineGridView?
 
     private let outlineLayer = CAShapeLayer()
     private var weekendLayers: [CALayer] = []
+    private var dateViews: [NSView] = []
+    private var inMonthMask: [Bool] = []
+    private var lastOutlineGeometryKey: OutlineGeometryKey?
+
+    private struct OutlineGeometryKey: Equatable {
+        let bounds: CGRect
+        let backingScale: CGFloat
+        let inMonthMask: [Bool]
+        let cellFrames: [CGRect]
+    }
 
     init(
         viewModel: CalendarViewModel,
@@ -64,6 +74,21 @@ class CalendarView: NSView {
         CATransaction.commit()
     }
 
+    override func layout() {
+        super.layout()
+        updateOutlinePathIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     private func setUpOutline() {
 
         outlineLayer.fillColor = nil
@@ -88,19 +113,23 @@ class CalendarView: NSView {
     private func setUpGridLayout(_ weekCount: Int) {
 
         gridView?.removeFromSuperview()
-        gridView = NSGridView(numberOfColumns: 8, rows: weekCount)
+        let grid = OutlineGridView(numberOfColumns: 8, rows: weekCount)
+        grid.onDidLayout = { [weak self] in
+            self?.updateOutlinePathIfNeeded()
+        }
+        gridView = grid
+        dateViews = []
+        lastOutlineGeometryKey = nil
 
-        guard let gridView else { return }
+        grid.wantsLayer = true
+        grid.xPlacement = .fill
+        grid.yPlacement = .fill
+        grid.rowSpacing = 0
+        grid.columnSpacing = 0
 
-        gridView.wantsLayer = true
-        gridView.xPlacement = .fill
-        gridView.yPlacement = .fill
-        gridView.rowSpacing = 0
-        gridView.columnSpacing = 0
+        addSubview(grid)
 
-        addSubview(gridView)
-
-        gridView.edges(equalTo: self)
+        grid.edges(equalTo: self)
     }
 
     private func setUpGridBindings(_ weekCount: Int) {
@@ -177,7 +206,7 @@ class CalendarView: NSView {
             gridView.cell(atColumnIndex: 0, rowIndex: i).contentView = cellView
         }
 
-        var dateViews: [NSView] = []
+        var builtDateViews: [NSView] = []
 
         for day in 0..<weekCount * 7 {
             let cellViewModel = viewModel
@@ -196,51 +225,62 @@ class CalendarView: NSView {
                 textScaling: viewModel.textScaling
             )
 
-            dateViews.append(cellView)
+            builtDateViews.append(cellView)
 
             gridView.cell(atColumnIndex: 1 + day % 7, rowIndex: day / 7).contentView = cellView
         }
 
-        let resizeObservable = rx.observe(\.frame)
-            .distinctUntilChanged(\.size)
-            .void()
-            .startWith(())
+        dateViews = builtDateViews
 
-        let backingScaleObservable = gridView.rx.observe(\.window)
-            .compactMap(\.?.backingScaleFactor)
-            .distinctUntilChanged()
-
-        let inMonthFlags = viewModel.cellViewModelsObservable
+        viewModel.cellViewModelsObservable
             .map { $0.map(\.inMonth) }
             .distinctUntilChanged()
-
-        Observable.combineLatest(
-            inMonthFlags,
-            backingScaleObservable,
-            resizeObservable
-        )
-        .observe(on: MainScheduler.instance)
-        .compactMap { inMonthMask, backingScale, _ in
-            let inset = Constants.outlineInset
-
-            let frames = inMonthMask.enumerated().compactMap { day, inMonth -> NSRect? in
-                guard inMonth, let view = dateViews[safe: day] else { return nil }
-                view.layoutSubtreeIfNeeded()
-                return view.frame
-                    .insetBy(dx: -inset, dy: -inset)
-                    .expandedToPixelGrid(scale: backingScale)
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] mask in
+                guard let self else { return }
+                self.inMonthMask = mask
+                self.lastOutlineGeometryKey = nil
+                self.updateOutlinePathIfNeeded()
+                self.needsLayout = true
             }
+            .disposed(by: gridDisposeBag)
+    }
 
-            guard let points = CGPath.union(from: frames)?.points() else { return nil }
-
-            return CGPath.rounded(
-                from: points,
-                radius: Constants.cornerRadius,
-                tolerance: Constants.outlinePointTolerance / backingScale
-            )
+    private func updateOutlinePathIfNeeded() {
+        guard let backingScale = window?.backingScaleFactor, backingScale > 0, !inMonthMask.isEmpty else {
+            return
         }
-        .bind(to: outlineLayer.rx.path)
-        .disposed(by: gridDisposeBag)
+
+        let cellFrames = inMonthMask.enumerated().compactMap { day, inMonth -> CGRect? in
+            guard inMonth, let cell = dateViews[safe: day], !cell.frame.isEmpty else { return nil }
+            return cell.frame
+        }
+        guard !cellFrames.isEmpty else { return }
+
+        let key = OutlineGeometryKey(
+            bounds: bounds,
+            backingScale: backingScale,
+            inMonthMask: inMonthMask,
+            cellFrames: cellFrames
+        )
+        guard key != lastOutlineGeometryKey else { return }
+        lastOutlineGeometryKey = key
+
+        let inset = Constants.outlineInset
+        let frames = cellFrames.map {
+            $0.insetBy(dx: -inset, dy: -inset).expandedToPixelGrid(scale: backingScale)
+        }
+        guard let points = CGPath.union(from: frames)?.points() else { return }
+
+        let path = CGPath.rounded(
+            from: points,
+            radius: Constants.cornerRadius,
+            tolerance: Constants.outlinePointTolerance / backingScale
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outlineLayer.path = path
+        CATransaction.commit()
     }
 
     override func updateTrackingAreas() {
@@ -267,6 +307,15 @@ class CalendarView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+}
+
+private final class OutlineGridView: NSGridView {
+    var onDidLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onDidLayout?()
+    }
 }
 
 private enum Constants {

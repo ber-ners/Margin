@@ -16,17 +16,20 @@ class EventListView: NSView {
 
     private let viewModel: EventListViewModel
     private let items: Observable<[EventListItem]>
+    private let isVisible: Observable<Bool>
 
     private let contentStackView = NSStackView(.vertical)
 
     init(
         viewModel: EventListViewModel,
         items: Observable<[EventListItem]>? = nil,
-        padding: NSEdgeInsets = .init(horizontal: 4)
+        padding: NSEdgeInsets = .init(horizontal: 4),
+        isVisible: Observable<Bool> = .just(true)
     ) {
 
         self.viewModel = viewModel
         self.items = items ?? viewModel.items
+        self.isVisible = isVisible
 
         super.init(frame: .zero)
 
@@ -57,7 +60,16 @@ class EventListView: NSView {
 
     private func setUpBindings() {
 
-        items
+        // Gate EventView instantiation and EventViewModel subscriptions on popover visibility
+        // so closed popovers run zero 1 Hz progress timers and zero hidden Auto Layout passes.
+        let activeItems = isVisible
+            .distinctUntilChanged()
+            .flatMapLatest { [items] visible -> Observable<[EventListItem]> in
+                visible ? items : .just([])
+            }
+            .share(replay: 1, scope: .whileConnected)
+
+        activeItems
             .observe(on: MainScheduler.instance)
             .withUnretained(self)
             .map { view, items in
@@ -81,7 +93,7 @@ class EventListView: NSView {
             .bind(to: contentStackView.rx.arrangedSubviews)
             .disposed(by: disposeBag)
 
-        items
+        activeItems
             .observe(on: MainScheduler.instance)
             .map(\.isEmpty)
             .bind(to: rx.isHidden)

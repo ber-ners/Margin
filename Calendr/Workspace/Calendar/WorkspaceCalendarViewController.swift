@@ -98,6 +98,14 @@ final class WorkspaceCalendarViewController: NSViewController {
     private var currentCalendars: [WorkspaceListItem] = []
     private var currentMode: WorkspaceCalendarMode = .week
     private var hasScrolledToInitialHour = false
+    private var isPaneVisible = true
+    private var isHostWindowVisible = true
+    private var pendingPresentation: WorkspaceViewModel.CalendarPresentation?
+    private(set) var appliedPresentationCountForTesting = 0
+
+    private var isEffectivelyVisible: Bool {
+        isPaneVisible && isHostWindowVisible
+    }
 
     init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -509,19 +517,55 @@ final class WorkspaceCalendarViewController: NSViewController {
         viewModel.calendarPresentation
             .bind { [weak self] state in
                 guard let self else { return }
-                let focus = state.focus
-                let mode = state.mode
-                let dates = state.dates
-                let previousFocus = headingFocus
-                if previousFocus != focus || visibleDays != dates || previousMode != mode {
-                    updateHeading(state)
+                guard self.isEffectivelyVisible else {
+                    self.pendingPresentation = state
+                    return
                 }
-                present(state, previousFocus: previousFocus)
+                self.pendingPresentation = nil
+                self.applyPresentation(state, allowAnimation: true)
             }
             .disposed(by: disposeBag)
     }
 
-    private func updateHeading(_ state: WorkspaceViewModel.CalendarPresentation) {
+    func setPaneVisible(_ visible: Bool) {
+        guard isPaneVisible != visible else { return }
+        isPaneVisible = visible
+        syncVisibilityState()
+    }
+
+    func setHostWindowVisible(_ visible: Bool) {
+        guard isHostWindowVisible != visible else { return }
+        isHostWindowVisible = visible
+        syncVisibilityState()
+    }
+
+    private func syncVisibilityState() {
+        if isEffectivelyVisible {
+            if let pending = pendingPresentation {
+                pendingPresentation = nil
+                applyPresentation(pending, allowAnimation: false)
+            }
+            timelineCanvas.syncCurrentTimeTimer(refreshIfStarting: true)
+        } else {
+            motionRunner.cancel("scroll")
+            motionRunner.finishAll()
+            timelineCanvas.syncCurrentTimeTimer(refreshIfStarting: false)
+        }
+    }
+
+    private func applyPresentation(_ state: WorkspaceViewModel.CalendarPresentation, allowAnimation: Bool) {
+        appliedPresentationCountForTesting += 1
+        let focus = state.focus
+        let mode = state.mode
+        let dates = state.dates
+        let previousFocus = headingFocus
+        if previousFocus != focus || visibleDays != dates || previousMode != mode {
+            updateHeading(state, allowAnimation: allowAnimation)
+        }
+        present(state, previousFocus: previousFocus, allowAnimation: allowAnimation)
+    }
+
+    private func updateHeading(_ state: WorkspaceViewModel.CalendarPresentation, allowAnimation: Bool = true) {
         let focus = state.focus
         let mode = state.mode
         let dates = state.dates
@@ -536,7 +580,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         let dayFormatter = headingDayFormatter ?? DateFormatter(format: "MM.dd", calendar: cal)
         let weekdayFormatter = headingWeekdayFormatter ?? DateFormatter(template: "EEE", calendar: cal)
         let forward = focus >= (headingFocus ?? focus)
-        let animate = headingFocus != nil && headingFocus != focus
+        let animate = allowAnimation && headingFocus != nil && headingFocus != focus
         headingFocus = focus
         let title = monthFormatter.string(from: focus)
         monthTitle.display(title, forward: forward, animated: animate)
@@ -551,7 +595,7 @@ final class WorkspaceCalendarViewController: NSViewController {
         }
         let rangeChanged = mode == .week && previousMode == .week && !visibleDays.isEmpty && dates != visibleDays
         let rangeForward = animate ? forward : (dates.first ?? focus) >= (visibleDays.first ?? focus)
-        periodLabel.display(period, forward: rangeForward, animated: animate || rangeChanged)
+        periodLabel.display(period, forward: rangeForward, animated: allowAnimation && (animate || rangeChanged))
     }
 
     private func updateModeButtonTitles(isDark: Bool, animated: Bool, previousMode: WorkspaceCalendarMode? = nil) {
@@ -694,12 +738,12 @@ final class WorkspaceCalendarViewController: NSViewController {
         timelineScrollView.reflectScrolledClipView(timelineScrollView.contentView)
     }
 
-    private func present(_ state: WorkspaceViewModel.CalendarPresentation, previousFocus: Date?) {
+    private func present(_ state: WorkspaceViewModel.CalendarPresentation, previousFocus: Date?, allowAnimation: Bool = true) {
         let month = state.mode == .month
         let switchingMonth = month != (previousMode == .month)
         let modeChanged = state.mode != previousMode
         let datesChanged = state.dates != visibleDays
-        let canAnimate = !visibleDays.isEmpty && MarginMotion.canAnimate(in: calendarContentView)
+        let canAnimate = allowAnimation && !visibleDays.isEmpty && MarginMotion.canAnimate(in: calendarContentView)
         let navigating = !modeChanged && datesChanged && (month || state.dates.count == visibleDays.count) &&
             previousFocus != state.focus
         if modeChanged || datesChanged {

@@ -99,6 +99,7 @@ final class DesktopStickyContentView: NSView {
     private let ringsOpenButton = DesktopStickyIconButton()
 
     private var lastRenderedItemKeys: [String] = []
+    private(set) var appliedSnapshotCountForTesting = 0
 
     override var isFlipped: Bool { true }
 
@@ -281,88 +282,101 @@ final class DesktopStickyContentView: NSView {
     }
 
     func apply(snapshot: DesktopStickySnapshot) {
+        appliedSnapshotCountForTesting += 1
         currentSnapshot = snapshot
-
-        dateLabel.stringValue = snapshot.dateHeading
-        if let lunar = snapshot.lunarSubtitle, !lunar.isEmpty {
-            lunarLabel.stringValue = lunar
-            lunarLabel.isHidden = false
-        } else {
-            lunarLabel.isHidden = true
-        }
 
         let isLiquid = currentStyle == .liquidGlass
         let pomodoro = snapshot.pomodoro
         let accent = accentColor(for: pomodoro, isLiquidGlass: isLiquid)
 
-        // Update 4-Ring Horizontal Strip (`.rings`)
-        let pomodoroSymbol: String = if pomodoro.isBreak {
-            "cup.and.saucer.fill"
-        } else if pomodoro.isRunning {
-            "pause.fill"
-        } else {
-            "play.fill"
-        }
-        let pomodoroRingProgress: Double = if pomodoro.isOverflowing {
-            1.0
-        } else if pomodoro.hasActiveActivity {
-            max(0.03, pomodoro.progress)
-        } else {
-            0
-        }
-        pomodoroRingGauge.configure(
-            progress: pomodoroRingProgress,
-            symbolName: pomodoroSymbol,
-            caption: pomodoro.formattedClockText,
-            accentColor: accent,
-            isLiquidGlass: isLiquid
-        )
-
-        let goalPercent = Int((snapshot.focusRingProgress * 100).rounded())
-        let focusCaption = snapshot.todayFocusSeconds >= 60 ? snapshot.todayFocusText : "\(goalPercent)%"
-        focusGoalRingGauge.configure(
-            progress: snapshot.focusRingProgress,
-            symbolName: "flame.fill",
-            caption: focusCaption,
-            accentColor: isLiquid ? .white.withAlphaComponent(0.94) : MarginTheme.pomodoroGreen,
-            isLiquidGlass: isLiquid
-        )
-
-        let tasksCaption = snapshot.totalTodayCount > 0
-            ? "\(snapshot.completedTodayCount)/\(snapshot.totalTodayCount)"
-            : "0%"
-        tasksRingGauge.configure(
-            progress: snapshot.taskCompletionProgress,
-            symbolName: snapshot.totalTodayCount > 0 && snapshot.completedTodayCount == snapshot.totalTodayCount
-                ? "checkmark.circle.fill"
-                : "checkmark",
-            caption: tasksCaption,
-            accentColor: isLiquid ? .white.withAlphaComponent(0.94) : .systemBlue,
-            isLiquidGlass: isLiquid
-        )
-
-        if let next = snapshot.activeOrNextItem {
-            let nextColor = isLiquid
-                ? NSColor.white.withAlphaComponent(0.94)
-                : (MarginTheme.color(fromHex: next.colorHex) ?? .systemOrange)
-            let nextProgress = next.isOngoing ? max(0.06, snapshot.activeItemProgress) : 0.0
-            nextEventRingGauge.configure(
-                progress: nextProgress,
-                symbolName: next.isOngoing ? "bolt.fill" : "calendar",
-                caption: next.shortStartText,
-                accentColor: nextColor,
+        if currentSizeMode == .rings {
+            // Update 4-Ring Horizontal Strip (`.rings`)
+            let pomodoroSymbol: String = if pomodoro.isBreak {
+                "cup.and.saucer.fill"
+            } else if pomodoro.isRunning {
+                "pause.fill"
+            } else {
+                "play.fill"
+            }
+            let pomodoroRingProgress: Double = if pomodoro.isOverflowing {
+                1.0
+            } else if pomodoro.hasActiveActivity {
+                max(0.03, pomodoro.progress)
+            } else {
+                0
+            }
+            pomodoroRingGauge.configure(
+                progress: pomodoroRingProgress,
+                symbolName: pomodoroSymbol,
+                caption: pomodoro.formattedClockText,
+                accentColor: accent,
                 isLiquidGlass: isLiquid
             )
-            nextEventRingGauge.toolTip = "\(next.title) · \(next.timeText)"
-        } else {
-            nextEventRingGauge.configure(
-                progress: 0,
-                symbolName: "calendar",
-                caption: "—",
-                accentColor: isLiquid ? .white.withAlphaComponent(0.45) : .secondaryLabelColor,
+
+            let goalPercent = Int((snapshot.focusRingProgress * 100).rounded())
+            let focusCaption = snapshot.todayFocusSeconds >= 60 ? snapshot.todayFocusText : "\(goalPercent)%"
+            focusGoalRingGauge.configure(
+                progress: snapshot.focusRingProgress,
+                symbolName: "flame.fill",
+                caption: focusCaption,
+                accentColor: isLiquid ? .white.withAlphaComponent(0.94) : MarginTheme.pomodoroGreen,
                 isLiquidGlass: isLiquid
             )
-            nextEventRingGauge.toolTip = Strings.DesktopSticky.emptyTimeline
+
+            let tasksCaption = snapshot.totalTodayCount > 0
+                ? "\(snapshot.completedTodayCount)/\(snapshot.totalTodayCount)"
+                : "0%"
+            tasksRingGauge.configure(
+                progress: snapshot.taskCompletionProgress,
+                symbolName: snapshot.totalTodayCount > 0 && snapshot.completedTodayCount == snapshot.totalTodayCount
+                    ? "checkmark.circle.fill"
+                    : "checkmark",
+                caption: tasksCaption,
+                accentColor: isLiquid ? .white.withAlphaComponent(0.94) : .systemBlue,
+                isLiquidGlass: isLiquid
+            )
+
+            if let next = snapshot.activeOrNextItem {
+                let nextColor = isLiquid
+                    ? NSColor.white.withAlphaComponent(0.94)
+                    : (MarginTheme.color(fromHex: next.colorHex) ?? .systemOrange)
+                let nextProgress = next.isOngoing ? max(0.06, snapshot.activeItemProgress) : 0.0
+                nextEventRingGauge.configure(
+                    progress: nextProgress,
+                    symbolName: next.isOngoing ? "bolt.fill" : "calendar",
+                    caption: next.shortStartText,
+                    accentColor: nextColor,
+                    isLiquidGlass: isLiquid
+                )
+                let nextTip = "\(next.title) · \(next.timeText)"
+                if nextEventRingGauge.toolTip != nextTip {
+                    nextEventRingGauge.toolTip = nextTip
+                }
+            } else {
+                nextEventRingGauge.configure(
+                    progress: 0,
+                    symbolName: "calendar",
+                    caption: "—",
+                    accentColor: isLiquid ? .white.withAlphaComponent(0.45) : .secondaryLabelColor,
+                    isLiquidGlass: isLiquid
+                )
+                if nextEventRingGauge.toolTip != Strings.DesktopSticky.emptyTimeline {
+                    nextEventRingGauge.toolTip = Strings.DesktopSticky.emptyTimeline
+                }
+            }
+            return
+        }
+
+        if dateLabel.stringValue != snapshot.dateHeading {
+            dateLabel.stringValue = snapshot.dateHeading
+        }
+        if let lunar = snapshot.lunarSubtitle, !lunar.isEmpty {
+            if lunarLabel.stringValue != lunar {
+                lunarLabel.stringValue = lunar
+            }
+            if lunarLabel.isHidden { lunarLabel.isHidden = false }
+        } else if !lunarLabel.isHidden {
+            lunarLabel.isHidden = true
         }
 
         // Update Compact / Medium card controls
@@ -373,23 +387,26 @@ final class DesktopStickyContentView: NSView {
             isLiquidGlass: isLiquid
         )
 
-        clockLabel.stringValue = pomodoro.formattedClockText
+        if clockLabel.stringValue != pomodoro.formattedClockText {
+            clockLabel.stringValue = pomodoro.formattedClockText
+        }
         statusPill.setText(
             pomodoro.statusText,
             accentColor: (pomodoro.isRunning || pomodoro.isBreak || pomodoro.isOverflowing) ? accent : nil,
             isLiquidGlass: isLiquid
         )
 
-        if let task = pomodoro.taskTitle, !task.isEmpty {
-            focusTaskLabel.stringValue = task
-        } else {
-            focusTaskLabel.stringValue = pomodoro.phaseTitle
+        let taskText = (pomodoro.taskTitle?.isEmpty == false) ? (pomodoro.taskTitle ?? pomodoro.phaseTitle) : pomodoro.phaseTitle
+        if focusTaskLabel.stringValue != taskText {
+            focusTaskLabel.stringValue = taskText
         }
-        goalSubLabel.stringValue = snapshot.goalText
+        if goalSubLabel.stringValue != snapshot.goalText {
+            goalSubLabel.stringValue = snapshot.goalText
+        }
 
         let playSymbol = pomodoro.isRunning ? "pause.fill" : "play.fill"
-        playPauseButton.setSymbol(playSymbol, pointSize: 11.5, weight: .bold)
         playPauseButton.toolTip = pomodoro.isRunning ? Strings.EdgeDock.Pomodoro.pause : Strings.EdgeDock.Pomodoro.start
+        playPauseButton.setSymbol(playSymbol, pointSize: 11.5, weight: .bold)
         if isLiquid {
             playPauseButton.layer?.backgroundColor = NSColor.white.withAlphaComponent(pomodoro.isRunning ? 0.30 : 0.22).cgColor
             playPauseButton.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
@@ -403,31 +420,46 @@ final class DesktopStickyContentView: NSView {
         let canStop = pomodoro.hasSession || pomodoro.isBreak
         stopButton.isEnabled = canStop
         stopButton.alphaValue = canStop ? 1 : 0.35
-        stopButton.setSymbol(pomodoro.isBreak ? "forward.end.fill" : "stop.fill", pointSize: 10.5, weight: .semibold)
         stopButton.toolTip = pomodoro.isBreak ? Strings.FocusEngine.skipBreak : Strings.FocusEngine.finishSession
+        stopButton.setSymbol(pomodoro.isBreak ? "forward.end.fill" : "stop.fill", pointSize: 10.5, weight: .semibold)
 
         let canBreak = pomodoro.isBreak || !pomodoro.hasSession
         breakButton.isEnabled = canBreak
         breakButton.alphaValue = canBreak ? 1 : 0.35
-        breakButton.setSymbol(pomodoro.isBreak ? "forward.end" : "cup.and.saucer", pointSize: 10.5, weight: .medium)
         breakButton.toolTip = pomodoro.isBreak ? Strings.FocusEngine.skipBreak : Strings.FocusEngine.startBreak
+        breakButton.setSymbol(pomodoro.isBreak ? "forward.end" : "cup.and.saucer", pointSize: 10.5, weight: .medium)
 
-        if let next = snapshot.activeOrNextItem {
-            compactNextDot.layer?.backgroundColor = isLiquid
-                ? NSColor.white.withAlphaComponent(0.9).cgColor
-                : (MarginTheme.color(fromHex: next.colorHex) ?? MarginTheme.pomodoroGreen).cgColor
-            compactNextTitle.stringValue = next.isRoutine ? "↻ \(next.title)" : next.title
-            compactNextTime.stringValue = next.timeText
-            compactNextDot.isHidden = false
-        } else {
-            compactNextDot.isHidden = true
-            compactNextTitle.stringValue = Strings.DesktopSticky.emptyTimeline
-            compactNextTime.stringValue = ""
+        if currentSizeMode == .compact {
+            if let next = snapshot.activeOrNextItem {
+                compactNextDot.layer?.backgroundColor = isLiquid
+                    ? NSColor.white.withAlphaComponent(0.9).cgColor
+                    : (MarginTheme.color(fromHex: next.colorHex) ?? MarginTheme.pomodoroGreen).cgColor
+                let nextTitle = next.isRoutine ? "↻ \(next.title)" : next.title
+                if compactNextTitle.stringValue != nextTitle {
+                    compactNextTitle.stringValue = nextTitle
+                }
+                if compactNextTime.stringValue != next.timeText {
+                    compactNextTime.stringValue = next.timeText
+                }
+                if compactNextDot.isHidden { compactNextDot.isHidden = false }
+            } else {
+                if !compactNextDot.isHidden { compactNextDot.isHidden = true }
+                if compactNextTitle.stringValue != Strings.DesktopSticky.emptyTimeline {
+                    compactNextTitle.stringValue = Strings.DesktopSticky.emptyTimeline
+                }
+                if !compactNextTime.stringValue.isEmpty {
+                    compactNextTime.stringValue = ""
+                }
+            }
+            return
         }
 
-        progressCounterLabel.stringValue = snapshot.totalTodayCount > 0
+        let counterText = snapshot.totalTodayCount > 0
             ? "\(snapshot.completedTodayCount)/\(snapshot.totalTodayCount)"
             : ""
+        if progressCounterLabel.stringValue != counterText {
+            progressCounterLabel.stringValue = counterText
+        }
 
         rebuildItemsIfNeeded(snapshot)
     }
@@ -1224,6 +1256,12 @@ private final class DesktopRingGaugeView: NSView {
     private var currentProgress: Double = 0
     private var currentAccent: NSColor = .white
     private var isLiquidGlass = true
+    private var lastSymbolName: String?
+    private var lastCaption: String?
+    private var lastStrokeProgress: Double?
+    private var lastStrokeColor: CGColor?
+    private var lastTintLiquidGlass: Bool?
+    private var lastTintAccent: NSColor?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1267,26 +1305,54 @@ private final class DesktopRingGaugeView: NSView {
         accentColor: NSColor,
         isLiquidGlass: Bool
     ) {
-        self.currentProgress = min(1, max(0, progress))
+        let clampedProgress = min(1, max(0, progress))
+        self.currentProgress = clampedProgress
         self.currentAccent = accentColor
         self.isLiquidGlass = isLiquidGlass
 
-        ringView.iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
-            .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
-        ringView.iconView.contentTintColor = isLiquidGlass
-            ? NSColor.white.withAlphaComponent(0.92)
-            : accentColor
-        captionLabel.stringValue = caption
+        if lastSymbolName != symbolName {
+            lastSymbolName = symbolName
+            ringView.iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: caption)?
+                .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
+        }
+        if lastTintLiquidGlass != isLiquidGlass || lastTintAccent != accentColor {
+            lastTintLiquidGlass = isLiquidGlass
+            lastTintAccent = accentColor
+            ringView.iconView.contentTintColor = isLiquidGlass
+                ? NSColor.white.withAlphaComponent(0.92)
+                : accentColor
+        }
+        if lastCaption != caption {
+            lastCaption = caption
+            captionLabel.stringValue = caption
+        }
 
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(0.25)
-        ringView.progressLayer.strokeColor = accentColor.cgColor
-        ringView.progressLayer.strokeEnd = CGFloat(currentProgress)
-        CATransaction.commit()
+        let targetColor = accentColor.cgColor
+        let progressChanged: Bool
+        if let previous = lastStrokeProgress {
+            let endpointChanged = (previous == 0) != (clampedProgress == 0) || (previous >= 1) != (clampedProgress >= 1)
+            progressChanged = endpointChanged || abs(previous - clampedProgress) >= 0.002
+        } else {
+            progressChanged = true
+        }
+        let colorChanged = lastStrokeColor != targetColor
+
+        if progressChanged || colorChanged {
+            lastStrokeProgress = clampedProgress
+            lastStrokeColor = targetColor
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            ringView.progressLayer.strokeColor = targetColor
+            ringView.progressLayer.strokeEnd = CGFloat(clampedProgress)
+            CATransaction.commit()
+        }
     }
 
     func applyAppearance(isDark: Bool, isLiquidGlass: Bool) {
         self.isLiquidGlass = isLiquidGlass
+        lastStrokeColor = nil
+        lastTintLiquidGlass = nil
+        lastTintAccent = nil
         if isLiquidGlass {
             ringView.trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
             ringView.progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
@@ -1317,6 +1383,9 @@ private final class DesktopFocusRingView: NSView {
 
     private var currentProgress: Double = 0
     private var currentAccent: NSColor = MarginTheme.pomodoroGreen
+    private var lastCenterText: String?
+    private var lastStrokeProgress: Double?
+    private var lastStrokeColor: CGColor?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1357,17 +1426,34 @@ private final class DesktopFocusRingView: NSView {
     }
 
     func configure(progress: Double, centerText: String, accentColor: NSColor, isLiquidGlass: Bool) {
-        currentProgress = min(1, max(0, progress))
+        let clampedProgress = min(1, max(0, progress))
+        currentProgress = clampedProgress
         currentAccent = accentColor
-        centerLabel.stringValue = centerText
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(0.25)
-        progressLayer.strokeColor = (isLiquidGlass ? NSColor.white.withAlphaComponent(0.95) : accentColor).cgColor
-        progressLayer.strokeEnd = CGFloat(currentProgress)
-        CATransaction.commit()
+        if lastCenterText != centerText {
+            lastCenterText = centerText
+            centerLabel.stringValue = centerText
+        }
+        let targetColor = (isLiquidGlass ? NSColor.white.withAlphaComponent(0.95) : accentColor).cgColor
+        let progressChanged: Bool
+        if let previous = lastStrokeProgress {
+            let endpointChanged = (previous == 0) != (clampedProgress == 0) || (previous >= 1) != (clampedProgress >= 1)
+            progressChanged = endpointChanged || abs(previous - clampedProgress) >= 0.002
+        } else {
+            progressChanged = true
+        }
+        if progressChanged || lastStrokeColor != targetColor {
+            lastStrokeProgress = clampedProgress
+            lastStrokeColor = targetColor
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            progressLayer.strokeColor = targetColor
+            progressLayer.strokeEnd = CGFloat(clampedProgress)
+            CATransaction.commit()
+        }
     }
 
     func applyAppearance(isDark: Bool, isLiquidGlass: Bool) {
+        lastStrokeColor = nil
         if isLiquidGlass {
             trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
             progressLayer.strokeColor = NSColor.white.withAlphaComponent(0.95).cgColor
@@ -1388,6 +1474,10 @@ private final class DesktopFocusRingView: NSView {
 
 private final class DesktopStickyPillView: NSView {
     private let label = NSTextField(labelWithString: "")
+    private var lastText: String?
+    private var lastAccentColor: NSColor?
+    private var lastIsLiquidGlass: Bool?
+    private var lastIsDark: Bool?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1404,6 +1494,18 @@ private final class DesktopStickyPillView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setText(_ text: String, accentColor: NSColor?, isLiquidGlass: Bool) {
+        let isDark = MarginTheme.isDark(effectiveAppearance)
+        if lastText == text,
+           lastAccentColor == accentColor,
+           lastIsLiquidGlass == isLiquidGlass,
+           lastIsDark == isDark {
+            return
+        }
+        lastText = text
+        lastAccentColor = accentColor
+        lastIsLiquidGlass = isLiquidGlass
+        lastIsDark = isDark
+
         label.stringValue = text
         if isLiquidGlass {
             label.textColor = NSColor.white.withAlphaComponent(accentColor != nil ? 0.96 : 0.78)
@@ -1413,7 +1515,6 @@ private final class DesktopStickyPillView: NSView {
             return
         }
         layer?.borderWidth = 0
-        let isDark = MarginTheme.isDark(effectiveAppearance)
         if let accentColor {
             label.textColor = accentColor
             layer?.backgroundColor = accentColor.withAlphaComponent(isDark ? 0.22 : 0.14).cgColor
@@ -1425,6 +1526,10 @@ private final class DesktopStickyPillView: NSView {
 }
 
 private final class DesktopStickyIconButton: CursorButton {
+    private var lastSymbolName: String?
+    private var lastPointSize: CGFloat?
+    private var lastWeight: NSFont.Weight?
+
     init() {
         super.init(cursor: .pointingHand)
         isBordered = false
@@ -1436,6 +1541,10 @@ private final class DesktopStickyIconButton: CursorButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight) {
+        guard lastSymbolName != name || lastPointSize != pointSize || lastWeight != weight else { return }
+        lastSymbolName = name
+        lastPointSize = pointSize
+        lastWeight = weight
         image = NSImage(systemSymbolName: name, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: weight))
     }
